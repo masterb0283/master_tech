@@ -21,6 +21,7 @@ import { startPendingChecker } from './src/pending.js';
 import { startPaymentReconciler } from './src/paystack.js';
 import { startAlerts } from './src/alerts.js';
 import supportRoutes from './src/routes/support.js';
+import importDbRoutes from './src/routes/importDb.js';
 
 export const app = express();
 app.disable('x-powered-by');
@@ -33,6 +34,7 @@ app.use(express.json({ limit: '100kb', verify: (req, _res, buf) => { req.rawBody
 const api = express.Router();
 api.use(csrfGuard);
 api.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+api.use('/system/import-db', importDbRoutes); // one-time database move to a new server (off unless IMPORT_TOKEN is set)
 api.use('/', publicRoutes);
 api.use('/auth', authRoutes);
 api.use('/webhooks', webhookRoutes);

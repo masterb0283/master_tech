@@ -59,6 +59,27 @@ test/api.test.js          node:test suite
 
 Money is stored as whole kobo integers, so there are no floating-point rounding errors, and a database `CHECK` constraint stops a wallet from going negative.
 
+## Deploying on Railway
+
+The app keeps its data in one SQLite file, so it needs a host with a permanent disk and a server that stays on.
+Railway works as-is (Vercel and other "serverless" hosts don't: they can't keep the file and stop background jobs).
+
+1. Railway › **New project › Deploy from GitHub repo** › pick this repo. `railway.json` sets the start command,
+   health check (`/api/health`) and auto-restart; `.node-version` pins Node 24.
+2. Service › **Settings › Volumes › Add volume**, mount path **`/data`** (this is where the database lives).
+3. Service › **Variables › Raw Editor**: paste your variables. Set at least `NODE_ENV=production`, `DEMO_MODE=false`,
+   `DB_FILE=/data/master-tech.db`, `SECURE_COOKIES=true`, `TRUST_PROXY=true`, `ADMIN_EMAIL`, the ClubKonnect, Paystack,
+   mail and AI keys, and `PUBLIC_URL`.
+4. Service › **Settings › Networking › Generate domain** (or add your own). Put that `https://` address in `PUBLIC_URL`.
+5. **Move your existing data (once):** set `IMPORT_TOKEN` to a long random secret (32+ characters) on Railway, then on
+   your PC run `npm run upload-db -- https://your-app.up.railway.app <IMPORT_TOKEN>`. It only works while the Railway
+   database has no accounts, checks the file, and restarts the app on it. Then **delete `IMPORT_TOKEN`** in Railway.
+6. Paystack dashboard › Settings › API keys & webhooks: webhook URL `https://your-app.up.railway.app/api/webhooks/paystack`.
+7. Keep **one** replica (the default): the database file can't be shared between copies.
+
+Daily backups are written to `/data/backups` on the volume; also download one now and then (Railway volume backups,
+or Admin tools) so a copy exists off the server.
+
 ## Going live
 
 **Safety check.** With `NODE_ENV=production` the server **refuses to start** if a setting would lose money or lock customers out:
