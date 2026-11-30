@@ -1,0 +1,165 @@
+import { Router } from 'express';
+import config from '../config.js';
+import { get, all, run, tx } from '../db.js';
+import { requireAuth, requireVerified, hashSecret, verifySecret, destroyAllSessions, createSession, rateLimit } from '../security.js';
+import { creditWallet, getTxn, getUser, publicTxn, publicUser } from '../ledger.js';
+import { ALL_TXN_SERVICES, SERVICES } from '../catalog.js';
+import { savingsSummary, payMaturedSavings } from '../extras.js';
+import { startFunding, confirmPayment } from '../paystack.js';
+const PURCHASES = SERVICES.map(s => "'" + s + "'").join(','); // real purchases (not top-ups, reserves or adjustments)
+import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
+
+const router = Router();
+router.use(requireAuth);
+const secretLimit = rateLimit({ name: 'secret', windowMs: 15 * 60_000, max: 20 });
+
+/* ---------------- Profile ---------------- */
+router.get('/me', (req, res) => res.json({ user: publicUser(req.user) }));
+
+router.patch('/me', (req, res) => {
+  const name = cleanName(req.body?.name);
+  const phone = normalizePhone(req.body?.phone);
+  if (name.split(' ').length < 2 || name.length > 80) throw bad('Enter your first and last name.', 'name');
+  if (!isPhone(phone)) throw bad('Enter a valid 11-digit number.', 'phone');
+  if (get('SELECT 1 FROM users WHERE phone = ? AND id <> ?', phone, req.user.id)) throw new HttpError(409, 'This number belongs to another account.', { field: 'phone' });
+  run('UPDATE users SET name = ?, phone = ? WHERE id = ?', name, phone, req.user.id);
+  res.json({ user: publicUser(getUser(req.user.id)) });
+});
+
+/** Notification preferences: { emailReceipts: boolean } */
+router.patch('/me/preferences', (req, res) => {
+  if (typeof req.body?.emailReceipts !== 'boolean') throw bad('Choose on or off.', 'emailReceipts');
+  run('UPDATE users SET email_receipts = ? WHERE id = ?', req.body.emailReceipts ? 1 : 0, req.user.id);
+  res.json({ user: publicUser(getUser(req.user.id)) });
+});
+
+router.post('/me/password', secretLimit, async (req, res) => {
+  const current = String(req.body?.current || ''), next = String(req.body?.next || '');
+  if (!(await verifySecret(current, req.user.pass_hash))) throw new HttpError(400, 'Current password is incorrect.', { field: 'current' });
+  if (next.length < 8 || next.length > 128) throw bad('Use 8 to 128 characters.', 'next');
+  run('UPDATE users SET pass_hash = ? WHERE id = ?', await hashSecret(next), req.user.id);
+  destroyAllSessions(req.user.id); // sign out other devices
+  createSession(res, req.user.id, req);
+  res.json({ ok: true });
+});
+
+const weakPin = p => /^(\d)\1{3}$/.test(p) || ['1234', '4321', '0123', '9876', '1212'].includes(p);
+router.post('/me/pin', secretLimit, async (req, res) => {
+  const pin = String(req.body?.pin || ''), current = String(req.body?.current || '');
+  if (req.user.pin_hash) {
+    const ok = (await verifySecret(current, req.user.pin_hash)) || (await verifySecret(current, req.user.pass_hash));
+    if (!ok) throw new HttpError(400, 'That doesn’t match your current PIN or password.', { field: 'current' });
+  }
+  if (!/^\d{4}$/.test(pin)) throw bad('Your PIN must be exactly 4 digits.', 'pin');
+  if (weakPin(pin)) throw bad('That PIN is too easy to guess.', 'pin');
+  run('UPDATE users SET pin_hash = ?, pin_attempts = 0, pin_locked_until = NULL WHERE id = ?', await hashSecret(pin), req.user.id);
+  res.json({ user: publicUser(getUser(req.user.id)) });
+});
+
+router.delete('/me/beneficiaries/:id', (req, res) => {
+  run('DELETE FROM beneficiaries WHERE id = ? AND user_id = ?', req.params.id, req.user.id);
+  res.json({ user: publicUser(getUser(req.user.id)) });
+});
+
+/* ---------------- Dashboard ---------------- */
+router.get('/dashboard', (req, res) => {
+  const uid = req.user.id;
+  payMaturedSavings(uid); // pay out anything that has just matured, so the balance shown is current
+  const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 6);
+  const monthStart = new Date(); monthStart.setHours(0, 0, 0, 0); monthStart.setDate(1);
+  const debits = all(`SELECT total_kobo, created_at FROM transactions WHERE user_id = ? AND direction = 'debit' AND status = 'success' AND service IN (${PURCHASES}) AND created_at >= ?`,
+    uid, (start < monthStart ? start : monthStart).toISOString());
+  const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(start); d.setDate(d.getDate() + i); return d; });
+  const chart = days.map(d => {
+    const end = new Date(d); end.setDate(end.getDate() + 1);
+    const total = debits.filter(t => new Date(t.created_at) >= d && new Date(t.created_at) < end).reduce((s, t) => s + t.total_kobo, 0);
+    return { date: d.toISOString(), total: toNaira(total) };
+  });
+  const month = debits.filter(t => new Date(t.created_at) >= monthStart);
+  const funded = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND service = 'funding'`, uid).s;
+  const recent = all('SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 6', uid).map(t => publicTxn(t));
+  res.json({
+    user: publicUser(getUser(uid)), chart, recent,
+    monthSpent: toNaira(month.reduce((s, t) => s + t.total_kobo, 0)), monthOrders: month.length, totalFunded: toNaira(funded),
+    savings: savingsSummary(uid),
+  });
+});
+
+/* ---------------- Transactions ---------------- */
+function txnFilters(q, userId) {
+  const where = [], params = [];
+  if (userId) { where.push('t.user_id = ?'); params.push(userId); }
+  if (q.service && ALL_TXN_SERVICES.includes(q.service)) { where.push('t.service = ?'); params.push(q.service); }
+  if (q.direction === 'credit' || q.direction === 'debit') { where.push('t.direction = ?'); params.push(q.direction); }
+  if (['success', 'pending', 'failed', 'refunded'].includes(q.status)) { where.push('t.status = ?'); params.push(q.status); }
+  if (q.q) {
+    const like = '%' + likeEscape(String(q.q).slice(0, 80)) + '%';
+    where.push(`(t.title LIKE ? ESCAPE '\\' OR t.ref LIKE ? ESCAPE '\\' OR t.fields LIKE ? ESCAPE '\\' OR u.name LIKE ? ESCAPE '\\')`);
+    params.push(like, like, like, like);
+  }
+  return { sql: where.length ? 'WHERE ' + where.join(' AND ') : '', params };
+}
+export function queryTxns(q, userId, limit) {
+  const f = txnFilters(q, userId);
+  return all(`SELECT t.*, u.name AS user_name FROM transactions t LEFT JOIN users u ON u.id = t.user_id ${f.sql} ORDER BY t.created_at DESC LIMIT ?`, ...f.params, limit);
+}
+export function sendTxnCSV(res, rows, name, withUser) {
+  const head = ['Date', 'Reference', ...(withUser ? ['Customer'] : []), 'Service', 'Description', 'Direction', 'Amount', 'Fee', 'Total', 'Status', 'Balance after'];
+  const body = rows.map(t => [t.created_at, t.ref, ...(withUser ? [t.user_name] : []), t.service, t.title, t.direction,
+    toNaira(t.amount_kobo), toNaira(t.fee_kobo), toNaira(t.total_kobo), t.status, toNaira(t.balance_after_kobo)]);
+  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"` });
+  res.send(toCSV([head, ...body]));
+}
+
+router.get('/transactions', (req, res) => {
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
+  res.json({ transactions: queryTxns(req.query, req.user.id, limit).map(t => publicTxn(t)) });
+});
+router.get('/transactions.csv', (req, res) => {
+  sendTxnCSV(res, queryTxns(req.query, req.user.id, 10_000), `master-tech-transactions-${new Date().toISOString().slice(0, 10)}.csv`, false);
+});
+router.get('/transactions/:id', (req, res) => {
+  const t = getTxn(req.params.id);
+  if (!t || (t.user_id !== req.user.id && req.user.role !== 'admin')) throw new HttpError(404, 'Transaction not found.');
+  res.json({ transaction: publicTxn(t, { withUser: req.user.role === 'admin' }) });
+});
+
+/* ---------------- Referrals ---------------- */
+router.get('/referrals', (req, res) => {
+  const referred = all('SELECT name, created_at, ref_bonus_paid FROM users WHERE referred_by = ? ORDER BY created_at DESC', req.user.id)
+    .map(u => { const [f, l] = u.name.split(' '); return { name: `${f} ${l ? l[0] + '.' : ''}`.trim(), createdAt: u.created_at, bonusPaid: !!u.ref_bonus_paid }; });
+  const earned = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND service = 'referral'`, req.user.id).s;
+  res.json({ code: req.user.referral_code, referred, earned: toNaira(earned), bonus: config.fees.referralBonus, minSpend: config.fees.referralMinSpend });
+});
+
+/* ---------------- Wallet funding with Paystack ---------------- */
+const fundLimit = rateLimit({ name: 'fund', windowMs: 15 * 60_000, max: 20 });
+/** Starts a card/bank payment; the browser then goes to Paystack's checkout page. */
+router.post('/wallet/paystack/init', fundLimit, requireVerified, async (req, res) => {
+  const amount = parseAmount(req.body?.amount);
+  res.json(await startFunding(req.user, amount));
+});
+/** Called when the customer comes back from Paystack: confirms with Paystack and credits the wallet once. */
+router.post('/wallet/paystack/verify', fundLimit, async (req, res) => {
+  const reference = String(req.body?.reference || '');
+  const p = get('SELECT user_id FROM payments WHERE reference = ?', reference);
+  if (!p || p.user_id !== req.user.id) throw new HttpError(404, 'Payment not found.');
+  const r = await confirmPayment(reference);
+  const t = r.payment?.txn_id ? getTxn(r.payment.txn_id) : null;
+  res.json({ status: r.status, transaction: t ? publicTxn(t) : null, user: publicUser(getUser(req.user.id)) });
+});
+
+/* ---------------- Wallet funding (demo) ----------------
+   In production, wallets are credited by the payment-gateway webhook (see routes/webhooks.js). */
+router.post('/wallet/fund', requireVerified, (req, res) => {
+  if (!config.demoMode) throw new HttpError(403, 'Instant top-up is disabled. Fund your wallet by bank transfer.');
+  // Never let free demo money buy real data/airtime from a real provider.
+  if (config.provider !== 'mock') throw new HttpError(403, 'Instant demo top-up is off because real orders are switched on. Fund your wallet by bank transfer.', { code: 'DEMO_TOPUP_OFF' });
+  const amount = parseAmount(req.body?.amount);
+  const { minFunding, maxFunding } = config.fees;
+  if (!(amount >= minFunding && amount <= maxFunding)) throw bad(`Enter an amount from ₦${minFunding.toLocaleString()} to ₦${maxFunding.toLocaleString()}.`, 'amount');
+  const id = tx(() => creditWallet(req.user.id, toKobo(amount), { service: 'funding', title: 'Wallet top-up', fields: [['Method', 'Instant top-up (demo)']] }));
+  res.json({ transaction: publicTxn(getTxn(id)), user: publicUser(getUser(req.user.id)) });
+});
+
+export default router;

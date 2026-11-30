@@ -1,0 +1,324 @@
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import config from '../config.js';
+import { get, run, tx } from '../db.js';
+import {
+  hashSecret, verifySecret, createSession, destroySession, destroyAllSessions,
+  rateLimit, sha256, randomToken, isVerified, optionalAuth, getCookie, setNamedCookie,
+} from '../security.js';
+import { issueCode, consumeCode, secondsSinceLastCode, codesInLastHour } from '../codes.js';
+import { mailVerifyCode, mailResetLink, mailIsLive } from '../mailer.js';
+import { creditWallet, getUser, publicUser } from '../ledger.js';
+import { HttpError, bad, cleanName, isEmail, isPhone, normalizePhone, newId, now, toKobo, firstName } from '../util.js';
+
+const router = Router();
+const authLimit = rateLimit({ name: 'auth', windowMs: 15 * 60_000, max: 25 });
+const resetLimit = rateLimit({ name: 'reset', windowMs: 60 * 60_000, max: 8 });
+
+function uniqueAccountNumber() {
+  for (;;) {
+    const n = '90' + String(crypto.randomInt(0, 100_000_000)).padStart(8, '0');
+    if (!get('SELECT 1 FROM users WHERE account_number = ?', n)) return n;
+  }
+}
+function uniqueReferralCode(name) {
+  const base = firstName(name).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4) || 'MT';
+  for (;;) {
+    const code = base + crypto.randomBytes(3).toString('hex').toUpperCase().slice(0, 4);
+    if (!get('SELECT 1 FROM users WHERE referral_code = ?', code)) return code;
+  }
+}
+function checkPassword(pw, field = 'password') {
+  if (pw.length < 8) throw bad('Use at least 8 characters.', field);
+  if (pw.length > 128) throw bad('Password is too long.', field);
+}
+
+/** Welcome + referral bonuses are paid once, when the account is verified (stops fake-account farming). */
+function payBonuses(userId) {
+  tx(() => {
+    const u = getUser(userId);
+    if (!u || u.bonus_paid) return;
+    run('UPDATE users SET bonus_paid = 1 WHERE id = ?', userId);
+    if (config.fees.welcomeBonus > 0) {
+      // Locked until enough referred friends have bought something (see src/gift.js); otherwise paid now.
+      if (config.fees.welcomeReferrals > 0) run('UPDATE users SET gift_locked_kobo = ? WHERE id = ?', toKobo(config.fees.welcomeBonus), userId);
+      else creditWallet(userId, toKobo(config.fees.welcomeBonus), { service: 'bonus', title: 'Welcome gift' });
+    }
+    // The referrer's bonus is paid later, once this friend has bought something (see src/gift.js).
+  });
+}
+
+/** Emails a fresh verification code. In demo mode without a live mail provider, the code is also returned. */
+async function sendVerification(user) {
+  const code = issueCode(user.id, 'verify_email', 15);
+  const sent = await mailVerifyCode(user.email, firstName(user.name), code);
+  return { email: user.email, delivered: sent.delivered, ...(config.demoMode && !mailIsLive() ? { devCode: code } : {}) };
+}
+
+router.post('/signup', authLimit, async (req, res) => {
+  if (!config.signupsOpen) throw new HttpError(403, 'New sign-ups are paused right now. Please try again later.', { code: 'SIGNUPS_CLOSED' });
+  const b = req.body || {};
+  const name = cleanName(b.name);
+  const email = String(b.email || '').trim().toLowerCase();
+  const phone = normalizePhone(b.phone);
+  const password = String(b.password || '');
+  const refCode = String(b.ref || '').trim().toUpperCase();
+
+  if (name.split(' ').length < 2 || name.length < 4 || name.length > 80) throw bad('Enter your first and last name.', 'name');
+  if (!isEmail(email)) throw bad('Enter a valid email address.', 'email');
+  if (!isPhone(phone)) throw bad('Enter a valid 11-digit Nigerian number.', 'phone');
+  checkPassword(password);
+  if (b.agree !== true) throw bad('Please accept the terms to continue.', 'agree');
+  if (get('SELECT 1 FROM users WHERE email = ?', email)) throw new HttpError(409, 'This email is already registered.', { field: 'email' });
+  if (get('SELECT 1 FROM users WHERE phone = ?', phone)) throw new HttpError(409, 'This number is already registered.', { field: 'phone' });
+  const referrer = refCode ? get('SELECT id FROM users WHERE referral_code = ?', refCode) : null;
+  if (refCode && !referrer) throw bad('This referral code doesn’t exist.', 'ref');
+
+  const passHash = await hashSecret(password);
+  const details = { name, email, phone, pass_hash: passHash, referrer_id: referrer?.id ?? null };
+
+  if (!config.requireEmailVerification) {
+    const id = createAccount(details);
+    createSession(res, id, req);
+    payBonuses(id);
+    return res.status(201).json({ user: publicUser(getUser(id)), verification: null });
+  }
+
+  // Verification on: nothing is saved as an account yet. The details wait (for up to an hour) until the code is entered.
+  purgePending();
+  const token = randomToken(), pid = newId('p');
+  tx(() => {
+    run('DELETE FROM pending_signups WHERE email = ? OR phone = ?', email, phone); // an earlier unfinished try
+    run(`INSERT INTO pending_signups (id, token_hash, name, email, phone, pass_hash, referrer_id, code_hash, code_expires_at, expires_at, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      pid, sha256(token), name, email, phone, passHash, details.referrer_id, '', now(), new Date(Date.now() + PENDING_TTL_MS).toISOString(), now());
+  });
+  const verification = await sendPendingCode(get('SELECT * FROM pending_signups WHERE id = ?', pid));
+  setNamedCookie(res, PENDING_COOKIE, token, PENDING_TTL_MS / 1000);
+  res.status(201).json({ user: null, pending: true, verification });
+});
+
+/** Creates the real account (email already proven, or verification switched off). Returns the new user id. */
+function createAccount(p) {
+  const id = newId('u');
+  tx(() => {
+    if (get('SELECT 1 FROM users WHERE email = ?', p.email)) throw new HttpError(409, 'This email is already registered.', { field: 'email' });
+    if (get('SELECT 1 FROM users WHERE phone = ?', p.phone)) throw new HttpError(409, 'This number is already registered.', { field: 'phone' });
+    // Admin only for the owner (ADMIN_EMAIL) or an email the owner approved in Admin › Admins.
+    const invited = !!get('SELECT 1 FROM admin_invites WHERE email = ?', p.email);
+    const role = (config.adminEmail && p.email === config.adminEmail) || invited ? 'admin' : 'user';
+    if (invited) run('DELETE FROM admin_invites WHERE email = ?', p.email);
+    const referrer = p.referrer_id && get('SELECT id FROM users WHERE id = ?', p.referrer_id) ? p.referrer_id : null;
+    run(`INSERT INTO users (id, name, email, phone, pass_hash, role, referral_code, referred_by, account_number, created_at, email_verified_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      id, p.name, p.email, p.phone, p.pass_hash, role, uniqueReferralCode(p.name), referrer, uniqueAccountNumber(), now(), now());
+  });
+  return id;
+}
+
+/* ---------------- Pending sign-ups (waiting for the email code) ----------------
+   The browser holds a random token in the mt_signup cookie. Only that browser can enter the code, resend it,
+   or correct the email address. */
+const PENDING_COOKIE = 'mt_signup', PENDING_TTL_MS = 60 * 60_000, CODE_TTL_MIN = 15, MAX_CODE_TRIES = 5, MAX_SENDS_PER_HOUR = 8;
+const pendingCodeHash = (id, code) => sha256(`${id}:signup:${code}`);
+function purgePending() { run('DELETE FROM pending_signups WHERE expires_at < ?', now()); }
+setInterval(purgePending, 10 * 60_000).unref();
+
+function loadPending(req) {
+  const token = getCookie(req, PENDING_COOKIE);
+  if (!token) return null;
+  return get('SELECT * FROM pending_signups WHERE token_hash = ? AND expires_at > ?', sha256(token), now()) || null;
+}
+const recentSends = p => { const t = Date.now(); return JSON.parse(p.sends || '[]').filter(x => t - x < 3600_000); };
+function checkSendCap(p) {
+  if (recentSends(p).length >= MAX_SENDS_PER_HOUR) throw new HttpError(429, 'Too many codes requested. Try again in an hour.', { code: 'RATE_LIMIT' });
+}
+/** Issues a fresh code for a pending sign-up (cancelling the old one) and emails it. */
+async function sendPendingCode(p) {
+  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  run('UPDATE pending_signups SET code_hash = ?, code_expires_at = ?, attempts = 0, sends = ?, expires_at = ? WHERE id = ?',
+    pendingCodeHash(p.id, code), new Date(Date.now() + CODE_TTL_MIN * 60_000).toISOString(),
+    JSON.stringify([...recentSends(p), Date.now()]), new Date(Date.now() + PENDING_TTL_MS).toISOString(), p.id);
+  const sent = await mailVerifyCode(p.email, firstName(p.name), code);
+  return { email: p.email, delivered: sent.delivered, ...(config.demoMode && !mailIsLive() ? { devCode: code } : {}) };
+}
+function checkPendingCode(p, code) {
+  if (Date.parse(p.code_expires_at) <= Date.now()) throw new HttpError(400, 'This code has expired. Request a new one.', { code: 'CODE_EXPIRED', field: 'code' });
+  if (!/^\d{6}$/.test(code)) throw new HttpError(400, 'Enter the 6-digit code.', { code: 'BAD_CODE', field: 'code' });
+  const a = Buffer.from(p.code_hash, 'hex'), b = Buffer.from(pendingCodeHash(p.id, code), 'hex');
+  if (a.length === b.length && crypto.timingSafeEqual(a, b)) return;
+  const attempts = p.attempts + 1;
+  if (attempts >= MAX_CODE_TRIES) {
+    run('UPDATE pending_signups SET attempts = ?, code_expires_at = ? WHERE id = ?', attempts, now(), p.id);
+    throw new HttpError(400, 'Too many wrong codes. Request a new one.', { code: 'CODE_EXPIRED', field: 'code' });
+  }
+  run('UPDATE pending_signups SET attempts = ? WHERE id = ?', attempts, p.id);
+  const left = MAX_CODE_TRIES - attempts;
+  throw new HttpError(400, `That code isn’t right. ${left} attempt${left === 1 ? '' : 's'} left.`, { code: 'BAD_CODE', field: 'code' });
+}
+const signupExpired = () => new HttpError(401, 'Your sign-up has expired. Please fill in the form again.', { code: 'SIGNUP_EXPIRED' });
+
+/** The sign-up waiting for a code in this browser (so the code screen survives a page reload). */
+router.get('/signup/pending', (req, res) => {
+  const p = loadPending(req);
+  res.json({ pending: p ? { email: p.email, name: p.name } : null });
+});
+/** "Start again": forget the waiting sign-up. */
+router.post('/signup/cancel', (req, res) => {
+  const p = loadPending(req);
+  if (p) run('DELETE FROM pending_signups WHERE id = ?', p.id);
+  setNamedCookie(res, PENDING_COOKIE, '', 0);
+  res.json({ ok: true });
+});
+
+/* ---------------- Email verification ----------------
+   Each endpoint first serves a sign-up waiting in this browser; otherwise a logged-in account that is still
+   unverified (accounts made before sign-ups waited for the code, or marked unverified by an admin). */
+const codeLimit = rateLimit({ name: 'code', windowMs: 15 * 60_000, max: 30 });
+
+router.post('/verify', codeLimit, optionalAuth, (req, res) => {
+  const p = loadPending(req);
+  if (p) {
+    checkPendingCode(p, String(req.body?.code || '').trim());
+    const id = createAccount(p);
+    run('DELETE FROM pending_signups WHERE id = ?', p.id);
+    createSession(res, id, req);
+    setNamedCookie(res, PENDING_COOKIE, '', 0);
+    payBonuses(id);
+    return res.json({ user: publicUser(getUser(id)) });
+  }
+  if (!req.user) throw getCookie(req, PENDING_COOKIE) ? signupExpired() : new HttpError(401, 'Please log in to continue.', { code: 'AUTH' });
+  if (isVerified(req.user) && req.user.email_verified_at) return res.json({ user: publicUser(req.user), already: true });
+  consumeCode(req.user.id, 'verify_email', String(req.body?.code || '').trim());
+  run('UPDATE users SET email_verified_at = ? WHERE id = ?', now(), req.user.id);
+  payBonuses(req.user.id);
+  res.json({ user: publicUser(getUser(req.user.id)) });
+});
+
+router.post('/verify/resend', codeLimit, optionalAuth, async (req, res) => {
+  const p = loadPending(req);
+  if (p) {
+    const last = recentSends(p).at(-1) || 0;
+    const wait = Math.ceil(60 - (Date.now() - last) / 1000);
+    if (wait > 0) throw new HttpError(429, `Please wait ${wait}s before requesting another code.`, { code: 'RATE_LIMIT', extra: { wait } });
+    checkSendCap(p);
+    return res.json({ verification: await sendPendingCode(p) });
+  }
+  if (!req.user) throw getCookie(req, PENDING_COOKIE) ? signupExpired() : new HttpError(401, 'Please log in to continue.', { code: 'AUTH' });
+  if (req.user.email_verified_at) return res.json({ already: true });
+  const wait = Math.ceil(60 - secondsSinceLastCode(req.user.id, 'verify_email'));
+  if (wait > 0) throw new HttpError(429, `Please wait ${wait}s before requesting another code.`, { code: 'RATE_LIMIT', extra: { wait } });
+  if (codesInLastHour(req.user.id, 'verify_email') >= 6) throw new HttpError(429, 'Too many codes requested. Try again in an hour.', { code: 'RATE_LIMIT' });
+  res.json({ verification: await sendVerification(req.user) });
+});
+
+/** Fix a mistyped email while waiting for the code: the code is sent again to the new address. */
+router.post('/verify/email', codeLimit, optionalAuth, async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!isEmail(email)) throw bad('Enter a valid email address.', 'email');
+  if (get('SELECT 1 FROM users WHERE email = ?', email)) throw new HttpError(409, 'This email is already registered.', { field: 'email' });
+  const p = loadPending(req);
+  if (p) {
+    checkSendCap(p);
+    tx(() => {
+      run('DELETE FROM pending_signups WHERE email = ? AND id <> ?', email, p.id);
+      run('UPDATE pending_signups SET email = ? WHERE id = ?', email, p.id);
+    });
+    return res.json({ verification: await sendPendingCode({ ...p, email }) });
+  }
+  if (!req.user) throw getCookie(req, PENDING_COOKIE) ? signupExpired() : new HttpError(401, 'Please log in to continue.', { code: 'AUTH' });
+  if (req.user.email_verified_at) throw new HttpError(400, 'Your email is already verified. Change it in your profile instead.');
+  // The owner's address grants owner rights, so it can only be reached through a fresh sign-up.
+  if (config.adminEmail && email === config.adminEmail) throw new HttpError(409, 'This email is already registered.', { field: 'email' });
+  if (codesInLastHour(req.user.id, 'verify_email') >= 6) throw new HttpError(429, 'Too many codes requested. Try again in an hour.', { code: 'RATE_LIMIT' });
+  run('UPDATE users SET email = ? WHERE id = ?', email, req.user.id);
+  res.json({ verification: await sendVerification(getUser(req.user.id)) });
+});
+
+/** Finds an account by email (any letter case) or phone number (any common Nigerian format). */
+function findAccount(raw) {
+  const id = String(raw || '').trim();
+  if (!id) return null;
+  return id.includes('@')
+    ? get('SELECT * FROM users WHERE email = ?', id.toLowerCase())
+    : get('SELECT * FROM users WHERE phone = ?', normalizePhone(id));
+}
+
+/* Per-account protection against password guessing spread over many IP addresses:
+   10 wrong passwords within 15 minutes lock that account's login for 15 minutes. */
+const LOGIN_MAX_FAILS = 10, LOGIN_WINDOW_MS = 15 * 60_000;
+const loginFails = new Map(); // userId -> { count, first, lockedUntil }
+setInterval(() => { const t = Date.now(); for (const [k, v] of loginFails) if (v.first + LOGIN_WINDOW_MS < t && (v.lockedUntil || 0) < t) loginFails.delete(k); }, 60_000).unref();
+export const clearLoginFails = userId => loginFails.delete(userId);
+
+router.post('/login', authLimit, async (req, res) => {
+  const id = String(req.body?.id || '').trim();
+  const password = String(req.body?.password || '');
+  if (!id) throw bad('Enter your email or phone number.', 'id');
+  if (!password) throw bad('Enter your password.', 'password');
+  const user = findAccount(id);
+  const f = user && loginFails.get(user.id);
+  if (f?.lockedUntil > Date.now()) {
+    const mins = Math.ceil((f.lockedUntil - Date.now()) / 60000);
+    throw new HttpError(429, `Too many wrong passwords for this account. Try again in ${mins} minute${mins === 1 ? '' : 's'}, or reset your password.`, { code: 'RATE_LIMIT' });
+  }
+  const ok = await verifySecret(password, user?.pass_hash); // runs even when user is missing (timing-safe)
+  if (!user || !ok) {
+    if (user) {
+      const t = Date.now();
+      const rec = f && f.first + LOGIN_WINDOW_MS > t ? f : { count: 0, first: t, lockedUntil: 0 };
+      if (++rec.count >= LOGIN_MAX_FAILS) { rec.lockedUntil = t + LOGIN_WINDOW_MS; rec.count = 0; rec.first = t; }
+      loginFails.set(user.id, rec);
+    }
+    throw new HttpError(401, 'Incorrect email/phone or password.', { field: 'password' });
+  }
+  loginFails.delete(user.id);
+  if (user.status !== 'active') throw new HttpError(403, 'This account has been suspended. Contact support.');
+  createSession(res, user.id, req);
+  res.json({ user: publicUser(getUser(user.id)) });
+});
+
+router.post('/logout', (req, res) => {
+  destroySession(req, res);
+  res.json({ ok: true });
+});
+
+router.post('/forgot', resetLimit, async (req, res) => {
+  // Accepts the account email or phone number. The reset link always goes to the account's email.
+  const id = String(req.body?.id ?? req.body?.email ?? '').trim();
+  if (!isEmail(id.toLowerCase()) && !isPhone(normalizePhone(id))) throw bad('Enter your account email or phone number.', 'id');
+  const found = findAccount(id);
+  const user = found?.status === 'active' ? found : null;
+  const email = user?.email;
+  const out = { ok: true, message: 'If that account exists, a reset link has been sent to its email address.' };
+  if (user) {
+    const token = randomToken();
+    run('INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?,?,?)', sha256(token), user.id, new Date(Date.now() + 30 * 60_000).toISOString());
+    const link = `${config.publicUrl}/#reset?token=${token}`;
+    await mailResetLink(email, firstName(user.name), link);
+    if (config.demoMode && !mailIsLive()) out.devResetLink = link;
+  }
+  res.json(out);
+});
+
+router.post('/reset', resetLimit, async (req, res) => {
+  const token = String(req.body?.token || '');
+  const password = String(req.body?.password || '');
+  checkPassword(password);
+  const row = get('SELECT * FROM password_resets WHERE token_hash = ? AND used = 0 AND expires_at > ?', sha256(token), now());
+  if (!row) throw new HttpError(400, 'This reset link is invalid or has expired. Request a new one.', { code: 'BAD_TOKEN' });
+  const hash = await hashSecret(password);
+  const wasUnverified = !getUser(row.user_id)?.email_verified_at;
+  tx(() => {
+    run('UPDATE users SET pass_hash = ? WHERE id = ?', hash, row.user_id);
+    run('UPDATE password_resets SET used = 1 WHERE user_id = ?', row.user_id);
+    // Opening the emailed link proves the customer owns the email, so it counts as verification.
+    if (wasUnverified) run('UPDATE users SET email_verified_at = ? WHERE id = ?', now(), row.user_id);
+  });
+  if (wasUnverified) payBonuses(row.user_id);
+  destroyAllSessions(row.user_id);
+  loginFails.delete(row.user_id);
+  res.json({ ok: true });
+});
+
+export default router;

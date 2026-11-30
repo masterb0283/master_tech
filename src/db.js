@@ -1,0 +1,359 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import config from './config.js';
+import { DEFAULT_PLANS } from './catalog.js';
+import { newId } from './util.js';
+
+fs.mkdirSync(path.dirname(config.dbFile), { recursive: true });
+
+export const db = new DatabaseSync(config.dbFile);
+db.exec(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;`);
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id               TEXT PRIMARY KEY,
+  name             TEXT NOT NULL,
+  email            TEXT NOT NULL UNIQUE,
+  phone            TEXT NOT NULL UNIQUE,
+  pass_hash        TEXT NOT NULL,
+  pin_hash         TEXT,
+  pin_attempts     INTEGER NOT NULL DEFAULT 0,
+  pin_locked_until TEXT,
+  wallet_kobo      INTEGER NOT NULL DEFAULT 0 CHECK (wallet_kobo >= 0),
+  role             TEXT NOT NULL DEFAULT 'user',
+  status           TEXT NOT NULL DEFAULT 'active',
+  referral_code    TEXT NOT NULL UNIQUE,
+  referred_by      TEXT REFERENCES users(id),
+  account_number   TEXT NOT NULL UNIQUE,
+  created_at       TEXT NOT NULL,
+  last_login       TEXT
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  used       INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS plans (
+  id         TEXT PRIMARY KEY,
+  network    TEXT NOT NULL,
+  type       TEXT NOT NULL,
+  size       TEXT NOT NULL,
+  price_kobo INTEGER NOT NULL CHECK (price_kobo > 0),
+  validity   TEXT NOT NULL,
+  active     INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS transactions (
+  id                  TEXT PRIMARY KEY,
+  ref                 TEXT NOT NULL UNIQUE,
+  user_id             TEXT NOT NULL REFERENCES users(id),
+  service             TEXT NOT NULL,
+  title               TEXT NOT NULL,
+  amount_kobo         INTEGER NOT NULL,
+  fee_kobo            INTEGER NOT NULL DEFAULT 0,
+  total_kobo          INTEGER NOT NULL,
+  direction           TEXT NOT NULL CHECK (direction IN ('credit','debit')),
+  status              TEXT NOT NULL,
+  fields              TEXT NOT NULL DEFAULT '[]',
+  secret              TEXT,
+  again               TEXT,
+  balance_before_kobo INTEGER NOT NULL,
+  balance_after_kobo  INTEGER NOT NULL,
+  provider_ref        TEXT UNIQUE,
+  created_at          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_txn_user ON transactions(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_txn_created ON transactions(created_at DESC);
+CREATE TABLE IF NOT EXISTS beneficiaries (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,
+  number     TEXT NOT NULL,
+  network    TEXT,
+  provider   TEXT,
+  extra      TEXT,
+  label      TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (user_id, kind, number, provider)
+);
+-- One-time codes: email verification and admin sign-in (stored hashed, never in plain text).
+CREATE TABLE IF NOT EXISTS codes (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose    TEXT NOT NULL,
+  code_hash  TEXT NOT NULL,
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  used       INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_codes_user ON codes(user_id, purpose, created_at DESC);
+-- Store settings edited from the admin panel (fees, services on/off, prices, contacts…).
+CREATE TABLE IF NOT EXISTS settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT
+);
+-- Every admin action, for accountability.
+CREATE TABLE IF NOT EXISTS audit_log (
+  id         TEXT PRIMARY KEY,
+  admin_id   TEXT,
+  admin_name TEXT,
+  action     TEXT NOT NULL,
+  target     TEXT,
+  details    TEXT NOT NULL DEFAULT '{}',
+  ip         TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC);
+-- Airtime-to-cash: customers send airtime to the store's SIM and are paid to their wallet or bank account
+-- after an admin confirms the airtime arrived. status: pending → (approved →) paid, or rejected / cancelled.
+CREATE TABLE IF NOT EXISTS airtime_sales (
+  id             TEXT PRIMARY KEY,
+  ref            TEXT NOT NULL UNIQUE,
+  user_id        TEXT NOT NULL REFERENCES users(id),
+  network        TEXT NOT NULL,
+  sender_phone   TEXT NOT NULL,
+  receiver_phone TEXT NOT NULL,
+  amount_kobo    INTEGER NOT NULL CHECK (amount_kobo > 0),
+  rate           REAL NOT NULL,
+  payout_kobo    INTEGER NOT NULL CHECK (payout_kobo >= 0),
+  received_kobo  INTEGER,
+  method         TEXT NOT NULL CHECK (method IN ('wallet','bank')),
+  bank_name      TEXT,
+  account_number TEXT,
+  account_name   TEXT,
+  status         TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','paid','rejected','cancelled')),
+  note           TEXT,
+  payout_ref     TEXT,
+  txn_id         TEXT,
+  reviewed_by    TEXT,
+  reviewed_at    TEXT,
+  paid_at        TEXT,
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sales_status ON airtime_sales(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sales_user ON airtime_sales(user_id, created_at DESC);
+-- Emails the owner has approved as admins before they sign up.
+CREATE TABLE IF NOT EXISTS admin_invites (
+  email      TEXT PRIMARY KEY,
+  invited_by TEXT,
+  created_at TEXT NOT NULL
+);
+`);
+
+/* ---------------- Migrations for databases created by earlier versions ---------------- */
+function addColumn(table, column, definition, afterAdd) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+  if (cols.includes(column)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  afterAdd?.();
+}
+// Accounts that existed before email verification was introduced count as verified.
+addColumn('users', 'email_verified_at', 'TEXT', () => db.exec('UPDATE users SET email_verified_at = created_at'));
+addColumn('users', 'bonus_paid', 'INTEGER NOT NULL DEFAULT 0', () => db.exec('UPDATE users SET bonus_paid = 1'));
+// Referral bonus for this user's referrer: now paid after the user's first purchases. Accounts verified under the old
+// rule (bonus paid at verification) are marked as already paid, so no referrer is paid twice.
+addColumn('users', 'ref_bonus_paid', 'INTEGER NOT NULL DEFAULT 0', () => db.exec('UPDATE users SET ref_bonus_paid = bonus_paid'));
+addColumn('sessions', 'admin_until', 'TEXT');
+addColumn('sessions', 'ip', 'TEXT');
+addColumn('sessions', 'user_agent', 'TEXT');
+// Airtime to cash: the name the SIM is registered to, and the admin's check of it.
+addColumn('airtime_sales', 'sim_name', 'TEXT');
+addColumn('airtime_sales', 'sim_check', `TEXT NOT NULL DEFAULT 'pending'`); // pending | matched | mismatch
+addColumn('airtime_sales', 'sim_check_note', 'TEXT');
+addColumn('airtime_sales', 'sim_checked_by', 'TEXT');
+addColumn('airtime_sales', 'sim_checked_at', 'TEXT');
+// Save & Earn: money locked for a period, paid back with a fixed profit when the period ends.
+db.exec(`CREATE TABLE IF NOT EXISTS savings (
+  id            TEXT PRIMARY KEY,
+  ref           TEXT NOT NULL UNIQUE,
+  user_id       TEXT NOT NULL REFERENCES users(id),
+  amount_kobo   INTEGER NOT NULL CHECK (amount_kobo > 0),
+  days          INTEGER NOT NULL CHECK (days > 0),
+  rate          REAL NOT NULL CHECK (rate >= 0),
+  interest_kobo INTEGER NOT NULL CHECK (interest_kobo >= 0),
+  status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paid','withdrawn')),
+  payout_kobo   INTEGER,
+  created_at    TEXT NOT NULL,
+  matures_at    TEXT NOT NULL,
+  closed_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_savings_user ON savings(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_savings_due ON savings(status, matures_at);`);
+// Rewards: cashback and referral commission collect in users.rewards_kobo until the customer moves them to the wallet.
+// Agents (users.tier = 'agent') buy at lower prices instead of earning cashback.
+addColumn('plans', 'provider_code', 'TEXT'); // the VTU provider's product code for this plan (e.g. ClubKonnect DataPlan)
+addColumn('plans', 'cost_kobo', 'INTEGER'); // what the plan costs you at the provider (set by the provider sync)
+addColumn('transactions', 'cost_kobo', 'INTEGER'); // what a purchase cost you at the VTU provider (for the Money report)
+addColumn('plans', 'provider_name', 'TEXT'); // the provider's own name for the plan, e.g. "1GB - Monthly (SME Data)"
+// Cable TV packages loaded from the VTU provider (replace the built-in list once synced).
+db.exec(`CREATE TABLE IF NOT EXISTS cable_packages (
+  provider   TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  code       TEXT NOT NULL,
+  cost_kobo  INTEGER NOT NULL,
+  price_kobo INTEGER NOT NULL,
+  sort       INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (provider, code)
+)`);
+addColumn('users', 'rewards_kobo', 'INTEGER NOT NULL DEFAULT 0 CHECK (rewards_kobo >= 0)');
+addColumn('users', 'tier', `TEXT NOT NULL DEFAULT 'customer'`); // customer | agent
+addColumn('users', 'email_receipts', 'INTEGER NOT NULL DEFAULT 1'); // 0 = customer turned receipt emails off
+db.exec(`CREATE TABLE IF NOT EXISTS tickets (
+  id          TEXT PRIMARY KEY,
+  ref         TEXT NOT NULL UNIQUE,
+  user_id     TEXT NOT NULL REFERENCES users(id),
+  txn_id      TEXT REFERENCES transactions(id),
+  topic       TEXT NOT NULL,
+  message     TEXT NOT NULL,
+  status      TEXT NOT NULL CHECK (status IN ('open','answered','closed')),
+  reply       TEXT,
+  replied_by  TEXT,
+  replied_at  TEXT,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_tickets_user ON tickets(user_id, created_at)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status, created_at)');
+addColumn('users', 'invest_terms_at', 'TEXT'); // when the customer accepted the Invest & Earn terms (null = not yet)
+addColumn('users', 'invest_terms_version', 'TEXT');
+addColumn('users', 'gift_locked_kobo', 'INTEGER NOT NULL DEFAULT 0 CHECK (gift_locked_kobo >= 0)'); // welcome gift waiting for referrals
+db.exec(`CREATE TABLE IF NOT EXISTS rewards_ledger (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id),
+  kind        TEXT NOT NULL CHECK (kind IN ('cashback','commission','redeem','reversal','adjust')),
+  amount_kobo INTEGER NOT NULL,
+  txn_id      TEXT,
+  note        TEXT,
+  created_at  TEXT NOT NULL,
+  UNIQUE (txn_id, user_id, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_rewards_user ON rewards_ledger(user_id, created_at DESC);`);
+// Wallet funding through Paystack: one row per payment attempt. The wallet is credited once, after Paystack confirms.
+db.exec(`CREATE TABLE IF NOT EXISTS payments (
+  reference        TEXT PRIMARY KEY,
+  user_id          TEXT NOT NULL REFERENCES users(id),
+  amount_kobo      INTEGER NOT NULL CHECK (amount_kobo > 0),  -- credited to the wallet
+  fee_kobo         INTEGER NOT NULL DEFAULT 0,               -- funding charge added on top
+  total_kobo       INTEGER NOT NULL,                          -- what the customer pays Paystack
+  status           TEXT NOT NULL DEFAULT 'initialized' CHECK (status IN ('initialized','success','failed','abandoned')),
+  gateway_fee_kobo INTEGER,
+  channel          TEXT,
+  txn_id           TEXT,
+  created_at       TEXT NOT NULL,
+  paid_at          TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status, created_at);`);
+// (Retired) emergency data: kept so older databases and their history still load; any money left is refunded on start-up.
+addColumn('users', 'reserve_kobo', 'INTEGER NOT NULL DEFAULT 0 CHECK (reserve_kobo >= 0)');
+db.exec(`CREATE TABLE IF NOT EXISTS data_reserves (
+  user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  plan_id    TEXT NOT NULL,
+  network    TEXT NOT NULL,
+  phone      TEXT NOT NULL,
+  label      TEXT NOT NULL,
+  amount_kobo INTEGER NOT NULL CHECK (amount_kobo > 0),
+  created_at TEXT NOT NULL
+)`);
+// Sign-ups waiting for their email code. No account exists until the code is entered; rows expire after an hour.
+db.exec(`CREATE TABLE IF NOT EXISTS pending_signups (
+  id              TEXT PRIMARY KEY,
+  token_hash      TEXT NOT NULL UNIQUE,
+  name            TEXT NOT NULL,
+  email           TEXT NOT NULL,
+  phone           TEXT NOT NULL,
+  pass_hash       TEXT NOT NULL,
+  referrer_id     TEXT,
+  code_hash       TEXT NOT NULL,
+  code_expires_at TEXT NOT NULL,
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  sends           TEXT NOT NULL DEFAULT '[]',
+  expires_at      TEXT NOT NULL,
+  created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pending_email ON pending_signups(email);
+CREATE INDEX IF NOT EXISTS idx_pending_phone ON pending_signups(phone);`);
+
+const cache = new Map();
+const stmt = sql => {
+  let s = cache.get(sql);
+  if (!s) { s = db.prepare(sql); cache.set(sql, s); }
+  return s;
+};
+export const get = (sql, ...params) => stmt(sql).get(...params);
+export const all = (sql, ...params) => stmt(sql).all(...params);
+export const run = (sql, ...params) => stmt(sql).run(...params);
+
+/** Run fn inside a write transaction. fn must be synchronous. */
+export function tx(fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
+    throw err;
+  }
+}
+
+export function seedPlans({ replace = false } = {}) {
+  tx(() => {
+    if (replace) run('DELETE FROM plans');
+    for (const [network, type, size, price, validity] of DEFAULT_PLANS) {
+      run('INSERT INTO plans (id, network, type, size, price_kobo, validity, active) VALUES (?,?,?,?,?,?,1)',
+        newId('p'), network, type, size, price * 100, validity);
+    }
+  });
+}
+
+if (get('SELECT COUNT(*) AS n FROM plans').n === 0) seedPlans();
+
+/**
+ * Snapshot of the whole database (accounts, wallets, history) into <db folder>/backups/, one file per day,
+ * refreshed on every start-up and every 6 hours.
+ * Keeps the newest BACKUP_KEEP files (default 7, 0 turns backups off). Safe while the app is running.
+ */
+export function backupDatabase() {
+  if (!config.backupKeep) return null;
+  const dir = path.join(path.dirname(config.dbFile), 'backups');
+  fs.mkdirSync(dir, { recursive: true });
+  const base = path.basename(config.dbFile, path.extname(config.dbFile));
+  const file = path.join(dir, `${base}-${new Date().toISOString().slice(0, 10)}.db`);
+  try {
+    // Refresh today's snapshot each run (write to a temp file, then swap it in) so it is never stale.
+    const temp = file + '.tmp';
+    fs.rmSync(temp, { force: true });
+    db.exec(`VACUUM INTO '${temp.replace(/'/g, "''")}'`);
+    fs.renameSync(temp, file);
+    const old = fs.readdirSync(dir).filter(f => f.startsWith(base + '-') && f.endsWith('.db')).sort().reverse().slice(config.backupKeep);
+    for (const f of old) fs.rmSync(path.join(dir, f), { force: true });
+    return file;
+  } catch (err) {
+    console.error('[backup] failed:', err.message);
+    return null;
+  }
+}
+backupDatabase();
+setInterval(backupDatabase, 6 * 3600_000).unref();
+
+// The owner (ADMIN_EMAIL) is always an admin. Nobody else becomes admin automatically.
+if (config.adminEmail) {
+  run(`UPDATE users SET role = 'admin' WHERE email = ? AND role <> 'admin'`, config.adminEmail);
+} else if (process.env.NODE_ENV !== 'test') {
+  console.warn('[config] ADMIN_EMAIL is not set: no account can become the store owner. Set it in .env.');
+}
+
+// Housekeeping: drop expired sessions and reset tokens on start-up.
+run('DELETE FROM sessions WHERE expires_at < ?', new Date().toISOString());
+run('DELETE FROM password_resets WHERE expires_at < ? OR used = 1', new Date().toISOString());
+run('DELETE FROM codes WHERE expires_at < ? OR used = 1', new Date(Date.now() - 86400_000).toISOString());

@@ -1,0 +1,63 @@
+// Wallet ledger helpers and public (API-safe) shapes.
+import { get, all, run } from './db.js';
+import { newId, newRef, now, toNaira } from './util.js';
+import { giftStatus } from './gift.js';
+
+export const getUser = id => get('SELECT * FROM users WHERE id = ?', id);
+export const getTxn = id => get('SELECT * FROM transactions WHERE id = ?', id);
+
+export function publicUser(u) {
+  if (!u) return null;
+  return {
+    id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, status: u.status,
+    wallet: toNaira(u.wallet_kobo), referralCode: u.referral_code, accountNumber: u.account_number,
+    hasPin: !!u.pin_hash, createdAt: u.created_at, emailVerified: !!u.email_verified_at,
+    tier: u.tier || 'customer', rewards: toNaira(u.rewards_kobo || 0), gift: giftStatus(u), emailReceipts: u.email_receipts !== 0,
+    beneficiaries: all('SELECT id, kind, number, network, provider, extra, label FROM beneficiaries WHERE user_id = ? ORDER BY created_at DESC', u.id),
+  };
+}
+
+export function publicTxn(t, { withUser = false } = {}) {
+  if (!t) return null;
+  const out = {
+    id: t.id, ref: t.ref, service: t.service, title: t.title,
+    amount: toNaira(t.amount_kobo), fee: toNaira(t.fee_kobo), total: toNaira(t.total_kobo),
+    direction: t.direction, status: t.status,
+    fields: JSON.parse(t.fields || '[]'), secret: t.secret ? JSON.parse(t.secret) : null,
+    again: t.again, balanceBefore: toNaira(t.balance_before_kobo), balanceAfter: toNaira(t.balance_after_kobo),
+    createdAt: t.created_at,
+  };
+  if (withUser) {
+    out.userId = t.user_id;
+    out.userName = t.user_name ?? get('SELECT name FROM users WHERE id = ?', t.user_id)?.name ?? 'Deleted user';
+  }
+  return out;
+}
+
+/** Credit a wallet and record it. Must be called inside tx(). */
+export function creditWallet(userId, amountKobo, { service, title, fields = [], providerRef = null }) {
+  const u = get('SELECT wallet_kobo FROM users WHERE id = ?', userId);
+  const after = u.wallet_kobo + amountKobo;
+  run('UPDATE users SET wallet_kobo = ? WHERE id = ?', after, userId);
+  const id = newId('t');
+  run(`INSERT INTO transactions (id, ref, user_id, service, title, amount_kobo, fee_kobo, total_kobo, direction, status, fields,
+         balance_before_kobo, balance_after_kobo, provider_ref, created_at)
+       VALUES (?,?,?,?,?,?,0,?,'credit','success',?,?,?,?,?)`,
+    id, newRef(), userId, service, title, amountKobo, amountKobo, JSON.stringify(fields), u.wallet_kobo, after, providerRef, now());
+  return id;
+}
+
+/** Debit a wallet and record it. Must be called inside tx(). Returns null if balance is too low. */
+export function debitWallet(userId, { amountKobo, feeKobo = 0, service, title, fields = [], again = null, status = 'success' }) {
+  const total = amountKobo + feeKobo;
+  const u = get('SELECT wallet_kobo FROM users WHERE id = ?', userId);
+  if (u.wallet_kobo < total) return null;
+  const after = u.wallet_kobo - total;
+  run('UPDATE users SET wallet_kobo = ? WHERE id = ?', after, userId);
+  const id = newId('t');
+  run(`INSERT INTO transactions (id, ref, user_id, service, title, amount_kobo, fee_kobo, total_kobo, direction, status, fields, again,
+         balance_before_kobo, balance_after_kobo, created_at)
+       VALUES (?,?,?,?,?,?,?,?,'debit',?,?,?,?,?,?)`,
+    id, newRef(), userId, service, title, amountKobo, feeKobo, total, status, JSON.stringify(fields), again, u.wallet_kobo, after, now());
+  return id;
+}

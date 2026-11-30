@@ -1,0 +1,242 @@
+// ClubKonnect / Nellobyte Systems VTU provider. Docs: https://www.clubkonnect.com/APIDocs
+// Set in .env:  VTU_PROVIDER=clubkonnect, CLUBKONNECT_USER_ID=CK..., CLUBKONNECT_API_KEY=...
+//
+// Every request is a GET to https://www.nellobytesystems.com/<Endpoint>.asp with UserID + APIKey.
+// Orders are usually accepted first (ORDER_RECEIVED, statuscode 100) and completed a few seconds later, so after
+// placing an order we ask for its status (APIQueryV1.asp by RequestID) for a short while:
+//   ORDER_COMPLETED              → delivered
+//   ORDER_ERROR / CANCELLED / REFUNDED (and validation errors) → definitely failed, so the customer is refunded
+//   still RECEIVED / PROCESSING / ONHOLD after the wait → result unknown: the order stays "pending" and the
+//     background checker (checkPendingOrders) finishes it when ClubKonnect does.
+import config from '../config.js';
+import { HttpError, ProviderError, sleep } from '../util.js';
+
+const BASE = 'https://www.nellobytesystems.com/';
+const USER_ID = () => process.env.CLUBKONNECT_USER_ID || '';
+const API_KEY = () => process.env.CLUBKONNECT_API_KEY || '';
+
+export const NETWORK_CODES = { MTN: '01', Glo: '02', '9mobile': '03', Airtel: '04' };
+export const DISCO_CODES = { ekedc: '01', ikedc: '02', aedc: '03', kedco: '04', phed: '05', jed: '06', ibedc: '07', kaedco: '08', eedc: '09', bedc: '10' };
+export const CABLE_CODES = { DStv: 'dstv', GOtv: 'gotv', StarTimes: 'startimes' };
+// Exam PINs ClubKonnect sells: endpoint + ExamType. NECO and NABTEB are not offered by ClubKonnect.
+const EXAMS = { waec: { endpoint: 'APIWAECV1.asp', type: 'waecdirect' }, jamb: { endpoint: 'APIJAMBV1.asp', type: 'utme-no-mock' } };
+
+const DONE = 'ORDER_COMPLETED';
+const WAITING = new Set(['ORDER_RECEIVED', 'ORDER_PROCESSING', 'ORDER_ONHOLD']);
+const FAILED = new Set(['ORDER_ERROR', 'ORDER_CANCELLED', 'ORDER_REFUNDED']);
+// Error codes ClubKonnect itself retries (money held, may still go through): treat as "unknown", not failed.
+const RETRIED = new Set(['INSUFFICIENT_APIAMOUNT']);
+
+/** What ClubKonnect charged for an order (₦), when its reply says. */
+const chargedOf = d => { const n = Number(d.amountcharged); return Number.isFinite(n) && n > 0 ? n : undefined; };
+const lower = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k.toLowerCase(), v]));
+
+/** One API call. Network problems and 5xx are "unknown"; anything else returns the parsed JSON (keys lower-cased). */
+export async function ckCall(endpoint, params, { timeoutMs = 30_000 } = {}) {
+  if (!USER_ID() || !API_KEY()) throw new ProviderError('ClubKonnect is not configured (CLUBKONNECT_USER_ID / CLUBKONNECT_API_KEY).', { definite: true });
+  // Safety lock: automated tests (node --test) may only use fake test accounts, never a real ClubKonnect account.
+  if (process.env.NODE_TEST_CONTEXT && !USER_ID().startsWith('CKTEST')) {
+    throw new ProviderError('Blocked: tests must never call the real ClubKonnect account.', { definite: true });
+  }
+  const url = new URL(endpoint, BASE);
+  for (const [k, v] of Object.entries({ UserID: USER_ID(), APIKey: API_KEY(), ...params })) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+  let res, text;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: 'application/json' } });
+    text = await res.text();
+  } catch (err) {
+    throw new ProviderError(`ClubKonnect unreachable: ${err.message}`, { definite: false });
+  }
+  if (res.status >= 500) throw new ProviderError(`ClubKonnect error ${res.status}`, { definite: false });
+  let data;
+  try { data = lower(JSON.parse(text)); } catch { throw new ProviderError(`ClubKonnect sent an unreadable reply (${res.status}).`, { definite: res.status >= 400 && res.status < 500 }); }
+  return data;
+}
+
+/** Turns a ClubKonnect order reply into done / failed (throws definite) / waiting. */
+function classify(d) {
+  const status = String(d.status || d.orderstatus || '').toUpperCase();
+  const remark = d.remark || d.orderremark || '';
+  if (status === DONE) return 'done';
+  if (WAITING.has(status) || RETRIED.has(status)) return 'waiting';
+  if (FAILED.has(status)) throw new ProviderError(`ClubKonnect: ${status}${remark ? ` (${remark})` : ''}`, { definite: true });
+  // Validation / account errors come back as the status itself, e.g. INVALID_RECIPIENT, INSUFFICIENT_BALANCE.
+  if (status) throw new ProviderError(`ClubKonnect: ${status}`, { definite: true });
+  throw new ProviderError('ClubKonnect sent a reply without a status.', { definite: false });
+}
+
+/**
+ * For a status CHECK of an order ClubKonnect already accepted: only an explicit cancelled/error/refunded order counts
+ * as failed. Anything else we don't recognise (e.g. "not found yet") means "keep waiting": refunding on an unclear
+ * answer could pay the customer back for data that is then delivered.
+ */
+function classifyQuery(d) {
+  const status = String(d.status || d.orderstatus || '').toUpperCase();
+  if (status === DONE) return 'done';
+  if (FAILED.has(status)) throw new ProviderError(`ClubKonnect: ${status}${d.remark ? ` (${d.remark})` : ''}`, { definite: true });
+  return 'waiting';
+}
+
+/** Status of an order by our reference (RequestID). */
+export const queryOrder = ref => ckCall('APIQueryV1.asp', { RequestID: ref }, { timeoutMs: 15_000 });
+
+/** Places an order and waits up to ~20s for it to complete. Returns the final ClubKonnect data. */
+async function placeAndWait(endpoint, params, ref) {
+  // ClubKonnect can take 20–30s to answer a new order, so give it a full minute before treating it as unknown.
+  const first = await ckCall(endpoint, { ...params, RequestID: ref }, { timeoutMs: 60_000 });
+  if (classify(first) === 'done') return first;
+  for (const wait of (process.env.CLUBKONNECT_POLL_MS || '2000,3000,5000,10000').split(',').map(Number)) {
+    await sleep(wait);
+    let q;
+    try { q = await queryOrder(ref); } catch { continue; } // couldn't check this time: try again
+    if (classifyQuery(q) === 'done') return { ...first, ...q };
+  }
+  // Still not finished: keep the order pending; the background checker will complete or refund it.
+  const err = new ProviderError('ClubKonnect is still processing this order.', { definite: false });
+  err.providerRef = first.orderid;
+  throw err;
+}
+
+/** "Serial No:WRN200343867, pin: 572871474684" (one or more, separated by new lines or ";") → [{serial, pin}] */
+export function parseCards(text) {
+  return String(text || '').split(/[\n;|]+/).map(s => {
+    const serial = /serial\s*(?:no)?\s*[:=]\s*([A-Z0-9-]+)/i.exec(s)?.[1] || '';
+    const pin = /pin\s*[:=]\s*([0-9A-Z-]+)/i.exec(s)?.[1] || '';
+    return pin ? { pin, serial } : null;
+  }).filter(Boolean);
+}
+
+/** Recharge card PINs from an EPIN reply: TXN_EPIN: [{ pin, sno, batchno, ... }] → [{ pin, serial, batch }] */
+export function epinsOf(d) {
+  return (Array.isArray(d?.txn_epin) ? d.txn_epin : []).map(lower).filter(x => x.pin)
+    .map(x => ({ pin: String(x.pin).trim(), serial: String(x.sno || '').trim(), batch: String(x.batchno || '').trim() }));
+}
+const EPIN_WAITING = new Set([...WAITING, DONE, 'REQUEST_QUEUED', 'REQUEST_PROCESSING']);
+/** An EPIN reply without PINs: still coming (returns) or refused (throws definite: nothing was charged). */
+function epinNotReady(d) {
+  const status = String(d.status || d.orderstatus || '').toUpperCase();
+  if (!status || EPIN_WAITING.has(status) || RETRIED.has(status)) return;
+  throw new ProviderError(`ClubKonnect: ${status}`, { definite: true }); // e.g. PIN_NOT_AVAILABLE, INSUFFICIENT_WALLET_BALANCE
+}
+
+function verified(d, field, what) {
+  const name = String(d.customer_name || '').trim();
+  if (!name || /^INVALID|^MISSING|NOT_AVAILABLE/i.test(name)) throw new HttpError(404, `${what} not found. Check the number and try again.`, { field });
+  return name;
+}
+
+export default {
+  name: 'clubkonnect',
+  minAirtime: 100, // ClubKonnect refuses smaller airtime orders
+  // ClubKonnect charges the full airtime value, then pays this cashback into your ClubKonnect wallet after success
+  // (from its API commission page; update if ClubKonnect changes its rates). Used to work out your real airtime cost.
+  airtimeCashback: { MTN: 0.03, Glo: 0.08, Airtel: 0.03, '9mobile': 0.07 },
+
+  /** Exams ClubKonnect can sell (after a sync: only those it currently lists). */
+  supportsExam: id => !!EXAMS[id] && (!config.providerExams || config.providerExams.includes(id)),
+
+  async verifyMeter({ disco, meter, type }) {
+    const d = await ckCall('APIVerifyElectricityV1.asp', { ElectricCompany: DISCO_CODES[disco], MeterNo: meter, MeterType: type === 'postpaid' ? '02' : '01' }, { timeoutMs: 20_000 })
+      .catch(err => { throw new HttpError(503, 'We couldn’t verify the meter right now. Please try again.', { field: 'meter', extra: { reason: err.message } }); });
+    return { name: verified(d, 'meter', 'Meter number'), address: d.customer_address || d.address || '' };
+  },
+
+  async verifySmartcard({ provider, iuc, packages }) {
+    const d = await ckCall('APIVerifyCableTVV1.asp', { CableTV: CABLE_CODES[provider], SmartCardNo: iuc }, { timeoutMs: 20_000 })
+      .catch(err => { throw new HttpError(503, 'We couldn’t verify the smartcard right now. Please try again.', { field: 'iuc', extra: { reason: err.message } }); });
+    return { name: verified(d, 'iuc', 'Smartcard/IUC number'), currentPackage: d.current_package || d.customer_package || packages?.[0]?.[0] || '', dueDate: d.due_date || null };
+  },
+
+  async buyAirtime({ network, phone, amount, ref }) {
+    const d = await placeAndWait('APIAirtimeV1.asp', { MobileNetwork: NETWORK_CODES[network], Amount: amount, MobileNumber: phone }, ref);
+    const charged = chargedOf(d);
+    return { providerRef: d.orderid, cost: charged ? Math.round(charged * (1 - (this.airtimeCashback[network] || 0)) * 100) / 100 : undefined };
+  },
+
+  async buyData({ network, phone, plan, ref }) {
+    if (!plan.code) throw new ProviderError(`No ClubKonnect product code is set for ${network} ${plan.size} ${plan.type}.`, { definite: true });
+    const d = await placeAndWait('APIDatabundleV1.asp', { MobileNetwork: NETWORK_CODES[network], DataPlan: plan.code, MobileNumber: phone }, ref);
+    return { providerRef: d.orderid, cost: chargedOf(d) };
+  },
+
+  async payElectricity({ disco, type, meter, amount, phone, ref }) {
+    const d = await placeAndWait('APIElectricityV1.asp', { ElectricCompany: DISCO_CODES[disco], MeterType: type === 'postpaid' ? '02' : '01', MeterNo: meter, Amount: amount, PhoneNo: phone }, ref);
+    const token = String(d.metertoken || d.token || '').trim();
+    return { providerRef: d.orderid, cost: chargedOf(d), ...(type === 'prepaid' && token ? { token, units: d.units ? Number(d.units) : undefined } : {}) };
+  },
+
+  async payCable({ provider, iuc, packageName, packageCode, phone, ref }) {
+    // Package codes come from the ClubKonnect package list (Admin › Data plans › Sync from ClubKonnect).
+    if (!packageCode) throw new ProviderError(`${provider} ${packageName} has no ClubKonnect package code yet. Sync from ClubKonnect in the admin panel.`, { definite: true });
+    const d = await placeAndWait('APICableTVV1.asp', { CableTV: CABLE_CODES[provider], Package: packageCode, SmartCardNo: iuc, PhoneNo: phone }, ref);
+    return { providerRef: d.orderid, cost: chargedOf(d) };
+  },
+
+  async buyExamPins({ exam, quantity, phone, ref }) {
+    const e = EXAMS[exam.id];
+    if (!e) throw new ProviderError(`${exam.short} PINs are not available from ClubKonnect.`, { definite: true });
+    const pins = [];
+    let lastRef = null;
+    for (let i = 0; i < quantity; i++) {
+      try {
+        const d = await placeAndWait(e.endpoint, { ExamType: e.type, PhoneNo: phone }, quantity > 1 ? `${ref}-${i + 1}` : ref);
+        pins.push(...parseCards(d.carddetails));
+        lastRef = d.orderid;
+      } catch (err) {
+        // Some PINs were already bought: don't refund automatically; an admin sorts it out.
+        if (pins.length) { const x = new ProviderError(`Only ${pins.length} of ${quantity} ${exam.short} PINs were delivered: ${err.message}`, { definite: false }); throw x; }
+        throw err;
+      }
+    }
+    if (!pins.length) throw new ProviderError('ClubKonnect completed the order but sent no PIN. Check the order on ClubKonnect.', { definite: false });
+    return { providerRef: lastRef, pins };
+  },
+
+  /** Recharge card PINs (₦100 / ₦200 / ₦500, 1 to 100 per order). */
+  async buyRechargePins({ network, value, quantity, ref }) {
+    const first = await ckCall('APIEPINV1.asp', { MobileNetwork: NETWORK_CODES[network], Value: value, Quantity: quantity, RequestID: ref }, { timeoutMs: 60_000 });
+    let pins = epinsOf(first), last = first;
+    if (!pins.length) {
+      epinNotReady(first);
+      for (const wait of (process.env.CLUBKONNECT_POLL_MS || '2000,3000,5000,10000').split(',').map(Number)) {
+        await sleep(wait);
+        try { last = await queryOrder(ref); } catch { continue; }
+        pins = epinsOf(last);
+        if (pins.length) break;
+        if (FAILED.has(String(last.status || last.orderstatus || '').toUpperCase())) throw new ProviderError(`ClubKonnect: ${last.status || last.orderstatus}`, { definite: true });
+      }
+    }
+    const providerRef = first.order_id || first.orderid || last.order_id || last.orderid;
+    if (pins.length < quantity) {
+      // Not all cards came back yet (or none): money may be taken, so keep it pending for the background checker.
+      const err = new ProviderError(pins.length ? `Only ${pins.length} of ${quantity} recharge PINs came back.` : 'ClubKonnect is still preparing these recharge PINs.', { definite: false });
+      err.providerRef = providerRef;
+      throw err;
+    }
+    return { providerRef, pins: pins.slice(0, quantity), cost: chargedOf(last) || chargedOf(first) };
+  },
+
+  /** Status of an earlier order by our reference: { state: 'done' | 'failed' | 'waiting', ... } (for pending orders). */
+  async checkOrder(ref) {
+    const d = await queryOrder(ref);
+    const epins = epinsOf(d); // recharge card orders come back as a PIN list, often without a status
+    if (epins.length) return { state: 'done', providerRef: d.order_id || d.orderid || null, pins: epins, token: null, remark: '', cost: chargedOf(d) };
+    // ClubKonnect has no order with this reference: it never reached them (nothing charged).
+    if (/NOT_FOUND|BEYOND_30_DAYS|INVALID_REQUESTID|INVALID_ORDERID|NO_RECORD/i.test(String(d.status || ''))) return { state: 'notfound', reason: String(d.status) };
+    try {
+      const state = classifyQuery(d);
+      const token = String(d.metertoken || d.token || '').trim();
+      return { state, providerRef: d.orderid || null, token: token || null, pins: parseCards(d.carddetails), remark: d.remark || '', cost: chargedOf(d) };
+    } catch (err) {
+      if (err.definite) return { state: 'failed', reason: err.message };
+      throw err;
+    }
+  },
+
+  /** Wallet balance on ClubKonnect (₦), for the admin panel. */
+  async balance() {
+    const d = await ckCall('APIWalletBalanceV1.asp', {}, { timeoutMs: 15_000 });
+    if (d.balance === undefined) throw new Error(String(d.status || 'Could not read the ClubKonnect balance'));
+    return Number(d.balance);
+  },
+};

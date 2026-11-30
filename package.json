@@ -1,0 +1,20 @@
+{
+  "name": "master-tech-vtu",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MASTER_TECH — VTU platform for data, airtime, electricity, cable TV and exam PINs.",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "dev": "node --watch --disable-warning=ExperimentalWarning server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "express": "^5.1.0"
+  }
+}

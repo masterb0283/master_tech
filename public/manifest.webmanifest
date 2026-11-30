@@ -1,0 +1,21 @@
+{
+  "name": "MASTER_TECH — Data, Airtime & Bills",
+  "short_name": "MASTER_TECH",
+  "description": "Buy cheap data and airtime, pay electricity and cable TV bills, and get exam PINs instantly.",
+  "start_url": "/#app",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0B0716",
+  "theme_color": "#6D28D9",
+  "categories": ["finance", "utilities", "shopping"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Buy data", "url": "/#app/data", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Buy airtime", "url": "/#app/airtime", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Fund wallet", "url": "/#app/fund", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

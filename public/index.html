@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#6D28D9">
+<meta name="description" content="MASTER_TECH — buy cheap data and airtime, pay electricity and cable TV bills, and get exam PINs instantly.">
+<title>MASTER_TECH — Data, Airtime & Bills</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%236D28D9'/%3E%3Cpath d='M36 8 18 36h12l-4 20 20-30H34z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MASTER_TECH">
+<link rel="stylesheet" href="/styles.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+
+<div id="boot" class="boot"><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span></div>
+
+<!-- ================= PUBLIC SITE ================= -->
+<div id="site" hidden>
+  <div class="announce" id="siteAnnounce" role="status" hidden></div>
+  <header class="site-nav">
+    <div class="container">
+      <button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name"></span></button>
+      <nav class="site-links" aria-label="Main">
+        <button data-scroll="services">Services</button>
+        <button data-scroll="pricing">Pricing</button>
+        <button data-scroll="how">How it works</button>
+        <button data-scroll="about">About us</button>
+        <button data-scroll="faq">FAQ</button>
+      </nav>
+      <div class="site-actions" id="siteActions"></div>
+      <button class="icon-btn" id="siteMenuBtn" aria-label="Open menu" aria-expanded="false" aria-controls="siteMenu"><i class="fa-solid fa-bars"></i></button>
+    </div>
+    <nav class="site-menu" id="siteMenu" aria-label="Mobile">
+      <button class="ml" data-scroll="services"><i class="fa-solid fa-grip"></i>Services</button>
+      <button class="ml" data-scroll="pricing"><i class="fa-solid fa-tags"></i>Pricing</button>
+      <button class="ml" data-scroll="how"><i class="fa-solid fa-route"></i>How it works</button>
+      <button class="ml" data-scroll="about"><i class="fa-solid fa-circle-info"></i>About us</button>
+      <button class="ml" data-scroll="faq"><i class="fa-solid fa-circle-question"></i>FAQ</button>
+      <button class="ml" data-theme-toggle><i class="fa-solid fa-moon"></i>Dark / light mode</button>
+      <button class="ml" data-install><i class="fa-solid fa-download"></i>Install the app</button>
+      <div class="row2"><button class="btn btn-outline" data-go="login">Log in</button><button class="btn btn-primary" data-go="signup">Create account</button></div>
+    </nav>
+  </header>
+  <main id="siteMain"></main>
+  <footer class="site-footer">
+    <div class="container">
+      <div class="foot-grid">
+        <div>
+          <div class="brand" style="margin-bottom:1rem;"><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name"></span></div>
+          <p class="muted" style="font-size:.88rem; max-width:22rem;">Cheap data, airtime, electricity tokens, cable TV and exam PINs — delivered instantly from one secure wallet.</p>
+        </div>
+        <div><h5>Services</h5>
+          <button data-go="app/data"><i class="fa-solid fa-wifi"></i>Buy data</button>
+          <button data-go="app/airtime"><i class="fa-solid fa-mobile-screen-button"></i>Airtime</button>
+          <button data-go="app/electricity"><i class="fa-solid fa-bolt"></i>Electricity</button>
+          <button data-go="app/cable"><i class="fa-solid fa-tv"></i>Cable TV</button>
+          <button data-go="app/exam"><i class="fa-solid fa-graduation-cap"></i>Exam PINs</button>
+        </div>
+        <div><h5>Company</h5>
+          <button data-scroll="about">About us</button>
+          <button data-scroll="pricing">Pricing</button>
+          <button data-scroll="faq">FAQ</button>
+          <button data-install>Install the app</button>
+          <button data-legal="terms">Terms of use</button>
+          <button data-legal="privacy">Privacy policy</button>
+        </div>
+        <div><h5>Contact</h5><div id="footContact"></div></div>
+      </div>
+      <div class="foot-bottom"><span>© <span id="yr"></span> MASTER_TECH. All rights reserved.</span><span id="footDemo"></span></div>
+    </div>
+  </footer>
+</div>
+
+<!-- ================= AUTH ================= -->
+<div id="authView" hidden></div>
+
+<!-- ================= APP SHELL ================= -->
+<div id="shell" class="shell" hidden>
+  <aside class="sidebar" id="sidebar" aria-label="App navigation">
+    <button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name"></span></button>
+    <nav class="side-nav" id="sideNav"></nav>
+    <div class="side-user">
+      <span class="avatar" id="sideAvatar"></span>
+      <div class="su-txt"><strong id="sideName"></strong><small id="sideEmail"></small></div>
+      <button class="icon-btn sm" data-logout title="Log out" aria-label="Log out"><i class="fa-solid fa-right-from-bracket"></i></button>
+    </div>
+  </aside>
+  <div class="drawer-scrim" id="scrim"></div>
+  <div class="shell-main">
+    <div class="announce" id="appAnnounce" role="status" hidden></div>
+    <header class="topbar">
+      <button class="icon-btn" id="menuBtn" aria-label="Open menu"><i class="fa-solid fa-bars"></i></button>
+      <h2 id="topTitle">Dashboard</h2>
+      <span class="demo-pill" id="demoPill" hidden>Demo mode</span>
+      <button class="top-bal" data-go="app/fund" title="Fund wallet"><i class="fa-solid fa-wallet"></i><span class="mono" id="topBal">₦0</span></button>
+      <button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button>
+      <button class="avatar" id="topAvatar" data-go="app/profile" aria-label="Profile"></button>
+    </header>
+    <main class="app-content" id="appMain"></main>
+  </div>
+  <nav class="bottom-nav" id="bottomNav" aria-label="Quick navigation">
+    <button data-go="app" data-r="app"><i class="fa-solid fa-house"></i>Home</button>
+    <button data-go="app/history" data-r="app/history"><i class="fa-solid fa-clock-rotate-left"></i>History</button>
+    <button class="bn-main" data-go="app/services" data-r="app/services"><i class="fa-solid fa-bolt"></i>Pay</button>
+    <button data-go="app/fund" data-r="app/fund"><i class="fa-solid fa-wallet"></i>Wallet</button>
+    <button data-go="app/profile" data-r="app/profile"><i class="fa-solid fa-user"></i>Profile</button>
+  </nav>
+</div>
+
+<div class="modal-root" id="modalRoot" hidden><div class="modal" id="modalBox" role="dialog" aria-modal="true"></div></div>
+<a class="wa-fab" id="waFab" href="#" target="_blank" rel="noopener" aria-label="Chat with support on WhatsApp"><i class="fa-brands fa-whatsapp"></i><span>Need help?</span></a>
+<button class="ai-fab" id="aiFab" type="button" hidden aria-label="Ask the MASTER_TECH assistant"><i class="fa-solid fa-comment-dots"></i><span>Chat with us</span></button>
+<section class="ai-panel" id="aiPanel" hidden role="dialog" aria-label="MASTER_TECH assistant"></section>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="offline-bar" id="offlineBar" hidden><i class="fa-solid fa-wifi"></i> You’re offline — reconnect to continue.</div>
+
+<noscript><p style="padding:2rem;text-align:center">MASTER_TECH needs JavaScript enabled.</p></noscript>
+</body>
+</html>

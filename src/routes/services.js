@@ -1,0 +1,277 @@
+import { Router } from 'express';
+import config from '../config.js';
+import { get, run, tx } from '../db.js';
+import provider from '../providers/index.js';
+import { requireAuth, requireVerified, verifySecret, rateLimit } from '../security.js';
+import { debitWallet, getTxn, getUser, publicTxn, publicUser } from '../ledger.js';
+import { sendReceipt } from '../alerts.js';
+import { agentPrice, airtimeDiscount, electricityFeeKobo, awardForPurchase } from '../rewards.js';
+import { NETWORKS, DISCOS, CABLE, EXAMS } from '../catalog.js';
+import { RECHARGE_VALUES, RECHARGE_MAX_QTY, rechargeCostKobo, rechargePriceKobo, rechargeNetworkOn, rechargeSecret } from '../recharge.js';
+import { HttpError, bad, isPhone, normalizePhone, maskPhone, newId, now, parseAmount, toKobo, toNaira } from '../util.js';
+
+const router = Router();
+router.use(requireAuth);
+const verifyLimit = rateLimit({ name: 'verify', windowMs: 60_000, max: 30 });
+const buyLimit = rateLimit({ name: 'buy', windowMs: 60_000, max: 20 });
+
+const fmtDate = iso => new Date(iso).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' });
+
+function phoneOf(v) { const p = normalizePhone(v); if (!isPhone(p)) throw bad('Enter a valid 11-digit Nigerian number.', 'phone'); return p; }
+function discoOf(v) { const d = DISCOS.find(x => x.id === v); if (!d) throw bad('Choose a distribution company.', 'disco'); return d; }
+function meterOf(v) { const m = String(v || '').trim(); if (!/^\d{11,13}$/.test(m)) throw bad('Meter numbers are 11 to 13 digits.', 'meter'); return m; }
+function iucOf(v) { const s = String(v || '').trim(); if (!/^\d{10,11}$/.test(s)) throw bad('Smartcard/IUC numbers are 10 or 11 digits.', 'iuc'); return s; }
+function cableOf(v) { if (!CABLE[v]) throw bad('Choose a TV provider.', 'provider'); return v; }
+function meterType(v) { return v === 'postpaid' ? 'postpaid' : 'prepaid'; }
+
+/* ---------------- Customer verification ---------------- */
+router.post('/verify/meter', verifyLimit, async (req, res) => {
+  const disco = discoOf(req.body?.disco), meter = meterOf(req.body?.meter), type = meterType(req.body?.type);
+  res.json(await provider.verifyMeter({ disco: disco.id, meter, type }));
+});
+router.post('/verify/smartcard', verifyLimit, async (req, res) => {
+  const prov = cableOf(req.body?.provider), iuc = iucOf(req.body?.iuc);
+  res.json(await provider.verifySmartcard({ provider: prov, iuc, packages: CABLE[prov] }));
+});
+
+/* ---------------- Order builders ----------------
+   Prices are ALWAYS computed here from the catalog/database — never trusted from the client. */
+const builders = {
+  data(b, user) {
+    const plan = get('SELECT * FROM plans WHERE id = ? AND active = 1', String(b.planId || ''));
+    if (!plan) throw bad('That plan is no longer available. Please pick another.', 'plan');
+    const phone = phoneOf(b.phone);
+    return {
+      title: `${plan.network} ${plan.size} ${plan.type}`, amountKobo: agentPrice(user, 'data', plan.price_kobo, plan.cost_kobo), feeKobo: 0,
+      fields: [['Network', plan.network], ['Plan', `${plan.size} · ${plan.type}`], ['Validity', plan.validity], ['Phone number', phone]],
+      again: `app/data?net=${encodeURIComponent(plan.network)}&phone=${phone}`,
+      beneficiary: { kind: 'phone', number: phone, network: plan.network, provider: plan.network, label: maskPhone(phone) },
+      costKobo: plan.cost_kobo ?? null, // what the plan costs you at the provider
+      fulfil: async ref => { const r = await provider.buyData({ network: plan.network, phone, plan: { id: plan.id, size: plan.size, type: plan.type, code: plan.provider_code }, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
+    };
+  },
+
+  airtime(b, user) {
+    const network = String(b.network || '');
+    if (!NETWORKS[network]) throw bad('Choose a network.', 'network');
+    const phone = phoneOf(b.phone);
+    const amount = parseAmount(b.amount);
+    const min = provider.minAirtime || 50;
+    if (!(amount >= min && amount <= 50_000)) throw bad(`Enter an amount between ₦${min} and ₦50,000.`, 'amount');
+    const payKobo = Math.round(toKobo(amount) * (1 - airtimeDiscount(user)));
+    return {
+      title: `${network} airtime ₦${amount.toLocaleString()}`, amountKobo: payKobo, feeKobo: 0,
+      fields: [['Network', network], ['Phone number', phone], ['Airtime value', `₦${amount.toLocaleString()}`]],
+      again: `app/airtime?net=${encodeURIComponent(network)}&phone=${phone}&amount=${amount}`,
+      beneficiary: { kind: 'phone', number: phone, network, provider: network, label: maskPhone(phone) },
+      // The provider charges the airtime value and pays its cashback afterwards: real cost = value − cashback.
+      costKobo: Math.round(toKobo(amount) * (1 - (provider.airtimeCashback?.[network] || 0))),
+      fulfil: async ref => { const r = await provider.buyAirtime({ network, phone, amount, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
+    };
+  },
+
+  async electricity(b, user) {
+    const disco = discoOf(b.disco), meter = meterOf(b.meter), type = meterType(b.type);
+    const amount = parseAmount(b.amount);
+    if (!(amount >= 1000 && amount <= 500_000)) throw bad('Enter an amount from ₦1,000 to ₦500,000.', 'amount');
+    const customer = await provider.verifyMeter({ disco: disco.id, meter, type });
+    return {
+      title: `${disco.name} · ${type}`, amountKobo: toKobo(amount), feeKobo: electricityFeeKobo(user),
+      fields: [['DisCo', disco.name], ['Meter type', type[0].toUpperCase() + type.slice(1)], ['Meter number', meter], ['Customer', customer.name]],
+      again: `app/electricity?disco=${disco.id}&type=${type}&meter=${meter}`,
+      beneficiary: { kind: 'meter', number: meter, provider: disco.id, extra: type, label: `${disco.short} · ${meter.slice(-4)}` },
+      costKobo: toKobo(amount),
+      fulfil: async ref => {
+        const r = await provider.payElectricity({ disco: disco.id, type, meter, amount, phone: user.phone, ref });
+        return {
+          providerRef: r.providerRef, cost: r.cost,
+          fields: r.token ? [['Units', `${r.units} kWh`]] : [['Status', 'Bill payment posted']],
+          secret: r.token ? { label: 'Electricity token', values: [r.token] } : null,
+        };
+      },
+    };
+  },
+
+  async cable(b, user) {
+    const prov = cableOf(b.provider), iuc = iucOf(b.iuc);
+    const pkg = CABLE[prov].find(p => p[0] === b.package);
+    if (!pkg) throw bad('Choose a package.', 'package');
+    const customer = await provider.verifySmartcard({ provider: prov, iuc, packages: CABLE[prov] });
+    return {
+      title: `${prov} ${pkg[0]}`, amountKobo: agentPrice(user, 'cable', toKobo(pkg[1])), feeKobo: toKobo(config.fees.cableFee),
+      fields: [['Provider', prov], ['Package', `${pkg[0]} · 1 month`], ['Smartcard', iuc], ['Customer', customer.name]],
+      again: `app/cable?provider=${encodeURIComponent(prov)}&iuc=${iuc}`,
+      beneficiary: { kind: 'iuc', number: iuc, provider: prov, label: `${prov} · ${iuc.slice(-4)}` },
+      costKobo: (pkg[2] && get('SELECT cost_kobo FROM cable_packages WHERE provider = ? AND code = ?', prov, pkg[2])?.cost_kobo) ?? null,
+      fulfil: async ref => {
+        const r = await provider.payCable({ provider: prov, iuc, packageName: pkg[0], packageCode: pkg[2], phone: user.phone, ref });
+        return { providerRef: r.providerRef, cost: r.cost, fields: r.activeUntil ? [['Active until', fmtDate(r.activeUntil)]] : [] };
+      },
+    };
+  },
+
+  exam(b, user) {
+    const exam = EXAMS.find(x => x.id === b.exam);
+    if (!exam) throw bad('Choose an exam.', 'exam');
+    if (provider.supportsExam && !provider.supportsExam(exam.id)) throw new HttpError(503, `${exam.short} PINs are not available right now.`, { code: 'SERVICE_OFF' });
+    const quantity = parseInt(b.quantity, 10);
+    const max = exam.id === 'jamb' ? 1 : 10;
+    if (!(quantity >= 1 && quantity <= max)) throw bad(`Quantity must be between 1 and ${max}.`, 'quantity');
+    const fields = [['Exam', exam.name], ['Quantity', String(quantity)]];
+    let profileCode = null;
+    if (exam.id === 'jamb') {
+      profileCode = String(b.profileCode || '').trim();
+      if (!/^\d{10}$/.test(profileCode)) throw bad('Enter your 10-digit JAMB profile code.', 'profile');
+      fields.push(['Profile code', profileCode]);
+    }
+    return {
+      title: `${exam.short} ${exam.id === 'jamb' ? 'e-PIN' : 'PIN'}${quantity > 1 ? ' × ' + quantity : ''}`,
+      amountKobo: agentPrice(user, 'exam', toKobo(exam.price), (config.examCosts?.[exam.id] || 0) * 100 || null) * quantity, feeKobo: 0, fields, again: `app/exam?exam=${exam.id}`,
+      costKobo: config.examCosts?.[exam.id] ? toKobo(config.examCosts[exam.id]) * quantity : null,
+      fulfil: async ref => {
+        const r = await provider.buyExamPins({ exam, quantity, profileCode, phone: user.phone, ref });
+        return { providerRef: r.providerRef, cost: r.cost, secret: { label: quantity > 1 ? `${exam.short} PINs` : `${exam.short} PIN`, values: r.pins.map(p => `PIN ${p.pin} · S/N ${p.serial}`) } };
+      },
+    };
+  },
+
+  recharge(b) {
+    const network = String(b.network || '');
+    if (!NETWORKS[network]) throw bad('Choose a network.', 'network');
+    if (!rechargeNetworkOn(network)) throw new HttpError(503, `${network} recharge cards are not available right now.`, { code: 'SERVICE_OFF' });
+    if (typeof provider.buyRechargePins !== 'function') throw new HttpError(503, 'Recharge cards are not available right now.', { code: 'SERVICE_OFF' });
+    const value = Number(b.value);
+    if (!RECHARGE_VALUES.includes(value)) throw bad(`Choose a card value: ${RECHARGE_VALUES.map(v => '₦' + v).join(', ')}.`, 'value');
+    const quantity = Number(b.quantity);
+    if (!(Number.isInteger(quantity) && quantity >= 1 && quantity <= RECHARGE_MAX_QTY)) throw bad(`Quantity must be between 1 and ${RECHARGE_MAX_QTY}.`, 'quantity');
+    return {
+      title: `${network} ₦${value} recharge card${quantity > 1 ? 's × ' + quantity : ''}`,
+      amountKobo: rechargePriceKobo(network, value) * quantity, feeKobo: 0,
+      fields: [['Network', network], ['Card value', `₦${value}`], ['Quantity', String(quantity)]],
+      again: `app/recharge?net=${encodeURIComponent(network)}&value=${value}&qty=${quantity}`,
+      costKobo: rechargeCostKobo(network, value) * quantity,
+      fulfil: async ref => {
+        const r = await provider.buyRechargePins({ network, value, quantity, ref });
+        return { providerRef: r.providerRef, cost: r.cost, secret: rechargeSecret(network, value, r.pins) };
+      },
+    };
+  },
+};
+
+/* ---------------- Transaction PIN check with lockout ---------------- */
+const MAX_PIN_TRIES = 5;
+function pinLockedError(until) {
+  const mins = Math.max(1, Math.ceil((Date.parse(until) - Date.now()) / 60000));
+  return new HttpError(423, `Too many wrong PIN attempts. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`, { code: 'PIN_LOCKED' });
+}
+export async function checkPin(user, pin) {
+  const fresh = get('SELECT pin_hash FROM users WHERE id = ?', user.id);
+  if (!fresh.pin_hash) throw new HttpError(409, 'Set your transaction PIN first.', { code: 'NO_PIN' });
+  // Reserve an attempt atomically BEFORE checking the PIN, so many parallel requests can't sneak past the limit.
+  const slot = get(`UPDATE users SET pin_attempts = pin_attempts + 1
+                    WHERE id = ? AND (pin_locked_until IS NULL OR pin_locked_until <= ?) RETURNING pin_attempts`, user.id, now());
+  if (!slot) throw pinLockedError(get('SELECT pin_locked_until FROM users WHERE id = ?', user.id).pin_locked_until);
+  if (slot.pin_attempts > MAX_PIN_TRIES) {
+    const until = new Date(Date.now() + 15 * 60_000).toISOString();
+    run('UPDATE users SET pin_attempts = 0, pin_locked_until = ? WHERE id = ?', until, user.id);
+    throw pinLockedError(until);
+  }
+  const ok = /^\d{4}$/.test(String(pin || '')) && (await verifySecret(String(pin), fresh.pin_hash));
+  if (ok) { run('UPDATE users SET pin_attempts = 0, pin_locked_until = NULL WHERE id = ?', user.id); return; }
+  if (slot.pin_attempts >= MAX_PIN_TRIES) {
+    run('UPDATE users SET pin_attempts = 0, pin_locked_until = ? WHERE id = ?', new Date(Date.now() + 15 * 60_000).toISOString(), user.id);
+    throw new HttpError(423, 'Too many wrong PIN attempts. Purchases are locked for 15 minutes.', { code: 'PIN_LOCKED' });
+  }
+  const left = MAX_PIN_TRIES - slot.pin_attempts;
+  throw new HttpError(401, `Incorrect PIN. ${left} attempt${left === 1 ? '' : 's'} left.`, { code: 'BAD_PIN', field: 'pin' });
+}
+
+/* ---------------- Purchase ---------------- */
+/**
+ * Places an order: re-prices it, checks the PIN, reserves the money, asks the provider to deliver.
+ * Used by the app (POST /purchase) and by USSD emergency data. Returns { status, body } for the reply.
+ * `pinChecked: true` when the caller has already verified the PIN.
+ */
+export async function performPurchase(user, b, { pinChecked = false } = {}) {
+  b = b || {};
+  const build = builders[b.service];
+  if (!build) throw bad('Unknown service.', 'service');
+  if (config.maintenance && user.role !== 'admin') throw new HttpError(503, 'We’re doing quick maintenance. Purchases are paused for a few minutes.', { code: 'MAINTENANCE' });
+  if (config.services[b.service] === false) throw new HttpError(503, 'This service is temporarily unavailable. Please try again later.', { code: 'SERVICE_OFF' });
+  const order = await build(b, user);
+  if (!pinChecked) await checkPin(user, b.pin);
+
+  const userId = user.id;
+  const total = order.amountKobo + order.feeKobo;
+
+  // 1) Reserve funds atomically (status: pending).
+  const txnId = tx(() => debitWallet(userId, {
+    amountKobo: order.amountKobo, feeKobo: order.feeKobo, service: b.service, title: order.title,
+    fields: order.fields, again: order.again, status: 'pending',
+  }));
+  if (!txnId) {
+    const bal = getUser(userId).wallet_kobo;
+    throw new HttpError(402, 'Insufficient wallet balance.', { code: 'INSUFFICIENT', extra: { balance: toNaira(bal), total: toNaira(total) } });
+  }
+  if (order.costKobo != null) run('UPDATE transactions SET cost_kobo = ? WHERE id = ?', order.costKobo, txnId);
+  const ref = getTxn(txnId).ref;
+
+  // 2) Ask the provider to deliver.
+  let result;
+  try {
+    result = await order.fulfil(ref);
+  } catch (err) {
+    if (err?.definite !== true) {
+      // 3a) Outcome UNKNOWN (timeout / network / provider 5xx). The provider may already have delivered, so we must
+      //     NOT refund automatically. The order stays pending until an admin confirms it with the provider.
+      console.error(`[purchase] ${ref} outcome unknown, left pending:`, err?.message);
+      tx(() => {
+        const t = getTxn(txnId);
+        run('UPDATE transactions SET fields = ? WHERE id = ?', JSON.stringify([...JSON.parse(t.fields), ['Note', 'Awaiting confirmation from the provider']]), txnId);
+      });
+      return { status: 202, body: {
+        pending: true, message: 'Your order is processing. We’ll confirm it shortly. If it doesn’t go through, your money goes back to your wallet.',
+        transaction: publicTxn(getTxn(txnId)), user: publicUser(getUser(userId)),
+      } };
+    }
+    // 3b) The provider definitely rejected it → refund the wallet and mark the order failed.
+    console.error(`[purchase] ${ref} failed:`, err.message);
+    tx(() => {
+      const u = getUser(userId);
+      run('UPDATE users SET wallet_kobo = ? WHERE id = ?', u.wallet_kobo + total, userId);
+      const t = getTxn(txnId);
+      const fields = [...JSON.parse(t.fields), ['Note', 'Amount refunded to your wallet']];
+      run(`UPDATE transactions SET status = 'failed', fields = ?, balance_after_kobo = balance_before_kobo WHERE id = ?`, JSON.stringify(fields), txnId);
+    });
+    return { status: 502, body: {
+      error: 'The provider couldn’t complete this order. Your wallet has been refunded.', code: 'PROVIDER_FAILED',
+      transaction: publicTxn(getTxn(txnId)), user: publicUser(getUser(userId)),
+    } };
+  }
+
+  // 3c) Success → finalise the record. (A provider reference that was already used is stored without the
+  //     reference rather than failing the delivered order.)
+  const pref = result.providerRef && !get('SELECT 1 FROM transactions WHERE provider_ref = ?', String(result.providerRef)) ? String(result.providerRef) : null;
+  tx(() => {
+    const t = getTxn(txnId);
+    run(`UPDATE transactions SET status = 'success', fields = ?, secret = ?, provider_ref = ? WHERE id = ?`,
+      JSON.stringify([...JSON.parse(t.fields), ...(result.fields || []), ...(result.providerRef ? [['Provider ref', String(result.providerRef)]] : [])]),
+      result.secret ? JSON.stringify(result.secret) : null, pref, txnId);
+    if (Number.isFinite(Number(result.cost)) && Number(result.cost) > 0) run('UPDATE transactions SET cost_kobo = ? WHERE id = ?', toKobo(Number(result.cost)), txnId); // the provider's real charge
+    awardForPurchase(txnId); // cashback for the buyer, commission for whoever referred them
+    if (b.saveBeneficiary && order.beneficiary) {
+      const x = order.beneficiary;
+      run(`INSERT OR IGNORE INTO beneficiaries (id, user_id, kind, number, network, provider, extra, label, created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+        newId('b'), userId, x.kind, x.number, x.network ?? null, x.provider ?? null, x.extra ?? null, x.label, now());
+    }
+  });
+  sendReceipt(txnId);
+  return { status: 200, body: { transaction: publicTxn(getTxn(txnId)), user: publicUser(getUser(userId)) } };
+}
+
+router.post('/purchase', buyLimit, requireVerified, async (req, res) => {
+  const r = await performPurchase(req.user, req.body);
+  res.status(r.status).json(r.body);
+});
+
+export default router;

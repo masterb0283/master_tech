@@ -1,0 +1,58 @@
+import { Router } from 'express';
+import config from '../config.js';
+import { all } from '../db.js';
+import { NETWORKS, PLAN_TYPES, DISCOS, CABLE, EXAMS } from '../catalog.js';
+import { optionalAuth } from '../security.js';
+import { publicUser } from '../ledger.js';
+import { toNaira } from '../util.js';
+import { publicSellConfig } from './sell.js';
+import provider from '../providers/index.js';
+import { publicRecharge } from '../recharge.js';
+import { paystackEnabled } from '../paystack.js';
+import { assistantAvailable } from '../assistant.js';
+import { publicRewardsConfig, isAgent, agentPrice, airtimeDiscount, electricityFeeKobo } from '../rewards.js';
+
+const router = Router();
+
+/** Prices as this user pays them (agents see agent prices; everyone else the normal ones). */
+export function publicCatalog(user = null) {
+  return {
+    networks: NETWORKS,
+    planTypes: PLAN_TYPES,
+    plans: all('SELECT id, network, type, size, price_kobo, cost_kobo, validity FROM plans WHERE active = 1').map(p => ({
+      id: p.id, network: p.network, type: p.type, size: p.size, price: toNaira(agentPrice(user, 'data', p.price_kobo, p.cost_kobo)), validity: p.validity,
+      ...(isAgent(user) ? { normalPrice: toNaira(p.price_kobo) } : {}),
+    })),
+    discos: DISCOS,
+    cable: isAgent(user) ? Object.fromEntries(Object.entries(CABLE).map(([prov, pkgs]) => [prov, pkgs.map(([n, price]) => [n, toNaira(agentPrice(user, 'cable', price * 100))])])) : CABLE,
+    exams: (isAgent(user) ? EXAMS.map(e => ({ ...e, price: toNaira(agentPrice(user, 'exam', e.price * 100, (config.examCosts?.[e.id] || 0) * 100 || null)), normalPrice: e.price })) : EXAMS)
+      .filter(e => !provider.supportsExam || provider.supportsExam(e.id)),
+    recharge: typeof provider.buyRechargePins === 'function' ? publicRecharge() : null,
+  };
+}
+
+export function publicConfig(user = null) {
+  return {
+    pricing: isAgent(user) ? 'agent' : 'customer',
+    brand: config.brand, demoMode: config.demoMode, demoTopup: config.demoMode && config.provider === 'mock', provider: config.provider, support: config.support,
+    fees: { ...config.fees, airtimeDiscount: airtimeDiscount(user), electricityFee: toNaira(electricityFeeKobo(user)) },
+    services: config.services, maintenance: config.maintenance, signupsOpen: config.signupsOpen,
+    announcement: config.announcement, requireEmailVerification: config.requireEmailVerification,
+    assistant: assistantAvailable(),
+    rewards: publicRewardsConfig(),
+    paystack: paystackEnabled(),
+    airtimeMin: provider.minAirtime || 50,
+    savings: { enabled: config.savings.enabled, bestRate: Math.max(0, ...config.savings.plans.map(p => p.rate)) },
+    sellAirtime: (() => { const s = publicSellConfig(); return { enabled: s.enabled, bestRate: Math.max(0, ...Object.values(s.networks).map(n => n.rate)) }; })(),
+  };
+}
+
+router.get('/bootstrap', optionalAuth, (req, res) => {
+  res.json({ config: publicConfig(req.user), catalog: publicCatalog(req.user), user: publicUser(req.user) });
+});
+
+router.get('/catalog', optionalAuth, (req, res) => res.json(publicCatalog(req.user)));
+
+router.get('/health', (_req, res) => res.json({ ok: true, time: new Date().toISOString() }));
+
+export default router;

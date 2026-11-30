@@ -1,0 +1,603 @@
+// Admin API. Every route needs an unlocked admin session (see security.requireAdmin),
+// and every change is written to the audit log.
+import { Router } from 'express';
+import config from '../config.js';
+import { get, all, run, tx, seedPlans } from '../db.js';
+import { requireAdmin, requireOwner, isOwner, destroyAllSessions, rateLimit } from '../security.js';
+import { creditWallet, debitWallet, getTxn, getUser, publicTxn } from '../ledger.js';
+import { NETWORKS, PLAN_TYPES, SERVICES } from '../catalog.js';
+import { queryTxns, sendTxnCSV } from './account.js';
+import { currentSettings, defaultSettings, updateSettings, resetSettings } from '../settings.js';
+import { audit } from '../audit.js';
+import { loanStatus, savingsSummary, savingsTotals } from '../extras.js';
+import { awardForPurchase, reverseForTxn, rewardsSummary, rewardsTotals } from '../rewards.js';
+import provider from '../providers/index.js';
+import { syncFromClubKonnect, lastSync } from '../providers/clubkonnectSync.js';
+import { checkPendingOrders } from '../pending.js';
+import { moneyReport, moneyNow } from '../finance.js';
+import { mailIsLive, mailSaleUpdate, mailTicketReply } from '../mailer.js';
+import { publicTicket } from './support.js';
+import { checkProviderBalance, sendDailyReport } from '../alerts.js';
+import { publicSale } from './sell.js';
+import { readinessChecks } from '../readiness.js';
+import { HttpError, bad, isEmail, isPhone, normalizePhone, cleanName, likeEscape, newId, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
+
+const router = Router();
+const SVC_SQL = SERVICES.map(s => "'" + s + "'").join(','); // purchase services, for counting real orders
+router.use(requireAdmin);
+router.use(rateLimit({ name: 'admin', windowMs: 60_000, max: 240 }));
+
+/* ---------------- Overview ---------------- */
+router.get('/overview', (_req, res) => {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const svcList = SERVICES.map(s => `'${s}'`).join(',');
+  const sales = get(`SELECT COALESCE(SUM(total_kobo),0) AS s, COUNT(*) AS n FROM transactions WHERE direction='debit' AND status='success' AND service IN (${svcList})`);
+  const todays = get(`SELECT COALESCE(SUM(total_kobo),0) AS s, COUNT(*) AS n FROM transactions WHERE direction='debit' AND status='success' AND service IN (${svcList}) AND created_at >= ?`, today.toISOString());
+  const bySvc = Object.fromEntries(SERVICES.map(s => [s, 0]));
+  for (const r of all(`SELECT service, SUM(total_kobo) AS s FROM transactions WHERE direction='debit' AND status='success' AND service IN (${svcList}) GROUP BY service`)) bySvc[r.service] = toNaira(r.s);
+  res.json({
+    customers: get('SELECT COUNT(*) AS n FROM users').n,
+    newToday: get('SELECT COUNT(*) AS n FROM users WHERE created_at >= ?', today.toISOString()).n,
+    unverified: get('SELECT COUNT(*) AS n FROM users WHERE email_verified_at IS NULL').n,
+    suspended: get(`SELECT COUNT(*) AS n FROM users WHERE status = 'suspended'`).n,
+    totalSales: toNaira(sales.s), orders: sales.n,
+    todaySales: toNaira(todays.s), todayOrders: todays.n,
+    walletTotal: toNaira(get('SELECT COALESCE(SUM(wallet_kobo),0) AS s FROM users').s),
+    failedOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status='failed'`).n,
+    pendingOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status='pending'`).n,
+    pendingSales: get(`SELECT COUNT(*) AS n FROM airtime_sales WHERE status IN ('pending','approved')`).n,
+    openTickets: get(`SELECT COUNT(*) AS n FROM tickets WHERE status = 'open'`).n,
+    savings: savingsTotals(),
+    rewards: rewardsTotals(),
+    bySvc,
+    status: { maintenance: config.maintenance, signupsOpen: config.signupsOpen, services: config.services, demoMode: config.demoMode, provider: config.provider },
+    recent: queryTxns({}, null, 8).map(t => publicTxn(t, { withUser: true })),
+  });
+});
+
+/* ---------------- Support requests ---------------- */
+router.get('/support', (req, res) => {
+  const status = ['open', 'answered', 'closed'].includes(req.query.status) ? req.query.status : null;
+  const rows = all(`SELECT * FROM tickets ${status ? 'WHERE status = ?' : ''} ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END, created_at DESC LIMIT 200`, ...(status ? [status] : []));
+  res.json({
+    tickets: rows.map(t => publicTicket(t, { withUser: true })),
+    counts: Object.fromEntries(['open', 'answered', 'closed'].map(k => [k, get('SELECT COUNT(*) AS n FROM tickets WHERE status = ?', k).n])),
+  });
+});
+
+/** Reply to a request: { reply, close } — the customer is emailed the reply. Or { reopen: true }. */
+router.post('/support/:id/reply', (req, res) => {
+  const t = get('SELECT * FROM tickets WHERE id = ?', req.params.id);
+  if (!t) throw new HttpError(404, 'Request not found.');
+  if (req.body?.reopen === true) {
+    run(`UPDATE tickets SET status = 'open', updated_at = ? WHERE id = ?`, now(), t.id);
+    audit(req, 'support.reopen', t.ref);
+    return res.json({ ticket: publicTicket(get('SELECT * FROM tickets WHERE id = ?', t.id), { withUser: true }) });
+  }
+  const reply = String(req.body?.reply || '').trim();
+  if (reply.length < 2) throw bad('Write a reply.', 'reply');
+  if (reply.length > 2000) throw bad('Keep the reply under 2,000 characters.', 'reply');
+  const status = req.body?.close === false ? 'answered' : 'closed';
+  run(`UPDATE tickets SET reply = ?, status = ?, replied_by = ?, replied_at = ?, updated_at = ? WHERE id = ?`, reply, status, req.user.id, now(), now(), t.id);
+  audit(req, 'support.reply', t.ref, { status });
+  const fresh = publicTicket(get('SELECT * FROM tickets WHERE id = ?', t.id), { withUser: true });
+  const u = getUser(t.user_id);
+  if (u?.email) mailTicketReply(u.email, u.name.split(' ')[0], fresh).catch(() => {});
+  res.json({ ticket: fresh });
+});
+
+/* ---------------- Alerts: test them from the admin panel ---------------- */
+router.post('/alerts/test', async (req, res) => {
+  const what = req.body?.what;
+  if (what === 'balance') return res.json({ result: await checkProviderBalance({ force: true }), to: config.adminEmail, mailLive: mailIsLive() });
+  if (what === 'report') return res.json({ result: await sendDailyReport({ force: true }), to: config.adminEmail, mailLive: mailIsLive() });
+  throw bad('Choose what to test.', 'what');
+});
+
+/* ---------------- Store settings: fees, contacts, services on/off, maintenance, prices ---------------- */
+router.get('/settings', (_req, res) => res.json({
+  settings: currentSettings(), defaults: defaultSettings(),
+  info: {
+    demoMode: config.demoMode, provider: config.provider, requireEmailVerification: config.requireEmailVerification,
+    mailProvider: config.mail.provider, mailLive: mailIsLive(), adminSessionMinutes: config.adminSessionMinutes,
+    adminIps: config.adminIps, secureCookies: config.secureCookies, sessionDays: config.sessionDays, backupKeep: config.backupKeep,
+    readiness: readinessChecks(),
+  },
+}));
+router.patch('/settings', (req, res) => {
+  const { before, after } = updateSettings(req.body || {}, req.user.id);
+  for (const key of Object.keys(after)) audit(req, 'settings.update', key, { before: before[key], after: after[key] });
+  res.json({ settings: currentSettings() });
+});
+router.post('/settings/reset', (req, res) => {
+  const keys = Array.isArray(req.body?.keys) ? req.body.keys.map(String) : null;
+  resetSettings(keys);
+  audit(req, 'settings.reset', keys ? keys.join(',') : 'all');
+  res.json({ settings: currentSettings() });
+});
+
+/* ---------------- Money summary ---------------- */
+router.get('/money', async (req, res) => {
+  const q = { period: String(req.query.period || 'month'), from: req.query.from, to: req.query.to };
+  res.json({ report: moneyReport(q), now: await moneyNow() });
+});
+router.get('/money.csv', (req, res) => {
+  const r = moneyReport({ period: String(req.query.period || 'month'), from: req.query.from, to: req.query.to });
+  audit(req, 'money.export', r.period.label);
+  const rows = [['Date', 'Money in (after Paystack fees)', 'Orders', 'Sales', 'Cost at provider', 'Profit'],
+    ...r.days.map(d => [d.date.slice(0, 10), d.moneyIn, d.orders, d.sales, d.cost, d.profit]),
+    [], ['Period', r.period.label], ['Customers paid (Paystack)', r.moneyIn.customersPaid], ['Paystack fees', r.moneyIn.paystackFees],
+    ['Sales', r.sales.revenue], ['Cost at provider', r.sales.cost], ['Cashback & commission', r.givenAway.rewards], ['Bonuses', r.givenAway.bonuses],
+    ['Agent fees', r.otherIncome.agentFees], ['Profit', r.profit]];
+  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="master-tech-money-${new Date().toISOString().slice(0, 10)}.csv"` });
+  res.send(toCSV(rows));
+});
+
+/* ---------------- VTU provider (ClubKonnect) ---------------- */
+const ckConfigured = () => !!(process.env.CLUBKONNECT_USER_ID && process.env.CLUBKONNECT_API_KEY);
+router.get('/provider', async (_req, res) => {
+  let balance = null, balanceError = null;
+  const ck = provider.name === 'clubkonnect' ? provider : (ckConfigured() ? (await import('../providers/clubkonnect.js')).default : null);
+  if (ck) { try { balance = await ck.balance(); } catch (err) { balanceError = err.message; } }
+  res.json({
+    active: provider.name, clubkonnectConfigured: ckConfigured(), balance, balanceError, lastSync: lastSync(),
+    pending: get(`SELECT COUNT(*) AS n FROM transactions WHERE status = 'pending' AND direction = 'debit'`).n,
+    belowCost: all('SELECT network, size, type, price_kobo, cost_kobo FROM plans WHERE active = 1 AND cost_kobo IS NOT NULL AND price_kobo <= cost_kobo').length,
+  });
+});
+router.post('/provider/sync', async (req, res) => {
+  if (!ckConfigured()) throw new HttpError(400, 'Add CLUBKONNECT_USER_ID and CLUBKONNECT_API_KEY to .env first.');
+  const b = req.body || {};
+  const markupPercent = Number(b.markupPercent ?? 5), minProfit = Number(b.minProfit ?? 10);
+  if (!(markupPercent >= 0 && markupPercent <= 100)) throw bad('Markup must be 0–100%.', 'markupPercent');
+  if (!(minProfit >= 0 && minProfit <= 10_000)) throw bad('Minimum profit must be ₦0–₦10,000.', 'minProfit');
+  let summary;
+  try { summary = await syncFromClubKonnect({ markupPercent, minProfit, updatePrices: !!b.updatePrices }); }
+  catch (err) { throw new HttpError(502, `Couldn’t load from ClubKonnect: ${err.message}`); }
+  audit(req, 'provider.sync', 'clubkonnect', { markupPercent, minProfit, updatePrices: !!b.updatePrices, ...summary });
+  res.json({ summary, plans: all('SELECT * FROM plans').map(publicPlan) });
+});
+router.post('/provider/check-pending', async (req, res) => {
+  const r = await checkPendingOrders({ minAgeMs: 0 });
+  audit(req, 'provider.check_pending', provider.name, r);
+  res.json(r);
+});
+
+/* ---------------- Data plans ---------------- */
+const publicPlan = p => ({ id: p.id, network: p.network, type: p.type, size: p.size, price: toNaira(p.price_kobo), validity: p.validity, active: !!p.active,
+  cost: p.cost_kobo == null ? null : toNaira(p.cost_kobo), code: p.provider_code || null, providerName: p.provider_name || null });
+const planLabel = p => `${p.network} ${p.size} ${p.type}`;
+const cleanSize = v => String(v || '').trim().toUpperCase().replace(/\s/g, '');
+router.get('/plans', (_req, res) => res.json({ plans: all('SELECT * FROM plans').map(publicPlan) }));
+
+router.post('/plans', (req, res) => {
+  const { network, type } = req.body || {};
+  const size = cleanSize(req.body?.size);
+  const validity = String(req.body?.validity || '').trim();
+  const price = parseAmount(req.body?.price);
+  if (!NETWORKS[network]) throw bad('Choose a network.', 'network');
+  if (!PLAN_TYPES.includes(type)) throw bad('Choose a plan type.', 'type');
+  if (!/^\d+(\.\d+)?(MB|GB|TB)$/.test(size)) throw bad('Use a format like 500MB or 2.5GB.', 'size');
+  if (!validity || validity.length > 30) throw bad('Enter validity, e.g. 30 days.', 'validity');
+  if (!(price > 0 && price <= 1_000_000)) throw bad('Enter a valid price.', 'price');
+  const id = newId('p');
+  run('INSERT INTO plans (id, network, type, size, price_kobo, validity, active) VALUES (?,?,?,?,?,?,1)', id, network, type, size, toKobo(price), validity);
+  const plan = publicPlan(get('SELECT * FROM plans WHERE id = ?', id));
+  audit(req, 'plan.create', planLabel(plan), { price });
+  res.status(201).json({ plan });
+});
+
+router.patch('/plans/:id', (req, res) => {
+  const p = get('SELECT * FROM plans WHERE id = ?', req.params.id);
+  if (!p) throw new HttpError(404, 'Plan not found.');
+  const b = req.body || {}, changes = {};
+  if (b.price !== undefined) {
+    const price = parseAmount(b.price);
+    if (!(price > 0 && price <= 1_000_000)) throw bad('Enter a valid price.', 'price');
+    if (p.cost_kobo != null && toKobo(price) <= p.cost_kobo) throw bad('That is at or below what this plan costs you (₦' + toNaira(p.cost_kobo).toLocaleString() + '). Set a higher price.', 'price');
+    run('UPDATE plans SET price_kobo = ? WHERE id = ?', toKobo(price), p.id); changes.price = [toNaira(p.price_kobo), price];
+  }
+  if (b.active !== undefined) { run('UPDATE plans SET active = ? WHERE id = ?', b.active ? 1 : 0, p.id); changes.active = [!!p.active, !!b.active]; }
+  if (b.size !== undefined) {
+    const size = cleanSize(b.size);
+    if (!/^\d+(\.\d+)?(MB|GB|TB)$/.test(size)) throw bad('Use a format like 500MB or 2.5GB.', 'size');
+    run('UPDATE plans SET size = ? WHERE id = ?', size, p.id); changes.size = [p.size, size];
+  }
+  if (b.validity !== undefined) {
+    const v = String(b.validity).trim();
+    if (!v || v.length > 30) throw bad('Enter validity, e.g. 30 days.', 'validity');
+    run('UPDATE plans SET validity = ? WHERE id = ?', v, p.id); changes.validity = [p.validity, v];
+  }
+  if (b.type !== undefined) {
+    if (!PLAN_TYPES.includes(b.type)) throw bad('Choose a plan type.', 'type');
+    run('UPDATE plans SET type = ? WHERE id = ?', b.type, p.id); changes.type = [p.type, b.type];
+  }
+  audit(req, 'plan.update', planLabel(p), changes);
+  res.json({ plan: publicPlan(get('SELECT * FROM plans WHERE id = ?', p.id)) });
+});
+
+router.delete('/plans/:id', (req, res) => {
+  const p = get('SELECT * FROM plans WHERE id = ?', req.params.id);
+  if (!p) throw new HttpError(404, 'Plan not found.');
+  run('DELETE FROM plans WHERE id = ?', p.id);
+  audit(req, 'plan.delete', planLabel(p), { price: toNaira(p.price_kobo) });
+  res.json({ ok: true });
+});
+
+/** Change many prices at once: by percent (e.g. +5) or fixed naira amount (e.g. -20), optionally filtered. */
+router.post('/plans/bulk', (req, res) => {
+  const b = req.body || {};
+  const percent = b.percent !== undefined && b.percent !== '' ? Number(b.percent) : null;
+  const amount = b.amount !== undefined && b.amount !== '' ? Number(b.amount) : null;
+  if ((percent === null) === (amount === null)) throw bad('Enter either a percentage or a naira amount.', 'percent');
+  if (percent !== null && !(Number.isFinite(percent) && percent >= -90 && percent <= 500)) throw bad('Percentage must be between -90 and 500.', 'percent');
+  if (amount !== null && !(Number.isFinite(amount) && Math.abs(amount) <= 100_000)) throw bad('Amount is out of range.', 'amount');
+  const where = [], params = [];
+  if (b.network && b.network !== 'all') { if (!NETWORKS[b.network]) throw bad('Unknown network.', 'network'); where.push('network = ?'); params.push(b.network); }
+  if (b.type && b.type !== 'all') { if (!PLAN_TYPES.includes(b.type)) throw bad('Unknown plan type.', 'type'); where.push('type = ?'); params.push(b.type); }
+  const rows = all(`SELECT * FROM plans ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`, ...params);
+  if (!rows.length) throw bad('No plans match those filters.', 'network');
+  tx(() => {
+    for (const p of rows) {
+      let k = percent !== null ? Math.round(p.price_kobo * (1 + percent / 100)) : p.price_kobo + Math.round(amount * 100);
+      k = Math.max(100, Math.round(k / 100) * 100); // whole naira, at least ₦1
+      if (p.cost_kobo != null) k = Math.max(k, p.cost_kobo + 100); // never below what the plan costs you
+      run('UPDATE plans SET price_kobo = ? WHERE id = ?', k, p.id);
+    }
+  });
+  audit(req, 'plan.bulk_price', `${b.network || 'all'} / ${b.type || 'all'}`, { percent, amount, plans: rows.length });
+  res.json({ plans: all('SELECT * FROM plans').map(publicPlan), changed: rows.length });
+});
+
+router.post('/plans/reset', (req, res) => {
+  if (provider.name !== 'mock') throw new HttpError(400, 'Your plans come from ClubKonnect. Use “Sync from ClubKonnect” instead of resetting.');
+  seedPlans({ replace: true });
+  audit(req, 'plan.reset_all');
+  res.json({ plans: all('SELECT * FROM plans').map(publicPlan) });
+});
+
+/* ---------------- Customers ---------------- */
+function userRows(q, filter) {
+  const like = '%' + likeEscape(String(q || '').slice(0, 80)) + '%';
+  const extra = { agents: `AND u.tier = 'agent'`, admins: `AND u.role = 'admin'`, suspended: `AND u.status = 'suspended'`, unverified: 'AND u.email_verified_at IS NULL' }[filter] || '';
+  return all(`SELECT u.*, (SELECT COUNT(*) FROM transactions t WHERE t.user_id = u.id AND t.direction = 'debit' AND t.service IN (${SVC_SQL})) AS orders
+              FROM users u WHERE (u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\' OR u.phone LIKE ? ESCAPE '\\' OR u.account_number LIKE ? ESCAPE '\\') ${extra}
+              ORDER BY u.created_at DESC LIMIT 500`, like, like, like, like);
+}
+const adminUser = u => ({
+  id: u.id, name: u.name, email: u.email, phone: u.phone, wallet: toNaira(u.wallet_kobo), role: u.role, status: u.status,
+  orders: u.orders ?? 0, createdAt: u.created_at, lastLogin: u.last_login, emailVerified: !!u.email_verified_at,
+  accountNumber: u.account_number, referralCode: u.referral_code, hasPin: !!u.pin_hash,
+  pinLocked: !!(u.pin_locked_until && Date.parse(u.pin_locked_until) > Date.now()),
+  isOwner: isOwner(u), tier: u.tier || 'customer', rewards: toNaira(u.rewards_kobo || 0),
+});
+const withOrders = u => ({ ...u, orders: get(`SELECT COUNT(*) AS n FROM transactions WHERE user_id = ? AND direction = 'debit' AND service IN (${SVC_SQL})`, u.id).n });
+function targetUser(req) {
+  const u = getUser(req.params.id);
+  if (!u) throw new HttpError(404, 'User not found.');
+  return u;
+}
+function notSelf(req, u, what) { if (u.id === req.user.id) throw new HttpError(400, `You can’t ${what} your own account.`); }
+/** Other admins can't change the store owner's account in any way. */
+function protectOwner(req, u) {
+  if (isOwner(u) && !isOwner(req.user)) throw new HttpError(403, 'The store owner’s account can only be changed by the owner.', { code: 'OWNER_PROTECTED' });
+}
+const adminCount = () => get(`SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND status = 'active'`).n;
+
+router.get('/users', (req, res) => res.json({ users: userRows(req.query.q, req.query.filter).map(adminUser) }));
+router.get('/users.csv', (req, res) => {
+  audit(req, 'users.export', null, { q: req.query.q || '', filter: req.query.filter || '' });
+  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="master-tech-customers-${new Date().toISOString().slice(0, 10)}.csv"` });
+  res.send(toCSV([['Name', 'Email', 'Phone', 'Account no.', 'Wallet', 'Role', 'Status', 'Verified', 'Orders', 'Joined', 'Last login'],
+    ...userRows(req.query.q, req.query.filter).map(u => [u.name, u.email, u.phone, u.account_number, toNaira(u.wallet_kobo), u.role, u.status, u.email_verified_at ? 'yes' : 'no', u.orders, u.created_at, u.last_login || ''])]));
+});
+
+router.get('/users/:id', (req, res) => {
+  const u = targetUser(req);
+  const spent = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND direction='debit' AND status='success' AND service IN (${SVC_SQL})`, u.id).s;
+  const funded = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND service='funding'`, u.id).s;
+  res.json({
+    user: adminUser(withOrders(u)),
+    stats: { spent: toNaira(spent), funded: toNaira(funded), referrals: get('SELECT COUNT(*) AS n FROM users WHERE referred_by = ?', u.id).n, sessions: get('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ? AND expires_at > ?', u.id, now()).n },
+    referredBy: u.referred_by ? get('SELECT name, email FROM users WHERE id = ?', u.referred_by) : null,
+    loan: loanStatus(u.id), // private rules: only admins see the months, spend and limit
+    savings: savingsSummary(u.id),
+    rewards: rewardsSummary(u.id),
+    transactions: queryTxns({}, u.id, 30).map(t => publicTxn(t)),
+    sessions: all('SELECT created_at AS createdAt, expires_at AS expiresAt, ip, user_agent AS userAgent FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 10', u.id, now()),
+  });
+});
+
+router.patch('/users/:id', (req, res) => {
+  const u = targetUser(req);
+  protectOwner(req, u);
+  const b = req.body || {}, changes = {};
+  if (b.status !== undefined) {
+    notSelf(req, u, 'suspend');
+    if (!['active', 'suspended'].includes(b.status)) throw bad('Invalid status.', 'status');
+    if (b.status === 'suspended' && u.role === 'admin' && adminCount() <= 1) throw new HttpError(400, 'You can’t suspend the last admin.');
+    run('UPDATE users SET status = ? WHERE id = ?', b.status, u.id);
+    if (b.status === 'suspended') destroyAllSessions(u.id);
+    changes.status = [u.status, b.status];
+  }
+  if (b.role !== undefined) {
+    if (!isOwner(req.user)) throw new HttpError(403, 'Only the store owner can make or remove admins.', { code: 'OWNER_ONLY' });
+    notSelf(req, u, 'change the role of');
+    if (!['admin', 'user'].includes(b.role)) throw bad('Invalid role.', 'role');
+    if (b.role === 'user' && u.role === 'admin' && adminCount() <= 1) throw new HttpError(400, 'You can’t remove the last admin.');
+    run('UPDATE users SET role = ? WHERE id = ?', b.role, u.id);
+    if (b.role !== u.role) run('UPDATE sessions SET admin_until = NULL WHERE user_id = ?', u.id);
+    changes.role = [u.role, b.role];
+  }
+  if (b.tier !== undefined) {
+    if (!['customer', 'agent'].includes(b.tier)) throw bad('Invalid account type.', 'tier');
+    run('UPDATE users SET tier = ? WHERE id = ?', b.tier, u.id); changes.tier = [u.tier, b.tier];
+  }
+  if (b.name !== undefined) {
+    const name = cleanName(b.name);
+    if (name.split(' ').length < 2 || name.length > 80) throw bad('Enter a first and last name.', 'name');
+    run('UPDATE users SET name = ? WHERE id = ?', name, u.id); changes.name = [u.name, name];
+  }
+  if (b.phone !== undefined) {
+    const phone = normalizePhone(b.phone);
+    if (!isPhone(phone)) throw bad('Enter a valid 11-digit number.', 'phone');
+    if (get('SELECT 1 FROM users WHERE phone = ? AND id <> ?', phone, u.id)) throw new HttpError(409, 'This number belongs to another account.', { field: 'phone' });
+    run('UPDATE users SET phone = ? WHERE id = ?', phone, u.id); changes.phone = [u.phone, phone];
+  }
+  if (b.emailVerified !== undefined) {
+    if (!b.emailVerified) notSelf(req, u, 'unverify');
+    run('UPDATE users SET email_verified_at = ? WHERE id = ?', b.emailVerified ? (u.email_verified_at || now()) : null, u.id);
+    changes.emailVerified = [!!u.email_verified_at, !!b.emailVerified];
+  }
+  audit(req, 'user.update', `${u.name} <${u.email}>`, changes);
+  res.json({ user: adminUser(withOrders(getUser(u.id))) });
+});
+
+router.post('/users/:id/logout', (req, res) => {
+  const u = targetUser(req);
+  protectOwner(req, u);
+  notSelf(req, u, 'force sign-out');
+  destroyAllSessions(u.id);
+  audit(req, 'user.force_logout', `${u.name} <${u.email}>`);
+  res.json({ ok: true });
+});
+
+router.post('/users/:id/reset-pin', (req, res) => {
+  const u = targetUser(req);
+  protectOwner(req, u);
+  run('UPDATE users SET pin_hash = NULL, pin_attempts = 0, pin_locked_until = NULL WHERE id = ?', u.id);
+  audit(req, 'user.reset_pin', `${u.name} <${u.email}>`);
+  res.json({ user: adminUser(withOrders(getUser(u.id))) });
+});
+
+router.post('/users/:id/wallet', (req, res) => {
+  const u = targetUser(req);
+  protectOwner(req, u);
+  const direction = req.body?.direction === 'debit' ? 'debit' : 'credit';
+  const amount = parseAmount(req.body?.amount);
+  const note = String(req.body?.note || '').trim().slice(0, 140);
+  if (!(amount > 0 && amount <= 10_000_000)) throw bad('Enter an amount.', 'amount');
+  if (!note) throw bad('Add a reason for the audit trail.', 'note');
+  const fields = [['Reason', note], ['By', req.user.name]];
+  const id = tx(() => direction === 'credit'
+    ? creditWallet(u.id, toKobo(amount), { service: 'admin', title: 'Wallet credit', fields })
+    : debitWallet(u.id, { amountKobo: toKobo(amount), service: 'admin', title: 'Wallet debit', fields }));
+  if (!id) throw bad('Amount is more than the wallet balance.', 'amount');
+  audit(req, `wallet.${direction}`, `${u.name} <${u.email}>`, { amount, note, ref: getTxn(id).ref });
+  res.json({ transaction: publicTxn(getTxn(id), { withUser: true }), wallet: toNaira(getUser(u.id).wallet_kobo) });
+});
+
+/* ---------------- Admins (owner approves who is an admin) ---------------- */
+router.get('/admins', (req, res) => {
+  res.json({
+    ownerEmail: config.adminEmail || null,
+    youAreOwner: isOwner(req.user),
+    admins: all(`SELECT * FROM users WHERE role = 'admin' ORDER BY created_at`).map(u => adminUser(withOrders(u))),
+    invites: all('SELECT email, created_at AS createdAt FROM admin_invites ORDER BY created_at DESC'),
+  });
+});
+
+/** Approve an email as admin. Existing accounts are promoted now; new emails become admin when they sign up. */
+router.post('/admins', requireOwner, (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!isEmail(email)) throw bad('Enter a valid email address.', 'email');
+  const u = get('SELECT * FROM users WHERE email = ?', email);
+  if (u) {
+    if (u.role === 'admin') throw new HttpError(409, 'This account is already an admin.', { field: 'email' });
+    run(`UPDATE users SET role = 'admin' WHERE id = ?`, u.id);
+    audit(req, 'admin.grant', `${u.name} <${u.email}>`);
+    return res.status(201).json({ promoted: true, name: u.name });
+  }
+  if (get('SELECT 1 FROM admin_invites WHERE email = ?', email)) throw new HttpError(409, 'This email is already approved.', { field: 'email' });
+  run('INSERT INTO admin_invites (email, invited_by, created_at) VALUES (?,?,?)', email, req.user.id, now());
+  audit(req, 'admin.invite', email);
+  res.status(201).json({ invited: true });
+});
+
+/** Remove admin access (or cancel an approval that hasn't been used yet). The owner can't be removed. */
+router.delete('/admins/:email', requireOwner, (req, res) => {
+  const email = String(req.params.email || '').trim().toLowerCase();
+  if (config.adminEmail && email === config.adminEmail) throw new HttpError(400, 'The store owner is always an admin.');
+  const invite = get('SELECT 1 FROM admin_invites WHERE email = ?', email);
+  if (invite) {
+    run('DELETE FROM admin_invites WHERE email = ?', email);
+    audit(req, 'admin.invite_cancel', email);
+    return res.json({ ok: true });
+  }
+  const u = get(`SELECT * FROM users WHERE email = ? AND role = 'admin'`, email);
+  if (!u) throw new HttpError(404, 'No admin or approval found for that email.');
+  run(`UPDATE users SET role = 'user' WHERE id = ?`, u.id);
+  run('UPDATE sessions SET admin_until = NULL WHERE user_id = ?', u.id);
+  audit(req, 'admin.revoke', `${u.name} <${u.email}>`);
+  res.json({ ok: true });
+});
+
+/* ---------------- Transactions ---------------- */
+const adminTxns = (q, limit) => queryTxns(q, null, limit);
+router.get('/transactions', (req, res) => {
+  res.json({ transactions: adminTxns(req.query, 300).map(t => publicTxn(t, { withUser: true })) });
+});
+router.get('/transactions.csv', (req, res) => {
+  audit(req, 'transactions.export', null, { q: req.query.q || '', service: req.query.service || '' });
+  sendTxnCSV(res, adminTxns(req.query, 50_000), `master-tech-all-transactions-${new Date().toISOString().slice(0, 10)}.csv`, true);
+});
+
+router.post('/transactions/:id/refund', (req, res) => {
+  const result = tx(() => {
+    const t = getTxn(req.params.id);
+    if (!t) throw new HttpError(404, 'Transaction not found.');
+    if (t.direction !== 'debit' || !['success', 'pending'].includes(t.status) || !SERVICES.includes(t.service)) throw new HttpError(400, 'Only successful or pending purchases can be refunded.');
+    run(`UPDATE transactions SET status = ? WHERE id = ?`, t.status === 'pending' ? 'failed' : 'refunded', t.id);
+    reverseForTxn(t.id); // take back cashback / referral commission earned on this order
+    const id = creditWallet(t.user_id, t.total_kobo, { service: 'refund', title: `Refund · ${t.title}`, fields: [['Original ref', t.ref], ['By', req.user.name]] });
+    return { id, t };
+  });
+  audit(req, 'transaction.refund', result.t.ref, { amount: toNaira(result.t.total_kobo), title: result.t.title, wasStatus: result.t.status });
+  res.json({ transaction: publicTxn(getTxn(result.id), { withUser: true }) });
+});
+
+/** A pending order the provider has confirmed as delivered: mark it successful (no money moves). */
+router.post('/transactions/:id/complete', (req, res) => {
+  const note = String(req.body?.note || '').trim().slice(0, 200);
+  const t = tx(() => {
+    const t = getTxn(req.params.id);
+    if (!t) throw new HttpError(404, 'Transaction not found.');
+    if (t.status !== 'pending' || t.direction !== 'debit') throw new HttpError(400, 'Only pending orders can be marked as delivered.');
+    const fields = JSON.parse(t.fields).filter(([k]) => k !== 'Note');
+    fields.push(['Note', note ? `Confirmed delivered: ${note}` : 'Confirmed delivered']);
+    run(`UPDATE transactions SET status = 'success', fields = ? WHERE id = ?`, JSON.stringify(fields), t.id);
+    awardForPurchase(t.id);
+    return t;
+  });
+  audit(req, 'transaction.complete', t.ref, { title: t.title, amount: toNaira(t.total_kobo), note });
+  res.json({ transaction: publicTxn(getTxn(t.id), { withUser: true }) });
+});
+
+/* ---------------- Airtime to cash ----------------
+   pending  → approve → wallet: credited at once, status 'paid'
+                        bank:   status 'approved' (you send the transfer) → mark paid → 'paid'
+   pending / approved → reject → 'rejected' (nothing paid)
+   Every step checks the current status inside a transaction, so nothing can be paid twice. */
+const SALE_SELECT = `SELECT s.*, u.name AS user_name, u.email AS user_email, u.phone AS user_phone, r.name AS reviewer_name, c.name AS sim_checker_name,
+    (SELECT COUNT(*) FROM airtime_sales p WHERE p.user_id = s.user_id AND p.status = 'paid' AND p.id <> s.id) AS prior_paid
+  FROM airtime_sales s JOIN users u ON u.id = s.user_id LEFT JOIN users r ON r.id = s.reviewed_by LEFT JOIN users c ON c.id = s.sim_checked_by`;
+const getSale = id => get(`${SALE_SELECT} WHERE s.id = ?`, id);
+const saleLabel = s => `${s.network} ₦${toNaira(s.amount_kobo).toLocaleString()} · ${s.user_name || s.user_id}`;
+function notifySale(s) {
+  mailSaleUpdate(s.user_email, s.user_name, s).catch(() => {});
+}
+
+router.get('/airtime-sales', (req, res) => {
+  const where = [], params = [];
+  const status = String(req.query.status || '');
+  if (status === 'open') where.push(`s.status IN ('pending','approved')`);
+  else if (['pending', 'approved', 'paid', 'rejected', 'cancelled'].includes(status)) { where.push('s.status = ?'); params.push(status); }
+  if (req.query.q) {
+    const like = '%' + likeEscape(String(req.query.q).slice(0, 80)) + '%';
+    where.push(`(s.ref LIKE ? ESCAPE '\\' OR s.sender_phone LIKE ? ESCAPE '\\' OR u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\')`);
+    params.push(like, like, like, like);
+  }
+  const rows = all(`${SALE_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.created_at DESC LIMIT 300`, ...params);
+  const sum = st => get(`SELECT COUNT(*) AS n, COALESCE(SUM(payout_kobo),0) AS p FROM airtime_sales WHERE status = ?`, st);
+  const paid = get(`SELECT COALESCE(SUM(COALESCE(received_kobo, amount_kobo)),0) AS a, COALESCE(SUM(payout_kobo),0) AS p FROM airtime_sales WHERE status = 'paid'`);
+  res.json({
+    sales: rows.map(s => publicSale(s, { admin: true })),
+    totals: {
+      pending: sum('pending').n, toTransfer: sum('approved').n, toTransferAmount: toNaira(sum('approved').p),
+      airtimeReceived: toNaira(paid.a), paidOut: toNaira(paid.p), margin: toNaira(paid.a - paid.p),
+    },
+  });
+});
+
+/**
+ * Record the result of checking who the sending SIM is registered to (by a KYC/NIN phone lookup, a name enquiry
+ * on the number in a bank app, or a call). A sale can only be approved after the name is confirmed to match.
+ */
+router.post('/airtime-sales/:id/sim-check', (req, res) => {
+  const result = req.body?.result;
+  const note = String(req.body?.note || '').trim().slice(0, 200);
+  if (!['matched', 'mismatch'].includes(result)) throw bad('Choose whether the SIM name matches.', 'result');
+  if (result === 'mismatch' && !note) throw bad('Write the name you found (or why it doesn’t match).', 'note');
+  tx(() => {
+    const s = getSale(req.params.id);
+    if (!s) throw new HttpError(404, 'Request not found.');
+    if (s.status !== 'pending') throw new HttpError(400, `This request is already ${s.status}.`);
+    run('UPDATE airtime_sales SET sim_check = ?, sim_check_note = ?, sim_checked_by = ?, sim_checked_at = ? WHERE id = ?', result, note || null, req.user.id, now(), s.id);
+  });
+  const s = getSale(req.params.id);
+  audit(req, 'sale.sim_check', saleLabel(s), { ref: s.ref, result, simName: s.sim_name, sender: s.sender_phone, note });
+  res.json({ sale: publicSale(s, { admin: true }) });
+});
+
+/** The airtime arrived. `received` (₦) can be lower than claimed if the customer sent less; the payout follows it. */
+router.post('/airtime-sales/:id/approve', (req, res) => {
+  const note = String(req.body?.note || '').trim().slice(0, 200);
+  const result = tx(() => {
+    const s = getSale(req.params.id);
+    if (!s) throw new HttpError(404, 'Request not found.');
+    if (s.status !== 'pending') throw new HttpError(400, `This request is already ${s.status}.`, { code: 'ALREADY_REVIEWED' });
+    if (s.sim_name && s.sim_check !== 'matched') {
+      throw new HttpError(400, s.sim_check === 'mismatch' ? 'The SIM name didn’t match. Decline this sale, or re-check the SIM.' : 'Verify the name registered on the SIM before approving.', { code: 'SIM_NOT_VERIFIED' });
+    }
+    const claimed = toNaira(s.amount_kobo);
+    const received = req.body?.received === undefined || req.body?.received === '' ? claimed : parseAmount(req.body.received);
+    if (!(received > 0 && received <= claimed)) throw bad(`Enter the amount that arrived (₦1 to ₦${claimed.toLocaleString()}).`, 'received');
+    const receivedKobo = toKobo(received);
+    const payoutKobo = Math.floor(receivedKobo * s.rate);
+    let txnId = null, status = 'approved', paidAt = null;
+    if (s.method === 'wallet') {
+      txnId = creditWallet(s.user_id, payoutKobo, {
+        service: 'sellairtime', title: `${s.network} airtime sold ₦${received.toLocaleString()}`,
+        fields: [['Network', s.network], ['Sent from', s.sender_phone], ['Airtime received', `₦${received.toLocaleString()}`], ['Rate', `${Math.round(s.rate * 1000) / 10}%`], ['Sale ref', s.ref]],
+      });
+      status = 'paid'; paidAt = now();
+    }
+    run(`UPDATE airtime_sales SET status = ?, received_kobo = ?, payout_kobo = ?, txn_id = ?, note = ?, reviewed_by = ?, reviewed_at = ?, paid_at = ? WHERE id = ?`,
+      status, receivedKobo, payoutKobo, txnId, note || null, req.user.id, now(), paidAt, s.id);
+    return { s, received };
+  });
+  const s = getSale(req.params.id);
+  audit(req, 'sale.approve', saleLabel(s), { ref: s.ref, received: result.received, payout: toNaira(s.payout_kobo), method: s.method, note });
+  notifySale(s);
+  res.json({ sale: publicSale(s, { admin: true }) });
+});
+
+/** Bank payouts: record that you've sent the transfer. */
+router.post('/airtime-sales/:id/paid', (req, res) => {
+  const payoutRef = String(req.body?.payoutRef || '').trim().slice(0, 80);
+  tx(() => {
+    const s = getSale(req.params.id);
+    if (!s) throw new HttpError(404, 'Request not found.');
+    if (s.method !== 'bank' || s.status !== 'approved') throw new HttpError(400, 'Only approved bank payouts can be marked as paid.');
+    run(`UPDATE airtime_sales SET status = 'paid', payout_ref = ?, paid_at = ? WHERE id = ?`, payoutRef || null, now(), s.id);
+  });
+  const s = getSale(req.params.id);
+  audit(req, 'sale.paid', saleLabel(s), { ref: s.ref, payout: toNaira(s.payout_kobo), bank: s.bank_name, account: s.account_number, payoutRef });
+  notifySale(s);
+  res.json({ sale: publicSale(s, { admin: true }) });
+});
+
+router.post('/airtime-sales/:id/reject', (req, res) => {
+  const reason = String(req.body?.reason || '').trim().slice(0, 200);
+  if (!reason) throw bad('Tell the customer why (they’ll see it).', 'reason');
+  tx(() => {
+    const s = getSale(req.params.id);
+    if (!s) throw new HttpError(404, 'Request not found.');
+    if (!['pending', 'approved'].includes(s.status)) throw new HttpError(400, `This request is already ${s.status}.`);
+    run(`UPDATE airtime_sales SET status = 'rejected', note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?`, reason, req.user.id, now(), s.id);
+  });
+  const s = getSale(req.params.id);
+  audit(req, 'sale.reject', saleLabel(s), { ref: s.ref, reason });
+  notifySale(s);
+  res.json({ sale: publicSale(s, { admin: true }) });
+});
+
+/* ---------------- Audit log ---------------- */
+router.get('/audit', (req, res) => {
+  const like = '%' + likeEscape(String(req.query.q || '').slice(0, 80)) + '%';
+  const rows = all(`SELECT * FROM audit_log WHERE action LIKE ? ESCAPE '\\' OR COALESCE(target,'') LIKE ? ESCAPE '\\' OR COALESCE(admin_name,'') LIKE ? ESCAPE '\\'
+                    ORDER BY created_at DESC LIMIT 300`, like, like, like);
+  res.json({ entries: rows.map(r => ({ id: r.id, adminName: r.admin_name, action: r.action, target: r.target, details: JSON.parse(r.details || '{}'), ip: r.ip, createdAt: r.created_at })) });
+});
+
+export default router;

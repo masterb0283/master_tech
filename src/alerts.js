@@ -1,0 +1,81 @@
+// Emails that keep the owner informed and give customers receipts:
+//   - Low VTU-provider balance: when the ClubKonnect wallet drops below the alert level, the owner is emailed
+//     (at most once every 6 hours while it stays low), so orders don't start failing unnoticed.
+//   - Daily summary: each morning (from 7am) yesterday's sales, profit, money in, new customers and problems.
+//   - Customer receipts: after a successful purchase or wallet top-up (customers can switch them off in Settings).
+// Settings: Admin › Settings › Alerts & emails (config.alerts).
+import config from './config.js';
+import { get, run } from './db.js';
+import provider from './providers/index.js';
+import { moneyReport } from './finance.js';
+import { mailLowBalance, mailDailyReport, mailReceipt } from './mailer.js';
+import { publicTxn } from './ledger.js';
+import { now } from './util.js';
+
+const STATE_KEY = 'alertState';
+const getState = () => { try { return JSON.parse(get('SELECT value FROM settings WHERE key = ?', STATE_KEY)?.value || '{}'); } catch { return {}; } };
+const setState = patch => run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?)
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, STATE_KEY, JSON.stringify({ ...getState(), ...patch }), now(), 'alerts');
+
+/** Checks the VTU provider balance; emails the owner if it is below the alert level. Returns what happened. */
+export async function checkProviderBalance({ force = false } = {}) {
+  const limit = Number(config.alerts.lowBalance) || 0;
+  if (!limit || typeof provider.balance !== 'function' || !config.adminEmail) return { checked: false };
+  let balance;
+  try { balance = await provider.balance(); } catch (err) { return { checked: false, error: err.message }; }
+  const state = getState();
+  setState({ lastBalance: balance, lastBalanceAt: now() });
+  if (balance >= limit) {
+    if (state.lowSince || state.lowAlertAt) setState({ lowSince: null, lowAlertAt: null }); // topped up: alert again as soon as it drops
+    return { checked: true, balance, low: false };
+  }
+  const recently = state.lowAlertAt && Date.now() - Date.parse(state.lowAlertAt) < 6 * 3600_000;
+  if (recently && !force) return { checked: true, balance, low: true, alerted: false };
+  await mailLowBalance(config.adminEmail, { balance, limit, provider: provider.name });
+  setState({ lowAlertAt: now(), lowSince: state.lowSince || now() });
+  return { checked: true, balance, low: true, alerted: true };
+}
+
+/** Yesterday's summary for the owner (once a day, from 7am; or straight away with force). */
+export async function sendDailyReport({ force = false } = {}) {
+  if (!config.adminEmail || (!config.alerts.dailyReport && !force)) return { sent: false };
+  const today = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD, server time
+  const state = getState();
+  if (!force && (state.reportDate === today || new Date().getHours() < 7)) return { sent: false };
+  const r = moneyReport({ period: 'yesterday' });
+  const day = { from: r.period.from, to: r.period.to };
+  const extra = {
+    newCustomers: get('SELECT COUNT(*) AS n FROM users WHERE created_at >= ? AND created_at < ?', day.from, day.to).n,
+    failedOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status = 'failed' AND direction = 'debit' AND created_at >= ? AND created_at < ?`, day.from, day.to).n,
+    pendingOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status = 'pending' AND direction = 'debit'`).n,
+    openTickets: get(`SELECT COUNT(*) AS n FROM tickets WHERE status = 'open'`).n,
+    airtimeQueue: get(`SELECT COUNT(*) AS n FROM airtime_sales WHERE status IN ('pending','approved')`).n,
+    walletsOwed: get('SELECT COALESCE(SUM(wallet_kobo),0) AS s FROM users').s / 100,
+    providerBalance: state.lastBalance ?? null,
+  };
+  await mailDailyReport(config.adminEmail, r, extra);
+  setState({ reportDate: today });
+  return { sent: true };
+}
+
+/** Emails the customer a receipt for a successful purchase or top-up (never throws). */
+export function sendReceipt(txnId) {
+  try {
+    if (!config.alerts.receipts) return;
+    const t = get('SELECT * FROM transactions WHERE id = ?', txnId);
+    if (!t || t.status !== 'success') return;
+    const u = get('SELECT name, email, email_verified_at, email_receipts FROM users WHERE id = ?', t.user_id);
+    if (!u?.email || !u.email_verified_at || u.email_receipts === 0) return;
+    mailReceipt(u.email, String(u.name).split(' ')[0], publicTxn(t)).catch(() => {});
+  } catch (err) { console.error('[receipt]', err.message); }
+}
+
+let timer = null;
+/** Runs the balance check and the daily summary every 10 minutes (and once shortly after start-up). */
+export function startAlerts() {
+  if (timer) return;
+  const tick = () => { checkProviderBalance().catch(() => {}); sendDailyReport().catch(err => console.error('[alerts]', err.message)); };
+  setTimeout(tick, 30_000).unref();
+  timer = setInterval(tick, 10 * 60_000);
+  timer.unref();
+}

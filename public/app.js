@@ -1,0 +1,3988 @@
+'use strict';
+/* =====================================================================
+   MASTER_TECH — frontend (talks to the Node.js API under /api)
+   ===================================================================== */
+
+let CFG = null;        // public config from the server
+let CAT = null;        // catalog: plans, discos, cable, exams, networks
+let me = null;         // signed-in user (or null)
+let nextRoute = null;  // where to go after login
+let renderSeq = 0;     // guards against stale async renders
+let pendingVerification = null; // { email, devCode? } from sign-up / resend
+let ADMIN_UNTIL = null;         // when the admin unlock expires (ISO)
+const TXN_CACHE = new Map();
+
+const NET_STYLE = {
+  MTN:       { short: 'MTN', color: 'var(--mtn)',    ink: 'var(--mtn-ink)' },
+  Airtel:    { short: 'A',   color: 'var(--airtel)', ink: '#fff' },
+  Glo:       { short: 'G',   color: 'var(--glo)',    ink: '#fff' },
+  '9mobile': { short: '9m',  color: 'var(--nine)',   ink: '#fff' },
+};
+const NET_KEYS = Object.keys(NET_STYLE);
+const CABLE_COLOR = { DStv: '#0072CE', GOtv: '#00A859', StarTimes: '#F28C00' };
+const EXAM_COLOR = { waec: '#1D4ED8', neco: '#047857', nabteb: '#B45309', jamb: '#7C3AED' };
+const SVC = {
+  data:        { label: 'Data',           icon: 'fa-wifi',                 color: '#7C3AED', route: 'app/data' },
+  airtime:     { label: 'Airtime',        icon: 'fa-mobile-screen-button', color: '#2563EB', route: 'app/airtime' },
+  electricity: { label: 'Electricity',    icon: 'fa-bolt',                 color: '#D97706', route: 'app/electricity' },
+  cable:       { label: 'Cable TV',       icon: 'fa-tv',                   color: '#DB2777', route: 'app/cable' },
+  exam:        { label: 'Exam PINs',      icon: 'fa-graduation-cap',       color: '#059669', route: 'app/exam' },
+  recharge:    { label: 'Recharge cards', icon: 'fa-print',                color: '#0891B2', route: 'app/recharge' },
+  funding:     { label: 'Wallet funding', icon: 'fa-arrow-down',           color: '#059669' },
+  bonus:       { label: 'Bonus',          icon: 'fa-gift',                 color: '#FF6A3D' },
+  referral:    { label: 'Referral',       icon: 'fa-user-group',           color: '#FF6A3D' },
+  refund:      { label: 'Refund',         icon: 'fa-rotate-left',          color: '#B45309' },
+  admin:       { label: 'Adjustment',     icon: 'fa-user-shield',          color: '#64748B' },
+  sellairtime: { label: 'Airtime to cash', icon: 'fa-money-bill-transfer', color: '#0D9488', route: 'app/sell' },
+  savings:     { label: 'Invest & Earn',     icon: 'fa-piggy-bank',          color: '#16A34A', route: 'app/savings' },
+  reserve:     { label: 'Emergency data (ended)', icon: 'fa-life-ring',    color: '#64748B' },
+};
+const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'recharge'];
+
+/* =====================================================================
+   API CLIENT
+   ===================================================================== */
+async function api(path, { method = 'GET', body } = {}) {
+  let res;
+  try {
+    res = await fetch('/api' + path, {
+      method, credentials: 'same-origin',
+      headers: { 'X-MT-Client': 'web', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    const e = new Error('Can’t reach the server. Check your connection and try again.'); e.code = 'NETWORK'; throw e;
+  }
+  let data = null;
+  try { data = await res.json(); } catch { /* non-JSON */ }
+  const adminUntil = res.headers.get('X-Admin-Until');
+  if (adminUntil) ADMIN_UNTIL = adminUntil;
+  if (!res.ok) {
+    if (data?.code === 'ADMIN_LOCKED') { ADMIN_UNTIL = null; if (parseHash().parts[0] === 'admin' && !path.startsWith('/admin-auth')) setTimeout(render, 0); }
+    if (data?.code === 'UNVERIFIED' && me && !path.startsWith('/admin-auth')) { me.emailVerified = false; nextRoute = location.hash.slice(1); setTimeout(() => go('verify'), 0); }
+    const e = new Error(data?.error || `Request failed (${res.status})`);
+    Object.assign(e, { status: res.status, code: data?.code, field: data?.field, data });
+    if (res.status === 401 && data?.code === 'AUTH' && me) {
+      me = null; nextRoute = location.hash.slice(1);
+      toast('Your session has expired. Please log in again.', 'info');
+      location.hash = 'login';
+    }
+    throw e;
+  }
+  return data;
+}
+function showFormError(form, err) {
+  if (err.field && form?.elements?.[err.field]) fieldError(form, err.field, err.message);
+  else if (err.code !== 'AUTH') toast(err.message, 'error');
+}
+
+/* =====================================================================
+   HELPERS
+   ===================================================================== */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = n => '₦' + Number(n || 0).toLocaleString('en-NG', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const fmt2 = n => '₦' + Number(n || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const round2 = n => Math.round(n * 100) / 100;
+const delay = ms => new Promise(r => setTimeout(r, ms));
+const initials = name => String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase() || '').join('') || '?';
+const firstName = name => String(name || '').trim().split(/\s+/)[0] || 'there';
+const fmtDate = iso => new Date(iso).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
+const isEmail = v => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
+const isPhone = v => /^0[789][01]\d{8}$/.test(v);
+/** 0803 123 4567, +2348031234567, 2348031234567 → 08031234567 (same rule as the server). */
+function normalizePhone(v) {
+  let d = String(v ?? '').trim().replace(/[\s\-().]/g, '');
+  if (d.startsWith('+')) d = d.slice(1);
+  if (/^234[789][01]\d{8}$/.test(d)) d = '0' + d.slice(3);
+  return d;
+}
+const brandHTML = () => 'MASTER<b>_TECH</b>';
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+function timeAgo(iso) {
+  const s = Math.floor((Date.now() - new Date(iso)) / 1000);
+  if (s < 60) return 'Just now';
+  if (s < 3600) return Math.floor(s / 60) + 'm ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+  if (s < 604800) return Math.floor(s / 86400) + 'd ago';
+  return new Date(iso).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function dayLabel(iso) {
+  const d = new Date(iso); d.setHours(0, 0, 0, 0);
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  const diff = Math.round((t - d) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return d.toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'short', year: d.getFullYear() === t.getFullYear() ? undefined : 'numeric' });
+}
+function detectNetwork(phone) {
+  if (!phone || phone.length < 4) return null;
+  const nets = CAT.networks;
+  for (const [k, pre] of Object.entries(nets)) if (pre.some(p => p.length === 5 && phone.startsWith(p))) return k;
+  for (const [k, pre] of Object.entries(nets)) if (pre.includes(phone.slice(0, 4))) return k;
+  return null;
+}
+function netLogo(n, size = '') { const x = NET_STYLE[n]; if (!x) return ''; return `<span class="net-logo ${size}" style="background:${x.color};color:${x.ink}">${esc(x.short)}</span>`; }
+function svcIcon(key, cls = 'txn-ic') { const s = SVC[key] || SVC.admin; return `<span class="${cls}" style="--c:${s.color}"><i class="fa-solid ${s.icon}"></i></span>`; }
+function statusLabel(s) { return { success: 'Successful', refunded: 'Refunded', failed: 'Failed', pending: 'Pending' }[s] || s; }
+function activePlans(net) { return CAT.plans.filter(p => p.network === net).sort((a, b) => CAT.planTypes.indexOf(a.type) - CAT.planTypes.indexOf(b.type) || a.price - b.price); }
+function copyText(text, msg = 'Copied to clipboard') {
+  const done = () => toast(msg, 'success');
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+  else fallbackCopy(text, done);
+}
+function fallbackCopy(text, done) {
+  const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); done(); } catch { toast('Couldn’t copy — select and copy manually.', 'error'); }
+  ta.remove();
+}
+function setBusy(btn, busy, label = 'Processing…') {
+  if (!btn) return;
+  if (busy) { btn.dataset.html = btn.innerHTML; btn.disabled = true; btn.innerHTML = `<span class="spinner"></span>${esc(label)}`; }
+  else { btn.disabled = false; if (btn.dataset.html) btn.innerHTML = btn.dataset.html; }
+}
+function fieldError(form, name, msg) {
+  const input = form.elements[name]; const f = (input?.closest ? input : input?.[0])?.closest('.field'); if (!f) return;
+  f.classList.toggle('invalid', !!msg);
+  const e = f.querySelector('.err'); if (e) e.textContent = msg || '';
+}
+function clearErrors(form) { $$('.field.invalid', form).forEach(f => f.classList.remove('invalid')); }
+function downloadFile(url) { const a = document.createElement('a'); a.href = url; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); }
+function loadingView() { return `<div class="loading-page" aria-busy="true"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>`; }
+function errorView(err, retryRoute) {
+  return emptyState('fa-triangle-exclamation', 'Couldn’t load this page', err.message, `<button class="btn btn-primary btn-sm" data-go="${esc(retryRoute)}">Try again</button>`);
+}
+function cacheTxns(list) { for (const t of list) TXN_CACHE.set(t.id, t); return list; }
+
+/* =====================================================================
+   TOAST + MODAL
+   ===================================================================== */
+function toast(msg, type = 'success') {
+  const icons = { success: 'fa-circle-check', error: 'fa-circle-exclamation', info: 'fa-circle-info' };
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.setAttribute('role', type === 'error' ? 'alert' : 'status');
+  el.innerHTML = `<i class="fa-solid ${icons[type] || icons.info}"></i><span>${esc(msg)}</span>`;
+  $('#toasts').appendChild(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, 4000);
+}
+let modalOnClose = null, lastFocus = null;
+function openModal(html, { onClose = null, wide = false } = {}) {
+  const box = $('#modalBox');
+  if ($('#modalRoot').hidden) lastFocus = document.activeElement;
+  box.className = 'modal' + (wide ? ' wide' : '');
+  box.innerHTML = `<button class="modal-x no-print" data-close aria-label="Close"><i class="fa-solid fa-xmark"></i></button>${html}`;
+  modalOnClose = onClose;
+  $('#modalRoot').hidden = false;
+  document.body.classList.add('modal-open');
+  box.scrollTop = 0;
+  setTimeout(() => (box.querySelector('[autofocus]') || box.querySelector('input:not([type=hidden]):not([disabled]):not([type=checkbox])') || box.querySelector('.modal-x'))?.focus(), 60);
+  return box;
+}
+function closeModal() {
+  if ($('#modalRoot').hidden) return;
+  $('#modalRoot').hidden = true;
+  $('#modalBox').innerHTML = '';
+  document.body.classList.remove('modal-open');
+  const cb = modalOnClose; modalOnClose = null;
+  if (cb) cb();
+  lastFocus?.focus?.();
+}
+function confirmDialog({ title, message, okText = 'Confirm', danger = false }) {
+  return new Promise(res => {
+    let answered = false;
+    const box = openModal(`<h3>${esc(title)}</h3><p class="m-sub">${esc(message)}</p>
+      <div class="row2"><button class="btn btn-outline" data-close>Cancel</button><button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="cfOk">${esc(okText)}</button></div>`,
+      { onClose: () => { if (!answered) res(false); } });
+    $('#cfOk', box).addEventListener('click', () => { answered = true; closeModal(); res(true); });
+  });
+}
+
+/* =====================================================================
+   THEME + LOCAL PREFS (per device only)
+   ===================================================================== */
+const pref = {
+  get(k, d) { try { const v = localStorage.getItem('mt:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('mt:' + k, JSON.stringify(v)); } catch { /* private mode */ } },
+};
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $$('[data-theme-toggle] i').forEach(i => { i.className = 'fa-solid ' + (t === 'dark' ? 'fa-sun' : 'fa-moon'); });
+  const m = $('meta[name=theme-color]'); if (m) m.content = t === 'dark' ? '#0C0A14' : '#6D28D9';
+}
+function toggleTheme() {
+  const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  pref.set('theme', t); applyTheme(t);
+  const sw = $('#themeSwitch'); if (sw) sw.checked = t === 'dark';
+}
+
+/* =====================================================================
+   ROUTER
+   ===================================================================== */
+function parseHash() {
+  const raw = location.hash.slice(1);
+  const [path, q] = raw.split('?');
+  return { parts: decodeURIComponent(path).split('/').filter(Boolean), params: new URLSearchParams(q || '') };
+}
+function go(h) { if (location.hash.slice(1) === h) render(); else location.hash = h; }
+const TITLES = { app: 'Dashboard', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', recharge: 'Recharge cards', about: 'About us', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
+
+async function render() {
+  const seq = ++renderSeq;
+  closeDrawer();
+  const { parts, params } = parseHash();
+  const r = parts[0] || '';
+  $('#boot').hidden = true;
+  if (CFG._for !== pricingKey()) { await refreshConfig(); if (seq !== renderSeq) return; } // prices depend on who is signed in (agents pay less)
+
+  if (r === 'app' || r === 'admin') {
+    if (!me) { nextRoute = location.hash.slice(1); toast('Log in to continue.', 'info'); location.replace('#login'); return; }
+    if (needsVerification()) { nextRoute = location.hash.slice(1); location.replace('#verify'); return; }
+    if (r === 'admin' && me.role !== 'admin') { toast('Admin access only.', 'error'); location.replace('#app'); return; }
+    show('shell');
+    renderShell(parts);
+    const main = $('#appMain');
+    main.classList.remove('fade-in'); void main.offsetWidth; main.classList.add('fade-in');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    const isStale = () => seq !== renderSeq;
+    try {
+      if (r === 'admin') await pageAdmin(parts[1] || 'overview', isStale);
+      else {
+        const pages = { '': pageDashboard, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, recharge: pageRecharge, about: pageAbout, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
+        await (pages[parts[1] || ''] || pageDashboard)(params, isStale);
+        if (!isStale() && BUY_SERVICES.includes(parts[1])) serviceStatusBanner(parts[1]);
+      }
+    } catch (err) {
+      if (!isStale() && err.code !== 'AUTH') $('#appMain').innerHTML = errorView(err, location.hash.slice(1));
+    }
+  } else if (r === 'verify') {
+    if (!pendingVerification?.signup) {   // a sign-up waiting for its code in this browser (e.g. after a page reload)?
+      try { const p = (await api('/auth/signup/pending')).pending; if (p) pendingVerification = { email: p.email, signup: true, resumed: true }; } catch { /* offline */ }
+      if (seq !== renderSeq) return;
+    }
+    if (!pendingVerification?.signup) {
+      if (!me) { location.replace('#signup'); return; }
+      if (!needsVerification()) { location.replace('#' + (nextRoute || 'app')); nextRoute = null; return; }
+    }
+    show('authView');
+    pageVerify();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  } else if (['login', 'signup', 'forgot', 'reset'].includes(r)) {
+    if (me && r !== 'reset') { location.replace('#app'); return; }
+    show('authView');
+    pageAuth(r, params);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  } else {
+    show('site');
+    renderSiteActions();
+    if (r === 'pricing') pagePricing(); else pageHome();
+    document.title = 'MASTER_TECH — Data, Airtime & Bills';
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+}
+function show(which) {
+  ['site', 'authView', 'shell'].forEach(id => { $('#' + id).hidden = id !== which; });
+  document.body.dataset.view = which;
+  if (which !== 'site') closeSiteMenu();
+  aiSync();
+}
+
+/* =====================================================================
+   PUBLIC SITE
+   ===================================================================== */
+function renderSiteActions() {
+  const menuRow = $('#siteMenu .row2');
+  if (menuRow) menuRow.innerHTML = me
+    ? '<button class="btn btn-primary" data-go="app" style="grid-column:1/-1">Open dashboard <i class="fa-solid fa-arrow-right"></i></button>'
+    : '<button class="btn btn-outline" data-go="login">Log in</button><button class="btn btn-primary" data-go="signup">Create account</button>';
+  $('#siteActions').innerHTML = me
+    ? `<button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button><button class="btn btn-primary" data-go="app">Dashboard <i class="fa-solid fa-arrow-right"></i></button>`
+    : `<button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button><button class="btn btn-ghost hide-sm" data-go="login">Log in</button><button class="btn btn-primary" data-go="signup">Get started</button>`;
+  applyTheme(document.documentElement.dataset.theme);
+}
+/* ---------- pricing helpers ---------- */
+function sizeGB(s) {
+  const m = /^([\d.]+)\s*(MB|GB|TB)$/i.exec(String(s || '').trim());
+  if (!m) return 0;
+  const v = parseFloat(m[1]), u = m[2].toUpperCase();
+  return u === 'MB' ? v / 1000 : u === 'TB' ? v * 1000 : v;
+}
+function perGB(p) { const g = sizeGB(p.size); return g ? p.price / g : Infinity; }
+function cheapestPerGB(list) { return list.reduce((b, p) => (!b || perGB(p) < perGB(b) ? p : b), null); }
+/** The best ₦/GB plan of every network + plan type, used for "Best value" badges. */
+function bestValueIds() {
+  const ids = new Set();
+  for (const n of NET_KEYS) for (const t of CAT.planTypes) {
+    const b = cheapestPerGB(CAT.plans.filter(p => p.network === n && p.type === t));
+    if (b) ids.add(b.id);
+  }
+  return ids;
+}
+/** Send the visitor to a purchase page; strangers sign up first and land on it afterwards. */
+function startOrder(route) {
+  if (me) return go(route);
+  nextRoute = route;
+  toast('Create a free account to finish your order. It takes 30 seconds.', 'info');
+  go('signup');
+}
+
+/* ---------- price explorer (home + pricing page) ---------- */
+function priceExplorer(id) {
+  return `<div class="px" id="${id}">
+    <div class="px-bar">
+      <div class="seg" data-px="net">${NET_KEYS.map((n, i) => `<button type="button" data-v="${esc(n)}" class="${i === 0 ? 'active' : ''}">${netLogo(n, 'xs')}${esc(n)}</button>`).join('')}</div>
+      <div class="px-tools">
+        <div class="chips" data-px="type">${['All', ...CAT.planTypes].map((t, i) => `<button type="button" class="chip ${i === 0 ? 'active' : ''}" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+        <select class="select" data-px-sort aria-label="Sort plans"><option value="price">Lowest price</option><option value="gb">Best value (₦/GB)</option><option value="size">Biggest bundle</option></select>
+      </div>
+    </div>
+    <div class="px-list" data-px-list></div>
+    <p class="px-note"><i class="fa-solid fa-circle-info"></i> Prices come straight from our store and update the moment they change. No hidden charges.</p>
+  </div>`;
+}
+function bindExplorer(id) {
+  const root = $('#' + id); if (!root) return;
+  const st = { net: NET_KEYS[0], type: 'All', sort: 'price' };
+  const best = bestValueIds();
+  const draw = () => {
+    $$('[data-px="net"] [data-v]', root).forEach(b => b.classList.toggle('active', b.dataset.v === st.net));
+    $$('[data-px="type"] [data-v]', root).forEach(b => b.classList.toggle('active', b.dataset.v === st.type));
+    const list = CAT.plans.filter(p => p.network === st.net && (st.type === 'All' || p.type === st.type));
+    const by = { price: (a, b) => a.price - b.price, gb: (a, b) => perGB(a) - perGB(b), size: (a, b) => sizeGB(b.size) - sizeGB(a.size) }[st.sort];
+    list.sort(by);
+    $('[data-px-list]', root).innerHTML = list.length
+      ? `<div class="px-row px-head"><span>Bundle</span><span>Value</span><span style="text-align:right">Price</span><span></span></div>` + list.map(p => `
+        <div class="px-row">
+          <div class="px-plan">${netLogo(p.network, 'sm')}<div><strong>${esc(p.size)}</strong>${best.has(p.id) ? '<span class="badge-best">Best value</span>' : ''}<small>${esc(p.type)} · ${esc(p.validity)}</small></div></div>
+          <div class="px-gb mono">${Number.isFinite(perGB(p)) ? fmt(Math.round(perGB(p))) + '<small>/GB</small>' : '—'}</div>
+          <div class="px-price mono">${fmt(p.price)}</div>
+          <button type="button" class="btn btn-soft btn-sm" data-buy="app/data?plan=${encodeURIComponent(p.id)}">Buy</button>
+        </div>`).join('')
+      : emptyState('fa-wifi', 'No plans here yet', `There are no ${st.type === 'All' ? '' : st.type + ' '}plans for ${st.net} right now.`);
+  };
+  root.addEventListener('click', e => {
+    const b = e.target.closest('[data-v]'); if (!b) return;
+    st[b.closest('[data-px]').dataset.px] = b.dataset.v; draw();
+  });
+  $('[data-px-sort]', root).addEventListener('change', e => { st.sort = e.target.value; draw(); });
+  draw();
+}
+
+/* ---------- hero quick-buy widget ---------- */
+function quickBuyCard() {
+  return `<div class="qb" id="qb">
+    <div class="qb-head">
+      <div class="seg" id="qbTabs"><button type="button" data-mode="data" class="active"><i class="fa-solid fa-wifi"></i> Data</button><button type="button" data-mode="airtime"><i class="fa-solid fa-mobile-screen-button"></i> Airtime</button></div>
+      <span class="live">Live prices</span>
+    </div>
+    <label class="label" for="qbPhone">Phone number</label>
+    <div class="input-wrap"><i class="fa-solid fa-phone lead"></i><input class="input mono" id="qbPhone" data-digits maxlength="11" inputmode="numeric" placeholder="0803 123 4567" autocomplete="tel"></div>
+    <div class="qb-hint" id="qbHint">We’ll detect the network as you type.</div>
+    <div class="qb-nets" id="qbNets"></div>
+    <div id="qbBody"></div>
+    <button type="button" class="btn btn-primary btn-lg btn-block" id="qbGo">Continue</button>
+    <p class="qb-foot"><i class="fa-solid fa-lock"></i> Approved with your PIN · automatic refund if delivery fails</p>
+  </div>`;
+}
+function bindQuickBuy() {
+  const root = $('#qb'); if (!root) return;
+  const disc = CFG.fees.airtimeDiscount;
+  const st = { mode: 'data', net: 'MTN', manual: false, plan: null, amount: 1000 };
+  const phone = $('#qbPhone');
+  const plansFor = net => {
+    const bySize = new Map();
+    for (const p of CAT.plans.filter(x => x.network === net)) {
+      const k = p.size; if (!bySize.has(k) || p.price < bySize.get(k).price) bySize.set(k, p);
+    }
+    return [...bySize.values()].sort((a, b) => sizeGB(a.size) - sizeGB(b.size)).slice(0, 6);
+  };
+  const draw = () => {
+    $$('#qbTabs [data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === st.mode));
+    $('#qbNets').innerHTML = NET_KEYS.map(n => `<button type="button" class="qb-net ${st.net === n ? 'active' : ''}" data-net="${esc(n)}" aria-pressed="${st.net === n}">${netLogo(n, 'sm')}<span>${esc(n)}</span></button>`).join('');
+    const go = $('#qbGo');
+    if (st.mode === 'data') {
+      const plans = plansFor(st.net);
+      if (!plans.some(p => p.id === st.plan?.id)) st.plan = plans.find(p => sizeGB(p.size) >= 1) || plans[0] || null;
+      $('#qbBody').innerHTML = plans.length
+        ? `<div class="qb-plans">${plans.map(p => `<button type="button" class="qb-plan ${st.plan?.id === p.id ? 'active' : ''}" data-qplan="${esc(p.id)}"><strong>${esc(p.size)}</strong><span>${esc(p.type)} · ${esc(p.validity)}</span><em class="mono">${fmt(p.price)}</em></button>`).join('')}</div>
+           <button type="button" class="qb-more" data-scroll="pricing">See all ${CAT.plans.filter(p => p.network === st.net).length} ${esc(st.net)} plans <i class="fa-solid fa-arrow-down"></i></button>`
+        : `<p class="muted" style="font-size:.86rem;margin-bottom:1rem">No ${esc(st.net)} plans available right now.</p>`;
+      go.disabled = !st.plan;
+      go.innerHTML = st.plan ? `Buy ${esc(st.net)} ${esc(st.plan.size)} · ${fmt(st.plan.price)} <i class="fa-solid fa-arrow-right"></i>` : 'No plans available';
+    } else {
+      const pay = round2(st.amount * (1 - disc));
+      $('#qbBody').innerHTML = `<div class="qb-amts">${[200, 500, 1000, 2000].map(v => `<button type="button" class="qb-plan qb-amt ${st.amount === v ? 'active' : ''}" data-qamt="${v}"><strong class="mono">${fmt(v)}</strong></button>`).join('')}</div>
+        <div class="qb-pay"><span>You pay <strong class="mono">${fmt2(pay)}</strong></span>${disc > 0 ? `<span class="pill success">Save ${fmt2(st.amount - pay)}</span>` : ''}</div>`;
+      go.disabled = false;
+      go.innerHTML = `Recharge ${esc(st.net)} ${fmt(st.amount)} <i class="fa-solid fa-arrow-right"></i>`;
+    }
+  };
+  const hint = (html, cls = '') => { const h = $('#qbHint'); h.className = 'qb-hint ' + cls; h.innerHTML = html; };
+  phone.addEventListener('input', () => {
+    const v = phone.value, det = detectNetwork(v);
+    if (det && !st.manual && det !== st.net) { st.net = det; draw(); }
+    if (!v) hint('We’ll detect the network as you type.');
+    else if (det) hint(`<i class="fa-solid fa-circle-check"></i> ${esc(det)} number detected`, 'ok');
+    else if (v.length >= 4) hint('<i class="fa-solid fa-circle-question"></i> Network not recognised. Pick it below.', 'warn');
+  });
+  root.addEventListener('click', e => {
+    const m = e.target.closest('[data-mode]'); if (m) { st.mode = m.dataset.mode; return draw(); }
+    const n = e.target.closest('[data-net]'); if (n) { st.net = n.dataset.net; st.manual = true; return draw(); }
+    const p = e.target.closest('[data-qplan]'); if (p) { st.plan = CAT.plans.find(x => x.id === p.dataset.qplan); return draw(); }
+    const a = e.target.closest('[data-qamt]'); if (a) { st.amount = +a.dataset.qamt; return draw(); }
+  });
+  $('#qbGo').addEventListener('click', () => {
+    const v = phone.value;
+    if (!isPhone(v)) {
+      hint('<i class="fa-solid fa-triangle-exclamation"></i> Enter a valid 11-digit number, e.g. 08031234567.', 'bad');
+      phone.classList.remove('shake'); void phone.offsetWidth; phone.classList.add('shake'); phone.focus();
+      return;
+    }
+    const q = `net=${encodeURIComponent(st.net)}&phone=${v}`;
+    startOrder(st.mode === 'data' ? `app/data?plan=${encodeURIComponent(st.plan.id)}&${q}` : `app/airtime?amount=${st.amount}&${q}`);
+  });
+  draw();
+}
+
+/* ---------- small landing helpers ---------- */
+function countUp(root) {
+  $$('[data-count]', root).forEach(el => {
+    const end = +el.dataset.count, pre = el.dataset.pre || '', suf = el.dataset.suf || '';
+    const show = v => { el.textContent = pre + Math.round(v).toLocaleString('en-NG') + suf; };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !end) return show(end);
+    const t0 = performance.now(), dur = 1100;
+    const step = t => { const k = Math.min(1, (t - t0) / dur); show(end * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  });
+}
+let revealObserver = null;
+function revealOnScroll(root) {
+  const els = $$('.reveal', root);
+  if (!('IntersectionObserver' in window)) { els.forEach(el => el.classList.add('in')); return; }
+  revealObserver?.disconnect();
+  revealObserver = new IntersectionObserver(entries => entries.forEach(en => {
+    if (!en.isIntersecting) return;
+    const el = en.target;
+    el.classList.add('in'); countUp(el); revealObserver.unobserve(el);
+    // Drop the reveal classes once the animation ends so hover effects and their timings work normally.
+    setTimeout(() => el.classList.remove('reveal', 'in'), 1100);
+  }), { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+  els.forEach(el => revealObserver.observe(el));
+}
+function faqs() {
+  return [
+    ['How fast is delivery?', 'Most data, airtime and bill orders complete within seconds of confirming with your transaction PIN. Your receipt, token or PIN appears on screen straight away.'],
+    ['What’s the difference between SME, Corporate and Gifting data?', 'They are different bundle types sold by the networks. SME and Corporate data are usually the cheapest and last 30 days. Gifting plans are bundles the network sends directly, with their own validity. Every price and validity is shown before you pay.'],
+    ['Can I see prices before signing up?', 'Yes. Every plan and price is listed on this page and on the Pricing page. What you see is exactly what you pay.'],
+    ['How do I fund my wallet?', CFG.paystack
+      ? 'Open Wallet, enter the amount and pay with your card, bank transfer or USSD through Paystack’s secure page. A small payment charge is shown before you pay, and your wallet is credited as soon as the payment is confirmed.'
+      : 'Open Wallet in the app. If online funding isn’t available yet, contact our support team on WhatsApp and we’ll help you add money.'],
+    ['What is a transaction PIN?', 'A 4-digit code you set once and enter to approve every purchase. It keeps your wallet safe even if someone gets into your account. Five wrong tries lock purchases for 15 minutes.'],
+    ['What if an order fails?', 'If the network can’t complete your order, the full amount goes back to your wallet automatically and the order shows as failed in your history. If an order is still processing, we confirm it with the network and either complete it or refund you automatically within minutes. You don’t need to contact anyone.'],
+    ['Can I buy for another number, meter or decoder?', 'Yes. Enter any Nigerian number, meter or smartcard. Tick “Save as beneficiary” to repeat the order with one tap next time.'],
+    ['How does the referral programme work?', `Share your referral code. When a friend joins with it and buys at least ${fmt(CFG.fees.referralMinSpend)} on the app, ${fmt(CFG.fees.referralBonus)} lands in your wallet${CFG.rewards?.enabled && CFG.rewards.referralCommission > 0 ? `, and you earn ${Math.round(CFG.rewards.referralCommission * 1000) / 10}% of every purchase they make after that` : ''}.`],
+    ...(CFG.rewards?.enabled && CFG.rewards.agent?.enabled ? [['Can I make money with MASTER_TECH?', 'Yes. Become an agent from the Earn & rewards page to buy data, airtime, cable TV and exam PINs at lower prices, then resell to your friends and customers and keep the difference. Everyone also earns cashback on purchases.']] : []),
+  ];
+}
+
+/* ---------- home page ---------- */
+function pageHome() {
+  const disc = Math.round(CFG.fees.airtimeDiscount * 100);
+  const best = NET_KEYS.map(n => ({ net: n, plan: cheapestPerGB(CAT.plans.filter(p => p.network === n)) })).filter(x => x.plan);
+  const lowestGB = best.length ? Math.round(Math.min(...best.map(b => perGB(b.plan)))) : 0;
+  const brands = [
+    ...NET_KEYS.map(n => [n, NET_STYLE[n].color]),
+    ['DStv', CABLE_COLOR.DStv], ['GOtv', CABLE_COLOR.GOtv], ['StarTimes', CABLE_COLOR.StarTimes],
+    ...CAT.discos.map(d => [d.short, '#D97706']),
+    ['WAEC', EXAM_COLOR.waec], ['NECO', EXAM_COLOR.neco], ['NABTEB', EXAM_COLOR.nabteb], ['JAMB', EXAM_COLOR.jamb],
+  ];
+  const mq = brands.map(([t, c]) => `<span class="mq-item"><span class="mq-dot" style="background:${c}"></span>${esc(t)}</span>`).join('');
+  const wa = `https://wa.me/${encodeURIComponent(CFG.support.whatsapp)}`;
+
+  $('#siteMain').innerHTML = `
+  <section class="hero2"><div class="container hero2-grid">
+    <div class="hero2-copy fade-in">
+      <div class="eyebrow-glass"><span>ACTIVE</span> Data, airtime, power, TV & exam PINs</div>
+      <h1>Cheap data. Instant bills. <span class="grad-text">Zero stress.</span></h1>
+      <p class="lead">${lowestGB ? `Data from <strong>${fmt(lowestGB)}/GB</strong>, ` : ''}${disc ? `${disc}% off every airtime top-up, ` : ''}and electricity, cable TV and exam PINs, all from one PIN-protected wallet. Try it right here. Nothing to download.</p>
+      <div class="hero-ctas">
+        <button class="btn btn-accent btn-lg" data-go="${me ? 'app' : 'signup'}">${me ? 'Open dashboard' : 'Create free account'} <i class="fa-solid fa-arrow-right"></i></button>
+        <button class="btn btn-glass btn-lg" data-scroll="pricing"><i class="fa-solid fa-tags"></i> See all prices</button>
+      </div>
+      <div class="hero-checks"><span><i class="fa-solid fa-circle-check"></i>Delivered in seconds</span><span><i class="fa-solid fa-circle-check"></i>Auto-refund on failure</span><span><i class="fa-solid fa-circle-check"></i>${CFG.fees.welcomeBonus > 0 ? (CFG.fees.welcomeReferrals > 0 ? 'Welcome gift for inviting friends' : 'Welcome gift on sign-up') : 'Free to join'}</span></div>
+    </div>
+    <div class="qb-wrap">
+      ${quickBuyCard()}
+      <div class="float-card fc-1" aria-hidden="true"><span class="fc-ic" style="background:var(--success-50);color:var(--success)"><i class="fa-solid fa-check"></i></span><div>Data delivered<small>MTN · 2GB · 3s</small></div></div>
+      <div class="float-card fc-2" aria-hidden="true"><span class="fc-ic" style="background:#FEF1DC;color:#D97706"><i class="fa-solid fa-bolt"></i></span><div>Token ready<small>4521 •••• •••• 0938</small></div></div>
+    </div>
+  </div></section>
+
+  <div class="container">
+    <div class="stat-strip reveal">
+      <div class="ss"><b data-count="${CAT.plans.length}">${CAT.plans.length}</b><span>Data plans, priced live</span></div>
+      <div class="ss"><b data-count="${NET_KEYS.length}">${NET_KEYS.length}</b><span>Mobile networks</span></div>
+      <div class="ss"><b data-count="${CAT.discos.length}">${CAT.discos.length}</b><span>Electricity DisCos</span></div>
+      <div class="ss"><b data-count="${lowestGB}" data-pre="₦">${fmt(lowestGB)}</b><span>Lowest price per GB</span></div>
+    </div>
+  </div>
+
+  <div class="marquee" aria-label="Supported networks and billers"><div class="mq-track">${mq}<span aria-hidden="true" style="display:contents">${mq}</span></div></div>
+
+  <section class="section family"><div class="container family-grid">
+    <figure class="family-photo reveal">
+      <img src="/images/happy-nigerian-family.jpg" width="1400" height="1050" loading="lazy" decoding="async" alt="A happy Nigerian family in matching orange agbada and fila, laughing together">
+      <figcaption>Photo: Lanre Agboola, Pexels</figcaption>
+    </figure>
+    <div class="family-copy reveal">
+      <span class="eyebrow">Made for Nigerian families</span>
+      <h2>Keep the whole family connected and smiling</h2>
+      <p>Data for the children’s school work, airtime for mummy and daddy, light for the house and DStv or GOtv for movie night, all paid from one wallet in seconds.</p>
+      <ul class="family-points">
+        <li><i class="fa-solid fa-circle-check"></i>Save numbers and buy for the whole family in one tap</li>
+        <li><i class="fa-solid fa-circle-check"></i>Earn cashback every time you buy</li>
+        <li><i class="fa-solid fa-circle-check"></i>Become an agent and earn by reselling to friends and neighbours</li>
+      </ul>
+      <button class="btn btn-primary btn-lg" data-go="${me ? 'app' : 'signup'}">${me ? 'Go to my dashboard' : 'Create free account'} <i class="fa-solid fa-arrow-right"></i></button>
+    </div>
+  </div></section>
+
+  <section class="section" id="services"><div class="container">
+    <div class="sec-head reveal"><div class="kicker">Services</div><h2>One wallet. Every recharge.</h2><p>Stop juggling USSD codes, bank apps and kiosks. Everything you top up lives here.</p></div>
+    <div class="bento">
+      <button class="bx bx-lg reveal" data-go="app/data" style="--c:${SVC.data.color}">
+        <span class="bx-ic"><i class="fa-solid fa-wifi"></i></span>
+        <h3>Cheap data on every network</h3>
+        <p>SME, Corporate and Gifting bundles on MTN, Airtel, Glo and 9mobile. These are today’s best deals:</p>
+        <div class="mini-prices">${best.map(b => `<div class="mp">${netLogo(b.net, 'sm')}<span>${esc(b.plan.size)} <small class="faint">${esc(b.plan.type)}</small></span><span class="mono">${fmt(b.plan.price)}</span></div>`).join('')}</div>
+        <span class="go">Buy data <i class="fa-solid fa-arrow-right"></i></span>
+      </button>
+      <button class="bx reveal" data-go="app/airtime" style="--c:${SVC.airtime.color}">
+        <span class="bx-ic"><i class="fa-solid fa-mobile-screen-button"></i></span>
+        <h3>Airtime${disc ? `, ${disc}% cheaper` : ''}</h3>
+        <p>Recharge any number from ₦50. ${disc ? `Pay ₦${(1000 * (1 - CFG.fees.airtimeDiscount)).toLocaleString('en-NG')} for ₦1,000 airtime.` : ''}</p>
+        <span class="go">Top up <i class="fa-solid fa-arrow-right"></i></span>
+      </button>
+      <button class="bx reveal" data-go="app/electricity" style="--c:${SVC.electricity.color}">
+        <span class="bx-ic"><i class="fa-solid fa-bolt"></i></span>
+        <h3>Electricity tokens</h3>
+        <p>Prepaid and postpaid for all ${CAT.discos.length} DisCos. Meter verified before you pay.</p>
+        <div class="token-mock">4521 8890 1276 3345 0938</div>
+        <span class="go">Pay electricity <i class="fa-solid fa-arrow-right"></i></span>
+      </button>
+      <button class="bx reveal" data-go="app/cable" style="--c:${SVC.cable.color}">
+        <span class="bx-ic"><i class="fa-solid fa-tv"></i></span>
+        <h3>Cable TV</h3>
+        <p>Renew DStv, GOtv and StarTimes in seconds. We confirm the decoder name first.</p>
+        <span class="go">Renew now <i class="fa-solid fa-arrow-right"></i></span>
+      </button>
+      <button class="bx reveal" data-go="app/exam" style="--c:${SVC.exam.color}">
+        <span class="bx-ic"><i class="fa-solid fa-graduation-cap"></i></span>
+        <h3>Exam PINs</h3>
+        <p>WAEC, NECO and NABTEB result checkers and JAMB e-PINs, shown on screen instantly.</p>
+        <span class="go">Get PINs <i class="fa-solid fa-arrow-right"></i></span>
+      </button>
+      ${CFG.sellAirtime?.enabled ? `<button class="bx bx-wide reveal" data-go="app/sell" style="--c:${SVC.sellairtime.color}">
+        <span class="bx-ic"><i class="fa-solid fa-money-bill-transfer"></i></span>
+        <h3>Sell airtime for cash, up to ${Math.round(CFG.sellAirtime.bestRate * 100)}% back</h3>
+        <p>Got airtime you don’t need? Send it to us and get paid into your wallet or your bank account.</p>
+        <span class="go">Sell airtime <i class="fa-solid fa-arrow-right"></i></span>
+      </button>` : ''}
+      <button class="bx bx-wide reveal" data-go="app/referrals" style="--c:#FF6A3D">
+        <span class="bx-ic"><i class="fa-solid fa-gift"></i></span>
+        <h3>Refer friends, earn ${fmt(CFG.fees.referralBonus)} each</h3>
+        <p>Share your link. When a friend joins with your code, the bonus lands in your wallet. There’s no limit.</p>
+        <span class="go">Start earning <i class="fa-solid fa-arrow-right"></i></span>
+      </button>
+    </div>
+  </div></section>
+
+  <section class="section alt" id="pricing"><div class="container">
+    <div class="sec-head reveal"><div class="kicker">Pricing</div><h2>Every price, out in the open</h2><p>Compare every plan before you sign up. The cheapest price per GB on each network is shown below.</p></div>
+    <div class="deals reveal">${best.map(b => `<div class="deal"><div class="d-top">${netLogo(b.net, 'sm')}${esc(b.net)}</div><div class="d-gb">${fmt(Math.round(perGB(b.plan)))}<small>/GB</small></div><div class="d-sub">${esc(b.plan.size)} ${esc(b.plan.type)} · ${esc(b.plan.validity)} · ${fmt(b.plan.price)}</div><button type="button" class="btn btn-primary btn-sm" data-buy="app/data?plan=${encodeURIComponent(b.plan.id)}">Buy this deal</button></div>`).join('')}</div>
+    <div class="reveal">${priceExplorer('homePx')}</div>
+  </div></section>
+
+  ${disc > 0 ? `<section class="section"><div class="container">
+    <div class="calc card reveal">
+      <div>
+        <div class="kicker" style="color:var(--brand);font-size:.78rem;font-weight:800;letter-spacing:.12em;text-transform:uppercase;margin-bottom:.6rem">Savings calculator</div>
+        <h2 style="font-size:clamp(1.5rem,3vw,2rem);margin-bottom:.6rem">How much could you save on airtime?</h2>
+        <p class="muted" style="margin-bottom:1.4rem">Drag to set what your household spends on airtime each month.</p>
+        <label class="label" for="calcRange">Monthly airtime spend: <strong class="mono" id="calcSpend"></strong></label>
+        <input type="range" class="range" id="calcRange" min="500" max="50000" step="500" value="5000">
+        <div class="calc-scale"><span>₦500</span><span>₦50,000</span></div>
+      </div>
+      <div class="calc-out"><small>You’d save every year</small><b id="calcYear"></b><span id="calcMonth"></span>
+        <button class="btn btn-white btn-block" style="margin-top:1.2rem" data-go="${me ? 'app/airtime' : 'signup'}">${me ? 'Buy airtime' : 'Start saving'} <i class="fa-solid fa-arrow-right"></i></button></div>
+    </div>
+  </div></section>` : ''}
+
+  <section class="section ${disc > 0 ? 'alt' : ''}" id="how"><div class="container">
+    <div class="sec-head reveal"><div class="kicker">How it works</div><h2>From sign-up to delivered in under a minute</h2></div>
+    <div class="steps2">
+      <div class="st2 reveal"><div class="st2-ic"><i class="fa-solid fa-user-plus"></i><em>1</em></div><h4>Create a free account</h4><p>Your name, email and phone number. No documents, no fees.</p></div>
+      <div class="st2 reveal"><div class="st2-ic"><i class="fa-solid fa-building-columns"></i><em>2</em></div><h4>Fund your wallet</h4><p>Pay by card, bank transfer or USSD through Paystack, and your wallet is credited automatically.</p></div>
+      <div class="st2 reveal"><div class="st2-ic"><i class="fa-solid fa-paper-plane"></i><em>3</em></div><h4>Pay and it’s delivered</h4><p>Pick a service, enter your PIN, and the receipt and token appear instantly.</p></div>
+    </div>
+  </div></section>
+
+  <section class="section"><div class="container">
+    <div class="sec-head reveal"><div class="kicker">Why ${brandHTML()}</div><h2>Built so your money is never stuck</h2></div>
+    <div class="why">
+      <div class="sec-panel reveal">
+        <span class="pill" style="background:rgba(255,255,255,.12);color:#fff"><i class="fa-solid fa-shield-halved"></i> Security</span>
+        <h3>Your wallet, locked down</h3>
+        <ul class="sec-list">
+          <li><i class="fa-solid fa-fingerprint"></i><div><strong>PIN on every purchase</strong><small>Five wrong tries lock purchases for 15 minutes.</small></div></li>
+          <li><i class="fa-solid fa-key"></i><div><strong>Passwords never stored in plain text</strong><small>Passwords and PINs are salted and hashed with scrypt.</small></div></li>
+          <li><i class="fa-solid fa-cookie-bite"></i><div><strong>Secure sessions</strong><small>Sign-in cookies that scripts can’t read, plus protection against cross-site attacks.</small></div></li>
+          <li><i class="fa-solid fa-scale-balanced"></i><div><strong>Exact accounting</strong><small>Every naira is recorded to the kobo, and your balance can never go below zero.</small></div></li>
+        </ul>
+      </div>
+      <div class="why-grid">
+        <div class="card feat reveal"><i class="fa-solid fa-rotate-left"></i><h4>Automatic refunds</h4><p>If a provider can’t deliver, your money returns to your wallet instantly.</p></div>
+        <div class="card feat reveal"><i class="fa-solid fa-address-book"></i><h4>Saved beneficiaries</h4><p>Numbers, meters and decoders saved. Repeat any order in one tap.</p></div>
+        <div class="card feat reveal"><i class="fa-solid fa-receipt"></i><h4>Receipts you can share</h4><p>Print, save or share any receipt. Download your full history as CSV.</p></div>
+        <div class="card feat reveal"><i class="fa-solid fa-mobile-screen"></i><h4>Install it like an app</h4><p>Add ${brandHTML()} to your home screen. No Play Store needed.</p></div>
+      </div>
+    </div>
+  </div></section>
+
+  <section class="section alt"><div class="container">
+    <div class="sec-head reveal"><div class="kicker">Made for you</div><h2>Whoever you are, it just works</h2></div>
+    <div class="personas">
+      <div class="persona reveal"><span class="ps-ic" style="--c:#7C3AED"><i class="fa-solid fa-user"></i></span><h4>Everyday users</h4><p>Cheaper data and airtime than buying from your network directly, on your schedule.</p></div>
+      <div class="persona reveal"><span class="ps-ic" style="--c:#059669"><i class="fa-solid fa-graduation-cap"></i></span><h4>Students</h4><p>Exam PINs, result checkers and data bundles that last the whole month.</p></div>
+      <div class="persona reveal"><span class="ps-ic" style="--c:#D97706"><i class="fa-solid fa-house-chimney"></i></span><h4>Families</h4><p>Keep the lights on and the decoder running for everyone at home.</p></div>
+      <div class="persona reveal"><span class="ps-ic" style="--c:#DB2777"><i class="fa-solid fa-store"></i></span><h4>Small businesses</h4><p>Buy for customers, save their numbers, and export statements for your records.</p></div>
+    </div>
+  </div></section>
+
+  <section class="section" id="about"><div class="container about-grid">${aboutContent()}</div></section>
+
+  <section class="section" id="faq"><div class="container faq2">
+    <div class="faq2-side reveal">
+      <div class="kicker" style="color:var(--brand);font-size:.78rem;font-weight:800;letter-spacing:.12em;text-transform:uppercase;margin-bottom:.7rem">FAQ</div>
+      <h2 style="font-size:clamp(1.7rem,3.4vw,2.4rem);margin-bottom:.7rem">Questions? Answered.</h2>
+      <p class="muted">Can’t find what you need? A real person will help.</p>
+      <div class="help-card">
+        <a class="btn btn-block wa-btn" href="${esc(wa)}" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i> Chat on WhatsApp</a>
+        <a class="btn btn-outline btn-block" style="margin-top:.5rem" href="mailto:${esc(CFG.support.email)}"><i class="fa-solid fa-envelope"></i> ${esc(CFG.support.email)}</a>
+      </div>
+    </div>
+    <div class="faq-list reveal">${faqs().map(([q, a], i) => `<details class="faq" ${i === 0 ? 'open' : ''}><summary>${esc(q)}<i class="fa-solid fa-chevron-down"></i></summary><p>${esc(a)}</p></details>`).join('')}</div>
+  </div></section>
+
+  <section class="section" style="padding-top:0"><div class="container">
+    <div class="cta-band reveal"><div style="position:relative"><h2>Ready to stop overpaying?</h2><p>Join ${brandHTML()} in seconds${CFG.fees.welcomeBonus > 0 ? ' and get a welcome gift' : ''}. Install it on your phone too.</p></div>
+      <div class="cta-actions">
+        <button class="btn btn-white btn-lg" data-go="${me ? 'app' : 'signup'}">${me ? 'Open dashboard' : 'Create free account'} <i class="fa-solid fa-arrow-right"></i></button>
+        <button class="btn btn-glass btn-lg" data-install><i class="fa-solid fa-download"></i> Install app</button>
+      </div>
+    </div>
+  </div></section>`;
+
+  bindQuickBuy();
+  bindExplorer('homePx');
+  const range = $('#calcRange');
+  if (range) {
+    const upd = () => {
+      const m = +range.value, save = m * CFG.fees.airtimeDiscount;
+      $('#calcSpend').textContent = fmt(m);
+      $('#calcYear').textContent = fmt(Math.round(save * 12));
+      $('#calcMonth').textContent = `That’s ${fmt(Math.round(save))} back every month`;
+      range.style.setProperty('--p', ((m - range.min) / (range.max - range.min) * 100) + '%');
+    };
+    range.addEventListener('input', upd); upd();
+  }
+  revealOnScroll($('#siteMain'));
+}
+function pagePricing() {
+  $('#siteMain').innerHTML = `<section class="section"><div class="container">
+    <div class="sec-head"><div class="kicker">Pricing</div><h2>Data plan prices</h2><p>Live prices for every network. ${CFG.fees.airtimeDiscount > 0 ? `Airtime comes with ${Math.round(CFG.fees.airtimeDiscount * 100)}% off.` : ''}</p></div>
+    ${priceExplorer('pp')}
+    <div style="text-align:center; margin-top:2rem;"><button class="btn btn-primary btn-lg" data-buy="app/data">Buy data now <i class="fa-solid fa-arrow-right"></i></button></div>
+  </div></section>`;
+  bindExplorer('pp');
+}
+
+/* ---------- install as an app (PWA) ---------- */
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+window.addEventListener('appinstalled', () => { installEvt = null; toast('MASTER_TECH installed. Find it on your home screen.'); });
+async function installApp() {
+  if (installEvt) {
+    const evt = installEvt; installEvt = null;
+    try { await evt.prompt(); await evt.userChoice; return; } catch { /* browser refused the prompt: show the manual steps below */ }
+  }
+  if (matchMedia('(display-mode: standalone)').matches) return toast('You’re already using the installed app.', 'info');
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-mobile-screen"></i></span><div><h3>Install ${brandHTML()}</h3><p>Get one-tap access from your home screen.</p></div></div>
+    <ol class="install-steps">${ios
+      ? '<li>Open this site in <strong>Safari</strong>.</li><li>Tap the <strong>Share</strong> button <i class="fa-solid fa-arrow-up-from-bracket"></i>.</li><li>Choose <strong>Add to Home Screen</strong>.</li>'
+      : '<li>Open this site in <strong>Chrome</strong> or <strong>Edge</strong>.</li><li>Tap the menu <i class="fa-solid fa-ellipsis-vertical"></i> at the top right.</li><li>Choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>'}</ol>
+    <button class="btn btn-primary btn-block" data-close>Got it</button>`);
+}
+function openLegal(type) {
+  const terms = type === 'terms';
+  openModal(`<h3>${terms ? 'Terms of use' : 'Privacy policy'}</h3><div class="muted" style="font-size:.9rem; display:flex; flex-direction:column; gap:.8rem; margin-top:1rem;">
+    ${terms ? `
+      <p><strong>Wallet.</strong> Wallet funds can only be used to pay for services on MASTER_TECH and are not transferable between accounts.</p>
+      <p><strong>Delivery.</strong> Orders are delivered to the phone, meter or smartcard number you enter. Please double-check details — completed deliveries to a wrong number can’t be reversed.</p>
+      <p><strong>Failed orders.</strong> If a provider can’t complete an order, the amount is refunded to your wallet automatically.</p>
+      <p><strong>Wallet funding.</strong> Payments are processed by Paystack. A small payment charge, shown before you pay, covers the processing fee.</p>
+      <p><strong>Rewards and agents.</strong> The welcome gift stays locked, and cannot be spent or withdrawn, until the friends you referred have made the qualifying purchases shown in the app. Referral bonuses are paid only after the referred friend has made qualifying purchases. Welcome gifts, cashback and referral rewards are promotional, can change or end at any time, and may be reversed for refunded orders or misuse. The agent upgrade fee is a one-off charge.</p>
+      <p><strong>Selling airtime.</strong> Airtime sales are checked by our team before payment. Airtime must come from a SIM registered in your own name; we may decline sales we can’t verify.</p>
+      ${CFG.demoMode ? '<p><strong>Demo mode.</strong> This deployment simulates payments and deliveries.</p>' : ''}`
+    : `
+      <p><strong>What we store.</strong> Your name, email, phone number, saved beneficiaries and transaction history. If you sell airtime, also the SIM’s registered name and the bank account you choose for payouts.</p>
+      <p><strong>Payments.</strong> Card and bank payments are handled by Paystack. We never see or store your card details.</p>
+      <p><strong>Chat assistant.</strong> Messages you send to the chat assistant, with your balance and recent orders so it can help you, are processed by our AI service provider. Don’t share passwords or PINs in the chat.</p>
+      <p><strong>Security.</strong> Passwords and transaction PINs are stored as salted one-way hashes, never in plain text.</p>
+      <p><strong>Contact.</strong> Questions about your data: ${esc(CFG.support.email)}.</p>`}
+  </div><button class="btn btn-primary btn-block" style="margin-top:1.4rem;" data-close>Got it</button>`);
+}
+
+/* =====================================================================
+   AUTH
+   ===================================================================== */
+function pageAuth(mode, params) {
+  const bonus = CFG.fees.welcomeBonus;
+  const art = `<div class="auth-art">
+    <button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name">${brandHTML()}</span></button>
+    <div style="position:relative"><h2>One wallet for data, airtime and every bill.</h2>
+      <ul><li><i class="fa-solid fa-bolt-lightning"></i>Instant delivery, day or night</li><li><i class="fa-solid fa-fingerprint"></i>PIN-protected transactions</li><li><i class="fa-solid fa-rotate-left"></i>Automatic refunds on failed orders</li>${bonus > 0 ? '<li><i class="fa-solid fa-gift"></i>A welcome gift for new members</li>' : ''}</ul></div>
+    <small style="opacity:.6; position:relative">© ${new Date().getFullYear()} MASTER_TECH</small></div>`;
+  const top = `<div class="auth-top"><button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name">${brandHTML()}</span></button><button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button></div>`;
+  const pw = (name, ph, ac) => `<div class="input-wrap"><i class="fa-solid fa-lock lead"></i><input class="input" type="password" name="${name}" placeholder="${ph}" autocomplete="${ac}"><span class="trail"><button type="button" class="pw-toggle" data-pw aria-label="Show password"><i class="fa-solid fa-eye"></i></button></span></div>`;
+  let body = '';
+  if (mode === 'login') body = `
+    <h1>Welcome back</h1><p class="muted">Log in to your MASTER_TECH wallet.</p>
+    <form id="authForm" novalidate>
+      <div class="field"><label>Email or phone number</label><div class="input-wrap"><i class="fa-solid fa-user lead"></i><input class="input" name="id" placeholder="you@example.com or 080…" autocomplete="username"></div><div class="err"></div></div>
+      <div class="field"><label style="display:flex;justify-content:space-between;">Password <a href="#forgot" style="font-weight:700">Forgot?</a></label>${pw('password', 'Your password', 'current-password')}<div class="err"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">Log in</button>
+    </form>
+    <p class="auth-alt">New here? <a href="#signup"><strong>Create an account</strong></a></p>`;
+  else if (mode === 'signup') body = `
+    <h1>Create your account</h1><p class="muted">Get started free${bonus > 0 ? (CFG.fees.welcomeReferrals > 0 ? ' — plus a welcome gift you unlock by inviting friends' : ' — plus a welcome gift once you verify your email') : ''}.</p>
+    ${CFG.signupsOpen === false ? '<div class="notice" style="background:var(--warn-50);border-color:color-mix(in srgb,var(--warn) 25%,transparent)"><strong>New sign-ups are paused right now.</strong> Please check back soon.</div>' : ''}
+    <form id="authForm" novalidate>
+      <div class="field"><label>Full name</label><div class="input-wrap"><i class="fa-solid fa-user lead"></i><input class="input" name="name" placeholder="Ada Okafor" autocomplete="name"></div><div class="err"></div></div>
+      <div class="row2">
+        <div class="field"><label>Email</label><input class="input" name="email" type="email" placeholder="you@example.com" autocomplete="email"><div class="err"></div></div>
+        <div class="field"><label>Phone number</label><input class="input" name="phone" type="tel" maxlength="18" inputmode="tel" placeholder="08012345678" autocomplete="tel"><div class="err"></div></div>
+      </div>
+      <div class="field"><label>Password</label>${pw('password', 'At least 8 characters', 'new-password')}<div class="hint" id="pwStrength"></div><div class="err"></div></div>
+      <div class="field"><label>Referral code <span class="faint">(optional)</span></label><div class="input-wrap"><i class="fa-solid fa-gift lead"></i><input class="input" name="ref" placeholder="e.g. ADA4K9" value="${esc((params.get('ref') || '').toUpperCase())}" style="text-transform:uppercase"></div><div class="err"></div></div>
+      <div class="field" style="margin-bottom:.4rem"><label class="check" style="margin:0"><input type="checkbox" name="agree"> <span>I agree to the <a href="#terms" data-legal="terms">Terms</a> and <a href="#privacy" data-legal="privacy">Privacy policy</a></span></label><div class="err"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit" style="margin-top:.8rem">Create account</button>
+    </form>
+    <p class="auth-alt">Already have an account? <a href="#login"><strong>Log in</strong></a></p>`;
+  else if (mode === 'forgot') body = `
+    <h1>Reset password</h1><p class="muted">Enter the email or phone number on your account and we’ll send a reset link to your email.</p>
+    <div id="resetNotice"></div>
+    <form id="authForm" novalidate>
+      <div class="field"><label>Email or phone number</label><div class="input-wrap"><i class="fa-solid fa-user lead"></i><input class="input" name="id" placeholder="you@example.com or 080…" autocomplete="username"></div><div class="err"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">Send reset link</button>
+    </form>
+    <p class="auth-alt"><a href="#login"><i class="fa-solid fa-arrow-left"></i> Back to log in</a></p>`;
+  else body = `
+    <h1>Choose a new password</h1><p class="muted">For your security, you’ll be signed out of all devices.</p>
+    <form id="authForm" novalidate>
+      <div class="field"><label>New password</label>${pw('password', 'At least 8 characters', 'new-password')}<div class="err"></div></div>
+      <div class="field"><label>Confirm password</label>${pw('confirm', 'Repeat password', 'new-password')}<div class="err"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">Update password</button>
+    </form>
+    <p class="auth-alt"><a href="#login"><i class="fa-solid fa-arrow-left"></i> Back to log in</a></p>`;
+
+  $('#authView').innerHTML = `<div class="auth">${art}<div class="auth-form-side">${top}<div class="auth-box fade-in">${body}</div></div></div>`;
+  document.title = { login: 'Log in', signup: 'Sign up', forgot: 'Reset password', reset: 'New password' }[mode] + ' · MASTER_TECH';
+  applyTheme(document.documentElement.dataset.theme);
+  const form = $('#authForm');
+  form.elements[0]?.focus();
+  $$('[data-pw]', form).forEach(b => b.addEventListener('click', () => {
+    const inp = b.closest('.input-wrap').querySelector('input');
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+    b.innerHTML = `<i class="fa-solid ${inp.type === 'password' ? 'fa-eye' : 'fa-eye-slash'}"></i>`;
+  }));
+  if (mode === 'signup') {
+    form.elements.password.addEventListener('input', e => {
+      const v = e.target.value; let s = 0;
+      if (v.length >= 8) s++; if (/[A-Z]/.test(v) && /[a-z]/.test(v)) s++; if (/\d/.test(v)) s++; if (/[^A-Za-z0-9]/.test(v)) s++;
+      const lbl = ['Too weak', 'Weak', 'Fair', 'Good', 'Strong'][s]; const col = ['var(--danger)', 'var(--danger)', 'var(--warn)', 'var(--success)', 'var(--success)'][s];
+      $('#pwStrength').innerHTML = v ? `Strength: <strong style="color:${col}">${lbl}</strong>` : '';
+    });
+  }
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const btn = form.querySelector('[type=submit]');
+    const f = form.elements;
+    try {
+      if (mode === 'login') {
+        const id = f.id.value.trim(), password = f.password.value;
+        let ok = true;
+        if (!id) { fieldError(form, 'id', 'Enter your email or phone number.'); ok = false; }
+        if (!password) { fieldError(form, 'password', 'Enter your password.'); ok = false; }
+        if (!ok) return;
+        setBusy(btn, true, 'Logging in…');
+        const r = await api('/auth/login', { method: 'POST', body: { id, password } });
+        me = r.user; toast(`Welcome back, ${firstName(me.name)}!`);
+        const dest = nextRoute || 'app'; nextRoute = null; go(dest);
+      } else if (mode === 'signup') {
+        const body = { name: f.name.value.trim(), email: f.email.value.trim(), phone: normalizePhone(f.phone.value), password: f.password.value, ref: f.ref.value.trim(), agree: f.agree.checked };
+        let ok = true;
+        if (body.name.split(/\s+/).length < 2) { fieldError(form, 'name', 'Enter your first and last name.'); ok = false; }
+        if (!isEmail(body.email)) { fieldError(form, 'email', 'Enter a valid email address.'); ok = false; }
+        if (!isPhone(body.phone)) { fieldError(form, 'phone', 'Enter a valid 11-digit number.'); ok = false; }
+        if (body.password.length < 8) { fieldError(form, 'password', 'Use at least 8 characters.'); ok = false; }
+        if (!body.agree) { fieldError(form, 'agree', 'Please accept the terms to continue.'); ok = false; }
+        if (!ok) return;
+        setBusy(btn, true, 'Creating account…');
+        const r = await api('/auth/signup', { method: 'POST', body });
+        if (r.pending) {   // no account yet: it is created when the emailed code is entered
+          pendingVerification = { ...r.verification, signup: true };
+          toast(`We sent a 6-digit code to ${r.verification.email}.`, 'info');
+          go('verify');
+        } else if (r.verification) {
+          me = r.user;
+          pendingVerification = r.verification;
+          toast(`Account created. We sent a 6-digit code to ${r.verification.email}.`, 'info');
+          go('verify');
+        } else {
+          me = r.user;
+          toast(me.role === 'admin' ? 'Account created. You’re the admin of this store.' : `Welcome to MASTER_TECH, ${firstName(me.name)}!`);
+          const dest = nextRoute || 'app'; nextRoute = null; go(dest);
+        }
+      } else if (mode === 'forgot') {
+        const id = f.id.value.trim();
+        if (!isEmail(id.toLowerCase()) && !isPhone(normalizePhone(id))) return fieldError(form, 'id', 'Enter your account email or phone number.');
+        setBusy(btn, true, 'Sending…');
+        const r = await api('/auth/forgot', { method: 'POST', body: { id } });
+        setBusy(btn, false);
+        $('#resetNotice').innerHTML = `<div class="notice"><strong>${esc(r.message)}</strong>${r.devResetLink ? `<br><span class="faint">Demo mode — no email is sent. Use this link:</span><br><a href="${esc(r.devResetLink)}">${esc(r.devResetLink)}</a>` : ''}</div>`;
+      } else {
+        const token = params.get('token') || '';
+        if (f.password.value.length < 8) return fieldError(form, 'password', 'Use at least 8 characters.');
+        if (f.password.value !== f.confirm.value) return fieldError(form, 'confirm', 'Passwords don’t match.');
+        setBusy(btn, true, 'Updating…');
+        await api('/auth/reset', { method: 'POST', body: { token, password: f.password.value } });
+        me = null;
+        toast('Password updated. Log in with your new password.');
+        go('login');
+      }
+    } catch (err) {
+      setBusy(btn, false);
+      showFormError(form, err);
+    }
+  });
+}
+async function logout() {
+  try { await api('/auth/logout', { method: 'POST', body: {} }); } catch { /* ignore */ }
+  try { sessionStorage.removeItem(aiStoreKey()); } catch { /* private mode */ }
+  if (AI.open) aiToggle(false);
+  me = null; TXN_CACHE.clear(); closeModal();
+  toast('You’ve been logged out.', 'info'); go('');
+}
+
+/* =====================================================================
+   APP SHELL
+   ===================================================================== */
+function renderShell(parts) {
+  const route = parts.slice(0, 2).join('/');
+  const key = parts[0] === 'admin' ? 'admin' : (parts[1] || 'app');
+  const title = parts[0] === 'admin' ? 'Admin' : (TITLES[key] || 'Dashboard');
+  $('#topTitle').textContent = title;
+  document.title = `${title} · MASTER_TECH`;
+  const link = (r, icon, label) => `<button class="side-link ${route === r || (r === 'admin' && parts[0] === 'admin') ? 'active' : ''}" data-go="${r}"><i class="fa-solid ${icon}"></i>${label}</button>`;
+  $('#sideNav').innerHTML = `
+    ${link('app', 'fa-house', 'Dashboard')}
+    ${link('app/fund', 'fa-wallet', 'Wallet')}
+    ${link('app/history', 'fa-clock-rotate-left', 'Transactions')}
+    <div class="side-label">Services</div>
+    ${link('app/data', 'fa-wifi', 'Buy data')}
+    ${link('app/airtime', 'fa-mobile-screen-button', 'Airtime')}
+    ${link('app/electricity', 'fa-bolt', 'Electricity')}
+    ${link('app/cable', 'fa-tv', 'Cable TV')}
+    ${link('app/exam', 'fa-graduation-cap', 'Exam PINs')}
+    ${link('app/recharge', 'fa-print', 'Recharge cards')}
+    ${CFG.sellAirtime?.enabled ? link('app/sell', 'fa-money-bill-transfer', 'Sell airtime') : ''}
+    ${CFG.savings?.enabled ? link('app/savings', 'fa-chart-line', 'Invest & Earn') : ''}
+    <div class="side-label">Account</div>
+    ${CFG.rewards?.enabled ? link('app/earn', 'fa-coins', 'Earn & rewards') : ''}
+    ${link('app/referrals', 'fa-gift', 'Refer & earn')}
+    ${link('app/profile', 'fa-gear', 'Settings')}
+    ${link('app/support', 'fa-headset', 'Help & support')}
+    ${link('app/about', 'fa-circle-info', 'About us')}
+    ${me.role === 'admin' ? link('admin', 'fa-shield-halved', 'Admin panel') : ''}
+    <button class="side-link" data-theme-toggle><i class="fa-solid fa-moon"></i>Toggle theme</button>`;
+  $$('#bottomNav button').forEach(b => b.classList.toggle('active', b.dataset.r === route || (b.dataset.r === 'app/services' && BUY_SERVICES.some(s => route === 'app/' + s))));
+  refreshChrome();
+}
+function refreshChrome() {
+  if (!me) return;
+  $('#topBal').textContent = pref.get('hideBal', false) ? '₦ ••••' : fmt2(me.wallet);
+  $('#topAvatar').textContent = initials(me.name);
+  $('#sideAvatar').textContent = initials(me.name);
+  $('#sideName').textContent = me.name;
+  $('#sideEmail').textContent = me.email;
+  applyTheme(document.documentElement.dataset.theme);
+}
+function openDrawer() { $('#sidebar').classList.add('open'); $('#scrim').classList.add('open'); }
+function closeDrawer() { $('#sidebar').classList.remove('open'); $('#scrim').classList.remove('open'); }
+
+/* =====================================================================
+   SHARED: beneficiaries, PIN, checkout, receipts
+   ===================================================================== */
+function benefChips(kind) {
+  const list = (me.beneficiaries || []).filter(b => b.kind === kind).slice(0, 8);
+  if (!list.length) return '';
+  return `<div class="label" style="margin-top:-.2rem">Saved beneficiaries</div><div class="chips" style="margin:0 0 1rem">${list.map(b => `<button type="button" class="chip benef-chip" data-benef="${esc(b.id)}">${b.network ? netLogo(b.network) : '<i class="fa-solid fa-bookmark"></i>'}${esc(b.label)}</button>`).join('')}</div>`;
+}
+function bindBenef(root, onPick) {
+  $$('[data-benef]', root).forEach(c => c.addEventListener('click', () => { const b = me.beneficiaries.find(x => x.id === c.dataset.benef); if (b) onPick(b); }));
+}
+function needPinBanner() {
+  return me.hasPin ? '' : `<div class="banner"><span class="b-ic"><i class="fa-solid fa-fingerprint"></i></span><div class="b-txt"><strong>Set your transaction PIN</strong>You’ll need a 4-digit PIN to approve purchases.</div><button class="btn btn-sm btn-primary" data-setpin>Set PIN</button></div>`;
+}
+function pinModal({ title, sub, needCurrent }) {
+  return new Promise(res => {
+    let done = false;
+    const box = openModal(`
+      <div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-fingerprint"></i></span><div><h3>${esc(title)}</h3><p>${esc(sub)}</p></div></div>
+      <form id="pinForm" novalidate>
+        ${needCurrent ? '<div class="field"><label>Current PIN or account password</label><input class="input" type="password" name="current" autocomplete="off"><div class="err"></div></div>' : ''}
+        <div class="row2">
+          <div class="field"><label>New PIN</label><input class="pin-input" name="pin" type="password" inputmode="numeric" maxlength="4" data-digits autocomplete="off"><div class="err"></div></div>
+          <div class="field"><label>Confirm PIN</label><input class="pin-input" name="pin2" type="password" inputmode="numeric" maxlength="4" data-digits autocomplete="off"><div class="err"></div></div>
+        </div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">Save PIN</button>
+      </form>`, { onClose: () => { if (!done) res(false); } });
+    const form = $('#pinForm', box);
+    form.addEventListener('submit', async e => {
+      e.preventDefault(); clearErrors(form);
+      const pin = form.elements.pin.value, pin2 = form.elements.pin2.value;
+      if (!/^\d{4}$/.test(pin)) return fieldError(form, 'pin', 'Enter 4 digits.');
+      if (pin !== pin2) return fieldError(form, 'pin2', 'PINs don’t match.');
+      const btn = form.querySelector('[type=submit]');
+      setBusy(btn, true, 'Saving…');
+      try {
+        const r = await api('/me/pin', { method: 'POST', body: { pin, current: form.elements.current?.value || '' } });
+        me = r.user; done = true; toast(needCurrent ? 'Transaction PIN updated.' : 'Transaction PIN set.');
+        res(true); closeModal();
+      } catch (err) { setBusy(btn, false); showFormError(form, err); }
+    });
+  });
+}
+const createPinFlow = () => pinModal({ title: 'Create transaction PIN', sub: 'You’ll use this to approve every purchase.', needCurrent: false });
+const changePinFlow = () => pinModal({ title: 'Change transaction PIN', sub: 'Forgot your PIN? Use your account password instead.', needCurrent: true });
+
+function insufficientModal(total) {
+  openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--danger)"><i class="fa-solid fa-wallet"></i></span><div><h3>Insufficient balance</h3><p>Top up to complete this order.</p></div></div>
+    <div class="kv"><div><span>Order total</span><strong class="mono">${fmt2(total)}</strong></div><div><span>Wallet balance</span><strong class="mono">${fmt2(me.wallet)}</strong></div><div><span>Shortfall</span><strong class="mono" style="color:var(--danger)">${fmt2(total - me.wallet)}</strong></div></div>
+    <button class="btn btn-primary btn-lg btn-block" data-go="app/fund?amount=${Math.ceil(total - me.wallet)}">Fund wallet</button>`);
+}
+
+/** order: { service, title, amount, fee, saved, fields, payload } — the server re-prices everything. */
+async function checkout(order) {
+  const total = round2(order.amount + (order.fee || 0));
+  if (me.wallet < total) return insufficientModal(total);
+  if (!me.hasPin) { const ok = await createPinFlow(); if (!ok) return; }
+  const s = SVC[order.service];
+  const box = openModal(`
+    <div class="sheet-head">${svcIcon(order.service)}<div><h3>Confirm ${esc(s.label.toLowerCase())}</h3><p>${esc(order.title)}</p></div></div>
+    <div class="kv">${order.fields.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('')}
+      <div><span>Amount</span><strong class="mono">${fmt2(order.amount)}</strong></div>
+      ${order.fee ? `<div><span>Service fee</span><strong class="mono">${fmt2(order.fee)}</strong></div>` : ''}
+      ${order.saved ? `<div><span>You save</span><strong class="mono" style="color:var(--success)">${fmt2(order.saved)}</strong></div>` : ''}
+    </div>
+    <div class="total-row"><span>Total</span><strong>${fmt2(total)}</strong></div>
+    <div class="after-note">Balance after: <span class="mono">${fmt2(me.wallet - total)}</span></div>
+    <form id="payForm" novalidate>
+      <div class="field"><label style="text-align:center">Enter your 4-digit PIN</label><input class="pin-input" name="pin" type="password" inputmode="numeric" maxlength="4" data-digits autocomplete="off" autofocus><div class="err" style="text-align:center"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit"><i class="fa-solid fa-lock"></i> Pay ${fmt2(total)}</button>
+      <p class="faint" style="text-align:center; font-size:.78rem; margin-top:.8rem;">Forgot PIN? Reset it in <a href="#app/profile" data-close>Settings</a>.</p>
+    </form>`);
+  const form = $('#payForm', box);
+  const pinInput = form.elements.pin;
+  let busy = false;
+  pinInput.addEventListener('input', () => { if (pinInput.value.length === 4) form.requestSubmit(); });
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); if (busy) return; clearErrors(form);
+    const pin = pinInput.value;
+    if (!/^\d{4}$/.test(pin)) return fieldError(form, 'pin', 'Enter your 4-digit PIN.');
+    busy = true;
+    const btn = form.querySelector('[type=submit]');
+    setBusy(btn, true, 'Processing payment…'); pinInput.disabled = true;
+    $('.modal-x', box).hidden = true;
+    try {
+      const r = await api('/purchase', { method: 'POST', body: { ...order.payload, service: order.service, pin } });
+      me = r.user; refreshChrome();
+      cacheTxns([r.transaction]);
+      showReceipt(r.transaction, true);
+    } catch (err) {
+      busy = false; setBusy(btn, false); pinInput.disabled = false; $('.modal-x', box).hidden = false;
+      if (err.code === 'BAD_PIN') {
+        pinInput.value = ''; pinInput.focus();
+        pinInput.classList.remove('shake'); void pinInput.offsetWidth; pinInput.classList.add('shake');
+        return fieldError(form, 'pin', err.message);
+      }
+      if (err.code === 'PROVIDER_FAILED' && err.data?.transaction) {
+        me = err.data.user; refreshChrome(); cacheTxns([err.data.transaction]);
+        return showReceipt(err.data.transaction, true);
+      }
+      if (err.code === 'INSUFFICIENT') { if (err.data?.balance != null) me.wallet = err.data.balance; refreshChrome(); return insufficientModal(err.data?.total ?? total); }
+      if (err.code === 'NO_PIN') { me.hasPin = false; closeModal(); return createPinFlow(); }
+      closeModal();
+      toast(err.message, 'error');
+    }
+  });
+}
+
+function showReceipt(t, fresh = false) {
+  const credit = t.direction === 'credit';
+  const owner = !t.userId || t.userId === me?.id;
+  const statusText = fresh ? (t.status === 'success' ? 'Transaction successful' : t.status === 'failed' ? 'Transaction failed — wallet refunded' : t.status === 'pending' ? 'Processing — awaiting confirmation' : statusLabel(t.status)) : t.status === 'pending' ? 'Processing — awaiting confirmation' : statusLabel(t.status);
+  const icon = t.status === 'success' ? 'fa-check' : t.status === 'refunded' ? 'fa-rotate-left' : t.status === 'pending' ? 'fa-hourglass-half' : 'fa-xmark';
+  const box = openModal(`
+    <div class="receipt" id="receipt">
+      <div class="rc-check ${esc(t.status)}"><i class="fa-solid ${icon}"></i></div>
+      <div class="rc-status">${esc(statusText)}</div>
+      <div class="rc-amount mono" style="${credit ? 'color:var(--success)' : ''}${t.status === 'failed' ? ';text-decoration:line-through;opacity:.6' : ''}">${credit ? '+' : '−'}${fmt2(t.total)}</div>
+      <div class="rc-title">${esc(t.title)}</div>
+      ${t.status === 'pending' && t.direction === 'debit' ? '<div class="notice" style="text-align:left;word-break:normal">Your order is being confirmed with the provider. This usually takes a few minutes. If it doesn’t go through, the full amount goes back to your wallet.</div>' : ''}
+      ${t.secret?.cards?.length ? `<button class="btn btn-primary btn-block no-print" id="rcCards" style="margin:.8rem 0"><i class="fa-solid fa-print"></i>Print ${t.secret.cards.length} card${t.secret.cards.length > 1 ? 's' : ''}</button>` : ''}
+      ${t.secret ? `<div class="secret-box"><div class="lbl">${esc(t.secret.label)}</div>${t.secret.values.slice(0, t.secret.cards ? 5 : Infinity).map(v => `<div class="secret-row"><code>${esc(v)}</code><button class="icon-btn sm no-print" data-copy="${esc(v)}" aria-label="Copy"><i class="fa-regular fa-copy"></i></button></div>`).join('')}${t.secret.cards && t.secret.values.length > 5 ? `<div class="secret-row"><span class="faint">+${t.secret.values.length - 5} more: use Print cards or Copy all</span><button class="icon-btn sm no-print" data-copy="${esc(t.secret.values.join(String.fromCharCode(10)))}" aria-label="Copy all PINs"><i class="fa-regular fa-copy"></i></button></div>` : ''}</div>` : ''}
+      <div class="kv">
+        ${(t.fields || []).map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('')}
+        ${t.fee ? `<div><span>Service fee</span><strong class="mono">${fmt2(t.fee)}</strong></div>` : ''}
+        <div><span>Reference</span><strong class="mono" style="display:flex;gap:.4rem;align-items:center;justify-content:flex-end">${esc(t.ref)} <button class="no-print" data-copy="${esc(t.ref)}" aria-label="Copy reference" style="color:var(--text-3)"><i class="fa-regular fa-copy"></i></button></strong></div>
+        <div><span>Date</span><strong>${esc(fmtDate(t.createdAt))}</strong></div>
+        <div><span>Balance after</span><strong class="mono">${fmt2(t.balanceAfter)}</strong></div>
+        ${!owner ? `<div><span>Customer</span><strong>${esc(t.userName || '')}</strong></div>` : ''}
+      </div>
+      <div class="rc-brand">MASTER_TECH · ${esc(CFG.support.email)}</div>
+    </div>
+    <div class="rc-actions no-print">
+      <button class="btn btn-soft" id="rcPrint"><i class="fa-solid fa-print"></i>Save / Print</button>
+      <button class="btn btn-soft" id="rcShare"><i class="fa-solid fa-share-nodes"></i>Share</button>
+      ${t.again && owner ? `<button class="btn btn-soft" data-go="${esc(t.again)}"><i class="fa-solid fa-rotate-right"></i>${t.status === 'failed' ? 'Try again' : 'Buy again'}</button>` : '<button class="btn btn-soft" data-close><i class="fa-solid fa-xmark"></i>Close</button>'}
+    </div>
+    ${owner && !credit ? `<button class="btn btn-ghost btn-sm btn-block no-print" id="rcHelp" style="margin-top:.6rem"><i class="fa-solid fa-headset"></i> Problem with this order? Report it</button>` : ''}
+    ${fresh ? '<button class="btn btn-primary btn-lg btn-block no-print" style="margin-top:.8rem" data-close>Done</button>' : ''}`,
+  { onClose: fresh ? () => render() : null });
+  $('#rcPrint', box).addEventListener('click', () => window.print());
+  $('#rcCards', box)?.addEventListener('click', () => printRechargeCards(t));
+  $('#rcHelp', box)?.addEventListener('click', () => reportProblem({ txn: t }));
+  $('#rcShare', box).addEventListener('click', async () => {
+    const text = `MASTER_TECH receipt\n${t.title}\n${credit ? '+' : '-'}${fmt2(t.total)} · ${statusLabel(t.status)}\n` + (t.fields || []).map(([k, v]) => `${k}: ${v}`).join('\n') + (t.secret ? `\n${t.secret.label}: ${t.secret.values.join(', ')}` : '') + `\nRef: ${t.ref}\n${fmtDate(t.createdAt)}`;
+    if (navigator.share) { try { await navigator.share({ title: 'MASTER_TECH receipt', text }); } catch { /* cancelled */ } }
+    else copyText(text, 'Receipt copied — paste it anywhere to share.');
+  });
+}
+function txnRow(t, showUser = false) {
+  TXN_CACHE.set(t.id, t);
+  const credit = t.direction === 'credit';
+  return `<button class="txn" data-txn="${esc(t.id)}">${svcIcon(t.service)}
+    <span class="txn-main"><span class="txn-title">${esc(t.title)}</span><span class="txn-sub">${showUser ? esc(t.userName || '') + ' · ' : ''}${esc(timeAgo(t.createdAt))}</span></span>
+    <span class="txn-end"><span class="txn-amt mono ${credit ? 'pos' : ''}" ${t.status === 'failed' ? 'style="text-decoration:line-through;opacity:.6"' : ''}>${credit ? '+' : '−'}${fmt(t.total)}</span>${t.status !== 'success' ? `<span class="pill ${esc(t.status)}">${esc(statusLabel(t.status))}</span>` : ''}</span></button>`;
+}
+function emptyState(icon, title, text, action = '') {
+  return `<div class="empty"><div class="em-ic"><i class="fa-solid ${icon}"></i></div><h4>${esc(title)}</h4><p>${esc(text)}</p>${action}</div>`;
+}
+
+/* =====================================================================
+   DASHBOARD
+   ===================================================================== */
+/** About us: shown on the website (section #about) and inside the app (#app/about). */
+function aboutContent() {
+  return `
+    <div class="about-copy reveal">
+      <div class="kicker">About us</div>
+      <h2>About ${brandHTML()}</h2>
+      <p>${brandHTML()} is a Nigerian online platform for everyday digital payments. From one wallet you can buy data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity and cable TV bills, get exam PINs, print recharge cards and even turn spare airtime into cash.</p>
+      <p>We started ${brandHTML()} to make these payments cheaper, faster and less stressful for families, students and small businesses: fair prices, instant delivery day or night, and real people to talk to when you need help.</p>
+      <p>Anyone can also earn with us: refer friends, earn cashback, or become an agent and resell to your own customers.</p>
+      <div class="about-contact">
+        ${CFG.support.whatsapp ? `<a class="btn btn-primary" href="https://wa.me/${esc(CFG.support.whatsapp)}" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i> Chat with us</a>` : ''}
+        <a class="btn btn-soft" href="mailto:${esc(CFG.support.email)}"><i class="fa-solid fa-envelope"></i> ${esc(CFG.support.email)}</a>
+      </div>
+      ${CFG.support.address ? `<p class="faint" style="font-size:.85rem;margin-top:.9rem"><i class="fa-solid fa-location-dot"></i> ${esc(CFG.support.address)}</p>` : ''}
+    </div>
+    <div class="about-values">
+      <div class="card feat reveal"><i class="fa-solid fa-bullseye"></i><h4>Our mission</h4><p>Affordable, instant data, airtime and bill payments for every Nigerian, wherever they are.</p></div>
+      <div class="card feat reveal"><i class="fa-solid fa-lock"></i><h4>Your money is safe</h4><p>Payments go through Paystack’s secure checkout, every purchase needs your PIN, and failed orders are refunded automatically.</p></div>
+      <div class="card feat reveal"><i class="fa-solid fa-bolt"></i><h4>Fast, any time</h4><p>Orders are delivered in seconds, 24 hours a day, 7 days a week.</p></div>
+      <div class="card feat reveal"><i class="fa-solid fa-headset"></i><h4>Real support</h4><p>Questions or problems? Message us on WhatsApp, call or email, and we’ll sort it out.</p></div>
+    </div>
+`;
+}
+function pageAbout() {
+  $('#appMain').innerHTML = `<div class="card pad about-grid about-in-app">${aboutContent()}</div>`;
+  $$('#appMain .reveal').forEach(el => el.classList.remove('reveal'));
+}
+
+/** Locked welcome gift: progress towards unlocking it by referring friends (dashboard and Refer page). */
+function giftCard() {
+  const g = me?.gift; if (!g?.locked) return '';
+  const pct = Math.round(g.friends / Math.max(1, g.needed) * 100);
+  return `<div class="card pad" style="border:1px solid color-mix(in srgb,#FF6A3D 35%,transparent)">
+    <div style="display:flex;gap:.8rem;align-items:center"><span class="txn-ic" style="--c:#FF6A3D"><i class="fa-solid fa-gift"></i></span>
+      <div style="flex:1;min-width:0"><strong>Your ${fmt(g.amount || CFG.fees.welcomeBonus)} welcome bonus is waiting 🎁</strong><div class="muted" style="font-size:.85rem">Unlock it by inviting ${g.needed} friends who each buy at least ${fmt(g.minSpend)} on ${brandHTML()}. It goes straight into your wallet.</div></div></div>
+    <div class="hb-track" style="margin:.9rem 0 .5rem"><div class="hb-fill" style="width:${pct}%;--c:#FF6A3D"></div></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:.6rem;font-size:.85rem"><span><strong>${g.friends}</strong> of ${g.needed} friends done</span>${location.hash.includes('referrals') ? '' : '<button class="btn btn-soft btn-sm" data-go="app/referrals"><i class="fa-solid fa-user-plus"></i> Invite friends</button>'}</div>
+  </div>`;
+}
+
+async function pageDashboard(_params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const d = await api('/dashboard');
+  if (isStale()) return;
+  me = d.user; refreshChrome();
+  const hidden = pref.get('hideBal', false);
+  const hr = new Date().getHours();
+  const greet = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+  const max = Math.max(...d.chart.map(c => c.total), 1);
+  const weekTotal = d.chart.reduce((s, c) => s + c.total, 0);
+  const quick = BUY_SERVICES.map(k => `<button class="q-tile ${serviceOff(k) ? 'off' : ''}" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><i class="fa-solid ${SVC[k].icon}"></i>${esc(SVC[k].label)}${serviceOff(k) ? '<small class="off-tag">Paused</small>' : ''}</button>`).join('')
+    + (CFG.sellAirtime?.enabled ? `<button class="q-tile" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><i class="fa-solid fa-money-bill-transfer"></i>Sell airtime</button>` : '')
+    + (CFG.savings?.enabled ? `<button class="q-tile" data-go="app/savings" style="--c:${SVC.savings.color}"><i class="fa-solid fa-chart-line"></i>Invest</button>` : '')
+    + '<button class="q-tile" data-go="app/referrals" style="--c:#FF6A3D"><i class="fa-solid fa-gift"></i>Refer</button>'
+    + '<button class="q-tile" data-loan style="--c:#0EA5E9"><i class="fa-solid fa-hand-holding-dollar"></i>Loan</button>';
+  const again = [], seenAgain = new Set();
+  for (const t of d.recent) {
+    if (t.again && t.status === 'success' && t.direction !== 'credit' && !seenAgain.has(t.again) && again.length < 4) { seenAgain.add(t.again); again.push(t); }
+  }
+  $('#appMain').innerHTML = `
+    ${needPinBanner()}
+    <div class="dash">
+      <div class="dash-left">
+        <div class="greet"><h1>${greet}, ${esc(firstName(me.name))} 👋</h1><p>What would you like to pay for today?</p></div>
+        <div class="wallet">
+          <div class="w-top"><div class="w-lbl">Wallet balance <button id="eyeBtn" aria-label="${hidden ? 'Show' : 'Hide'} balance"><i class="fa-solid ${hidden ? 'fa-eye-slash' : 'fa-eye'}"></i></button></div><span class="pill" style="background:rgba(255,255,255,.15);color:#fff">${me.role === 'admin' ? 'Admin' : me.tier === 'agent' ? 'Agent' : 'Personal'}</span></div>
+          <div class="w-amt"${me.gift?.locked ? ' style="margin-bottom:.7rem"' : ''}>${hidden ? '₦ ••••••' : fmt2(me.wallet)}</div>
+          ${me.gift?.locked ? `<button class="w-gift" data-go="app/referrals" title="Not part of your spendable balance yet. Invite friends to unlock it."><i class="fa-solid fa-gift"></i><span>Welcome bonus <strong class="mono">${hidden ? '₦ ••••' : fmt2(me.gift.amount || CFG.fees.welcomeBonus)}</strong></span><span class="w-gift-tag"><i class="fa-solid fa-lock"></i> Locked · ${me.gift.friends}/${me.gift.needed} friends</span></button>` : ''}
+          <div class="w-foot">
+            <div class="w-acct" title="Your MASTER_TECH customer ID, for support. It is not a bank account: never transfer money to it.">Customer ID<strong>${esc(me.accountNumber)}</strong></div>
+            <div class="w-btns"><button class="btn btn-white btn-sm" data-go="app/fund"><i class="fa-solid fa-plus"></i> Fund wallet</button><button class="btn btn-glass btn-sm" data-loan><i class="fa-solid fa-hand-holding-dollar"></i> Borrow</button><button class="btn btn-glass btn-sm" data-go="app/history"><i class="fa-solid fa-receipt"></i> History</button></div>
+          </div>
+        </div>
+        <div class="quick">${quick}</div>
+        ${giftCard()}
+        ${again.length ? `<div class="card pad-sm"><div class="card-head" style="padding:.3rem .5rem 0;margin-bottom:.6rem"><h3>Buy again</h3><span class="faint" style="font-size:.8rem">One tap to repeat</span></div>
+          <div class="again-row">${again.map(t => `<button class="again" data-go="${esc(t.again)}">${svcIcon(t.service, 'txn-ic xs')}<span>${esc(t.title)}</span><i class="fa-solid fa-rotate-right"></i></button>`).join('')}</div></div>` : ''}
+        <div class="card pad">
+          <div class="card-head"><h3>Spending · last 7 days</h3><span class="mono muted" style="font-size:.85rem">${fmt(weekTotal)}</span></div>
+          <div class="chart">${d.chart.map((c, i) => `<div class="col ${i === 6 ? 'today' : ''}"><div class="bar ${c.total ? '' : 'zero'}" style="height:${c.total ? Math.max(6, c.total / max * 100) : 3}%" data-v="${fmt(c.total)}"></div><span class="lbl">${new Date(c.date).toLocaleDateString('en-NG', { weekday: 'short' })}</span></div>`).join('')}</div>
+        </div>
+      </div>
+      <div class="dash-right">
+        <div class="stats">
+          <div class="card stat" style="--c:var(--danger)"><div class="st-lbl"><i class="fa-solid fa-arrow-up"></i>Spent this month</div><div class="st-val">${fmt(d.monthSpent)}</div></div>
+          <div class="card stat" style="--c:var(--brand)"><div class="st-lbl"><i class="fa-solid fa-receipt"></i>Orders this month</div><div class="st-val">${d.monthOrders}</div></div>
+          <div class="card stat" style="--c:var(--success)"><div class="st-lbl"><i class="fa-solid fa-arrow-down"></i>Total funded</div><div class="st-val">${fmt(d.totalFunded)}</div></div>
+        </div>
+        <div class="card pad-sm">
+          <div class="card-head" style="padding:.3rem .5rem 0"><h3>Recent activity</h3>${d.recent.length ? '<button class="btn btn-ghost btn-sm" data-go="app/history">See all <i class="fa-solid fa-chevron-right"></i></button>' : ''}</div>
+          <div class="txn-list">${d.recent.length ? d.recent.map(t => txnRow(t)).join('') : emptyState('fa-receipt', 'No transactions yet', 'Your purchases and top-ups will show up here.', '<button class="btn btn-primary btn-sm" data-go="app/data">Buy data</button>')}</div>
+        </div>
+        ${CFG.sellAirtime?.enabled ? `<button class="card pad dash-sell" data-go="app/sell">
+          <span class="txn-ic" style="--c:${SVC.sellairtime.color}"><i class="fa-solid fa-money-bill-transfer"></i></span>
+          <span class="ds-txt"><strong>Turn airtime into cash</strong><span class="muted">Get up to ${Math.round(CFG.sellAirtime.bestRate * 100)}% back, paid to your wallet or bank account.</span></span>
+          <i class="fa-solid fa-chevron-right faint"></i></button>` : ''}
+        ${CFG.rewards?.enabled ? `<button class="card pad dash-sell dash-rewards" data-go="app/earn">
+          <span class="txn-ic" style="--c:var(--success)"><i class="fa-solid fa-coins"></i></span>
+          <span class="ds-txt"><strong>${me.rewards ? `Rewards: ${fmt2(me.rewards)}` : me.tier === 'agent' ? 'Agent prices are on' : 'Earn cashback on every purchase'}</strong><span class="muted">${me.rewards ? 'Move it to your wallet any time.' : me.tier === 'agent' ? 'Earn more by referring friends.' : 'Or become an agent and buy cheaper.'}</span></span>
+          <i class="fa-solid fa-chevron-right faint"></i></button>` : ''}
+        ${CFG.savings?.enabled ? `<button class="card pad dash-sell dash-savings" data-go="app/savings">
+          <span class="txn-ic" style="--c:${SVC.savings.color}"><i class="fa-solid fa-piggy-bank"></i></span>
+          <span class="ds-txt"><strong>${d.savings?.saved ? `Invested ${fmt(d.savings.saved)} · +${fmt(d.savings.pendingProfit)} profit coming` : 'Invest & Earn'}</strong><span class="muted">${d.savings?.saved ? 'Tap to see your investment dashboard.' : `Invest for a fixed period and earn up to ${Math.round(CFG.savings.bestRate * 1000) / 10}% profit.`}</span></span>
+          <i class="fa-solid fa-chevron-right faint"></i></button>` : ''}
+        <div class="card pad" style="background:linear-gradient(135deg,var(--accent-50),var(--surface)); border-color:color-mix(in srgb, var(--accent) 22%, transparent)">
+          <div style="display:flex; gap:1rem; align-items:center;"><span class="txn-ic" style="--c:var(--accent)"><i class="fa-solid fa-gift"></i></span><div style="flex:1"><strong>Invite friends, earn ${fmt(CFG.fees.referralBonus)}</strong><div class="muted" style="font-size:.84rem">For every friend who joins with your code and buys ${fmt(CFG.fees.referralMinSpend)} or more.</div></div></div>
+          <div class="ref-code" style="margin-top:1rem"><code>${esc(me.referralCode)}</code><button class="btn btn-sm btn-soft" data-copy="${esc(me.referralCode)}"><i class="fa-regular fa-copy"></i> Copy</button></div>
+        </div>
+      </div>
+    </div>`;
+  $('#eyeBtn').addEventListener('click', () => { pref.set('hideBal', !pref.get('hideBal', false)); refreshChrome(); render(); });
+  $$('[data-loan]').forEach(b => b.addEventListener('click', loanModal));
+}
+
+/** Loans: customers see a simple message. The rules and amounts are private (admins see them in Customers). */
+async function loanModal() {
+  let l;
+  try { l = (await api('/loan')).loan; } catch (err) { return toast(err.message, 'error'); }
+  openModal(`
+    <div class="loan-sheet">
+      <span class="loan-ic"><i class="fa-solid fa-hand-holding-dollar"></i></span>
+      <h3>${l.eligible ? 'Good news!' : 'Data & airtime loans'}</h3>
+      ${l.eligible
+        ? '<p>Your account is in good standing for a data or airtime loan. <strong>Loan requests are opening soon.</strong></p><p class="muted">Keep using MASTER_TECH and check back later.</p>'
+        : '<p>Loans are given to <strong>trusted and verified customers</strong>. You can become eligible after <strong>3 months of consistent use</strong>, buying on MASTER_TECH every month.</p><p class="muted">Keep using the app and check back later.</p>'}
+      <button class="btn btn-primary btn-lg btn-block" data-close style="margin-top:1rem">Got it, I’ll check back later</button>
+    </div>`);
+}
+function pageServices() {
+  $('#appMain').innerHTML = `<div class="page-head"><div><h1>Pay bills</h1><p>Choose a service to get started.</p></div></div>
+    <div class="svc-grid">${BUY_SERVICES.map(k => `<button class="svc-card" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><span class="s-ic"><i class="fa-solid ${SVC[k].icon}"></i></span><h3>${esc(SVC[k].label)}</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button>`).join('')}
+    ${CFG.sellAirtime?.enabled ? `<button class="svc-card" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><span class="s-ic"><i class="fa-solid fa-money-bill-transfer"></i></span><h3>Sell airtime</h3><span class="go">Get cash <i class="fa-solid fa-arrow-right"></i></span></button>` : ''}
+    ${CFG.savings?.enabled ? `<button class="svc-card" data-go="app/savings" style="--c:${SVC.savings.color}"><span class="s-ic"><i class="fa-solid fa-piggy-bank"></i></span><h3>Invest & Earn</h3><span class="go">Grow your money <i class="fa-solid fa-arrow-right"></i></span></button>` : ''}
+    <button class="svc-card" data-go="app/referrals" style="--c:#FF6A3D"><span class="s-ic"><i class="fa-solid fa-gift"></i></span><h3>Refer & earn</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button></div>`;
+}
+
+/* =====================================================================
+   DATA & AIRTIME
+   ===================================================================== */
+function phoneField(value) {
+  return `<div class="field"><label>Phone number</label>
+    <div class="input-wrap"><i class="fa-solid fa-phone lead"></i><input class="input mono" name="phone" data-digits maxlength="13" inputmode="numeric" placeholder="08012345678" value="${esc(value)}" autocomplete="tel">
+    <span class="trail"><button type="button" class="btn btn-ghost btn-sm" data-self>My number</button></span></div>
+    <div class="hint" id="netHint"></div><div class="err"></div></div>`;
+}
+function bindPhone(form, st, onNet) {
+  const input = form.elements.phone;
+  const update = () => {
+    const v = normalizePhone(input.value); const det = detectNetwork(v);
+    const hint = $('#netHint');
+    if (det && !st.netManual && det !== st.net) { st.net = det; onNet(); }
+    if (!det) { hint.innerHTML = v.length >= 4 ? '<span style="color:var(--warn)"><i class="fa-solid fa-circle-question"></i> Couldn’t detect network — select it below.</span>' : ''; return; }
+    hint.innerHTML = det === st.net
+      ? `<span style="color:var(--success)"><i class="fa-solid fa-circle-check"></i> ${esc(det)} number detected</span>`
+      : `<span style="color:var(--warn)"><i class="fa-solid fa-triangle-exclamation"></i> This looks like a ${esc(det)} number, but ${esc(st.net)} is selected.</span>`;
+  };
+  input.addEventListener('input', update);
+  $('[data-self]', form).addEventListener('click', () => { input.value = me.phone; st.netManual = false; update(); input.dispatchEvent(new Event('change')); });
+  update();
+  return update;
+}
+function netOptions(st) { return NET_KEYS.map(n => `<button type="button" class="opt ${st.net === n ? 'active' : ''}" data-net="${esc(n)}">${netLogo(n)}<span>${esc(n)}</span></button>`).join(''); }
+
+function pageData(params) {
+  const pNet = params.get('net');
+  const pPlan = CAT.plans.find(p => p.id === params.get('plan')) || null;
+  const st = pPlan
+    ? { net: pPlan.network, netManual: true, type: pPlan.type, plan: pPlan }
+    : { net: NET_STYLE[pNet] ? pNet : 'MTN', netManual: !!NET_STYLE[pNet], type: null, plan: null };
+  const best = bestValueIds();
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Buy data</h1><p>Affordable bundles for every network, delivered instantly.</p></div></div>
+    ${needPinBanner()}
+    <div class="two-col">
+      <form class="card pad" id="svcForm" novalidate>
+        <div class="step-label"><span>1</span>Who’s it for?</div>
+        ${phoneField(params.get('phone') || '')}
+        ${benefChips('phone')}
+        <div class="step-label"><span>2</span>Network</div>
+        <div class="net-row" id="netRow"></div>
+        <div class="step-label"><span>3</span>Choose a plan</div>
+        <div class="seg" id="typeSeg"></div>
+        <div class="plan-grid" id="planGrid"></div>
+        <label class="check"><input type="checkbox" name="save"> Save this number as a beneficiary</label>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="payBtn" disabled>Select a plan</button>
+      </form>
+      <aside class="sticky-side">
+        <div class="card pad summary"><div class="card-head"><h3>Order summary</h3></div><div id="sum"></div></div>
+        <div class="card tip-card"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>Good to know</h4><ul>
+          <li><i class="fa-solid fa-check"></i>SME & Corporate data roll over when you renew before expiry.</li>
+          <li><i class="fa-solid fa-check"></i>Check your data balance with *323# on most networks.</li>
+          <li><i class="fa-solid fa-check"></i>Data is delivered to the number entered — double-check it.</li></ul></div>
+      </aside>
+    </div>`;
+  const form = $('#svcForm');
+  const drawSummary = () => {
+    $('#sum').innerHTML = `<div class="kv"><div><span>Network</span><strong>${esc(st.net)}</strong></div><div><span>Phone</span><strong class="mono">${esc(form.elements.phone.value || '—')}</strong></div><div><span>Plan</span><strong>${st.plan ? esc(st.plan.size + ' · ' + st.plan.type) : '—'}</strong></div><div><span>Validity</span><strong>${st.plan ? esc(st.plan.validity) : '—'}</strong></div></div>
+      <div class="total-row"><span>Total</span><strong>${fmt2(st.plan?.price || 0)}</strong></div>`;
+    const btn = $('#payBtn'); btn.disabled = !st.plan; btn.innerHTML = st.plan ? `Continue · ${fmt2(st.plan.price)}` : 'Select a plan';
+  };
+  const drawPlans = () => {
+    $('#netRow').innerHTML = netOptions(st);
+    const plans = activePlans(st.net);
+    const types = CAT.planTypes.filter(t => plans.some(p => p.type === t));
+    if (!types.includes(st.type)) st.type = types[0] || null;
+    if (st.plan && (st.plan.network !== st.net || st.plan.type !== st.type)) st.plan = null;
+    $('#typeSeg').innerHTML = types.map(t => `<button type="button" data-type="${esc(t)}" class="${t === st.type ? 'active' : ''}">${esc(t)}</button>`).join('');
+    $('#typeSeg').hidden = !types.length;
+    const list = plans.filter(p => p.type === st.type);
+    $('#planGrid').innerHTML = list.length
+      ? list.map(p => `<button type="button" class="plan ${st.plan?.id === p.id ? 'active' : ''}" data-plan="${esc(p.id)}">${best.has(p.id) ? '<span class="p-badge">Best value</span>' : ''}<div class="p-size">${esc(p.size)}</div><div class="p-val">${esc(p.validity)}</div><div class="p-price">${fmt(p.price)}</div>${Number.isFinite(perGB(p)) ? `<div class="p-gb mono">${fmt(Math.round(perGB(p)))}/GB</div>` : ''}</button>`).join('')
+      : `<div style="grid-column:1/-1">${emptyState('fa-wifi', 'No plans available', `There are no active ${st.net} plans right now.`)}</div>`;
+    drawSummary();
+  };
+  $('#netRow').addEventListener('click', e => { const b = e.target.closest('[data-net]'); if (!b) return; st.net = b.dataset.net; st.netManual = true; drawPlans(); updatePhone(); });
+  $('#typeSeg').addEventListener('click', e => { const b = e.target.closest('[data-type]'); if (!b) return; st.type = b.dataset.type; drawPlans(); });
+  // Tapping a plan goes straight to payment (no scrolling down to Continue). If the number is missing or wrong,
+  // the phone box is shown with a message instead, and the chosen plan stays selected.
+  $('#planGrid').addEventListener('click', e => {
+    const b = e.target.closest('[data-plan]'); if (!b) return;
+    st.plan = CAT.plans.find(p => p.id === b.dataset.plan); drawPlans();
+    form.requestSubmit();
+  });
+  const updatePhone = bindPhone(form, st, drawPlans);
+  form.elements.phone.addEventListener('input', drawSummary);
+  form.elements.phone.addEventListener('change', drawSummary);
+  bindBenef(form, b => { form.elements.phone.value = b.number; st.net = b.network || st.net; st.netManual = true; drawPlans(); updatePhone(); });
+  drawPlans();
+  form.addEventListener('submit', e => {
+    e.preventDefault(); clearErrors(form);
+    const phone = normalizePhone(form.elements.phone.value);
+    if (!isPhone(phone)) {
+      fieldError(form, 'phone', st.plan ? 'Enter the phone number to send this plan to, then tap Continue.' : 'Enter a valid 11-digit Nigerian number.');
+      form.elements.phone.scrollIntoView({ behavior: 'smooth', block: 'center' }); form.elements.phone.focus({ preventScroll: true }); return;
+    }
+    if (!st.plan) { toast('Choose a data plan.', 'error'); return; }
+    const p = st.plan;
+    checkout({
+      service: 'data', title: `${p.network} ${p.size} ${p.type}`, amount: p.price, fee: 0,
+      fields: [['Network', p.network], ['Plan', `${p.size} · ${p.type}`], ['Validity', p.validity], ['Phone number', phone]],
+      payload: { planId: p.id, phone, saveBeneficiary: form.elements.save.checked },
+    });
+  });
+}
+
+function pageAirtime(params) {
+  const pNet = params.get('net');
+  const st = { net: NET_STYLE[pNet] ? pNet : 'MTN', netManual: !!NET_STYLE[pNet] };
+  const disc = CFG.fees.airtimeDiscount;
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Buy airtime</h1><p>Top up any number and save ${Math.round(disc * 100)}% on every recharge.</p></div></div>
+    ${needPinBanner()}
+    <div class="two-col">
+      <form class="card pad" id="svcForm" novalidate>
+        <div class="step-label"><span>1</span>Who’s it for?</div>
+        ${phoneField(params.get('phone') || '')}
+        ${benefChips('phone')}
+        <div class="step-label"><span>2</span>Network</div>
+        <div class="net-row" id="netRow"></div>
+        <div class="step-label"><span>3</span>Amount</div>
+        <div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="5" inputmode="numeric" placeholder="Enter amount (${fmt(CFG.airtimeMin || 50)} – ₦50,000)" value="${esc(params.get('amount') || '')}"></div><div class="err"></div>
+          <div class="chips" id="amtChips">${[100, 200, 500, 1000, 2000, 5000].map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div></div>
+        <label class="check"><input type="checkbox" name="save"> Save this number as a beneficiary</label>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="payBtn">Continue</button>
+      </form>
+      <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>Order summary</h3>${disc > 0 ? `<span class="pill success">${Math.round(disc * 100)}% off</span>` : ''}</div><div id="sum"></div></div></aside>
+    </div>`;
+  const form = $('#svcForm');
+  const amt = () => parseInt(form.elements.amount.value || '0', 10);
+  const draw = () => {
+    $('#netRow').innerHTML = netOptions(st);
+    const a = amt(), pay = round2(a * (1 - disc));
+    $$('#amtChips .chip').forEach(c => c.classList.toggle('active', +c.dataset.amt === a));
+    $('#sum').innerHTML = `<div class="kv"><div><span>Network</span><strong>${esc(st.net)}</strong></div><div><span>Phone</span><strong class="mono">${esc(form.elements.phone.value || '—')}</strong></div><div><span>Airtime value</span><strong class="mono">${fmt2(a)}</strong></div><div><span>Discount</span><strong class="mono" style="color:var(--success)">−${fmt2(a - pay)}</strong></div></div><div class="total-row"><span>You pay</span><strong>${fmt2(pay)}</strong></div>`;
+    $('#payBtn').innerHTML = a ? `Continue · ${fmt2(pay)}` : 'Continue';
+  };
+  $('#netRow').addEventListener('click', e => { const b = e.target.closest('[data-net]'); if (!b) return; st.net = b.dataset.net; st.netManual = true; draw(); updatePhone(); });
+  $('#amtChips').addEventListener('click', e => { const b = e.target.closest('[data-amt]'); if (!b) return; form.elements.amount.value = b.dataset.amt; draw(); });
+  form.elements.amount.addEventListener('input', draw);
+  form.elements.phone.addEventListener('input', draw);
+  form.elements.phone.addEventListener('change', draw);
+  const updatePhone = bindPhone(form, st, draw);
+  bindBenef(form, b => { form.elements.phone.value = b.number; st.net = b.network || st.net; st.netManual = true; draw(); updatePhone(); });
+  draw();
+  form.addEventListener('submit', e => {
+    e.preventDefault(); clearErrors(form);
+    const phone = normalizePhone(form.elements.phone.value), a = amt();
+    let ok = true;
+    if (!isPhone(phone)) { fieldError(form, 'phone', 'Enter a valid 11-digit Nigerian number.'); ok = false; }
+    if (!a || a < (CFG.airtimeMin || 50) || a > 50000) { fieldError(form, 'amount', `Enter an amount between ${fmt(CFG.airtimeMin || 50)} and ₦50,000.`); ok = false; }
+    if (!ok) return;
+    const pay = round2(a * (1 - disc));
+    checkout({
+      service: 'airtime', title: `${st.net} airtime ${fmt(a)}`, amount: pay, fee: 0, saved: round2(a - pay),
+      fields: [['Network', st.net], ['Phone number', phone], ['Airtime value', fmt2(a)]],
+      payload: { network: st.net, phone, amount: String(a), saveBeneficiary: form.elements.save.checked },
+    });
+  });
+}
+
+/* =====================================================================
+   ELECTRICITY
+   ===================================================================== */
+function pageElectricity(params) {
+  const st = { disco: CAT.discos.find(d => d.id === params.get('disco'))?.id || 'ikedc', type: params.get('type') === 'postpaid' ? 'postpaid' : 'prepaid', verified: null, verifying: 0 };
+  const fee = CFG.fees.electricityFee;
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Electricity</h1><p>Buy prepaid tokens or pay postpaid bills for any DisCo.</p></div></div>
+    ${needPinBanner()}
+    <div class="two-col">
+      <form class="card pad" id="svcForm" novalidate>
+        <div class="step-label"><span>1</span>Provider & meter</div>
+        <div class="field"><label>Distribution company</label><select class="select" name="disco">${CAT.discos.map(d => `<option value="${d.id}" ${d.id === st.disco ? 'selected' : ''}>${esc(d.name)} (${esc(d.short)})</option>`).join('')}</select></div>
+        <div class="field"><label>Meter type</label><div class="seg" id="mtSeg"><button type="button" data-t="prepaid">Prepaid</button><button type="button" data-t="postpaid">Postpaid</button></div></div>
+        <div class="field"><label>Meter number</label><div class="input-group"><input class="input mono" name="meter" data-digits maxlength="13" inputmode="numeric" placeholder="11 – 13 digit meter number" value="${esc(params.get('meter') || '')}"><button type="button" class="btn btn-soft" id="verifyBtn" style="height:48px">Verify</button></div><div class="err"></div></div>
+        ${benefChips('meter')}
+        <div id="verifiedBox"></div>
+        <div class="step-label"><span>2</span>Amount</div>
+        <div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="6" inputmode="numeric" placeholder="Minimum ₦1,000"></div><div class="err"></div>
+          <div class="chips" id="amtChips">${[1000, 2000, 5000, 10000, 20000].map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div></div>
+        <label class="check"><input type="checkbox" name="save"> Save this meter as a beneficiary</label>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="payBtn">Verify meter to continue</button>
+      </form>
+      <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>Order summary</h3></div><div id="sum"></div></div>
+        <div class="card tip-card"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>Tips</h4><ul><li><i class="fa-solid fa-check"></i>Your token appears on the receipt and in your transaction history.</li><li><i class="fa-solid fa-check"></i>Enter the token on your meter keypad, then press Enter/#.</li></ul></div></aside>
+    </div>`;
+  const form = $('#svcForm');
+  const amt = () => parseInt(form.elements.amount.value || '0', 10);
+  const disco = () => CAT.discos.find(d => d.id === st.disco);
+  const draw = () => {
+    $$('#mtSeg button').forEach(b => b.classList.toggle('active', b.dataset.t === st.type));
+    $$('#amtChips .chip').forEach(c => c.classList.toggle('active', +c.dataset.amt === amt()));
+    $('#verifiedBox').innerHTML = st.verified ? `<div class="verified"><i class="fa-solid fa-circle-check"></i><div><strong>${esc(st.verified.name)}</strong>${esc(st.verified.address)}<div class="faint" style="font-size:.74rem">${esc(disco().short)} · ${st.type}</div></div></div>` : '';
+    const a = amt();
+    $('#sum').innerHTML = `<div class="kv"><div><span>DisCo</span><strong>${esc(disco().short)}</strong></div><div><span>Meter type</span><strong style="text-transform:capitalize">${st.type}</strong></div><div><span>Meter</span><strong class="mono">${esc(form.elements.meter.value || '—')}</strong></div><div><span>Customer</span><strong>${esc(st.verified?.name || 'Not verified')}</strong></div><div><span>Amount</span><strong class="mono">${fmt2(a)}</strong></div><div><span>Service fee</span><strong class="mono">${fmt2(fee)}</strong></div></div><div class="total-row"><span>Total</span><strong>${fmt2(a ? a + fee : 0)}</strong></div>`;
+    $('#payBtn').innerHTML = !st.verified ? 'Verify meter to continue' : a ? `Continue · ${fmt2(a + fee)}` : 'Enter amount';
+  };
+  const reset = () => { st.verified = null; st.verifying++; draw(); };
+  const verify = async () => {
+    clearErrors(form);
+    const meter = form.elements.meter.value;
+    if (!/^\d{11,13}$/.test(meter)) { fieldError(form, 'meter', 'Meter numbers are 11 to 13 digits.'); return false; }
+    const token = ++st.verifying;
+    const btn = $('#verifyBtn'); setBusy(btn, true, '');
+    try {
+      const r = await api('/verify/meter', { method: 'POST', body: { disco: st.disco, type: st.type, meter } });
+      if (token !== st.verifying) return false;
+      st.verified = r; draw(); return true;
+    } catch (err) { showFormError(form, err); return false; }
+    finally { setBusy(btn, false); }
+  };
+  form.elements.disco.addEventListener('change', e => { st.disco = e.target.value; reset(); });
+  $('#mtSeg').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; st.type = b.dataset.t; reset(); });
+  form.elements.meter.addEventListener('input', reset);
+  form.elements.amount.addEventListener('input', draw);
+  $('#amtChips').addEventListener('click', e => { const b = e.target.closest('[data-amt]'); if (!b) return; form.elements.amount.value = b.dataset.amt; draw(); });
+  $('#verifyBtn').addEventListener('click', verify);
+  bindBenef(form, b => { form.elements.meter.value = b.number; st.disco = b.provider; st.type = b.extra || 'prepaid'; form.elements.disco.value = b.provider; reset(); verify(); });
+  draw();
+  if (form.elements.meter.value) verify();
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!st.verified && !(await verify())) return;
+    clearErrors(form);
+    const a = amt();
+    if (!a || a < 1000 || a > 500000) { fieldError(form, 'amount', 'Enter an amount from ₦1,000 to ₦500,000.'); return; }
+    const d = disco(), meter = form.elements.meter.value;
+    checkout({
+      service: 'electricity', title: `${d.name} · ${st.type}`, amount: a, fee,
+      fields: [['DisCo', d.name], ['Meter type', st.type[0].toUpperCase() + st.type.slice(1)], ['Meter number', meter], ['Customer', st.verified.name]],
+      payload: { disco: d.id, type: st.type, meter, amount: String(a), phone: me.phone, saveBeneficiary: form.elements.save.checked },
+    });
+  });
+}
+
+/* =====================================================================
+   CABLE TV
+   ===================================================================== */
+function pageCable(params) {
+  const providers = Object.keys(CAT.cable);
+  const st = { provider: CAT.cable[params.get('provider')] ? params.get('provider') : 'DStv', verified: null, pkg: null, verifying: 0 };
+  const fee = CFG.fees.cableFee;
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Cable TV</h1><p>Renew or change your DStv, GOtv and StarTimes subscription.</p></div></div>
+    ${needPinBanner()}
+    <div class="two-col">
+      <form class="card pad" id="svcForm" novalidate>
+        <div class="step-label"><span>1</span>Provider</div>
+        <div class="net-row" id="provRow"></div>
+        <div class="step-label"><span>2</span>Smartcard / IUC number</div>
+        <div class="field"><div class="input-group"><input class="input mono" name="iuc" data-digits maxlength="11" inputmode="numeric" placeholder="10 – 11 digit number" value="${esc(params.get('iuc') || '')}"><button type="button" class="btn btn-soft" id="verifyBtn" style="height:48px">Verify</button></div><div class="err"></div></div>
+        ${benefChips('iuc')}
+        <div id="verifiedBox"></div>
+        <div class="step-label"><span>3</span>Package <span class="faint" style="font-weight:600; font-size:.78rem">· monthly</span></div>
+        <div class="plan-grid" id="pkgGrid"></div>
+        <label class="check"><input type="checkbox" name="save"> Save this smartcard as a beneficiary</label>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="payBtn">Verify smartcard to continue</button>
+      </form>
+      <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>Order summary</h3></div><div id="sum"></div></div></aside>
+    </div>`;
+  const form = $('#svcForm');
+  const draw = () => {
+    $('#provRow').innerHTML = providers.map(k => `<button type="button" class="opt ${st.provider === k ? 'active' : ''}" data-p="${esc(k)}"><span class="net-logo" style="background:${CABLE_COLOR[k] || 'var(--brand)'};color:#fff">${esc(k.slice(0, 2))}</span><span>${esc(k)}</span></button>`).join('');
+    $('#pkgGrid').innerHTML = CAT.cable[st.provider].map(([n, p]) => `<button type="button" class="plan ${st.pkg?.[0] === n ? 'active' : ''}" data-pkg="${esc(n)}"><div class="p-size" style="font-size:1rem">${esc(n)}</div><div class="p-val">${st.verified?.currentPackage === n ? '<span style="color:var(--success)">Current plan</span>' : '1 month'}</div><div class="p-price">${fmt(p)}</div></button>`).join('');
+    $('#verifiedBox').innerHTML = st.verified ? `<div class="verified"><i class="fa-solid fa-circle-check"></i><div><strong>${esc(st.verified.name)}</strong>Current package: ${esc(st.verified.currentPackage)} · Due ${esc(new Date(st.verified.dueDate).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }))}</div></div>` : '';
+    const price = st.pkg?.[1] || 0;
+    $('#sum').innerHTML = `<div class="kv"><div><span>Provider</span><strong>${esc(st.provider)}</strong></div><div><span>Smartcard</span><strong class="mono">${esc(form.elements.iuc.value || '—')}</strong></div><div><span>Customer</span><strong>${esc(st.verified?.name || 'Not verified')}</strong></div><div><span>Package</span><strong>${esc(st.pkg?.[0] || '—')}</strong></div><div><span>Service fee</span><strong class="mono">${fmt2(fee)}</strong></div></div><div class="total-row"><span>Total</span><strong>${fmt2(price ? price + fee : 0)}</strong></div>`;
+    $('#payBtn').innerHTML = !st.verified ? 'Verify smartcard to continue' : st.pkg ? `Continue · ${fmt2(price + fee)}` : 'Choose a package';
+  };
+  const verify = async () => {
+    clearErrors(form);
+    const iuc = form.elements.iuc.value;
+    if (!/^\d{10,11}$/.test(iuc)) { fieldError(form, 'iuc', 'Smartcard/IUC numbers are 10 or 11 digits.'); return false; }
+    const token = ++st.verifying;
+    const btn = $('#verifyBtn'); setBusy(btn, true, '');
+    try {
+      const r = await api('/verify/smartcard', { method: 'POST', body: { provider: st.provider, iuc } });
+      if (token !== st.verifying) return false;
+      st.verified = r;
+      st.pkg = st.pkg || CAT.cable[st.provider].find(p => p[0] === r.currentPackage) || null;
+      draw(); return true;
+    } catch (err) { showFormError(form, err); return false; }
+    finally { setBusy(btn, false); }
+  };
+  $('#provRow').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (!b) return; st.provider = b.dataset.p; st.verified = null; st.pkg = null; st.verifying++; draw(); });
+  $('#pkgGrid').addEventListener('click', e => { const b = e.target.closest('[data-pkg]'); if (!b) return; st.pkg = CAT.cable[st.provider].find(p => p[0] === b.dataset.pkg); draw(); });
+  form.elements.iuc.addEventListener('input', () => { st.verified = null; st.verifying++; draw(); });
+  $('#verifyBtn').addEventListener('click', verify);
+  bindBenef(form, b => { form.elements.iuc.value = b.number; st.provider = b.provider; st.pkg = null; st.verified = null; draw(); verify(); });
+  draw();
+  if (form.elements.iuc.value) verify();
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!st.verified && !(await verify())) return;
+    if (!st.pkg) { toast('Choose a package.', 'error'); return; }
+    const iuc = form.elements.iuc.value, [pkgName, price] = st.pkg;
+    checkout({
+      service: 'cable', title: `${st.provider} ${pkgName}`, amount: price, fee,
+      fields: [['Provider', st.provider], ['Package', `${pkgName} · 1 month`], ['Smartcard', iuc], ['Customer', st.verified.name]],
+      payload: { provider: st.provider, iuc, package: pkgName, saveBeneficiary: form.elements.save.checked },
+    });
+  });
+}
+
+/* =====================================================================
+   EXAM PINS
+   ===================================================================== */
+function pageExam(params) {
+  const st = { exam: CAT.exams.find(x => x.id === params.get('exam'))?.id || 'waec', qty: 1 };
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Exam PINs</h1><p>Result checkers and registration PINs, delivered instantly.</p></div></div>
+    ${needPinBanner()}
+    <div class="two-col">
+      <form class="card pad" id="svcForm" novalidate>
+        <div class="step-label"><span>1</span>Choose exam</div>
+        <div class="net-row wide" id="examRow"></div>
+        <div id="jambBox"></div>
+        <div class="step-label"><span>2</span>Quantity</div>
+        <div class="stepper"><button type="button" data-q="-1" aria-label="Decrease"><i class="fa-solid fa-minus"></i></button><output id="qty">1</output><button type="button" data-q="1" aria-label="Increase"><i class="fa-solid fa-plus"></i></button></div>
+        <div style="height:1.4rem"></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="payBtn">Continue</button>
+      </form>
+      <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>Order summary</h3></div><div id="sum"></div></div></aside>
+    </div>`;
+  const form = $('#svcForm');
+  const exam = () => CAT.exams.find(x => x.id === st.exam);
+  const draw = () => {
+    $('#examRow').innerHTML = CAT.exams.map(x => `<button type="button" class="opt ${st.exam === x.id ? 'active' : ''}" data-e="${x.id}"><span class="net-logo" style="background:${EXAM_COLOR[x.id] || 'var(--brand)'};color:#fff;font-size:.6rem">${esc(x.short)}</span><span>${esc(x.name)}<small>${fmt(x.price)}</small></span></button>`).join('');
+    const jb = $('#jambBox');
+    if (st.exam === 'jamb' && !jb.innerHTML) jb.innerHTML = '<div class="field" style="margin-top:1rem"><label>JAMB profile code</label><input class="input mono" name="profile" data-digits maxlength="10" inputmode="numeric" placeholder="10-digit profile code"><div class="hint">Text your NIN to 55019 to get your profile code.</div><div class="err"></div></div>';
+    if (st.exam !== 'jamb') jb.innerHTML = '';
+    if (st.exam === 'jamb') st.qty = 1;
+    $('#qty').textContent = st.qty;
+    const total = exam().price * st.qty;
+    $('#sum').innerHTML = `<div class="kv"><div><span>Exam</span><strong>${esc(exam().name)}</strong></div><div><span>Unit price</span><strong class="mono">${fmt2(exam().price)}</strong></div><div><span>Quantity</span><strong>${st.qty}</strong></div></div><div class="total-row"><span>Total</span><strong>${fmt2(total)}</strong></div>`;
+    $('#payBtn').innerHTML = `Continue · ${fmt2(total)}`;
+  };
+  $('#examRow').addEventListener('click', e => { const b = e.target.closest('[data-e]'); if (!b) return; st.exam = b.dataset.e; draw(); });
+  form.addEventListener('click', e => {
+    const b = e.target.closest('[data-q]'); if (!b) return;
+    const max = st.exam === 'jamb' ? 1 : 10;
+    if (st.exam === 'jamb' && +b.dataset.q > 0) toast('JAMB e-PINs are one per profile code.', 'info');
+    st.qty = Math.min(max, Math.max(1, st.qty + +b.dataset.q)); draw();
+  });
+  draw();
+  form.addEventListener('submit', e => {
+    e.preventDefault(); clearErrors(form);
+    const x = exam(), q = st.qty;
+    const fields = [['Exam', x.name], ['Quantity', String(q)]];
+    const payload = { exam: x.id, quantity: q };
+    if (x.id === 'jamb') {
+      const pc = form.elements.profile.value;
+      if (!/^\d{10}$/.test(pc)) return fieldError(form, 'profile', 'Enter your 10-digit profile code.');
+      fields.push(['Profile code', pc]); payload.profileCode = pc;
+    }
+    checkout({ service: 'exam', title: `${x.short} ${x.id === 'jamb' ? 'e-PIN' : 'PIN'}${q > 1 ? ' × ' + q : ''}`, amount: x.price * q, fee: 0, fields, payload });
+  });
+}
+
+/* =====================================================================
+   RECHARGE CARD PRINTING
+   ===================================================================== */
+function pageRecharge(params) {
+  const R = CAT.recharge;
+  if (!R || !R.networks.length) {
+    $('#appMain').innerHTML = `<div class="page-head"><div><h1>Recharge cards</h1></div></div><div class="card pad">${emptyState('fa-print', 'Recharge cards are not available right now', 'Please check back later.')}</div>`;
+    return;
+  }
+  const st = {
+    net: R.networks.includes(params.get('net')) ? params.get('net') : R.networks[0],
+    value: R.values.includes(+params.get('value')) ? +params.get('value') : R.values[0],
+    qty: Math.min(R.maxQuantity, Math.max(1, parseInt(params.get('qty'), 10) || 1)),
+  };
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Recharge cards</h1><p>Buy airtime PINs and print them as cards to sell in your shop or give to family.</p></div></div>
+    ${needPinBanner()}
+    <div class="two-col">
+      <form class="card pad" id="svcForm" novalidate>
+        <div class="step-label"><span>1</span>Network</div>
+        <div class="net-row" id="netRow"></div>
+        <div class="step-label"><span>2</span>Card value</div>
+        <div class="net-row wide" id="valRow"></div>
+        <div class="step-label"><span>3</span>How many cards?</div>
+        <div class="field"><div class="stepper"><button type="button" data-q="-1" aria-label="Fewer"><i class="fa-solid fa-minus"></i></button><input class="input mono" name="qty" data-digits maxlength="3" inputmode="numeric" style="width:5rem;text-align:center" value="${st.qty}" aria-label="Number of cards"><button type="button" data-q="1" aria-label="More"><i class="fa-solid fa-plus"></i></button></div><div class="err"></div>
+          <div class="chips" id="qtyChips">${[1, 5, 10, 20, 50, 100].filter(v => v <= R.maxQuantity).map(v => `<button type="button" class="chip" data-qty="${v}">${v}</button>`).join('')}</div>
+          <div class="hint">Up to ${R.maxQuantity} cards per order. After paying you can print them or save them as a PDF.</div></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="payBtn">Continue</button>
+      </form>
+      <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>Order summary</h3></div><div id="sum"></div>
+        <p class="faint" style="font-size:.8rem;margin-top:.8rem"><i class="fa-solid fa-shield-halved"></i> Each PIN can be used only once. Keep printed cards safe until you sell them.</p></div></aside>
+    </div>`;
+  const form = $('#svcForm');
+  const price = () => R.prices[st.net][st.value];
+  const draw = () => {
+    $('#netRow').innerHTML = R.networks.map(n => `<button type="button" class="opt ${st.net === n ? 'active' : ''}" data-net="${esc(n)}">${netLogo(n)}<span>${esc(n)}</span></button>`).join('');
+    $('#valRow').innerHTML = R.values.map(v => `<button type="button" class="opt ${st.value === v ? 'active' : ''}" data-val="${v}"><span class="net-logo" style="background:var(--brand);color:#fff;font-size:.62rem">₦${v}</span><span>${fmt(v)} card<small>${fmt2(R.prices[st.net][v])} each</small></span></button>`).join('');
+    $$('#qtyChips .chip').forEach(c => c.classList.toggle('active', +c.dataset.qty === st.qty));
+    const total = round2(price() * st.qty);
+    $('#sum').innerHTML = `<div class="kv"><div><span>Network</span><strong>${esc(st.net)}</strong></div><div><span>Card value</span><strong class="mono">${fmt(st.value)}</strong></div><div><span>Price per card</span><strong class="mono">${fmt2(price())}</strong></div><div><span>Cards</span><strong>${st.qty}</strong></div><div><span>Airtime value</span><strong class="mono">${fmt(st.value * st.qty)}</strong></div></div><div class="total-row"><span>Total</span><strong>${fmt2(total)}</strong></div>`;
+    $('#payBtn').innerHTML = `Continue · ${fmt2(total)}`;
+  };
+  const setQty = n => { st.qty = Math.min(R.maxQuantity, Math.max(1, n || 1)); form.elements.qty.value = st.qty; draw(); };
+  $('#netRow').addEventListener('click', e => { const b = e.target.closest('[data-net]'); if (b) { st.net = b.dataset.net; draw(); } });
+  $('#valRow').addEventListener('click', e => { const b = e.target.closest('[data-val]'); if (b) { st.value = +b.dataset.val; draw(); } });
+  $('#qtyChips').addEventListener('click', e => { const b = e.target.closest('[data-qty]'); if (b) setQty(+b.dataset.qty); });
+  form.addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (b) setQty(st.qty + +b.dataset.q); });
+  form.elements.qty.addEventListener('input', () => { const n = parseInt(form.elements.qty.value, 10); if (n >= 1) { st.qty = Math.min(R.maxQuantity, n); draw(); } });
+  form.elements.qty.addEventListener('change', () => setQty(parseInt(form.elements.qty.value, 10)));
+  draw();
+  form.addEventListener('submit', e => {
+    e.preventDefault(); clearErrors(form);
+    const q = parseInt(form.elements.qty.value, 10);
+    if (!(q >= 1 && q <= R.maxQuantity)) return fieldError(form, 'qty', `Enter 1 to ${R.maxQuantity} cards.`);
+    st.qty = q;
+    checkout({
+      service: 'recharge', title: `${st.net} ${fmt(st.value)} recharge card${q > 1 ? 's × ' + q : ''}`, amount: round2(price() * q), fee: 0,
+      fields: [['Network', st.net], ['Card value', fmt(st.value)], ['Quantity', String(q)], ['Price per card', fmt2(price())]],
+      payload: { network: st.net, value: st.value, quantity: q },
+    });
+  });
+}
+
+/** Opens a print-ready sheet of recharge cards (cut along the dashed lines). Print, or "Save as PDF". */
+function printRechargeCards(t) {
+  const cards = t.secret?.cards || [];
+  if (!cards.length) return;
+  const w = window.open('', '_blank');
+  if (!w) return toast('Allow pop-ups for this site to print the cards.', 'error');
+  const codes = CAT.recharge?.loadCodes || { MTN: '*311*PIN#', Glo: '*123*PIN#', Airtel: '*126*PIN#', '9mobile': '*222*PIN#' };
+  const colors = { MTN: ['#FFCC00', '#000'], Glo: ['#1B8E3E', '#fff'], Airtel: ['#E40000', '#fff'], '9mobile': ['#006B3F', '#fff'] };
+  const pin = p => String(p).replace(/(\d{4})(?=\d)/g, '$1 ');
+  const shop = esc(CFG.brand || 'MASTER_TECH');
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Recharge cards · ${esc(t.ref)}</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;padding:16px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#111;background:#fff}
+  .bar{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:14px}
+  .bar button{font:inherit;font-weight:600;padding:10px 18px;border-radius:8px;border:0;background:#111;color:#fff;cursor:pointer}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:0}
+  .card{border:1px dashed #999;padding:10px 12px;break-inside:avoid;page-break-inside:avoid;min-height:150px;display:flex;flex-direction:column;gap:4px}
+  .top{display:flex;justify-content:space-between;align-items:center}
+  .net{font-weight:800;font-size:13px;padding:2px 8px;border-radius:4px}
+  .val{font-weight:800;font-size:22px}
+  .lbl{font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:#666;margin-top:2px}
+  .pin{font-family:ui-monospace,Consolas,monospace;font-size:17px;font-weight:700;letter-spacing:.04em}
+  .sn{font-family:ui-monospace,Consolas,monospace;font-size:11px}
+  .foot{margin-top:auto;font-size:10px;color:#444;display:flex;justify-content:space-between;gap:6px}
+  @media print{body{padding:0}.bar{display:none}.grid{grid-template-columns:repeat(3,1fr)}@page{size:A4;margin:10mm}}
+</style></head><body>
+<div class="bar"><div><strong>${cards.length} recharge card${cards.length > 1 ? 's' : ''}</strong> · ${esc(t.ref)}</div><button id="printNow">Print / Save as PDF</button></div>
+<div class="grid">${cards.map(c => { const [bg, ink] = colors[c.network] || ['#333', '#fff']; return `<div class="card">
+  <div class="top"><span class="net" style="background:${bg};color:${ink}">${esc(c.network)}</span><span class="val">₦${esc(c.value)}</span></div>
+  <div class="lbl">Recharge PIN</div><div class="pin">${esc(pin(c.pin))}</div>
+  ${c.serial ? `<div class="lbl">Serial no.</div><div class="sn">${esc(c.serial)}</div>` : ''}
+  <div class="foot"><span>Dial ${esc(codes[c.network] || '')}</span><span>${shop}</span></div></div>`; }).join('')}</div>
+</body></html>`);
+  w.document.close();
+  // The site's security rules block scripts inside the sheet, so the buttons are wired from here.
+  w.document.getElementById('printNow').addEventListener('click', () => w.print());
+  setTimeout(() => { try { w.focus(); w.print(); } catch { /* closed */ } }, 400);
+}
+
+/* =====================================================================
+   WALLET
+   ===================================================================== */
+/* =====================================================================
+   SELL AIRTIME (airtime to cash)
+   ===================================================================== */
+const SALE_STATUS = { pending: ['Checking', 'pending'], approved: ['Paying out', 'brand'], paid: ['Paid', 'success'], rejected: ['Declined', 'failed'], cancelled: ['Cancelled', 'neutral'] };
+function salePill(status) { const [label, cls] = SALE_STATUS[status] || [status, 'neutral']; return `<span class="pill ${cls}">${esc(label)}</span>`; }
+const payoutLabel = s => s.method === 'bank' ? `${s.bankName} ••${String(s.accountNumber || '').slice(-4)}` : 'MASTER_TECH wallet';
+const pct = r => `${Math.round(r * 1000) / 10}%`;
+/** The USSD transfer code with the receiving number and amount filled in; the customer types their own PIN. */
+function dialCode(net, number, amount) { return String(net.code || '').replace('{number}', number).replace('{amount}', amount || 'AMOUNT').replace('{pin}', 'PIN'); }
+
+function saleRow(s) {
+  return `<div class="txn sale-row">${svcIcon('sellairtime')}
+    <span class="txn-main"><span class="txn-title">${esc(s.network)} ${fmt(s.received ?? s.amount)} → ${fmt(s.payout)}</span>
+      <span class="txn-sub">${esc(timeAgo(s.createdAt))} · ${esc(payoutLabel(s))} · <span class="mono">${esc(s.ref)}</span></span>
+      ${s.status === 'rejected' && s.note ? `<span class="sale-note"><i class="fa-solid fa-circle-info"></i> ${esc(s.note)}</span>` : ''}
+      ${s.status === 'approved' ? '<span class="sale-note">Airtime received. Your bank transfer is being sent.</span>' : ''}</span>
+    <span class="txn-end">${salePill(s.status)}${s.status === 'pending' ? `<button class="btn btn-ghost btn-sm" data-cancel-sale="${esc(s.id)}">Cancel</button>` : ''}</span></div>`;
+}
+
+async function pageSell(params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const d = await api('/sell-airtime');
+  if (isStale()) return;
+  const cfg = d.settings;
+  const nets = Object.keys(cfg.networks);
+  const head = `<div class="page-head"><div><h1>Sell airtime</h1><p>Turn spare airtime into cash, paid to your wallet or your bank account.</p></div></div>`;
+  const history = `<div class="card pad-sm" style="margin-top:1.3rem"><div class="card-head" style="padding:.3rem .5rem 0"><h3>My airtime sales</h3></div>
+    <div class="txn-list" id="saleList">${d.requests.length ? d.requests.map(saleRow).join('') : emptyState('fa-money-bill-transfer', 'No sales yet', 'Requests you submit appear here with their status.')}</div></div>`;
+  const bindList = () => $('#saleList').addEventListener('click', async e => {
+    const b = e.target.closest('[data-cancel-sale]'); if (!b) return;
+    if (!(await confirmDialog({ title: 'Cancel this request?', message: 'Only cancel if you did NOT send the airtime. If you already sent it, keep the request so we can pay you.', okText: 'Cancel request', danger: true }))) return;
+    try { await api(`/sell-airtime/${encodeURIComponent(b.dataset.cancelSale)}/cancel`, { method: 'POST', body: {} }); toast('Request cancelled.', 'info'); render(); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+
+  if (!cfg.enabled) {
+    $('#appMain').innerHTML = `${head}<div class="banner"><span class="b-ic"><i class="fa-solid fa-pause"></i></span><div class="b-txt"><strong>Airtime to cash is paused</strong>We’re not buying airtime right now. Please check back later.</div></div>${history}`;
+    return bindList();
+  }
+
+  const st = { net: nets.includes(params.get('net')) ? params.get('net') : nets[0], method: d.lastBank && params.get('to') !== 'wallet' ? 'bank' : 'wallet' };
+  const bank = d.lastBank || {};
+  const chips = [1000, 2000, 5000, 10000, 20000].filter(v => v >= cfg.min && v <= cfg.max);
+  const left = Math.max(0, cfg.dailyLimit - d.usedToday);
+  $('#appMain').innerHTML = `${head}
+    <div class="two-col">
+      <form class="card pad" id="sellForm" novalidate>
+        <div class="step-label"><span>1</span>Network</div>
+        <div class="net-row" id="sellNets"></div>
+        <div class="step-label"><span>2</span>Amount and your number</div>
+        <div class="field"><label>Airtime amount</label><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="7" inputmode="numeric" placeholder="${fmt(cfg.min)} – ${fmt(cfg.max)}" value="${esc(params.get('amount') || '')}"></div><div class="err"></div>
+          <div class="chips" id="sellChips">${chips.map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div>
+          <div class="hint">You can sell up to ${fmt(cfg.dailyLimit)} a day · ${fmt(left)} left today</div></div>
+        <div class="field"><label>The number you’re sending from</label><div class="input-wrap"><i class="fa-solid fa-phone lead"></i><input class="input mono" name="phone" data-digits maxlength="13" inputmode="numeric" placeholder="08012345678" value="${esc(params.get('phone') || me.phone)}" autocomplete="tel"></div><div class="err"></div></div>
+        <div class="field"><label>Name registered on the SIM</label><div class="input-wrap"><i class="fa-solid fa-id-card lead"></i><input class="input" name="simName" maxlength="80" placeholder="e.g. ${esc(me.name)}" value="${esc(d.lastSimName || '')}" autocomplete="name"></div>
+          <div class="hint"><i class="fa-solid fa-shield-halved"></i> The SIM must be registered in your name (${esc(me.name)}). We verify it before paying.</div><div class="err"></div></div>
+        <div class="step-label"><span>3</span>Send the airtime</div>
+        <div class="send-box" id="sendBox"></div>
+        <div class="step-label"><span>4</span>How should we pay you?</div>
+        <div class="seg" id="paySeg" style="margin-bottom:1rem"><button type="button" data-m="wallet"><i class="fa-solid fa-wallet"></i>&nbsp;Wallet</button><button type="button" data-m="bank"><i class="fa-solid fa-building-columns"></i>&nbsp;Bank account</button></div>
+        <div id="bankFields" hidden>
+          <div class="field"><label>Bank</label><select class="select" name="bankName"><option value="">Choose your bank</option>${cfg.banks.map(b => `<option ${b === bank.bankName ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select><div class="err"></div></div>
+          <div class="row2">
+            <div class="field"><label>Account number</label><input class="input mono" name="accountNumber" data-digits maxlength="10" inputmode="numeric" placeholder="10 digits" value="${esc(bank.accountNumber || '')}"><div class="err"></div></div>
+            <div class="field"><label>Account name</label><input class="input" name="accountName" maxlength="80" placeholder="As shown by your bank" value="${esc(bank.accountName || '')}"><div class="err"></div></div>
+          </div>
+          <div class="hint" style="margin:-.4rem 0 1rem"><i class="fa-solid fa-shield-halved"></i> For your safety we only pay into an account in your name (${esc(me.name)}).</div>
+        </div>
+        <label class="check field" style="display:flex"><input type="checkbox" name="sent"> I have sent the airtime to the number above<div class="err"></div></label>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="sellBtn">Submit for payment</button>
+        <p class="faint" style="font-size:.78rem;margin-top:.8rem;text-align:center">We check every transfer by hand, usually within a few minutes during the day. Only submit after you’ve sent the airtime.</p>
+      </form>
+      <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>You’ll receive</h3></div><div id="sellSum"></div></div></aside>
+    </div>${history}`;
+  bindList();
+  const form = $('#sellForm');
+  const amt = () => parseInt(form.elements.amount.value || '0', 10);
+  const draw = () => {
+    const net = cfg.networks[st.net], a = amt(), pay = Math.floor(a * net.rate * 100) / 100;
+    $('#sellNets').innerHTML = nets.map(n => `<button type="button" class="opt ${st.net === n ? 'active' : ''}" data-net="${esc(n)}">${netLogo(n)}<span>${esc(n)}<small>${pct(cfg.networks[n].rate)} payout</small></span></button>`).join('');
+    $$('#sellChips .chip').forEach(c => c.classList.toggle('active', +c.dataset.amt === a));
+    $$('#paySeg button').forEach(b => b.classList.toggle('active', b.dataset.m === st.method));
+    $('#bankFields').hidden = st.method !== 'bank';
+    const code = dialCode(net, net.number, a || '');
+    $('#sendBox').innerHTML = `
+      <div class="send-line"><span>Send to</span><strong class="mono">${esc(net.number)}</strong><button type="button" class="icon-btn sm" data-copy="${esc(net.number)}" aria-label="Copy number"><i class="fa-regular fa-copy"></i></button></div>
+      ${net.code ? `<div class="send-line"><span>Dial</span><strong class="mono">${esc(code)}</strong><button type="button" class="icon-btn sm" data-copy="${esc(code)}" aria-label="Copy code"><i class="fa-regular fa-copy"></i></button></div>` : ''}
+      <p class="send-help">${esc(net.help)} Replace PIN with your transfer PIN.</p>
+      <p class="send-help warn"><i class="fa-solid fa-triangle-exclamation"></i> Send exactly ${a ? fmt(a) : 'the amount above'} from the number you entered. Transfers can’t be reversed.</p>`;
+    $('#sellSum').innerHTML = `<div class="kv"><div><span>Network</span><strong>${esc(st.net)}</strong></div><div><span>Airtime you send</span><strong class="mono">${fmt2(a)}</strong></div><div><span>Rate</span><strong class="mono">${pct(net.rate)}</strong></div><div><span>Paid to</span><strong>${st.method === 'bank' ? 'Bank account' : 'Wallet'}</strong></div></div><div class="total-row"><span>You receive</span><strong>${fmt2(pay)}</strong></div>`;
+    $('#sellBtn').innerHTML = a ? `Submit for payment · ${fmt2(pay)}` : 'Submit for payment';
+  };
+  $('#sellNets').addEventListener('click', e => { const b = e.target.closest('[data-net]'); if (!b) return; st.net = b.dataset.net; draw(); });
+  $('#sellChips').addEventListener('click', e => { const b = e.target.closest('[data-amt]'); if (!b) return; form.elements.amount.value = b.dataset.amt; draw(); });
+  $('#paySeg').addEventListener('click', e => { const b = e.target.closest('[data-m]'); if (!b) return; st.method = b.dataset.m; draw(); });
+  form.elements.amount.addEventListener('input', draw);
+  draw();
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const net = cfg.networks[st.net], a = amt(), phone = normalizePhone(form.elements.phone.value);
+    let ok = true;
+    if (!a || a < cfg.min || a > cfg.max) { fieldError(form, 'amount', `Enter an amount from ${fmt(cfg.min)} to ${fmt(cfg.max)}.`); ok = false; }
+    else if (a > left) { fieldError(form, 'amount', `You have ${fmt(left)} left to sell today.`); ok = false; }
+    if (!isPhone(phone)) { fieldError(form, 'phone', 'Enter the 11-digit number you sent the airtime from.'); ok = false; }
+    else if (detectNetwork(phone) && detectNetwork(phone) !== st.net) { fieldError(form, 'phone', `That looks like a ${detectNetwork(phone)} number, but ${st.net} is selected.`); ok = false; }
+    const body = { network: st.net, phone, amount: String(a), method: st.method, simName: form.elements.simName.value.trim().replace(/\s+/g, ' ') };
+    if (body.simName.length < 3) { fieldError(form, 'simName', 'Enter the full name the SIM is registered to.'); ok = false; }
+    if (st.method === 'bank') {
+      Object.assign(body, { bankName: form.elements.bankName.value, accountNumber: form.elements.accountNumber.value.trim(), accountName: form.elements.accountName.value.trim() });
+      if (!body.bankName) { fieldError(form, 'bankName', 'Choose your bank.'); ok = false; }
+      if (!/^\d{10}$/.test(body.accountNumber)) { fieldError(form, 'accountNumber', 'Account numbers are 10 digits.'); ok = false; }
+      if (body.accountName.length < 3) { fieldError(form, 'accountName', 'Enter the name on the account.'); ok = false; }
+    }
+    if (!form.elements.sent.checked) { fieldError(form, 'sent', 'Send the airtime first, then tick this box.'); ok = false; }
+    if (!ok) return;
+    if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
+    sellConfirm(form, body, { net, a, pay: Math.floor(a * net.rate * 100) / 100 });
+  });
+}
+
+function sellConfirm(form, body, { net, a, pay }) {
+  const box = openModal(`
+    <div class="sheet-head">${svcIcon('sellairtime')}<div><h3>Confirm airtime sale</h3><p>${esc(body.network)} ${fmt(a)} sent from ${esc(body.phone)}</p></div></div>
+    <div class="kv"><div><span>Sent to</span><strong class="mono">${esc(net.number)}</strong></div><div><span>SIM registered to</span><strong>${esc(body.simName)}</strong></div><div><span>Rate</span><strong class="mono">${pct(net.rate)}</strong></div>
+      <div><span>Paid to</span><strong>${body.method === 'bank' ? esc(`${body.bankName} · ${body.accountNumber}`) : 'MASTER_TECH wallet'}</strong></div>
+      ${body.method === 'bank' ? `<div><span>Account name</span><strong>${esc(body.accountName)}</strong></div>` : ''}</div>
+    <div class="total-row"><span>You receive</span><strong>${fmt2(pay)}</strong></div>
+    <form id="sellPin" novalidate>
+      <div class="field"><label style="text-align:center">Enter your 4-digit PIN</label><input class="pin-input" name="pin" type="password" inputmode="numeric" maxlength="4" data-digits autocomplete="off" autofocus><div class="err" style="text-align:center"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit"><i class="fa-solid fa-lock"></i> Submit request</button>
+    </form>`);
+  const pf = $('#sellPin', box), pin = pf.elements.pin;
+  let busy = false;
+  pin.addEventListener('input', () => { if (pin.value.length === 4) pf.requestSubmit(); });
+  pf.addEventListener('submit', async e => {
+    e.preventDefault(); if (busy) return; clearErrors(pf);
+    if (!/^\d{4}$/.test(pin.value)) return fieldError(pf, 'pin', 'Enter your 4-digit PIN.');
+    busy = true; const btn = pf.querySelector('[type=submit]'); setBusy(btn, true, 'Submitting…'); pin.disabled = true;
+    try {
+      const r = await api('/sell-airtime', { method: 'POST', body: { ...body, pin: pin.value } });
+      closeModal();
+      openModal(`<div class="receipt"><div class="rc-check pending"><i class="fa-solid fa-hourglass-half"></i></div><div class="rc-status">Request received</div>
+        <div class="rc-amount mono">${fmt2(r.sale.payout)}</div><div class="rc-title">${esc(r.sale.network)} airtime ${fmt(r.sale.amount)}</div>
+        <div class="notice" style="text-align:left;word-break:normal">We’re checking that the airtime arrived. Once it’s confirmed, ${r.sale.method === 'bank' ? 'we send the money to your bank account' : 'the money goes straight into your wallet'}. We’ll email you when it’s done.</div>
+        <div class="kv"><div><span>Reference</span><strong class="mono">${esc(r.sale.ref)}</strong></div></div></div>
+        <button class="btn btn-primary btn-lg btn-block" data-close>Done</button>`, { onClose: () => render() });
+    } catch (err) {
+      busy = false; setBusy(btn, false); pin.disabled = false;
+      if (err.code === 'BAD_PIN') { pin.value = ''; pin.focus(); pin.classList.remove('shake'); void pin.offsetWidth; pin.classList.add('shake'); return fieldError(pf, 'pin', err.message); }
+      if (err.code === 'NO_PIN') { me.hasPin = false; closeModal(); return createPinFlow(); }
+      closeModal();
+      showFormError(form, err);
+    }
+  });
+}
+
+/** Asks for the 4-digit transaction PIN. Resolves to the PIN, or null if closed. `onPin` runs the action and may throw. */
+function askPin({ title, sub, icon = 'fa-fingerprint', button = 'Confirm', onPin }) {
+  return new Promise(resolve => {
+    let done = false;
+    const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid ${icon}"></i></span><div><h3>${esc(title)}</h3><p>${esc(sub)}</p></div></div>
+      <form id="askPinForm" novalidate><div class="field"><label style="text-align:center">Enter your 4-digit PIN</label><input class="pin-input" name="pin" type="password" inputmode="numeric" maxlength="4" data-digits autocomplete="off" autofocus><div class="err" style="text-align:center"></div></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit"><i class="fa-solid fa-lock"></i> ${esc(button)}</button></form>`, { onClose: () => { if (!done) resolve(null); } });
+    const f = $('#askPinForm', box), pin = f.elements.pin;
+    let busy = false;
+    pin.addEventListener('input', () => { if (pin.value.length === 4) f.requestSubmit(); });
+    f.addEventListener('submit', async e => {
+      e.preventDefault(); if (busy) return; clearErrors(f);
+      if (!/^\d{4}$/.test(pin.value)) return fieldError(f, 'pin', 'Enter your 4-digit PIN.');
+      busy = true; const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Please wait…'); pin.disabled = true;
+      try { const r = await onPin(pin.value); done = true; closeModal(); resolve(r); }
+      catch (err) {
+        busy = false; setBusy(btn, false); pin.disabled = false;
+        if (err.code === 'BAD_PIN') { pin.value = ''; pin.focus(); pin.classList.remove('shake'); void pin.offsetWidth; pin.classList.add('shake'); return fieldError(f, 'pin', err.message); }
+        done = true; closeModal(); toast(err.message, 'error'); resolve(null);
+      }
+    });
+  });
+}
+
+/* =====================================================================
+   EARN: cashback, referral commission, agent accounts
+   ===================================================================== */
+const SVC_NAMES = { data: 'Data', airtime: 'Airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs' };
+async function pageEarn(_params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const d = await api('/rewards');
+  if (isStale()) return;
+  const r = d.rewards, cfg = d.settings, agent = r.tier === 'agent';
+  me.rewards = r.balance; me.tier = r.tier; refreshChrome();
+  const canMove = r.balance > 0 && r.balance >= cfg.minRedeem;
+  const rateList = obj => Object.entries(obj).filter(([, v]) => v > 0).map(([k, v]) => `<li><span>${esc(SVC_NAMES[k] || k)}</span><b>${pctTxt(v)}</b></li>`).join('') || '<li class="faint">None right now</li>';
+  const kindLbl = { cashback: ['Cashback', 'fa-rotate-left', 'var(--success)'], commission: ['Referral commission', 'fa-user-group', 'var(--accent)'], redeem: ['Moved to wallet', 'fa-wallet', 'var(--brand)'], reversal: ['Order refunded', 'fa-arrow-rotate-left', 'var(--danger)'], adjust: ['Adjustment', 'fa-sliders', 'var(--text-3)'] };
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Earn</h1><p>Get cashback when you buy, earn from your referrals, or become an agent and buy cheaper.</p></div></div>
+    ${!cfg.enabled ? '<div class="banner"><span class="b-ic"><i class="fa-solid fa-pause"></i></span><div class="b-txt"><strong>Rewards are paused</strong>You can still move your existing rewards to your wallet.</div></div>' : ''}
+    <div class="rewards-hero">
+      <div><span class="rh-lbl">Rewards balance</span><strong class="rh-amt mono">${fmt2(r.balance)}</strong>
+        <span class="rh-sub">${canMove ? 'Ready to move to your wallet.' : `Move to your wallet from ${fmt(cfg.minRedeem)}.`}</span></div>
+      <button class="btn btn-white" id="rwMove" ${canMove ? '' : 'disabled'}><i class="fa-solid fa-wallet"></i> Move to wallet</button>
+    </div>
+    <div class="metrics" style="margin-top:1rem">
+      <div class="card stat" style="--c:var(--success)"><div class="st-lbl"><i class="fa-solid fa-rotate-left"></i>Cashback earned</div><div class="st-val">${fmt(r.cashbackEarned)}</div></div>
+      <div class="card stat" style="--c:var(--accent)"><div class="st-lbl"><i class="fa-solid fa-user-group"></i>Referral commission</div><div class="st-val">${fmt(r.commissionEarned)}</div></div>
+      <div class="card stat" style="--c:var(--brand)"><div class="st-lbl"><i class="fa-solid fa-wallet"></i>Moved to wallet</div><div class="st-val">${fmt(r.movedToWallet)}</div></div>
+    </div>
+    <div class="earn-grid">
+      <div class="card pad earn-card"><span class="txn-ic" style="--c:var(--success)"><i class="fa-solid fa-rotate-left"></i></span><h3>Cashback</h3>
+        ${agent ? '<p class="muted">As an agent you get lower prices instead of cashback.</p>' : `<p class="muted">Get money back on every successful purchase. It lands in your rewards automatically.</p><ul class="rate-list">${rateList(cfg.cashback)}</ul>`}</div>
+      <div class="card pad earn-card"><span class="txn-ic" style="--c:var(--accent)"><i class="fa-solid fa-user-group"></i></span><h3>Referral commission</h3>
+        ${cfg.referralCommission > 0 ? `<p class="muted">Earn <b>${pctTxt(cfg.referralCommission)}</b> of every purchase your friends make, for as long as they keep buying.</p>` : '<p class="muted">Invite friends with your code.</p>'}
+        <div class="ref-code" style="margin:.6rem 0"><code>${esc(d.referralCode)}</code><button class="btn btn-sm btn-soft" data-copy="${esc(d.referralCode)}"><i class="fa-regular fa-copy"></i> Copy</button></div>
+        <button class="btn btn-ghost btn-sm" data-go="app/referrals">${d.referred} friend${d.referred === 1 ? '' : 's'} joined · Share your link <i class="fa-solid fa-chevron-right"></i></button></div>
+      <div class="card pad earn-card ${agent ? 'is-agent' : ''}"><span class="txn-ic" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i></span><h3>${agent ? 'You’re an agent <i class="fa-solid fa-circle-check" style="color:var(--success)"></i>' : 'Become an agent'}</h3>
+        ${cfg.agent.enabled ? `<p class="muted">${agent ? 'You buy at agent prices. Resell to your customers and keep the difference.' : 'Buy cheaper and resell data, airtime and more to your friends and customers.'}</p>
+        <ul class="rate-list">${Object.entries(cfg.agent.discounts).filter(([, v]) => v > 0).map(([k, v]) => `<li><span>${esc(SVC_NAMES[k])}</span><b>${pctTxt(v)} off</b></li>`).join('')}${cfg.agent.waiveElectricityFee ? '<li><span>Electricity</span><b>No service fee</b></li>' : ''}</ul>
+        ${agent ? '' : `<button class="btn btn-primary btn-block" id="rwAgent">Upgrade${cfg.agent.fee ? ` · ${fmt(cfg.agent.fee)} one-off` : ' for free'}</button>`}` : '<p class="muted">Agent accounts aren’t available right now.</p>'}</div>
+    </div>
+    <div class="card pad-sm" style="margin-top:1.3rem"><div class="card-head" style="padding:.3rem .5rem 0"><h3>Rewards history</h3></div>
+      <div class="txn-list">${r.history.length ? r.history.map(h => { const [l, ic, c] = kindLbl[h.kind] || [h.kind, 'fa-circle', 'var(--text-3)']; return `<div class="txn" style="cursor:default"><span class="txn-ic" style="--c:${c}"><i class="fa-solid ${ic}"></i></span><span class="txn-main"><span class="txn-title">${esc(l)}</span><span class="txn-sub">${esc(h.note || '')} · ${esc(timeAgo(h.createdAt))}</span></span><span class="txn-end"><span class="txn-amt mono ${h.amount > 0 ? 'pos' : ''}">${h.amount > 0 ? '+' : '−'}${fmt2(Math.abs(h.amount))}</span></span></div>`; }).join('') : emptyState('fa-gift', 'No rewards yet', agent ? 'Referral commission will show here.' : 'Buy data, bills or exam PINs to start earning cashback.')}</div></div>`;
+  $('#rwMove').addEventListener('click', async e => {
+    setBusy(e.currentTarget, true, 'Moving…');
+    try { const x = await api('/rewards/redeem', { method: 'POST', body: {} }); me = x.user; refreshChrome(); toast(`${fmt2(x.amount)} moved to your wallet.`); render(); }
+    catch (err) { setBusy(e.currentTarget, false); toast(err.message, 'error'); }
+  });
+  $('#rwAgent')?.addEventListener('click', async () => {
+    if (cfg.agent.fee && me.wallet < cfg.agent.fee) return insufficientModal(cfg.agent.fee);
+    if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
+    const x = await askPin({ title: 'Become an agent', sub: cfg.agent.fee ? `${fmt(cfg.agent.fee)} one-off fee from your wallet. Agent prices start straight away.` : 'Agent prices start straight away.', icon: 'fa-store', button: cfg.agent.fee ? `Pay ${fmt(cfg.agent.fee)} & upgrade` : 'Upgrade',
+      onPin: pin => api('/agent/upgrade', { method: 'POST', body: { pin } }) });
+    if (!x) return;
+    me = x.user; refreshChrome(); toast('You’re now an agent. Enjoy lower prices!'); render();
+  });
+}
+
+/* =====================================================================
+   SAVE & EARN
+   ===================================================================== */
+const fmtDay = iso => new Date(iso).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' });
+const pctTxt = r => `${Math.round(r * 1000) / 10}%`;
+
+function savingRow(s, allowEarly) {
+  const start = Date.parse(s.createdAt), end = Date.parse(s.maturesAt);
+  const progress = Math.min(100, Math.max(0, Math.round((Date.now() - start) / (end - start) * 100)));
+  const daysLeft = Math.max(0, Math.ceil((end - Date.now()) / 86_400_000));
+  const status = { active: ['Growing', 'brand'], paid: ['Paid out', 'success'], withdrawn: ['Withdrawn early', 'neutral'] }[s.status] || [s.status, 'neutral'];
+  return `<div class="saving-row">
+    <div class="sv-top">${svcIcon('savings', 'txn-ic xs')}<div class="sv-main"><strong>${fmt2(s.amount)} · ${esc(s.label)}</strong>
+      <span class="faint">${s.status === 'active' ? `Pays ${fmt2(s.total)} on ${esc(fmtDay(s.maturesAt))} · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left` : s.status === 'paid' ? `Paid ${fmt2(s.payout)} on ${esc(fmtDay(s.closedAt))}` : `Returned ${fmt2(s.payout)} on ${esc(fmtDay(s.closedAt))} (no profit)`}</span></div>
+      <span class="pill ${status[1]}">${status[0]}</span></div>
+    ${s.status === 'active' ? `<div class="lp-bar"><i style="width:${progress}%"></i></div>
+      <div class="sv-foot"><span>Profit <b class="mono" style="color:var(--success)">+${fmt2(s.interest)}</b> (${pctTxt(s.rate)})</span>${allowEarly ? `<button class="btn btn-ghost btn-sm" data-withdraw="${esc(s.id)}">Withdraw early</button>` : '<span class="faint">Locked until the end</span>'}</div>` : ''}
+  </div>`;
+}
+
+/** The Invest & Earn terms a customer must accept before starting a plan. */
+function investTermsHTML(cfg) {
+  const best = Math.max(0, ...cfg.plans.map(p => p.rate));
+  return `<ol class="terms-list">
+    <li><strong>What this is.</strong> You move money from your ${brandHTML()} wallet into a plan for a fixed period. At the end, the money and a fixed profit (up to ${pctTxt(best)}, shown before you confirm) are paid back into your wallet automatically.</li>
+    <li><strong>The profit is fixed when you start.</strong> It does not go up or down during the plan. Rates for new plans may change; plans already running keep their rate.</li>
+    <li><strong>Not a bank deposit, not shares.</strong> Plans are not bank deposits and are not insured by the NDIC. They do not give you shares in, or ownership of, ${brandHTML()}. The profit is paid by ${brandHTML()} from its business.</li>
+    <li><strong>Risk.</strong> Like any business, ${brandHTML()} could face problems that delay or prevent payment. Only put in money you can afford to set aside for the whole period.</li>
+    <li><strong>Getting your money early.</strong> ${cfg.allowEarlyWithdrawal ? 'You can withdraw before the end of the period, but you get back only the amount you put in, without the profit.' : 'Your money is locked until the end of the period and cannot be withdrawn early.'}</li>
+    <li><strong>Limits.</strong> Each plan is from ${fmt(cfg.minAmount)} to ${fmt(cfg.maxAmount)}. Payouts go to your ${brandHTML()} wallet only.</li>
+    <li><strong>Changes.</strong> ${brandHTML()} may pause new plans at any time; plans already running continue and pay out as agreed. We may refuse or close plans linked to fraud or misuse.</li>
+    <li><strong>Records.</strong> Every plan, payout and withdrawal is recorded in your Transactions and on your Invest & Earn page.</li>
+  </ol>`;
+}
+
+async function pageSavings(params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const d = await api('/savings');
+  if (isStale()) return;
+  me = d.user; refreshChrome();
+  const cfg = d.settings, sum = d.summary;
+
+  // Step 1: the customer reads and accepts the terms (once, and again if the terms change).
+  if (!d.termsAccepted) {
+    if (!cfg.enabled) {
+      $('#appMain').innerHTML = `<div class="page-head"><div><h1>Invest & Earn</h1></div></div><div class="card pad">${emptyState('fa-chart-line', 'Invest & Earn is not open right now', 'Please check back later.')}</div>`;
+      return;
+    }
+    $('#appMain').innerHTML = `
+      <div class="page-head"><div><h1>Invest & Earn</h1><p>Put money aside for a fixed period and get it back with a fixed profit.</p></div></div>
+      <div class="two-col">
+        <form class="card pad" id="termsForm" novalidate>
+          <div class="card-head"><h3><i class="fa-solid fa-file-signature" style="color:${SVC.savings.color};margin-right:.4rem"></i>Before you start: please read</h3></div>
+          ${investTermsHTML(cfg)}
+          <div class="field"><label class="check" style="margin:0"><input type="checkbox" name="agree"> <span>I have read and agree to the Invest & Earn terms above, and I understand the risks.</span></label><div class="err"></div></div>
+          <button class="btn btn-primary btn-lg btn-block" type="submit"><i class="fa-solid fa-check"></i> Accept and continue</button>
+        </form>
+        <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>Plans available</h3></div>
+          <div class="kv">${cfg.plans.map(p => `<div><span>${esc(p.label)}</span><strong style="color:var(--success)">+${pctTxt(p.rate)} profit</strong></div>`).join('')}</div>
+          <p class="faint" style="font-size:.8rem;margin-top:.8rem">Example: ${fmt(10000)} for ${esc(cfg.plans.at(-1)?.label || '')} comes back as ${fmt2(10000 + Math.floor(10000 * (cfg.plans.at(-1)?.rate || 0) * 100) / 100)}.</p></div></aside>
+      </div>`;
+    const tf = $('#termsForm');
+    tf.addEventListener('submit', async e => {
+      e.preventDefault(); clearErrors(tf);
+      if (!tf.elements.agree.checked) return fieldError(tf, 'agree', 'Please tick the box to accept the terms.');
+      const btn = tf.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+      try { await api('/savings/terms', { method: 'POST', body: { agree: true } }); toast('Welcome to Invest & Earn!'); render(); }
+      catch (err) { setBusy(btn, false); toast(err.message, 'error'); }
+    });
+    return;
+  }
+
+  // Step 2: the customer's own investment dashboard.
+  const st = { days: cfg.plans.some(p => p.days === +params.get('days')) ? +params.get('days') : (cfg.plans[1] || cfg.plans[0])?.days };
+  const active = d.savings.filter(x => x.status === 'active');
+  const past = d.savings.filter(x => x.status !== 'active');
+  const progress = x => { const t0 = Date.parse(x.createdAt), t1 = Date.parse(x.maturesAt); return Math.max(0, Math.min(100, Math.round((Date.now() - t0) / Math.max(1, t1 - t0) * 100))); };
+  const daysLeft = x => Math.max(0, Math.ceil((Date.parse(x.maturesAt) - Date.now()) / 86_400_000));
+  const activeCards = active.map(x => `<div class="inv-plan">
+      <div class="inv-plan-top"><div><strong class="mono">${fmt2(x.amount)}</strong><small>${esc(x.label)} · ${pctTxt(x.rate)} profit</small></div><div style="text-align:right"><strong class="mono" style="color:var(--success)">${fmt2(x.total)}</strong><small>on ${esc(fmtDay(x.maturesAt))}</small></div></div>
+      <div class="hb-track"><div class="hb-fill" style="width:${progress(x)}%;--c:${SVC.savings.color}"></div></div>
+      <div class="inv-plan-foot"><span>${progress(x)}% done · ${daysLeft(x)} day${daysLeft(x) === 1 ? '' : 's'} left</span>${cfg.allowEarlyWithdrawal ? `<button class="btn btn-ghost btn-sm" data-withdraw="${esc(x.id)}">Withdraw early</button>` : ''}</div>
+    </div>`).join('');
+  const list = past.length ? past.map(s2 => savingRow(s2, false)).join('') : emptyState('fa-clock-rotate-left', 'No finished plans yet', 'Plans that pay out or are withdrawn will show here.');
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>My investments</h1><p>Your Invest & Earn dashboard: what you’ve put in, what’s coming back, and when.</p></div>${cfg.enabled ? '<button class="btn btn-primary" id="newInvBtn"><i class="fa-solid fa-plus"></i> New investment</button>' : ''}</div>
+    <div class="inv-hero">
+      <div><span>Invested now</span><strong class="mono">${fmt2(sum.saved)}</strong><small>${sum.active} running plan${sum.active === 1 ? '' : 's'}</small></div>
+      <div><span>Profit coming</span><strong class="mono">+${fmt2(sum.pendingProfit)}</strong><small>when your plans end</small></div>
+      <div><span>Next payout</span><strong class="mono">${sum.nextPayout ? fmt2(sum.nextPayout.amount) : '—'}</strong><small>${sum.nextPayout ? 'on ' + esc(fmtDay(sum.nextPayout.at)) : 'no running plans'}</small></div>
+      <div><span>Profit earned so far</span><strong class="mono">${fmt2(sum.earned)}</strong><small>${fmt(sum.investedEver)} invested in ${sum.totalPlans} plan${sum.totalPlans === 1 ? '' : 's'}</small></div>
+    </div>
+    <div class="card pad" style="margin-top:1.3rem"><div class="card-head"><h3>Running plans</h3><span class="pill neutral">${active.length}</span></div>
+      ${active.length ? `<div class="inv-plans">${activeCards}</div>` : emptyState('fa-seedling', 'No running plans', cfg.enabled ? 'Start your first investment below.' : 'New plans are paused right now.')}</div>
+    ${cfg.enabled && cfg.plans.length ? `<div class="two-col" id="newInv" style="margin-top:1.3rem">
+      <form class="card pad" id="saveForm" novalidate>
+        <div class="card-head"><h3>New investment</h3></div>
+        <div class="step-label"><span>1</span>How much?</div>
+        <div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="8" inputmode="numeric" placeholder="${fmt(cfg.minAmount)} – ${fmt(cfg.maxAmount)}" value="${esc(params.get('amount') || '')}"></div><div class="err"></div>
+          <div class="chips" id="saveChips">${[5000, 10000, 20000, 50000, 100000].filter(v => v >= cfg.minAmount && v <= cfg.maxAmount).map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div>
+          <div class="hint">Wallet balance: ${fmt2(me.wallet)}</div></div>
+        <div class="step-label"><span>2</span>For how long?</div>
+        <div class="net-row wide" id="savePlans"></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="saveBtn" style="margin-top:1.2rem">Start investment</button>
+        <p class="faint" style="font-size:.78rem;margin-top:.8rem;text-align:center">${cfg.allowEarlyWithdrawal ? 'Need the money sooner? You can withdraw early, but you’ll get only what you put in, without the profit.' : 'Your money is locked until the end of the period.'} <a href="#" id="seeTerms">See the terms</a></p>
+      </form>
+      <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>Your plan</h3></div><div id="saveSum"></div></div></aside>
+    </div>` : '<div class="banner" style="margin-top:1.3rem"><span class="b-ic"><i class="fa-solid fa-pause"></i></span><div class="b-txt"><strong>New investments are paused</strong>You can’t start new plans right now. Your running plans keep growing and pay out as normal.</div></div>'}
+    <div class="card pad-sm" style="margin-top:1.3rem"><div class="card-head" style="padding:.3rem .5rem 0"><h3>History</h3></div><div class="saving-list">${list}</div></div>`;
+  $('#newInvBtn')?.addEventListener('click', () => $('#newInv')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  $('#seeTerms')?.addEventListener('click', e => { e.preventDefault(); openModal(`<h3>Invest & Earn terms</h3><p class="faint" style="font-size:.8rem;margin:.3rem 0 1rem">You accepted these terms.</p>${investTermsHTML(cfg)}<button class="btn btn-primary btn-block" data-close>Close</button>`); });
+  const withdrawHost = $('#appMain');
+  withdrawHost.addEventListener('click', async e => {
+    const b = e.target.closest('[data-withdraw]'); if (!b) return;
+    const s = d.savings.find(x => x.id === b.dataset.withdraw); if (!s) return;
+    if (!(await confirmDialog({ title: 'Withdraw early?', message: `You’ll get ${fmt2(s.amount)} back in your wallet now, and lose the ${fmt2(s.interest)} profit. If you wait until ${fmtDay(s.maturesAt)}, you’ll get ${fmt2(s.total)}.`, okText: 'Withdraw early', danger: true }))) return;
+    const r = await askPin({ title: 'Confirm early withdrawal', sub: `${fmt2(s.amount)} back to your wallet, no profit.`, icon: 'fa-piggy-bank', button: 'Withdraw',
+      onPin: pin => api(`/savings/${encodeURIComponent(s.id)}/withdraw`, { method: 'POST', body: { pin } }) });
+    if (!r) return;
+    me = r.user; refreshChrome(); toast(`${fmt2(s.amount)} returned to your wallet.`); render();
+  });
+
+  const form = $('#saveForm'); if (!form) return;
+  const amt = () => parseInt(form.elements.amount.value || '0', 10);
+  const draw = () => {
+    const a = amt(), plan = cfg.plans.find(p => p.days === st.days);
+    $('#savePlans').innerHTML = cfg.plans.map(p => `<button type="button" class="opt opt-col ${p.days === st.days ? 'active' : ''}" data-days="${p.days}"><span>${esc(p.label)}</span><small style="color:var(--success)">+${pctTxt(p.rate)} profit${a ? ` · +${fmt(Math.floor(a * p.rate * 100) / 100)}` : ''}</small></button>`).join('');
+    $$('#saveChips .chip').forEach(c => c.classList.toggle('active', +c.dataset.amt === a));
+    const profit = plan ? Math.floor(a * plan.rate * 100) / 100 : 0;
+    const ends = plan ? new Date(Date.now() + plan.days * 86_400_000).toISOString() : null;
+    $('#saveSum').innerHTML = `<div class="kv"><div><span>You save</span><strong class="mono">${fmt2(a)}</strong></div><div><span>Period</span><strong>${plan ? esc(plan.label) : '—'}</strong></div>
+      <div><span>Profit</span><strong class="mono" style="color:var(--success)">+${fmt2(profit)}</strong></div><div><span>Paid back on</span><strong>${ends ? esc(fmtDay(ends)) : '—'}</strong></div></div>
+      <div class="total-row"><span>You get back</span><strong>${fmt2(a + profit)}</strong></div>`;
+    $('#saveBtn').innerHTML = a ? `Invest ${fmt(a)} for ${esc(plan?.label || '')}` : 'Start investment';
+  };
+  $('#savePlans').addEventListener('click', e => { const b = e.target.closest('[data-days]'); if (!b) return; st.days = +b.dataset.days; draw(); });
+  $('#saveChips').addEventListener('click', e => { const b = e.target.closest('[data-amt]'); if (!b) return; form.elements.amount.value = b.dataset.amt; draw(); });
+  form.elements.amount.addEventListener('input', draw);
+  draw();
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const a = amt(), plan = cfg.plans.find(p => p.days === st.days);
+    if (!(a >= cfg.minAmount && a <= cfg.maxAmount)) return fieldError(form, 'amount', `Save from ${fmt(cfg.minAmount)} to ${fmt(cfg.maxAmount)}.`);
+    if (!plan) return toast('Choose how long to save for.', 'error');
+    if (me.wallet < a) return insufficientModal(a);
+    if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
+    const profit = Math.floor(a * plan.rate * 100) / 100;
+    const r = await askPin({ title: `Invest ${fmt(a)} for ${plan.label}`, sub: `You’ll get ${fmt2(a + profit)} back on ${fmtDay(new Date(Date.now() + plan.days * 86_400_000).toISOString())}.`, icon: 'fa-chart-line', button: `Invest ${fmt(a)}`,
+      onPin: async pin => {
+        try { return await api('/savings', { method: 'POST', body: { amount: String(a), days: plan.days, pin } }); }
+        catch (err) { if (err.code === 'INSUFFICIENT') { closeModal(); insufficientModal(a); return null; } if (err.code === 'TERMS_REQUIRED') { closeModal(); render(); return null; } throw err; }
+      } });
+    if (!r) return;
+    me = r.user; refreshChrome(); toast(`Investment started. ${fmt2(r.saving.total)} comes back to you on ${fmtDay(r.saving.maturesAt)}.`); render();
+  });
+}
+
+/* ---------- Paystack wallet funding ---------- */
+/** Same formula as the server: % of the amount + flat (waived for small amounts), capped, rounded up to ₦1. */
+function fundingFee(amount) {
+  const f = CFG.fees;
+  let fee = amount * (f.fundingFeePercent / 100) + (amount >= f.fundingFeeWaiveBelow ? f.fundingFeeFlat : 0);
+  if (f.fundingFeeCap > 0) fee = Math.min(fee, f.fundingFeeCap);
+  return Math.ceil(fee);
+}
+function bindPaystackForm() {
+  const form = $('#psForm'); if (!form) return;
+  const f = CFG.fees;
+  const amt = () => parseInt(form.elements.amount.value || '0', 10);
+  const draw = () => {
+    const a = amt(), fee = a ? fundingFee(a) : 0;
+    $$('#psChips .chip').forEach(c => c.classList.toggle('active', +c.dataset.amt === a));
+    $('#psSum').innerHTML = `<div><span>Added to wallet</span><strong class="mono">${fmt2(a)}</strong></div><div><span>Payment charge</span><strong class="mono">${fmt2(fee)}</strong></div><div><span>You pay</span><strong class="mono">${fmt2(a + fee)}</strong></div>`;
+    $('#psBtn').innerHTML = `<i class="fa-solid fa-lock"></i> ${a ? `Pay ${fmt2(a + fee)}` : 'Pay with Paystack'}`;
+  };
+  $('#psChips').addEventListener('click', e => { const b = e.target.closest('[data-amt]'); if (!b) return; form.elements.amount.value = b.dataset.amt; draw(); });
+  form.elements.amount.addEventListener('input', draw);
+  draw();
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const a = amt();
+    if (!a || a < f.minFunding || a > f.maxFunding) return fieldError(form, 'amount', `Enter an amount from ${fmt(f.minFunding)} to ${fmt(f.maxFunding)}.`);
+    const btn = $('#psBtn'); setBusy(btn, true, 'Opening Paystack…');
+    try {
+      const r = await api('/wallet/paystack/init', { method: 'POST', body: { amount: String(a) } });
+      pref.set('psPending', r.reference);
+      location.href = r.authorizationUrl; // Paystack's secure checkout; it sends the customer back here afterwards
+    } catch (err) { setBusy(btn, false); showFormError(form, err); }
+  });
+}
+/** When Paystack sends the customer back (?reference=…), confirm the payment and show the receipt. */
+async function handlePaystackReturn(reference) {
+  if (!reference || !me) return false;
+  const box = openModal(`<div class="receipt"><div class="rc-check pending"><i class="fa-solid fa-hourglass-half"></i></div><div class="rc-status">Confirming your payment…</div><p class="muted">Please wait a moment.</p></div>`);
+  for (let i = 0; i < 6; i++) {
+    let r;
+    try { r = await api('/wallet/paystack/verify', { method: 'POST', body: { reference } }); }
+    catch (err) { closeModal(); toast(err.message, 'error'); return true; }
+    if (r.status === 'success') {
+      pref.set('psPending', null);
+      me = r.user; refreshChrome(); closeModal();
+      if (r.transaction) { cacheTxns([r.transaction]); showReceipt(r.transaction, true); } else { toast('Payment confirmed. Your wallet has been funded.'); render(); }
+      return true;
+    }
+    if (r.status === 'failed' || r.status === 'abandoned') { closeModal(); toast(r.status === 'abandoned' ? 'The payment wasn’t completed. You haven’t been charged.' : 'The payment failed. You haven’t been charged.', 'error'); return true; }
+    await delay(2500);
+  }
+  closeModal();
+  if (box) toast('We’re still waiting for Paystack to confirm. Your wallet will be credited automatically within a few minutes.', 'info');
+  return true;
+}
+
+async function pageFund(params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const { transactions } = await api('/transactions?direction=credit&limit=6');
+  if (isStale()) return;
+  const f = CFG.fees;
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Wallet</h1><p>Add money to your wallet to start paying.</p></div><div class="top-bal" style="display:flex"><i class="fa-solid fa-wallet"></i><span class="mono">${fmt2(me.wallet)}</span></div></div>
+    <div class="two-col">
+      <div style="display:flex; flex-direction:column; gap:1.3rem">
+        ${CFG.paystack ? `
+        <form class="card pad" id="psForm" novalidate>
+          <div class="card-head"><h3><i class="fa-solid fa-credit-card" style="color:var(--brand); margin-right:.4rem"></i>Fund wallet</h3><span class="pill brand">Card · Transfer · USSD</span></div>
+          <p class="muted" style="font-size:.88rem; margin-bottom:1rem">Pay securely with Paystack. Your wallet is credited as soon as the payment is confirmed.</p>
+          <div class="field"><label>Amount to add</label><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="7" inputmode="numeric" placeholder="Minimum ${fmt(f.minFunding)}" value="${esc(params.get('amount') || '')}"></div><div class="err"></div>
+            <div class="chips" id="psChips">${[500, 1000, 2000, 5000, 10000, 20000].filter(v => v >= f.minFunding && v <= f.maxFunding).map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div></div>
+          <div class="kv ps-sum" id="psSum"></div>
+          <button class="btn btn-primary btn-lg btn-block" type="submit" id="psBtn"><i class="fa-solid fa-lock"></i> Pay with Paystack</button>
+          <p class="faint" style="font-size:.76rem; margin-top:.7rem; text-align:center"><i class="fa-solid fa-shield-halved"></i> You’ll pay on Paystack’s secure page. We never see your card details.</p>
+        </form>` : CFG.demoTopup ? `
+        <div class="card pad">
+          <div class="card-head"><h3><i class="fa-solid fa-building-columns" style="color:var(--brand); margin-right:.4rem"></i>Bank transfer</h3><span class="pill neutral">Demo</span></div>
+          <p class="muted" style="font-size:.88rem; margin-bottom:1rem">In demo mode this account is simulated. Use the instant top-up below to test.</p>
+          <div class="acct-box"><div class="kv">
+            <div><span>Bank</span><strong>Sandbox Bank (demo)</strong></div>
+            <div><span>Account number</span><strong class="mono" style="font-size:1.15rem">${esc(me.accountNumber)}</strong></div>
+          </div></div>
+        </div>` : `
+        <div class="card pad"><div class="card-head"><h3><i class="fa-solid fa-credit-card" style="color:var(--brand); margin-right:.4rem"></i>Fund wallet</h3></div>
+          <p class="muted" style="font-size:.9rem">Online wallet funding is coming soon. To add money now, contact support on <a href="https://wa.me/${esc(CFG.support.whatsapp)}" target="_blank" rel="noopener">WhatsApp</a>.</p></div>`}
+        ${CFG.demoTopup ? `
+        <form class="card pad" id="fundForm" novalidate>
+          <div class="card-head"><h3><i class="fa-solid fa-bolt-lightning" style="color:var(--accent); margin-right:.4rem"></i>Instant top-up</h3><span class="pill neutral">Demo</span></div>
+          <div class="field"><label>Amount</label><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="7" inputmode="numeric" placeholder="Minimum ${fmt(f.minFunding)}" value="${esc(params.get('amount') || '')}"></div><div class="err"></div>
+            <div class="chips" id="amtChips">${[1000, 2000, 5000, 10000, 20000, 50000].map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div></div>
+          <button class="btn btn-accent btn-lg btn-block" type="submit">Add money</button>
+          <p class="faint" style="font-size:.78rem; margin-top:.8rem; text-align:center">Demo mode credits your wallet instantly. Turn off DEMO_MODE once a payment gateway is connected.</p>
+        </form>` : ''}
+      </div>
+      <aside class="sticky-side">
+        <div class="card pad-sm"><div class="card-head" style="padding:.3rem .5rem 0"><h3>Recent top-ups</h3></div>
+          <div class="txn-list">${transactions.length ? transactions.map(t => txnRow(t)).join('') : emptyState('fa-arrow-down', 'No top-ups yet', 'Funds you add will appear here.')}</div></div>
+      </aside>
+    </div>`;
+  bindPaystackForm();
+  const form = $('#fundForm');
+  if (!form) return;
+  const sync = () => $$('#amtChips .chip').forEach(c => c.classList.toggle('active', c.dataset.amt === form.elements.amount.value));
+  $('#amtChips').addEventListener('click', e => { const b = e.target.closest('[data-amt]'); if (!b) return; form.elements.amount.value = b.dataset.amt; sync(); });
+  form.elements.amount.addEventListener('input', sync); sync();
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const a = parseInt(form.elements.amount.value || '0', 10);
+    if (!a || a < f.minFunding || a > f.maxFunding) return fieldError(form, 'amount', `Enter an amount from ${fmt(f.minFunding)} to ${fmt(f.maxFunding)}.`);
+    const btn = form.querySelector('[type=submit]'); setBusy(btn, true, 'Confirming payment…');
+    try {
+      const r = await api('/wallet/fund', { method: 'POST', body: { amount: String(a) } });
+      me = r.user; refreshChrome(); showReceipt(r.transaction, true);
+    } catch (err) { setBusy(btn, false); showFormError(form, err); }
+  });
+}
+
+/* =====================================================================
+   HISTORY
+   ===================================================================== */
+async function pageHistory(params, isStale) {
+  const st = { q: params.get('q') || '', service: '', direction: '' };
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Transactions</h1><p>Every purchase, top-up and refund on your account.</p></div><button class="btn btn-outline btn-sm" id="csvBtn"><i class="fa-solid fa-download"></i> Export CSV</button></div>
+    <div class="filters">
+      <div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="hq" placeholder="Search by name, number or reference" value="${esc(st.q)}"></div>
+      <select class="select" id="hsvc"><option value="">All services</option>${Object.entries(SVC).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select>
+      <select class="select" id="hdir"><option value="">Money in & out</option><option value="debit">Money out</option><option value="credit">Money in</option></select>
+    </div>
+    <div class="card pad-sm"><div class="txn-list" id="hlist">${loadingView()}</div></div>`;
+  const qs = () => new URLSearchParams(Object.entries({ q: st.q, service: st.service, direction: st.direction }).filter(([, v]) => v)).toString();
+  let seq = 0;
+  const load = async () => {
+    const my = ++seq;
+    try {
+      const { transactions } = await api('/transactions?limit=300&' + qs());
+      if (my !== seq || isStale()) return;
+      const el = $('#hlist');
+      if (!transactions.length) {
+        el.innerHTML = (st.q || st.service || st.direction)
+          ? emptyState('fa-magnifying-glass', 'No matches', 'Try a different search or filter.')
+          : emptyState('fa-receipt', 'No transactions yet', 'Buy data, airtime or pay a bill to see it here.', '<button class="btn btn-primary btn-sm" data-go="app/services">Pay a bill</button>');
+        return;
+      }
+      let html = '', last = '';
+      for (const t of transactions) { const d = dayLabel(t.createdAt); if (d !== last) { html += `<div class="day-label">${esc(d)}</div>`; last = d; } html += txnRow(t); }
+      el.innerHTML = html;
+    } catch (err) { if (my === seq && !isStale()) $('#hlist').innerHTML = errorView(err, 'app/history'); }
+  };
+  $('#hq').addEventListener('input', debounce(e => { st.q = e.target.value.trim(); load(); }, 250));
+  $('#hsvc').addEventListener('change', e => { st.service = e.target.value; load(); });
+  $('#hdir').addEventListener('change', e => { st.direction = e.target.value; load(); });
+  $('#csvBtn').addEventListener('click', () => downloadFile('/api/transactions.csv?' + qs()));
+  await load();
+}
+
+/* =====================================================================
+   REFERRALS
+   ===================================================================== */
+async function pageReferrals(_params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const r = await api('/referrals');
+  if (isStale()) return;
+  const link = location.origin + '/#signup?ref=' + r.code;
+  const msg = `Buy cheap data, airtime and pay bills on MASTER_TECH. Sign up with my code ${r.code}: ${link}`;
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Refer & earn</h1><p>Earn ${fmt(r.bonus)} for every friend who signs up with your code and buys at least ${fmt(r.minSpend)} on ${brandHTML()}.</p></div></div>
+    <div class="two-col">
+      <div style="display:flex; flex-direction:column; gap:1.3rem">
+        <div class="card pad">
+          <div class="label">Your referral code</div>
+          <div class="ref-code"><code>${esc(r.code)}</code><button class="btn btn-sm btn-soft" data-copy="${esc(r.code)}"><i class="fa-regular fa-copy"></i> Copy</button></div>
+          <div class="label" style="margin-top:1.2rem">Referral link</div>
+          <div class="input-group"><input class="input" id="refLink" value="${esc(link)}" readonly><button class="btn btn-primary" data-copy="${esc(link)}" style="height:48px" aria-label="Copy link"><i class="fa-regular fa-copy"></i></button></div>
+          <div class="chips" style="margin-top:1rem">
+            <a class="chip" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}"><i class="fa-brands fa-whatsapp" style="color:#25D366"></i>WhatsApp</a>
+            <a class="chip" target="_blank" rel="noopener" href="https://twitter.com/intent/tweet?text=${encodeURIComponent(msg)}"><i class="fa-brands fa-x-twitter"></i>Post on X</a>
+            <a class="chip" href="mailto:?subject=${encodeURIComponent('Join me on MASTER_TECH')}&body=${encodeURIComponent(msg)}"><i class="fa-solid fa-envelope"></i>Email</a>
+          </div>
+        </div>
+        ${giftCard()}
+        <div class="card pad"><div class="card-head"><h3>Your referrals</h3><span class="pill neutral">${r.referred.length}</span></div>
+          ${r.referred.length ? `<div class="txn-list">${r.referred.map(u => `<div class="txn"><span class="avatar" style="width:40px;height:40px">${esc(initials(u.name))}</span><span class="txn-main"><span class="txn-title">${esc(u.name)}</span><span class="txn-sub">Joined ${esc(timeAgo(u.createdAt))}</span></span>${u.bonusPaid ? `<span class="txn-amt mono pos">+${fmt(r.bonus)}</span>` : '<span class="pill pending">Waiting for first purchase</span>'}</div>`).join('')}</div>`
+            : emptyState('fa-user-group', 'No referrals yet', 'Share your link — your friends will show up here once they join.')}
+        </div>
+      </div>
+      <aside class="sticky-side">
+        <div class="stats" style="grid-template-columns:1fr 1fr">
+          <div class="card stat" style="--c:var(--accent)"><div class="st-lbl"><i class="fa-solid fa-user-group"></i>Friends joined</div><div class="st-val">${r.referred.length}</div></div>
+          <div class="card stat" style="--c:var(--success)"><div class="st-lbl"><i class="fa-solid fa-coins"></i>Total earned</div><div class="st-val">${fmt(r.earned)}</div></div>
+        </div>
+        <div class="card tip-card"><h4>How it works</h4><ul><li><i class="fa-solid fa-check"></i>Share your code or link with friends.</li><li><i class="fa-solid fa-check"></i>They sign up using your code.</li><li><i class="fa-solid fa-check"></i>When they’ve bought ${fmt(r.minSpend)} or more, ${fmt(r.bonus)} lands in your wallet.</li></ul></div>
+      </aside>
+    </div>`;
+  $('#refLink').addEventListener('focus', e => e.target.select());
+}
+
+/* =====================================================================
+   PROFILE / SETTINGS
+   ===================================================================== */
+/* =====================================================================
+   HELP & SUPPORT
+   ===================================================================== */
+const TICKET_STATUS = { open: ['Waiting for reply', 'pending'], answered: ['Answered', 'success'], closed: ['Closed', 'neutral'] };
+const SUPPORT_TOPICS = {
+  order: 'An order (not delivered, wrong number…)', wallet: 'Wallet funding or balance', airtime_cash: 'Airtime to cash',
+  account: 'My account or PIN', other: 'Something else',
+};
+function ticketCard(k, admin = false) {
+  const [lbl, cls] = TICKET_STATUS[k.status] || [k.status, 'neutral'];
+  return `<div class="ticket" data-ticket="${esc(k.id)}">
+    <div class="ticket-top"><div><strong>${esc(k.topicLabel)}</strong><small>${esc(k.ref)} · ${esc(timeAgo(k.createdAt))}${admin ? ` · ${esc(k.userName || '')} · ${esc(k.userPhone || '')}` : ''}</small></div><span class="pill ${cls}">${esc(lbl)}</span></div>
+    ${k.txn ? `<div class="ticket-txn"><i class="fa-solid fa-receipt"></i> ${esc(k.txn.title)} · <span class="mono">${esc(k.txn.ref)}</span></div>` : ''}
+    <p class="ticket-msg">${esc(k.message)}</p>
+    ${k.reply ? `<div class="ticket-reply"><div class="lbl"><i class="fa-solid fa-headset"></i> ${esc(CFG.brand)} support · ${esc(timeAgo(k.repliedAt))}</div><p>${esc(k.reply)}</p></div>` : ''}
+    ${admin ? `<div class="ticket-actions">${k.status === 'closed' ? '<button class="btn btn-ghost btn-sm" data-reopen>Reopen</button>' : '<button class="btn btn-primary btn-sm" data-reply><i class="fa-solid fa-reply"></i> Reply</button>'}${k.userEmail ? `<a class="btn btn-ghost btn-sm" href="mailto:${esc(k.userEmail)}">Email</a>` : ''}${k.userPhone ? `<a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="https://wa.me/234${esc(String(k.userPhone).replace(/^0/, ''))}"><i class="fa-brands fa-whatsapp"></i> WhatsApp</a>` : ''}</div>` : ''}
+  </div>`;
+}
+
+/** Customer: report a problem, optionally about one transaction. */
+function reportProblem({ txn = null } = {}) {
+  const box = openModal(`
+    <div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-headset"></i></span><div><h3>Report a problem</h3><p>${txn ? `About: ${esc(txn.title)} (${esc(txn.ref)})` : 'Tell us what went wrong and we’ll get back to you.'}</p></div></div>
+    <form id="tkForm" novalidate>
+      <div class="field"><label>What is it about?</label><select class="input" name="topic">${Object.entries(SUPPORT_TOPICS).map(([k, l]) => `<option value="${k}" ${txn && k === 'order' ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select><div class="err"></div></div>
+      <div class="field"><label>What happened?</label><textarea class="input" name="message" rows="5" maxlength="1500" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="e.g. I bought 2GB for 0803… but it hasn’t arrived after 30 minutes."></textarea><div class="err"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit"><i class="fa-solid fa-paper-plane"></i> Send to support</button>
+      <p class="faint" style="font-size:.78rem;margin-top:.7rem;text-align:center">We reply by email and on the Help & support page${CFG.support.whatsapp ? `. Urgent? <a href="https://wa.me/${esc(CFG.support.whatsapp)}" target="_blank" rel="noopener">WhatsApp us</a>` : ''}.</p>
+    </form>`);
+  const f = $('#tkForm', box);
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(f);
+    const message = f.elements.message.value.trim();
+    if (message.length < 10) return fieldError(f, 'message', 'Tell us a little more (at least 10 characters).');
+    const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Sending…');
+    try {
+      const r = await api('/support', { method: 'POST', body: { topic: f.elements.topic.value, message, ...(txn ? { txnId: txn.id } : {}) } });
+      closeModal(); toast(`Request ${r.ticket.ref} sent. We’ll reply soon.`);
+      if (location.hash === '#app/support') render(); else go('app/support');
+    } catch (err) {
+      setBusy(btn, false);
+      if (err.field) return fieldError(f, err.field, err.message);
+      toast(err.message, 'error');
+    }
+  });
+}
+
+async function pageSupport(_params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const d = await api('/support');
+  if (isStale()) return;
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Help & support</h1><p>Report a problem and follow our replies here.</p></div><button class="btn btn-primary" id="newTicket"><i class="fa-solid fa-plus"></i> Report a problem</button></div>
+    <div class="two-col">
+      <div class="card pad"><div class="card-head"><h3>Your requests</h3><span class="pill neutral">${d.tickets.length}</span></div>
+        ${d.tickets.length ? `<div class="ticket-list">${d.tickets.map(k => ticketCard(k)).join('')}</div>` : emptyState('fa-headset', 'No requests yet', 'If something goes wrong with an order, open it in Transactions and tap “Report it”, or use the button above.')}</div>
+      <aside class="sticky-side"><div class="card pad"><div class="card-head"><h3>Quick help</h3></div>
+        <ul class="tip-list" style="display:flex;flex-direction:column;gap:.6rem;font-size:.88rem;color:var(--text-2);padding-left:1rem">
+          <li>Failed orders are refunded to your wallet automatically.</li>
+          <li>Orders marked “Processing” are confirmed within minutes; if they don’t go through, you’re refunded.</li>
+          <li>Include the transaction reference when you write to us.</li></ul>
+        <div class="chips" style="margin-top:1rem">${CFG.support.whatsapp ? `<a class="chip" target="_blank" rel="noopener" href="https://wa.me/${esc(CFG.support.whatsapp)}"><i class="fa-brands fa-whatsapp" style="color:#25D366"></i>WhatsApp</a>` : ''}<a class="chip" href="mailto:${esc(CFG.support.email)}"><i class="fa-solid fa-envelope"></i>Email</a></div></div></aside>
+    </div>`;
+  $('#newTicket').addEventListener('click', () => reportProblem());
+}
+
+/* ---------- Admin: support requests ---------- */
+async function adminSupport(isStale, params) {
+  const status = new URLSearchParams(location.hash.split('?')[1] || '').get('status') || 'open';
+  const d = await api('/admin/support' + (status === 'all' ? '' : `?status=${status}`));
+  if (isStale()) return;
+  $('#adminBody').innerHTML = `
+    <div class="seg" style="margin-bottom:1rem">${[['open', `Waiting (${d.counts.open})`], ['answered', `Answered (${d.counts.answered})`], ['closed', `Closed (${d.counts.closed})`], ['all', 'All']].map(([k, l]) => `<button data-go="admin/support?status=${k}" class="${k === status ? 'active' : ''}">${esc(l)}</button>`).join('')}</div>
+    <div class="card pad">${d.tickets.length ? `<div class="ticket-list">${d.tickets.map(k => ticketCard(k, true)).join('')}</div>` : emptyState('fa-headset', 'Nothing here', status === 'open' ? 'No customer is waiting for a reply.' : 'No requests in this list.')}</div>`;
+  $('#adminBody').addEventListener('click', async e => {
+    const card = e.target.closest('[data-ticket]'); if (!card) return;
+    const k = d.tickets.find(x => x.id === card.dataset.ticket); if (!k) return;
+    if (e.target.closest('[data-reopen]')) { await api(`/admin/support/${encodeURIComponent(k.id)}/reply`, { method: 'POST', body: { reopen: true } }); toast('Reopened.'); render(); return; }
+    if (!e.target.closest('[data-reply]')) return;
+    const box = openModal(`<h3>Reply to ${esc(k.userName || 'customer')}</h3><p class="faint" style="font-size:.85rem;margin:.3rem 0 1rem">${esc(k.ref)} · ${esc(k.topicLabel)}${k.txn ? ` · ${esc(k.txn.ref)}` : ''}</p>
+      <p class="ticket-msg" style="background:var(--surface-2,#F6F5FB);border-radius:10px;padding:.8rem">${esc(k.message)}</p>
+      <form id="rpForm" novalidate><div class="field"><label>Your reply (emailed to the customer)</label><textarea class="input" name="reply" rows="5" maxlength="2000" style="height:auto;padding:.8rem .95rem;resize:vertical">${esc(k.reply || '')}</textarea><div class="err"></div></div>
+        <label class="check"><input type="checkbox" name="close" checked> Close the request after replying</label>
+        <button class="btn btn-primary btn-block" type="submit"><i class="fa-solid fa-paper-plane"></i> Send reply</button></form>`);
+    const f = $('#rpForm', box);
+    f.addEventListener('submit', async ev => {
+      ev.preventDefault(); clearErrors(f);
+      const reply = f.elements.reply.value.trim();
+      if (reply.length < 2) return fieldError(f, 'reply', 'Write a reply.');
+      try { await api(`/admin/support/${encodeURIComponent(k.id)}/reply`, { method: 'POST', body: { reply, close: f.elements.close.checked } }); closeModal(); toast('Reply sent to the customer.'); render(); }
+      catch (err) { toast(err.message, 'error'); }
+    });
+  });
+}
+
+function pageProfile() {
+  const benefs = me.beneficiaries || [];
+  const kindIcon = b => b.network ? netLogo(b.network) : svcIcon(b.kind === 'meter' ? 'electricity' : 'cable');
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Profile & settings</h1><p>Manage your details, security and preferences.</p></div></div>
+    <div class="two-col">
+      <div style="display:flex; flex-direction:column; gap:1.3rem">
+        <form class="card pad" id="infoForm" novalidate>
+          <div class="card-head"><h3>Personal information</h3><span class="pill ${esc(me.role)}">${esc(me.role)}</span></div>
+          <div class="field"><label>Full name</label><input class="input" name="name" value="${esc(me.name)}" autocomplete="name"><div class="err"></div></div>
+          <div class="row2">
+            <div class="field"><label>Email</label><input class="input" value="${esc(me.email)}" disabled></div>
+            <div class="field"><label>Phone number</label><input class="input mono" name="phone" data-digits maxlength="11" inputmode="numeric" value="${esc(me.phone)}"><div class="err"></div></div>
+          </div>
+          <button class="btn btn-primary" type="submit">Save changes</button>
+        </form>
+        <form class="card pad" id="pwForm" novalidate>
+          <div class="card-head"><h3>Change password</h3></div>
+          <div class="field"><label>Current password</label><input class="input" type="password" name="current" autocomplete="current-password"><div class="err"></div></div>
+          <div class="field"><label>New password</label><input class="input" type="password" name="next" placeholder="At least 8 characters" autocomplete="new-password"><div class="err"></div></div>
+          <p class="faint" style="font-size:.8rem; margin:-.3rem 0 1rem">Changing your password signs you out of other devices.</p>
+          <button class="btn btn-outline" type="submit">Update password</button>
+        </form>
+        <div class="card pad"><div class="card-head"><h3>Saved beneficiaries</h3><span class="pill neutral">${benefs.length}</span></div>
+          ${benefs.length ? `<div class="txn-list">${benefs.map(b => `<div class="txn">${kindIcon(b)}<span class="txn-main"><span class="txn-title">${esc(b.label)}</span><span class="txn-sub mono">${esc(b.number)} · ${b.kind === 'phone' ? 'Phone' : b.kind === 'meter' ? 'Meter' : 'Smartcard'}</span></span><button class="icon-btn sm" data-del-benef="${esc(b.id)}" aria-label="Remove"><i class="fa-solid fa-trash"></i></button></div>`).join('')}</div>`
+            : '<p class="muted" style="font-size:.88rem">Tick “Save as beneficiary” during checkout to add numbers here.</p>'}
+        </div>
+      </div>
+      <aside class="sticky-side">
+        <div class="card pad">
+          <div class="card-head"><h3>Security & preferences</h3></div>
+          <div class="settings-row"><div class="sr-txt"><strong>Transaction PIN</strong><small>${me.hasPin ? 'Required for every purchase' : 'Not set yet'}</small></div><button class="btn btn-sm btn-soft" id="pinBtn">${me.hasPin ? 'Change' : 'Set PIN'}</button></div>
+          <div class="settings-row"><div class="sr-txt"><strong>Dark mode</strong><small>Easier on the eyes at night</small></div><label class="switch"><input type="checkbox" id="themeSwitch" ${document.documentElement.dataset.theme === 'dark' ? 'checked' : ''}><span></span></label></div>
+          <div class="settings-row"><div class="sr-txt"><strong>Hide balance</strong><small>Mask your balance on this device</small></div><label class="switch"><input type="checkbox" id="hideSwitch" ${pref.get('hideBal', false) ? 'checked' : ''}><span></span></label></div>
+          <div class="settings-row"><div class="sr-txt"><strong>Email receipts</strong><small>Get an email after every purchase and top-up</small></div><label class="switch"><input type="checkbox" id="receiptSwitch" ${me.emailReceipts !== false ? 'checked' : ''}><span></span></label></div>
+          <div class="settings-row"><div class="sr-txt"><strong>Member since</strong><small>${esc(new Date(me.createdAt).toLocaleDateString('en-NG', { dateStyle: 'long' }))}</small></div></div>
+        </div>
+        <div class="card pad">
+          <div class="card-head"><h3>Need help?</h3></div>
+          <div class="chips" style="margin:0">
+            <a class="chip" target="_blank" rel="noopener" href="https://wa.me/${esc(CFG.support.whatsapp)}"><i class="fa-brands fa-whatsapp" style="color:#25D366"></i>WhatsApp</a>
+            <a class="chip" href="mailto:${esc(CFG.support.email)}"><i class="fa-solid fa-envelope"></i>Email</a>
+            <a class="chip" href="tel:${esc(CFG.support.phone.replace(/\s/g, ''))}"><i class="fa-solid fa-phone"></i>Call</a>
+          </div>
+        </div>
+        <button class="btn btn-danger-soft btn-block" data-logout><i class="fa-solid fa-right-from-bracket"></i> Log out</button>
+      </aside>
+    </div>`;
+  const info = $('#infoForm');
+  info.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(info);
+    const name = info.elements.name.value.trim(), phone = normalizePhone(info.elements.phone.value);
+    if (name.split(/\s+/).length < 2) return fieldError(info, 'name', 'Enter your first and last name.');
+    if (!isPhone(phone)) return fieldError(info, 'phone', 'Enter a valid 11-digit number.');
+    const btn = info.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+    try { const r = await api('/me', { method: 'PATCH', body: { name, phone } }); me = r.user; refreshChrome(); toast('Profile updated.'); }
+    catch (err) { showFormError(info, err); }
+    finally { setBusy(btn, false); }
+  });
+  const pw = $('#pwForm');
+  pw.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(pw);
+    if (pw.elements.next.value.length < 8) return fieldError(pw, 'next', 'Use at least 8 characters.');
+    const btn = pw.querySelector('[type=submit]'); setBusy(btn, true, 'Updating…');
+    try { await api('/me/password', { method: 'POST', body: { current: pw.elements.current.value, next: pw.elements.next.value } }); pw.reset(); toast('Password updated.'); }
+    catch (err) { showFormError(pw, err); }
+    finally { setBusy(btn, false); }
+  });
+  $('#pinBtn').addEventListener('click', async () => { if (await (me.hasPin ? changePinFlow() : createPinFlow())) pageProfile(); });
+  $('#receiptSwitch')?.addEventListener('change', async e => {
+    const on = e.target.checked;
+    try { const r = await api('/me/preferences', { method: 'PATCH', body: { emailReceipts: on } }); me = r.user; toast(on ? 'Email receipts on.' : 'Email receipts off.'); }
+    catch (err) { e.target.checked = !on; toast(err.message, 'error'); }
+  });
+  $('#themeSwitch').addEventListener('change', toggleTheme);
+  $('#hideSwitch').addEventListener('change', e => { pref.set('hideBal', e.target.checked); refreshChrome(); });
+  $$('[data-del-benef]').forEach(b => b.addEventListener('click', async () => {
+    try { const r = await api('/me/beneficiaries/' + encodeURIComponent(b.dataset.delBenef), { method: 'DELETE' }); me = r.user; toast('Beneficiary removed.'); pageProfile(); }
+    catch (err) { toast(err.message, 'error'); }
+  }));
+}
+
+/* =====================================================================
+   EMAIL VERIFICATION
+   ===================================================================== */
+function needsVerification() { return !!(me && CFG?.requireEmailVerification && !me.emailVerified); }
+
+function pageVerify() {
+  const v = pendingVerification;
+  const isSignup = !!v?.signup;
+  const email = v?.email || me?.email || '';
+  $('#authView').innerHTML = `<div class="auth"><div class="auth-art">
+      <button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name">${brandHTML()}</span></button>
+      <div style="position:relative"><h2>One last step to activate your wallet.</h2>
+        <ul><li><i class="fa-solid fa-envelope-circle-check"></i>Confirms the email is really yours</li><li><i class="fa-solid fa-shield-halved"></i>Protects your account and money</li>${CFG.fees.welcomeBonus > 0 ? `<li><i class="fa-solid fa-gift"></i>${CFG.fees.welcomeReferrals > 0 ? 'Starts your welcome gift' : 'Unlocks your welcome gift'}</li>` : ''}</ul></div>
+      <small style="opacity:.6; position:relative">© ${new Date().getFullYear()} MASTER_TECH</small></div>
+    <div class="auth-form-side"><div class="auth-top"><button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name">${brandHTML()}</span></button><button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button></div>
+    <div class="auth-box fade-in">
+      <div class="verify-ic"><i class="fa-solid fa-envelope-open-text"></i></div>
+      <h1>Verify your email</h1>
+      <p class="muted">Enter the 6-digit code we sent to <strong id="verifyEmail">${esc(email)}</strong>. It expires in 15 minutes.</p>
+      <p class="auth-alt" style="margin-top:-.4rem">Wrong email? <button class="link-btn" id="changeEmailBtn">Change email</button></p>
+      <form id="emailForm" novalidate hidden style="margin-bottom:1rem">
+        <div class="field"><label>Correct email address</label><input name="email" type="email" autocomplete="email" value="${esc(email)}"><div class="err"></div></div>
+        <div style="display:flex;gap:.5rem"><button class="btn btn-primary btn-block" type="submit">Send code to this email</button><button class="btn btn-outline" type="button" id="emailCancel">Cancel</button></div>
+      </form>
+      <div id="verifyNotice">${verifyNotice(v)}</div>
+      <form id="authForm" novalidate>
+        <div class="field"><label style="text-align:center">Verification code</label><input class="pin-input code-input" name="code" type="text" inputmode="numeric" maxlength="6" data-digits autocomplete="one-time-code" aria-label="6-digit code"><div class="err" style="text-align:center"></div></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">${isSignup ? 'Verify and create account' : 'Verify email'}</button>
+      </form>
+      <p class="auth-alt">Didn’t get it? Check spam, or <button class="link-btn" id="resendBtn">resend code</button></p>
+      ${isSignup
+        ? `<p class="auth-alt" style="margin-top:.4rem"><span class="faint">Your account is created once the code is entered.</span> <button class="link-btn" id="startOver">Start again</button></p>`
+        : `<p class="auth-alt" style="margin-top:.4rem"><span class="faint">Signed in as ${esc(me.email)} ·</span> <button class="link-btn" data-logout>Log out</button></p>`}
+    </div></div></div>`;
+  document.title = 'Verify email · MASTER_TECH';
+  applyTheme(document.documentElement.dataset.theme);
+  const form = $('#authForm'), input = form.elements.code, resend = $('#resendBtn');
+  const emailForm = $('#emailForm'), changeBtn = $('#changeEmailBtn');
+  const expired = err => {   // the waiting sign-up is gone (over an hour old): back to the form
+    if (err?.code !== 'SIGNUP_EXPIRED') return false;
+    pendingVerification = null; toast(err.message, 'error'); go('signup'); return true;
+  };
+  changeBtn.addEventListener('click', () => { emailForm.hidden = false; changeBtn.parentElement.hidden = true; emailForm.elements.email.focus(); emailForm.elements.email.select(); });
+  $('#emailCancel').addEventListener('click', () => { emailForm.hidden = true; changeBtn.parentElement.hidden = false; clearErrors(emailForm); });
+  emailForm.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(emailForm);
+    const newEmail = emailForm.elements.email.value.trim();
+    if (!isEmail(newEmail)) return fieldError(emailForm, 'email', 'Enter a valid email address.');
+    const btn = emailForm.querySelector('[type=submit]'); setBusy(btn, true, 'Sending…');
+    try {
+      const r = await api('/auth/verify/email', { method: 'POST', body: { email: newEmail } });
+      pendingVerification = { ...r.verification, signup: isSignup };
+      if (me && !isSignup) me.email = r.verification.email;
+      $('#verifyEmail').textContent = r.verification.email;
+      $('#verifyNotice').innerHTML = verifyNotice(pendingVerification);
+      emailForm.hidden = true; changeBtn.parentElement.hidden = false;
+      input.value = ''; input.focus();
+      toast(`Email changed. New code sent to ${r.verification.email}.`, 'info');
+      cooldown(60);
+    } catch (err) { if (!expired(err)) showFormError(emailForm, err); }
+    finally { setBusy(btn, false); }
+  });
+  $('#startOver')?.addEventListener('click', async () => {
+    try { await api('/auth/signup/cancel', { method: 'POST', body: {} }); } catch { /* ignore */ }
+    pendingVerification = null; go('signup');
+  });
+  input.focus();
+  input.addEventListener('input', () => { if (input.value.length === 6) form.requestSubmit(); });
+  let timer = null;
+  const cooldown = secs => {
+    clearInterval(timer);
+    let left = secs;
+    const tick = () => {
+      if (!document.body.contains(resend)) return clearInterval(timer);
+      resend.disabled = left > 0; resend.textContent = left > 0 ? `resend code (${left}s)` : 'resend code';
+      if (left-- <= 0) clearInterval(timer);
+    };
+    tick(); timer = setInterval(tick, 1000);
+  };
+  if (v && !v.resumed) cooldown(60);
+  resend.addEventListener('click', async () => {
+    try {
+      const r = await api('/auth/verify/resend', { method: 'POST', body: {} });
+      if (r.already) { me.emailVerified = true; return go(nextRoute || 'app'); }
+      pendingVerification = { ...r.verification, signup: isSignup };
+      $('#verifyNotice').innerHTML = verifyNotice(pendingVerification);
+      toast(`New code sent to ${r.verification.email}.`, 'info');
+      cooldown(60);
+    } catch (err) { if (expired(err)) return; toast(err.message, 'error'); if (err.data?.wait) cooldown(err.data.wait); }
+  });
+  let busy = false;
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); if (busy) return; clearErrors(form);
+    if (!/^\d{6}$/.test(input.value)) return fieldError(form, 'code', 'Enter the 6-digit code.');
+    busy = true;
+    const btn = form.querySelector('[type=submit]'); setBusy(btn, true, 'Verifying…');
+    try {
+      const r = await api('/auth/verify', { method: 'POST', body: { code: input.value } });
+      me = r.user; pendingVerification = null; clearInterval(timer);
+      toast(me.gift?.locked ? `Email verified. Invite ${me.gift.needed} friends to unlock your welcome gift!` : me.wallet > 0 && CFG.fees.welcomeBonus > 0 ? 'Email verified. Your welcome gift has been added to your wallet!' : 'Email verified. Welcome!');
+      const dest = nextRoute || 'app'; nextRoute = null; go(dest);
+    } catch (err) {
+      if (expired(err)) return;
+      busy = false; setBusy(btn, false); input.value = ''; input.focus();
+      input.classList.remove('shake'); void input.offsetWidth; input.classList.add('shake');
+      showFormError(form, err);
+    }
+  });
+}
+function verifyNotice(v) {
+  if (v?.devCode) return `<div class="notice"><strong>Demo mode:</strong> no email service is set up yet, so here’s your code: <code class="mono" style="font-weight:800;font-size:1.05rem">${esc(v.devCode)}</code><br><span class="faint">It’s also printed in the server terminal.</span></div>`;
+  if (!v || v.resumed) return `<div class="notice">Tap <strong>resend code</strong> below if you need a fresh code by email.</div>`;
+  return '';
+}
+
+/* =====================================================================
+   STORE STATUS (announcement, maintenance, paused services)
+   ===================================================================== */
+function applyStoreStatus() {
+  const maint = !!CFG.maintenance;
+  const msg = maint ? '🛠️ We’re doing quick maintenance. Purchases are paused for a few minutes.' : CFG.announcement;
+  // Visitors can hide an announcement; it stays hidden until a different one is published. Maintenance can't be hidden.
+  const hidden = !maint && msg && pref.get('annHidden', '') === msg;
+  for (const id of ['siteAnnounce', 'appAnnounce']) {
+    const el = $('#' + id); if (!el) continue;
+    el.hidden = !msg || hidden;
+    el.innerHTML = msg ? `<span>${esc(msg)}</span>${maint ? '' : '<button type="button" class="ann-x" data-ann-hide aria-label="Hide announcement"><i class="fa-solid fa-xmark"></i></button>'}` : '';
+    el.classList.toggle('warn', maint);
+  }
+  aiSync();
+}
+document.addEventListener('click', e => {
+  if (!e.target.closest('[data-ann-hide]')) return;
+  pref.set('annHidden', CFG.announcement);
+  applyStoreStatus();
+});
+
+/* =====================================================================
+   AI ASSISTANT (chat widget)
+   ===================================================================== */
+const AI = { open: false, busy: false, key: null, msgs: [], built: false };
+const aiStoreKey = () => `mt-ai-${me?.id || 'guest'}`;
+function aiLoad() {
+  AI.key = aiStoreKey();
+  try { AI.msgs = JSON.parse(sessionStorage.getItem(AI.key) || '[]').filter(m => m && typeof m.content === 'string'); } catch { AI.msgs = []; }
+}
+function aiSave() { try { sessionStorage.setItem(AI.key, JSON.stringify(AI.msgs.slice(-30))); } catch { /* private mode */ } }
+
+/** Shows or hides the assistant for the current page and account; reloads history when the account changes. */
+function aiSync() {
+  const fab = $('#aiFab'); if (!fab) return;
+  const view = document.body.dataset.view;
+  const on = !!CFG?.assistant && view !== 'authView' && !!view;
+  fab.hidden = !on || AI.open;
+  if (!on && AI.open) aiToggle(false);
+  if (AI.key !== aiStoreKey()) { aiLoad(); if (AI.built) aiRender(); }
+}
+
+/** Minimal, safe formatting: escape everything, then allow **bold**, lists, and links to app pages or WhatsApp. */
+function aiFormat(text) {
+  const inline = s => esc(s)
+    .replace(/\[([^\]\n]{1,80})\]\((#[a-z0-9/?=&._-]*|https:\/\/wa\.me\/\d{6,15})\)/gi, (_, label, href) => href.startsWith('#')
+      ? `<a href="${href}" class="ai-link" data-ai-nav>${label}</a>`
+      : `<a href="${href}" class="ai-link" target="_blank" rel="noopener">${label}</a>`)
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  const out = []; let list = null;
+  for (const raw of String(text).split('\n')) {
+    const line = raw.trimEnd();
+    const m = /^\s*(?:[-*•]|(\d+)[.)])\s+(.*)$/.exec(line);
+    if (m) {
+      const type = m[1] ? 'ol' : 'ul';
+      if (!list || list.type !== type) { if (list) out.push(`</${list.type}>`); list = { type }; out.push(`<${type}>`); }
+      out.push(`<li>${inline(m[2])}</li>`);
+      continue;
+    }
+    if (list) { out.push(`</${list.type}>`); list = null; }
+    out.push(line.trim() ? `<p>${inline(line)}</p>` : '');
+  }
+  if (list) out.push(`</${list.type}>`);
+  return out.join('');
+}
+
+$('#aiFab')?.addEventListener('click', () => aiToggle(true));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && AI.open && !document.body.classList.contains('modal-open')) aiToggle(false); });
+
+function aiSuggestions() {
+  return me
+    ? ['What’s my wallet balance?', 'Why is my order pending?', 'How do I fund my wallet?', 'How does selling airtime work?']
+    : ['What can I buy here?', 'How much is MTN 1GB?', 'How do I create an account?', 'How does selling airtime work?'];
+}
+
+function aiBuild() {
+  const panel = $('#aiPanel');
+  panel.innerHTML = `
+    <div class="ai-head"><span class="ai-avatar"><i class="fa-solid fa-comment-dots"></i></span>
+      <div class="ai-title"><strong>MASTER_TECH Assistant</strong><small><span class="ai-dot"></span>AI · replies in seconds</small></div>
+      <button class="icon-btn sm" id="aiNew" title="Start a new chat" aria-label="Start a new chat"><i class="fa-solid fa-rotate-right"></i></button>
+      <button class="icon-btn sm" id="aiClose" aria-label="Close assistant"><i class="fa-solid fa-xmark"></i></button></div>
+    <div class="ai-msgs" id="aiMsgs" aria-live="polite"></div>
+    <form class="ai-form" id="aiForm" autocomplete="off">
+      <textarea id="aiInput" rows="1" maxlength="1000" placeholder="Ask me anything…" aria-label="Message"></textarea>
+      <button class="ai-send" type="submit" aria-label="Send"><i class="fa-solid fa-paper-plane"></i></button>
+    </form>
+    <div class="ai-foot">AI can make mistakes. Never share your PIN or password. <a href="#" id="aiHuman" target="_blank" rel="noopener">Talk to a person</a></div>`;
+  AI.built = true;
+  const input = $('#aiInput');
+  const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 120) + 'px'; };
+  input.addEventListener('input', grow);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#aiForm').requestSubmit(); } });
+  $('#aiForm').addEventListener('submit', e => { e.preventDefault(); const t = input.value.trim(); if (!t || AI.busy) return; input.value = ''; grow(); aiSend(t); });
+  $('#aiClose').addEventListener('click', () => aiToggle(false));
+  $('#aiNew').addEventListener('click', () => { if (AI.busy) return; AI.msgs = []; aiSave(); aiRender(); input.focus(); });
+  $('#aiMsgs').addEventListener('click', e => {
+    const chip = e.target.closest('[data-ai-q]'); if (chip) { aiSend(chip.dataset.aiQ); return; }
+    if (e.target.closest('[data-ai-nav]') && window.matchMedia('(max-width: 600px)').matches) aiToggle(false);
+  });
+}
+
+function aiRender() {
+  const box = $('#aiMsgs'); if (!box) return;
+  $('#aiHuman').href = `https://wa.me/${encodeURIComponent(CFG.support.whatsapp)}`;
+  const hello = `<div class="ai-msg bot"><p>Hi${me ? ' ' + esc(firstName(me.name)) : ''}! 👋 I’m the MASTER_TECH assistant. I can explain prices, guide you through buying data, airtime, bills and exam PINs, selling airtime${me ? ', and check your balance and recent orders' : ''}.</p><p>What do you need help with?</p></div>`;
+  box.innerHTML = hello + (AI.msgs.length
+    ? AI.msgs.map(m => `<div class="ai-msg ${m.role === 'user' ? 'me' : 'bot'}${m.error ? ' err' : ''}">${m.role === 'user' ? `<p>${esc(m.content)}</p>` : aiFormat(m.content)}</div>`).join('')
+    : `<div class="ai-chips">${aiSuggestions().map(q => `<button type="button" class="chip" data-ai-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`);
+  box.scrollTop = box.scrollHeight;
+}
+
+function aiToggle(open = !AI.open) {
+  const panel = $('#aiPanel');
+  if (open && !AI.built) { aiBuild(); }
+  AI.open = open;
+  panel.hidden = !open;
+  document.body.classList.toggle('ai-open', open);
+  $('#aiFab').hidden = open || !CFG?.assistant;
+  if (open) { if (AI.key !== aiStoreKey()) aiLoad(); aiRender(); setTimeout(() => $('#aiInput')?.focus(), 50); }
+}
+
+async function aiSend(text) {
+  if (AI.busy) return;
+  AI.busy = true;
+  AI.msgs = AI.msgs.filter(m => !m.error);
+  AI.msgs.push({ role: 'user', content: text.slice(0, 1000) });
+  aiRender();
+  const box = $('#aiMsgs');
+  const bubble = document.createElement('div');
+  bubble.className = 'ai-msg bot';
+  bubble.innerHTML = '<span class="ai-typing"><i></i><i></i><i></i></span>';
+  box.appendChild(bubble); box.scrollTop = box.scrollHeight;
+  $('#aiForm .ai-send').disabled = true;
+  let reply = '', failed = null;
+  try {
+    const res = await fetch('/api/assistant/chat', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'X-MT-Client': 'web', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: AI.msgs.map(({ role, content }) => ({ role, content })) }),
+    });
+    if (!res.ok || !res.body) {
+      let data = null; try { data = await res.json(); } catch { /* not JSON */ }
+      throw new Error(data?.error || 'The assistant isn’t available right now.');
+    }
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+        if (!line.trim()) continue;
+        let ev; try { ev = JSON.parse(line); } catch { continue; }
+        if (ev.text) { reply += ev.text; bubble.innerHTML = aiFormat(reply); box.scrollTop = box.scrollHeight; }
+        if (ev.error) failed = ev.error;
+      }
+    }
+    if (!reply && !failed) failed = 'No reply came back. Please try again.';
+  } catch (err) {
+    failed = err.message === 'Failed to fetch' ? 'Can’t reach the server. Check your connection and try again.' : err.message;
+  }
+  if (reply) AI.msgs.push({ role: 'assistant', content: reply });
+  if (failed && !reply) AI.msgs.push({ role: 'assistant', content: failed, error: true });
+  aiSave();
+  AI.busy = false;
+  aiRender();
+  const send = $('#aiForm .ai-send'); if (send) send.disabled = false;
+}
+/** Who the loaded prices are for: agents see agent prices, so reload the catalogue when this changes. */
+const pricingKey = () => (me ? me.id + ':' + (me.tier || 'customer') : 'guest');
+async function refreshConfig() {
+  try { const key = pricingKey(); const b = await api('/bootstrap'); CFG = b.config; CAT = b.catalog; CFG._for = key; applyStoreStatus(); } catch { /* keep current */ }
+}
+const serviceOff = k => CFG.services?.[k] === false || (CFG.maintenance && me?.role !== 'admin');
+function serviceStatusBanner(k) {
+  if (!serviceOff(k)) return;
+  const main = $('#appMain');
+  main.insertAdjacentHTML('afterbegin', `<div class="banner" style="background:var(--danger-50);border-color:color-mix(in srgb,var(--danger) 25%,transparent)"><span class="b-ic" style="color:var(--danger)"><i class="fa-solid fa-circle-pause"></i></span><div class="b-txt"><strong>${esc(SVC[k].label)} is temporarily unavailable</strong>${CFG.maintenance ? 'We’re doing quick maintenance.' : 'This service is paused. Please check back shortly.'}</div></div>`);
+  const btn = $('#payBtn'); if (btn) { btn.disabled = true; btn.textContent = 'Temporarily unavailable'; }
+}
+
+/* =====================================================================
+   ADMIN
+   ===================================================================== */
+const ADMIN_TABS = [
+  ['overview', 'Overview', 'fa-chart-line'], ['money', 'Money', 'fa-sack-dollar'], ['users', 'Customers', 'fa-users'], ['transactions', 'Transactions', 'fa-receipt'], ['sales', 'Airtime to cash', 'fa-money-bill-transfer'], ['support', 'Support', 'fa-headset'],
+  ['plans', 'Data plans', 'fa-wifi'], ['services', 'Services & prices', 'fa-sliders'], ['settings', 'Settings', 'fa-gear'], ['admins', 'Admins', 'fa-user-shield'], ['audit', 'Audit log', 'fa-clipboard-list'],
+];
+let adminTick = null;
+let ADMIN_IS_OWNER = false;
+
+async function pageAdmin(tab, isStale) {
+  clearInterval(adminTick);
+  $('#appMain').innerHTML = loadingView();
+  const st = await api('/admin-auth/status');
+  if (isStale()) return;
+  if (!st.unlocked) return adminUnlock(st);
+  ADMIN_UNTIL = st.until; ADMIN_IS_OWNER = !!st.isOwner;
+  if (!ADMIN_TABS.some(t => t[0] === tab)) tab = 'overview';
+  $('#appMain').innerHTML = `<div class="page-head"><div><h1>Admin panel</h1><p>Control pricing, services, customers and orders.</p></div>
+      <div class="admin-lockbar"><span class="pill success" title="The admin panel locks itself after ${st.minutes} minutes of inactivity"><i class="fa-solid fa-lock-open"></i> Unlocked · <span id="admTimer" class="mono"></span></span>
+      <button class="btn btn-outline btn-sm" id="admLock"><i class="fa-solid fa-lock"></i> Lock now</button></div></div>
+    <div class="tabs">${ADMIN_TABS.map(([k, l, i]) => `<button class="${k === tab ? 'active' : ''}" data-go="admin/${k}"><i class="fa-solid ${i}" style="margin-right:.4rem"></i>${l}</button>`).join('')}</div><div id="adminBody">${loadingView()}</div>`;
+  $('#admLock').addEventListener('click', async () => { try { await api('/admin-auth/lock', { method: 'POST', body: {} }); } catch { /* ignore */ } ADMIN_UNTIL = null; toast('Admin panel locked.', 'info'); render(); });
+  const tick = () => {
+    const el = $('#admTimer'); if (!el) return clearInterval(adminTick);
+    const left = Math.max(0, Math.floor((Date.parse(ADMIN_UNTIL) - Date.now()) / 1000));
+    el.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    if (left <= 0) { clearInterval(adminTick); toast('Admin panel locked after inactivity.', 'info'); render(); }
+  };
+  tick(); adminTick = setInterval(tick, 1000);
+  $('.tabs .active')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // on phones the tab row scrolls
+  await ({ overview: adminOverview, money: adminMoney, users: adminUsers, transactions: adminTxns, sales: adminSales, support: adminSupport, plans: adminPlans, services: adminServices, settings: adminSettings, admins: adminAdmins, audit: adminAudit })[tab](isStale);
+}
+
+function adminUnlock(st) {
+  $('#appMain').innerHTML = `<div class="unlock-wrap fade-in"><div class="card pad unlock-card">
+      <div class="verify-ic"><i class="fa-solid fa-user-shield"></i></div>
+      <h1 style="font-size:1.4rem;text-align:center;margin-bottom:.3rem">Unlock the admin panel</h1>
+      <p class="muted" style="text-align:center;margin-bottom:1.4rem;font-size:.92rem">For your security, confirm your password. Then enter the code we email to <strong>${esc(st.email)}</strong>.</p>
+      <div class="unlock-steps"><span class="active" id="us1">1 · Password</span><span id="us2">2 · Email code</span></div>
+      <div id="unlockBody"></div>
+      <p class="faint" style="font-size:.78rem;text-align:center;margin-top:1rem"><i class="fa-solid fa-clock"></i> Locks automatically after ${st.minutes} minutes of inactivity. Every action is recorded in the audit log.</p>
+    </div></div>`;
+  const step1 = () => {
+    $('#unlockBody').innerHTML = `<form id="ulPw" novalidate><div class="field"><label>Your password</label><div class="input-wrap"><i class="fa-solid fa-lock lead"></i><input class="input" type="password" name="password" autocomplete="current-password"></div><div class="err"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">Continue</button></form>`;
+    const f = $('#ulPw'); f.elements.password.focus();
+    f.addEventListener('submit', async e => {
+      e.preventDefault(); clearErrors(f);
+      if (!f.elements.password.value) return fieldError(f, 'password', 'Enter your password.');
+      const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Checking…');
+      try { const r = await api('/admin-auth/start', { method: 'POST', body: { password: f.elements.password.value } }); step2(r); }
+      catch (err) { setBusy(btn, false); showFormError(f, err); }
+    });
+  };
+  const step2 = r => {
+    $('#us1').classList.remove('active'); $('#us2').classList.add('active');
+    $('#unlockBody').innerHTML = `${r.devCode ? `<div class="notice"><strong>Demo mode:</strong> no email service is set up, so here’s the code: <code class="mono" style="font-weight:800">${esc(r.devCode)}</code></div>` : `<div class="notice">Code sent to <strong>${esc(r.email)}</strong>. It expires in 10 minutes.</div>`}
+      <form id="ulCode" novalidate><div class="field"><label style="text-align:center">6-digit code</label><input class="pin-input code-input" name="code" inputmode="numeric" maxlength="6" data-digits autocomplete="one-time-code"><div class="err" style="text-align:center"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit"><i class="fa-solid fa-lock-open"></i> Unlock</button></form>
+      <p class="auth-alt"><button class="link-btn" id="ulBack">Start again</button></p>`;
+    const f = $('#ulCode'), inp = f.elements.code; inp.focus();
+    inp.addEventListener('input', () => { if (inp.value.length === 6) f.requestSubmit(); });
+    $('#ulBack').addEventListener('click', () => { $('#us2').classList.remove('active'); $('#us1').classList.add('active'); step1(); });
+    let busy = false;
+    f.addEventListener('submit', async e => {
+      e.preventDefault(); if (busy) return; clearErrors(f);
+      if (!/^\d{6}$/.test(inp.value)) return fieldError(f, 'code', 'Enter the 6-digit code.');
+      busy = true; const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Unlocking…');
+      try { const res = await api('/admin-auth/confirm', { method: 'POST', body: { code: inp.value } }); ADMIN_UNTIL = res.until; toast('Admin panel unlocked.'); render(); }
+      catch (err) { busy = false; setBusy(btn, false); inp.value = ''; inp.focus(); showFormError(f, err); }
+    });
+  };
+  step1();
+}
+
+async function adminOverview(isStale) {
+  const d = await api('/admin/overview');
+  if (isStale()) return;
+  const max = Math.max(...Object.values(d.bySvc), 1);
+  const s = d.status;
+  const offList = Object.entries(s.services).filter(([, on]) => !on).map(([k]) => SVC[k]?.label || k);
+  $('#adminBody').innerHTML = `
+    <div class="metrics">
+      <div class="card stat" style="--c:var(--brand)"><div class="st-lbl"><i class="fa-solid fa-users"></i>Customers</div><div class="st-val">${d.customers} <small class="faint" style="font-size:.7rem">(+${d.newToday} today)</small></div></div>
+      <div class="card stat" style="--c:var(--success)"><div class="st-lbl"><i class="fa-solid fa-chart-line"></i>Total sales</div><div class="st-val">${fmt(d.totalSales)} <small class="faint" style="font-size:.7rem">(${d.orders})</small></div></div>
+      <div class="card stat" style="--c:var(--accent)"><div class="st-lbl"><i class="fa-solid fa-calendar-day"></i>Sales today</div><div class="st-val">${fmt(d.todaySales)} <small class="faint" style="font-size:.7rem">(${d.todayOrders})</small></div></div>
+      <div class="card stat" style="--c:var(--warn)"><div class="st-lbl"><i class="fa-solid fa-wallet"></i>Wallet balances</div><div class="st-val">${fmt(d.walletTotal)}</div></div>
+    </div>
+    ${d.rewards && (d.rewards.outstanding || d.rewards.agents || d.rewards.paidToWallets) ? `<div class="card pad savings-owed">
+      <span class="txn-ic" style="--c:var(--success)"><i class="fa-solid fa-coins"></i></span>
+      <div><strong>Rewards: ${fmt(d.rewards.outstanding)} customers can still claim · ${d.rewards.agents} agent${d.rewards.agents === 1 ? '' : 's'}</strong>
+        <span class="muted">Cashback and referral commission not yet moved to wallets (money you owe). ${fmt(d.rewards.paidToWallets)} moved to wallets so far.</span></div>
+      <button class="btn btn-ghost btn-sm" data-go="admin/services">Rates <i class="fa-solid fa-chevron-right"></i></button></div>` : ''}
+    ${d.savings && (d.savings.activePlans || d.savings.profitPaid) ? `<div class="card pad savings-owed">
+      <span class="txn-ic" style="--c:${SVC.savings.color}"><i class="fa-solid fa-piggy-bank"></i></span>
+      <div><strong>Invest & Earn: ${fmt(d.savings.held)} held in ${d.savings.activePlans} plan${d.savings.activePlans === 1 ? '' : 's'}</strong>
+        <span class="muted">You owe <b>${fmt(d.savings.profitOwed)}</b> in profit when they end · ${fmt(d.savings.profitPaid)} profit paid so far. Keep this money available.</span></div>
+      <button class="btn btn-ghost btn-sm" data-go="admin/services">Rates <i class="fa-solid fa-chevron-right"></i></button></div>` : ''}
+    <div class="admin-alerts">
+      ${d.pendingOrders ? `<button class="alert-chip warn" data-go="admin/transactions"><i class="fa-solid fa-hourglass-half"></i>${d.pendingOrders} pending order${d.pendingOrders === 1 ? '' : 's'}</button>` : ''}
+      ${d.openTickets ? `<button class="alert-chip warn" data-go="admin/support"><i class="fa-solid fa-headset"></i>${d.openTickets} support request${d.openTickets === 1 ? '' : 's'} waiting</button>` : ''}
+      ${d.pendingSales ? `<button class="alert-chip warn" data-go="admin/sales"><i class="fa-solid fa-money-bill-transfer"></i>${d.pendingSales} airtime sale${d.pendingSales === 1 ? '' : 's'} to handle</button>` : ''}
+      ${d.failedOrders ? `<button class="alert-chip bad" data-go="admin/transactions"><i class="fa-solid fa-circle-xmark"></i>${d.failedOrders} failed order${d.failedOrders === 1 ? '' : 's'}</button>` : ''}
+      ${d.unverified ? `<button class="alert-chip" data-go="admin/users"><i class="fa-solid fa-envelope"></i>${d.unverified} unverified account${d.unverified === 1 ? '' : 's'}</button>` : ''}
+      ${d.suspended ? `<button class="alert-chip" data-go="admin/users"><i class="fa-solid fa-ban"></i>${d.suspended} suspended</button>` : ''}
+    </div>
+    <div class="card pad status-card">
+      <div class="card-head"><h3>Store status</h3><button class="btn btn-ghost btn-sm" data-go="admin/services">Manage <i class="fa-solid fa-chevron-right"></i></button></div>
+      <div class="status-grid">
+        <div><span class="dot ${s.maintenance ? 'bad' : 'ok'}"></span>${s.maintenance ? 'Maintenance mode ON' : 'Store open'}</div>
+        <div><span class="dot ${s.signupsOpen ? 'ok' : 'bad'}"></span>Sign-ups ${s.signupsOpen ? 'open' : 'paused'}</div>
+        <div><span class="dot ${offList.length ? 'warn' : 'ok'}"></span>${offList.length ? 'Paused: ' + esc(offList.join(', ')) : 'All services live'}</div>
+        <div><span class="dot ${s.demoMode ? 'warn' : 'ok'}"></span>${s.demoMode ? 'Demo mode (simulated)' : 'Active payments'} · provider: ${esc(s.provider)}</div>
+      </div>
+    </div>
+    <div class="two-col">
+      <div class="card pad-sm"><div class="card-head" style="padding:.3rem .5rem 0"><h3>Latest activity</h3><button class="btn btn-ghost btn-sm" data-go="admin/transactions">View all</button></div>
+        <div class="txn-list">${d.recent.length ? d.recent.map(t => txnRow(t, true)).join('') : emptyState('fa-receipt', 'No activity yet', 'Orders will appear here.')}</div></div>
+      <div class="card pad"><div class="card-head"><h3>Sales by service</h3></div>
+        <div class="hbar">${BUY_SERVICES.map(k => `<div class="hb-row"><span>${esc(SVC[k].label)}</span><div class="hb-track"><div class="hb-fill" style="width:${(d.bySvc[k] || 0) / max * 100}%; --c:${SVC[k].color}"></div></div><span class="mono">${fmt(d.bySvc[k] || 0)}</span></div>`).join('')}</div></div>
+    </div>`;
+}
+
+/* ---------- Money summary ---------- */
+async function adminMoney(isStale) {
+  const st = { period: 'month', from: '', to: '' };
+  $('#adminBody').innerHTML = `
+    <div class="filters money-filters">
+      <div class="seg" id="mnSeg">${[['today', 'Today'], ['7d', '7 days'], ['month', 'This month'], ['lastmonth', 'Last month'], ['all', 'All time']].map(([k, l]) => `<button type="button" data-p="${k}" class="${k === st.period ? 'active' : ''}">${l}</button>`).join('')}</div>
+      <div class="mn-custom"><input type="date" class="input" id="mnFrom" aria-label="From"><span class="faint">to</span><input type="date" class="input" id="mnTo" aria-label="To"><button class="btn btn-outline btn-sm" id="mnApply" style="height:44px">Apply</button></div>
+      <button class="btn btn-outline btn-sm" id="mnCsv" style="height:44px"><i class="fa-solid fa-download"></i> Export</button>
+    </div>
+    <div id="mnBody">${loadingView()}</div>`;
+  const qs = () => new URLSearchParams(Object.entries(st).filter(([, v]) => v)).toString();
+  let seq = 0;
+  const load = async () => {
+    const my = ++seq;
+    $('#mnBody').innerHTML = loadingView();
+    let d;
+    try { d = await api('/admin/money?' + qs()); } catch (err) { if (my === seq) $('#mnBody').innerHTML = errorView(err, 'admin/money'); return; }
+    if (my !== seq || isStale()) return;
+    draw(d.report, d.now);
+  };
+  const line = (label, value, cls = '', hint = '') => `<div class="mn-line ${cls}"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span><strong class="mono">${value}</strong></div>`;
+  const signed = n => (n < 0 ? '−' : '') + fmt2(Math.abs(n));
+  const draw = (r, now) => {
+    const short = now.providerBalance != null && now.providerBalance < now.owed.wallets;
+    $('#mnBody').innerHTML = `
+      <div class="metrics">
+        <div class="card stat" style="--c:var(--brand)"><div class="st-lbl"><i class="fa-solid fa-plug"></i>${esc(now.provider === 'clubkonnect' ? 'ClubKonnect balance' : 'Provider balance')}</div><div class="st-val">${now.providerBalance != null ? fmt2(now.providerBalance) : '—'}</div></div>
+        <div class="card stat" style="--c:var(--success)"><div class="st-lbl"><i class="fa-solid fa-building-columns"></i>Paystack (on its way to your bank)</div><div class="st-val">${now.paystackBalance != null ? fmt2(now.paystackBalance) : '—'}</div></div>
+        <div class="card stat" style="--c:var(--warn)"><div class="st-lbl"><i class="fa-solid fa-wallet"></i>Customers’ wallets (you owe)</div><div class="st-val">${fmt2(now.owed.wallets)}</div></div>
+        <div class="card stat" style="--c:var(--accent)"><div class="st-lbl"><i class="fa-solid fa-coins"></i>Rewards not yet claimed</div><div class="st-val">${fmt2(now.owed.rewards)}</div></div>
+      </div>
+      ${short ? `<div class="notice" style="word-break:normal"><i class="fa-solid fa-triangle-exclamation"></i> Customers can spend <b>${fmt2(now.owed.wallets)}</b>, but your ClubKonnect balance is only <b>${fmt2(now.providerBalance)}</b>. Top up ClubKonnect from your bank so orders don’t fail.</div>` : ''}
+      ${now.owed.pendingOrders || now.owed.bankPayouts ? `<p class="faint" style="font-size:.82rem;margin:-.4rem 0 1rem">Also waiting: ${now.owed.pendingOrders ? `${fmt2(now.owed.pendingOrders)} in pending orders` : ''}${now.owed.pendingOrders && now.owed.bankPayouts ? ' · ' : ''}${now.owed.bankPayouts ? `${fmt2(now.owed.bankPayouts)} airtime-to-cash bank transfers to send` : ''}.</p>` : ''}
+      <div class="mn-grid">
+        <div class="card pad mn-profit">
+          <div class="card-head"><h3>Profit · ${esc(r.period.label)}</h3></div>
+          <div class="mn-big mono ${r.profit < 0 ? 'neg' : ''}">${signed(r.profit)}</div>
+          ${line('Sales', fmt2(r.sales.revenue), '', `${r.sales.orders} order${r.sales.orders === 1 ? '' : 's'}`)}
+          ${line('− Cost at ' + (now.provider === 'clubkonnect' ? 'ClubKonnect' : 'provider'), signed(-r.sales.cost))}
+          ${line('= Profit on sales', signed(r.sales.grossProfit), 'sub')}
+          ${line('+ Funding charges − Paystack fees', signed(r.otherIncome.fundingMargin))}
+          ${r.otherIncome.agentFees ? line('+ Agent upgrade fees', fmt2(r.otherIncome.agentFees)) : ''}
+          ${line('− Cashback & referral commission', signed(-r.givenAway.rewards))}
+          ${line('− Welcome & referral bonuses', signed(-r.givenAway.bonuses))}
+          ${r.givenAway.savingsInterest ? line('− Savings interest', signed(-r.givenAway.savingsInterest)) : ''}
+          ${line('= Profit', signed(r.profit), 'total')}
+          ${r.sales.ordersWithoutCost ? `<p class="faint" style="font-size:.78rem;margin-top:.6rem">${r.sales.ordersWithoutCost} older order${r.sales.ordersWithoutCost === 1 ? ' has' : 's have'} no recorded cost (made before cost tracking), so ${r.sales.ordersWithoutCost === 1 ? 'it isn’t' : 'they aren’t'} counted in profit.</p>` : ''}
+        </div>
+        <div class="card pad">
+          <div class="card-head"><h3>Money in · Paystack</h3></div>
+          ${line('Customers paid', fmt2(r.moneyIn.customersPaid), '', `${r.moneyIn.payments} payment${r.moneyIn.payments === 1 ? '' : 's'}`)}
+          ${line('− Paystack fees', signed(-r.moneyIn.paystackFees))}
+          ${line('= Paid to your bank', fmt2(r.moneyIn.received), 'total')}
+          ${line('Added to customers’ wallets', fmt2(r.moneyIn.creditedToWallets), 'sub', 'they spend this on your services')}
+          <div class="divider"></div>
+          <div class="card-head"><h3>Airtime to cash</h3></div>
+          ${line('Airtime received on your SIM', fmt2(r.airtimeToCash.airtimeReceived), '', `${r.airtimeToCash.sales} sale${r.airtimeToCash.sales === 1 ? '' : 's'}`)}
+          ${line('Paid to sellers', fmt2(r.airtimeToCash.paidOut))}
+          ${r.adjustments.adminCredits || r.adjustments.adminDebits ? `<div class="divider"></div>${line('Manual wallet credits', fmt2(r.adjustments.adminCredits), '', 'by admins')}${line('Manual wallet debits', fmt2(r.adjustments.adminDebits))}` : ''}
+        </div>
+      </div>
+      <div class="card tbl-wrap" style="margin-top:1.2rem"><table class="tbl"><thead><tr><th>Service</th><th style="text-align:right">Orders</th><th style="text-align:right">Sales</th><th style="text-align:right">Cost</th><th style="text-align:right">Profit</th></tr></thead><tbody>
+        ${Object.entries(r.sales.bySvc).map(([k, v]) => `<tr><td><div style="display:flex;gap:.6rem;align-items:center">${svcIcon(k, 'txn-ic xs')}${esc(SVC[k]?.label || k)}</div></td><td class="mono" style="text-align:right">${v.orders}</td><td class="mono" style="text-align:right">${fmt2(v.revenue)}</td><td class="mono muted" style="text-align:right">${fmt2(v.cost)}</td><td class="mono" style="text-align:right;color:${v.profit < 0 ? 'var(--danger)' : 'var(--success)'}">${signed(v.profit)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="card tbl-wrap" style="margin-top:1.2rem"><table class="tbl"><thead><tr><th>Day</th><th style="text-align:right">Money in</th><th style="text-align:right">Orders</th><th style="text-align:right">Sales</th><th style="text-align:right">Cost</th><th style="text-align:right">Profit</th></tr></thead><tbody>
+        ${r.days.length ? r.days.map(d => `<tr><td>${esc(new Date(d.date).toLocaleDateString('en-NG', { weekday: 'short', day: 'numeric', month: 'short' }))}</td><td class="mono" style="text-align:right">${fmt2(d.moneyIn)}</td><td class="mono" style="text-align:right">${d.orders}</td><td class="mono" style="text-align:right">${fmt2(d.sales)}</td><td class="mono muted" style="text-align:right">${fmt2(d.cost)}</td><td class="mono" style="text-align:right;color:${d.profit < 0 ? 'var(--danger)' : 'var(--success)'}">${signed(d.profit)}</td></tr>`).join('')
+          : `<tr><td colspan="6">${emptyState('fa-sack-dollar', 'No activity', 'Nothing happened in this period.')}</td></tr>`}
+      </tbody></table></div>`;
+  };
+  $('#mnSeg').addEventListener('click', e => {
+    const b = e.target.closest('[data-p]'); if (!b) return;
+    Object.assign(st, { period: b.dataset.p, from: '', to: '' });
+    $$('#mnSeg button').forEach(x => x.classList.toggle('active', x === b));
+    load();
+  });
+  $('#mnApply').addEventListener('click', () => {
+    if (!$('#mnFrom').value) return toast('Choose a start date.', 'error');
+    Object.assign(st, { period: 'custom', from: $('#mnFrom').value, to: $('#mnTo').value || $('#mnFrom').value });
+    $$('#mnSeg button').forEach(x => x.classList.remove('active'));
+    load();
+  });
+  $('#mnCsv').addEventListener('click', () => downloadFile('/api/admin/money.csv?' + qs()));
+  await load();
+}
+
+/* ---------- Customers ---------- */
+async function adminUsers(isStale) {
+  const st = { q: '', filter: '' };
+  let users = [];
+  $('#adminBody').innerHTML = `<div class="filters"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="auQ" placeholder="Search name, email, phone or account no."></div>
+      <select class="select" id="auF"><option value="">All customers</option><option value="admins">Admins</option><option value="agents">Agents</option><option value="unverified">Unverified</option><option value="suspended">Suspended</option></select>
+      <button class="btn btn-outline btn-sm" id="auCsv" style="height:44px"><i class="fa-solid fa-download"></i> Export</button></div>
+    <div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Customer</th><th>Phone</th><th>Wallet</th><th>Orders</th><th>Status</th><th>Joined</th><th></th></tr></thead><tbody id="auBody"><tr><td colspan="7">${loadingView()}</td></tr></tbody></table></div>`;
+  const draw = () => {
+    $('#auBody').innerHTML = users.length ? users.map(u => `<tr data-id="${esc(u.id)}" style="cursor:pointer">
+      <td><div class="u-cell"><span class="avatar">${esc(initials(u.name))}</span><div><strong>${esc(u.name)}</strong>${u.isOwner ? ' <span class="pill owner">owner</span>' : u.role === 'admin' ? ' <span class="pill admin">admin</span>' : ''}${!u.emailVerified ? ' <span class="pill pending">unverified</span>' : ''}<small>${esc(u.email)}</small></div></div></td>
+      <td class="mono">${esc(u.phone)}</td><td class="mono"><strong>${fmt2(u.wallet)}</strong></td><td>${u.orders}</td>
+      <td><span class="pill ${u.status === 'suspended' ? 'suspended' : 'success'}">${esc(u.status)}</span></td><td class="muted">${esc(new Date(u.createdAt).toLocaleDateString('en-NG'))}</td>
+      <td><div class="row-actions"><button class="btn btn-soft btn-sm" data-manage>Manage</button></div></td></tr>`).join('')
+      : `<tr><td colspan="7">${emptyState('fa-users', 'No customers found', 'Try a different search or filter.')}</td></tr>`;
+  };
+  let seq = 0;
+  const qs = () => `q=${encodeURIComponent(st.q)}&filter=${encodeURIComponent(st.filter)}`;
+  const load = async () => {
+    const my = ++seq;
+    try { const r = await api('/admin/users?' + qs()); if (my !== seq || isStale()) return; users = r.users; draw(); }
+    catch (err) { toast(err.message, 'error'); }
+  };
+  $('#auQ').addEventListener('input', debounce(e => { st.q = e.target.value.trim(); load(); }, 250));
+  $('#auF').addEventListener('change', e => { st.filter = e.target.value; load(); });
+  $('#auCsv').addEventListener('click', () => downloadFile('/api/admin/users.csv?' + qs()));
+  $('#auBody').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) userDetail(tr.dataset.id, load); });
+  await load();
+}
+
+async function userDetail(id, onChange) {
+  let d;
+  try { d = await api('/admin/users/' + encodeURIComponent(id)); } catch (err) { return toast(err.message, 'error'); }
+  const u = d.user, self = u.id === me.id;
+  const locked = u.isOwner && !ADMIN_IS_OWNER; // other admins can't change the owner's account
+  const box = openModal(`
+    <div class="ud-head"><span class="avatar" style="width:52px;height:52px;font-size:1rem">${esc(initials(u.name))}</span>
+      <div style="min-width:0"><h3 style="margin:0">${esc(u.name)}</h3><div class="muted" style="font-size:.86rem;word-break:break-all">${esc(u.email)} · <span class="mono">${esc(u.phone)}</span></div>
+      <div class="chips" style="margin-top:.5rem">${u.isOwner ? '<span class="pill owner">store owner</span>' : u.role === 'admin' ? '<span class="pill admin">admin</span>' : '<span class="pill user">customer</span>'}<span class="pill ${u.status === 'suspended' ? 'suspended' : 'success'}">${esc(u.status)}</span><span class="pill ${u.emailVerified ? 'success' : 'pending'}">${u.emailVerified ? 'email verified' : 'unverified'}</span>${u.pinLocked ? '<span class="pill failed">PIN locked</span>' : ''}${u.tier === 'agent' ? '<span class="pill brand"><i class="fa-solid fa-store"></i> agent</span>' : ''}</div></div></div>
+    <div class="ud-stats">
+      <div><small>Wallet</small><strong class="mono">${fmt2(u.wallet)}</strong></div><div><small>Spent</small><strong class="mono">${fmt(d.stats.spent)}</strong></div>
+      <div><small>Funded</small><strong class="mono">${fmt(d.stats.funded)}</strong></div><div><small>Orders</small><strong>${u.orders}</strong></div>
+    </div>
+    <div class="kv" style="margin:1rem 0">
+      <div><span>Customer ID</span><strong class="mono">${esc(u.accountNumber)}</strong></div>
+      <div><span>Referral code</span><strong class="mono">${esc(u.referralCode)} · ${d.stats.referrals} referred</strong></div>
+      ${d.referredBy ? `<div><span>Referred by</span><strong>${esc(d.referredBy.name)}</strong></div>` : ''}
+      <div><span>Transaction PIN</span><strong>${u.hasPin ? 'Set' : 'Not set'}</strong></div>
+      <div><span>Joined</span><strong>${esc(fmtDate(u.createdAt))}</strong></div>
+      <div><span>Last login</span><strong>${u.lastLogin ? esc(fmtDate(u.lastLogin)) : '—'}</strong></div>
+      <div><span>Active sessions</span><strong>${d.stats.sessions}</strong></div>
+      <div><span>Rewards</span><strong>${d.rewards ? `${fmt2(d.rewards.balance)} to claim · ${fmt(d.rewards.cashbackEarned)} cashback · ${fmt(d.rewards.commissionEarned)} commission` : '—'}</strong></div>
+      <div><span>Invest & Earn</span><strong>${d.savings?.active ? `${fmt(d.savings.saved)} in ${d.savings.active} plan${d.savings.active === 1 ? '' : 's'} · +${fmt(d.savings.pendingProfit)} due` : 'No active savings'}${d.savings?.earned ? ` · ${fmt(d.savings.earned)} earned` : ''}</strong></div>
+    </div>
+    ${d.loan ? `<div class="label">Loan eligibility <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:600">(private: customers only see whether they qualify)</span></div>
+    <div class="loan-admin"><div class="lp-months">${d.loan.months.map(m => `<span class="${m.active ? 'on' : ''}" title="${m.purchases} purchase${m.purchases === 1 ? '' : 's'}"><i class="fa-solid ${m.active ? 'fa-circle-check' : 'fa-circle-xmark'}"></i>${esc(m.month)}</span>`).join('')}</div>
+      <div class="lp-row"><span>Total spent</span><strong class="mono">${fmt2(d.loan.totalSpent)}</strong></div>
+      <div class="lp-row"><span>Loan limit (${Math.round(d.loan.share * 100)}%)</span><strong class="mono">${fmt2(d.loan.loanLimit)}</strong></div>
+      <div class="lp-row"><span>Status</span><strong>${d.loan.eligible ? '<span class="pill success">Eligible</span>' : '<span class="pill neutral">Not yet</span>'}</strong></div></div>` : ''}
+    <div class="label">Actions</div>
+    ${locked ? '<div class="notice"><i class="fa-solid fa-crown"></i> This is the store owner’s account. Only the owner can change it.</div><div class="ud-actions" hidden>' : '<div class="ud-actions">'}
+      <button class="btn btn-soft btn-sm" data-act="wallet"><i class="fa-solid fa-wallet"></i> Credit / debit</button>
+      <button class="btn btn-soft btn-sm" data-act="edit"><i class="fa-solid fa-pen"></i> Edit details</button>
+      ${self && u.emailVerified ? '' : `<button class="btn btn-soft btn-sm" data-act="verify"><i class="fa-solid fa-envelope-circle-check"></i> ${u.emailVerified ? 'Mark unverified' : 'Mark verified'}</button>`}
+      <button class="btn btn-soft btn-sm" data-act="pin" ${u.hasPin || u.pinLocked ? '' : 'disabled'}><i class="fa-solid fa-fingerprint"></i> Reset PIN</button>
+      <button class="btn btn-soft btn-sm" data-act="tier"><i class="fa-solid fa-store"></i> ${u.tier === 'agent' ? 'Remove agent' : 'Make agent (free)'}</button>
+      ${self ? '' : `<button class="btn btn-soft btn-sm" data-act="logout"><i class="fa-solid fa-right-from-bracket"></i> Sign out everywhere</button>
+      ${ADMIN_IS_OWNER ? `<button class="btn btn-soft btn-sm" data-act="role"><i class="fa-solid fa-user-shield"></i> ${u.role === 'admin' ? 'Remove admin' : 'Make admin'}</button>` : ''}
+      <button class="btn ${u.status === 'suspended' ? 'btn-soft' : 'btn-danger-soft'} btn-sm" data-act="status"><i class="fa-solid ${u.status === 'suspended' ? 'fa-circle-check' : 'fa-ban'}"></i> ${u.status === 'suspended' ? 'Activate' : 'Suspend'}</button>`}
+    </div>
+    <div class="label" style="margin-top:1.2rem">Recent transactions</div>
+    <div class="txn-list ud-txns">${d.transactions.length ? d.transactions.map(t => txnRow(t)).join('') : '<p class="faint" style="font-size:.86rem">No transactions yet.</p>'}</div>
+    ${d.sessions.length ? `<div class="label" style="margin-top:1rem">Signed-in devices</div><div class="ud-sessions">${d.sessions.map(s => `<div><i class="fa-solid fa-display"></i><span>${esc(shortUA(s.userAgent))}<small>${esc(s.ip || 'unknown IP')} · since ${esc(fmtDate(s.createdAt))}</small></span></div>`).join('')}</div>` : ''}`, { wide: true });
+  const reopen = () => { onChange?.(); userDetail(id, onChange); };
+  const call = async (path, body, method = 'POST', msg) => {
+    try { await api(path, { method, body }); toast(msg); reopen(); } catch (err) { toast(err.message, 'error'); }
+  };
+  const base = '/admin/users/' + encodeURIComponent(u.id);
+  $('.ud-actions', box).addEventListener('click', async e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'wallet') return walletModal(u, reopen);
+    if (act === 'tier') {
+      const toAgent = u.tier !== 'agent';
+      if (!(await confirmDialog({ title: toAgent ? 'Make this customer an agent?' : 'Remove agent prices?', message: toAgent ? `${u.name} will buy at agent prices without paying the upgrade fee.` : `${u.name} will go back to normal prices and earn cashback again. The upgrade fee is not refunded automatically.`, okText: toAgent ? 'Make agent' : 'Remove agent' }))) return;
+      return call(base, { tier: toAgent ? 'agent' : 'customer' }, 'PATCH', toAgent ? 'Now an agent.' : 'Agent prices removed.');
+    }
+    if (act === 'edit') return editUserModal(u, reopen);
+    if (act === 'verify') return call(base, { emailVerified: !u.emailVerified }, 'PATCH', u.emailVerified ? 'Marked as unverified.' : 'Email marked as verified.');
+    if (act === 'pin') {
+      if (await confirmDialog({ title: 'Reset transaction PIN?', message: `${u.name} will have to create a new PIN before their next purchase.`, okText: 'Reset PIN' })) call(base + '/reset-pin', {}, 'POST', 'PIN reset.');
+      else reopen();
+      return;
+    }
+    if (act === 'logout') {
+      if (await confirmDialog({ title: 'Sign out everywhere?', message: `${u.name} will be signed out on every device.`, okText: 'Sign out' })) call(base + '/logout', {}, 'POST', 'Signed out on all devices.');
+      else reopen();
+      return;
+    }
+    if (act === 'role') {
+      const make = u.role !== 'admin';
+      if (await confirmDialog({ title: make ? `Make ${u.name} an admin?` : `Remove admin from ${u.name}?`, message: make ? 'They’ll get full control of the store, prices, customers and money. Only do this for people you trust.' : 'They’ll lose access to the admin panel immediately.', okText: make ? 'Make admin' : 'Remove admin', danger: make }))
+        call(base, { role: make ? 'admin' : 'user' }, 'PATCH', make ? `${u.name} is now an admin.` : 'Admin access removed.');
+      else reopen();
+      return;
+    }
+    if (act === 'status') {
+      const suspend = u.status !== 'suspended';
+      if (await confirmDialog({ title: suspend ? `Suspend ${u.name}?` : `Activate ${u.name}?`, message: suspend ? 'They’ll be signed out and won’t be able to log in or make purchases.' : 'They’ll regain full access to their account.', okText: suspend ? 'Suspend' : 'Activate', danger: suspend }))
+        call(base, { status: suspend ? 'suspended' : 'active' }, 'PATCH', suspend ? 'Account suspended.' : 'Account activated.');
+      else reopen();
+    }
+  });
+}
+function shortUA(ua) {
+  if (!ua) return 'Unknown device';
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'Device';
+  const br = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  return `${br} on ${os}`;
+}
+function walletModal(u, done) {
+  const box = openModal(`<h3>Adjust wallet</h3><p class="m-sub">${esc(u.name)} · current balance <strong class="mono">${fmt2(u.wallet)}</strong></p>
+    <form id="adjForm" novalidate>
+      <div class="field"><label>Action</label><div class="seg" id="adjSeg"><button type="button" class="active" data-d="credit">Credit</button><button type="button" data-d="debit">Debit</button></div></div>
+      <div class="field"><label>Amount (₦)</label><input class="input mono" name="amount" data-digits maxlength="8" inputmode="numeric"><div class="err"></div></div>
+      <div class="field"><label>Reason (saved in the audit log)</label><input class="input" name="note" maxlength="140" placeholder="e.g. Manual bank deposit"><div class="err"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">Apply</button></form>`);
+  let dir = 'credit';
+  $('#adjSeg', box).addEventListener('click', ev => { const b = ev.target.closest('[data-d]'); if (!b) return; dir = b.dataset.d; $$('#adjSeg button', box).forEach(x => x.classList.toggle('active', x === b)); });
+  const f = $('#adjForm', box);
+  f.addEventListener('submit', async ev => {
+    ev.preventDefault(); clearErrors(f);
+    const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Applying…');
+    try {
+      const r = await api(`/admin/users/${encodeURIComponent(u.id)}/wallet`, { method: 'POST', body: { direction: dir, amount: f.elements.amount.value, note: f.elements.note.value } });
+      if (u.id === me.id) { me.wallet = r.wallet; refreshChrome(); }
+      toast(`${fmt(r.transaction.total)} ${dir === 'credit' ? 'credited to' : 'debited from'} ${u.name}.`); done();
+    } catch (err) { setBusy(btn, false); showFormError(f, err); }
+  });
+}
+function editUserModal(u, done) {
+  const box = openModal(`<h3>Edit customer</h3><p class="m-sub">Email can’t be changed: it’s the verified sign-in address.</p>
+    <form id="euForm" novalidate>
+      <div class="field"><label>Full name</label><input class="input" name="name" value="${esc(u.name)}"><div class="err"></div></div>
+      <div class="field"><label>Phone number</label><input class="input mono" name="phone" type="tel" value="${esc(u.phone)}"><div class="err"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">Save changes</button></form>`);
+  const f = $('#euForm', box);
+  f.addEventListener('submit', async ev => {
+    ev.preventDefault(); clearErrors(f);
+    const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+    try { await api('/admin/users/' + encodeURIComponent(u.id), { method: 'PATCH', body: { name: f.elements.name.value, phone: normalizePhone(f.elements.phone.value) } }); toast('Customer updated.'); done(); }
+    catch (err) { setBusy(btn, false); showFormError(f, err); }
+  });
+}
+
+/* ---------- Transactions ---------- */
+async function adminTxns(isStale) {
+  const st = { q: '', service: '', status: '' };
+  let txns = [];
+  $('#adminBody').innerHTML = `<div class="filters"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="atQ" placeholder="Search customer, description or reference"></div>
+    <select class="select" id="atSvc"><option value="">All services</option>${Object.entries(SVC).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select>
+    <select class="select" id="atStatus"><option value="">Any status</option><option value="success">Successful</option><option value="pending">Pending</option><option value="failed">Failed</option><option value="refunded">Refunded</option></select>
+    <button class="btn btn-outline btn-sm" id="atCsv" style="height:44px"><i class="fa-solid fa-download"></i> Export</button></div>
+    <div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Customer</th><th>Description</th><th>Reference</th><th style="text-align:right">Amount</th><th>Status</th><th></th></tr></thead><tbody id="atBody"><tr><td colspan="7">${loadingView()}</td></tr></tbody></table></div>`;
+  const qs = () => new URLSearchParams(Object.entries(st).filter(([, v]) => v)).toString();
+  const canRefund = t => t.direction === 'debit' && ['success', 'pending'].includes(t.status) && BUY_SERVICES.includes(t.service);
+  const draw = () => {
+    $('#atBody').innerHTML = txns.length ? txns.map(t => `<tr data-id="${esc(t.id)}" style="cursor:pointer">
+      <td class="muted" style="white-space:nowrap">${esc(fmtDate(t.createdAt))}</td><td>${esc(t.userName || '')}</td>
+      <td><div style="display:flex;gap:.6rem;align-items:center">${svcIcon(t.service, 'txn-ic xs')}${esc(t.title)}</div></td>
+      <td class="mono muted" style="font-size:.8rem">${esc(t.ref)}</td>
+      <td class="mono" style="text-align:right; white-space:nowrap; ${t.direction === 'credit' ? 'color:var(--success)' : ''}"><strong>${t.direction === 'credit' ? '+' : '−'}${fmt2(t.total)}</strong></td>
+      <td><span class="pill ${esc(t.status)}">${esc(statusLabel(t.status))}</span></td>
+      <td><div class="row-actions">${t.status === 'pending' && t.direction === 'debit' ? '<button class="btn btn-soft btn-sm" data-complete>Mark delivered</button>' : ''}${canRefund(t) ? `<button class="btn btn-ghost btn-sm" data-refund>${t.status === 'pending' ? 'Fail & refund' : 'Refund'}</button>` : ''}</div></td></tr>`).join('')
+      : `<tr><td colspan="7">${emptyState('fa-receipt', 'No transactions', 'Nothing matches these filters.')}</td></tr>`;
+  };
+  let seq = 0;
+  const load = async () => {
+    const my = ++seq;
+    try { const r = await api('/admin/transactions?' + qs()); if (my !== seq || isStale()) return; txns = cacheTxns(r.transactions); draw(); }
+    catch (err) { toast(err.message, 'error'); }
+  };
+  $('#atQ').addEventListener('input', debounce(e => { st.q = e.target.value.trim(); load(); }, 250));
+  $('#atSvc').addEventListener('change', e => { st.service = e.target.value; load(); });
+  $('#atStatus').addEventListener('change', e => { st.status = e.target.value; load(); });
+  $('#atCsv').addEventListener('click', () => downloadFile('/api/admin/transactions.csv?' + qs()));
+  $('#atBody').addEventListener('click', async e => {
+    const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+    const t = txns.find(x => x.id === tr.dataset.id); if (!t) return;
+    if (e.target.closest('[data-complete]')) {
+      e.stopPropagation();
+      if (!(await confirmDialog({ title: 'Mark this order as delivered?', message: `Only do this after confirming with your VTU provider that ${t.title} was delivered. No money moves; the order is marked successful.`, okText: 'Mark delivered' }))) return;
+      try { await api(`/admin/transactions/${encodeURIComponent(t.id)}/complete`, { method: 'POST', body: {} }); toast('Order marked as delivered.'); load(); }
+      catch (err) { toast(err.message, 'error'); }
+      return;
+    }
+    if (e.target.closest('[data-refund]')) {
+      e.stopPropagation();
+      const pending = t.status === 'pending';
+      if (!(await confirmDialog({ title: pending ? 'Fail and refund this order?' : 'Refund this order?', message: `${fmt2(t.total)} will be returned to ${t.userName}’s wallet and the order marked as ${pending ? 'failed' : 'refunded'}.`, okText: 'Refund' }))) return;
+      try { await api(`/admin/transactions/${encodeURIComponent(t.id)}/refund`, { method: 'POST', body: {} }); toast('Order refunded.'); load(); }
+      catch (err) { toast(err.message, 'error'); }
+      return;
+    }
+    showReceipt(t);
+  });
+  await load();
+}
+
+/* ---------- Airtime to cash ---------- */
+async function adminSales(isStale) {
+  const [{ settings }, first] = await Promise.all([api('/admin/settings'), api('/admin/airtime-sales?status=open')]);
+  if (isStale()) return;
+  const sa = settings.sellAirtime;
+  const st = { status: 'open', q: '' };
+  let sales = first.sales, totals = first.totals;
+  $('#adminBody').innerHTML = `
+    <div class="metrics" id="saleMetrics"></div>
+    <div class="filters"><div class="seg" id="saleSeg">${[['open', 'To do'], ['paid', 'Paid'], ['rejected', 'Declined'], ['', 'All']].map(([k, l]) => `<button type="button" data-s="${k}" class="${k === 'open' ? 'active' : ''}">${l}</button>`).join('')}</div>
+      <div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="saleQ" placeholder="Search customer, number or reference"></div></div>
+    <div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Customer</th><th>Airtime</th><th>Pay to</th><th style="text-align:right">Payout</th><th>Status</th><th></th></tr></thead><tbody id="saleBody"></tbody></table></div>
+    <form class="card pad" id="saleCfg" novalidate style="margin-top:1.3rem">
+      <div class="card-head"><h3>Airtime to cash settings</h3><label class="switch" title="Turn the whole service on or off"><input type="checkbox" name="enabled" ${sa.enabled ? 'checked' : ''}><span></span></label></div>
+      <p class="muted" style="font-size:.86rem;margin-bottom:1rem">Customers send airtime to these SIMs. Keep each SIM in a phone you can check, and only approve after you see the airtime arrive. The rate is the share of the airtime value you pay out.</p>
+      <div class="sale-nets">${Object.entries(sa.networks).map(([n, c]) => `<div class="sale-net">
+        <div class="sn-head">${netLogo(n)}<strong>${esc(n)}</strong><label class="switch"><input type="checkbox" data-n="${esc(n)}" data-k="enabled" ${c.enabled ? 'checked' : ''}><span></span></label></div>
+        <div class="field"><label>Receiving number</label><input class="input mono" name="${esc(n)}.number" data-n="${esc(n)}" data-k="number" data-digits maxlength="11" inputmode="numeric" placeholder="Not set" value="${esc(c.number)}"><div class="err"></div></div>
+        <div class="field"><label>Payout rate (%)</label><input class="input mono" name="${esc(n)}.rate" data-n="${esc(n)}" data-k="rate" inputmode="decimal" maxlength="5" value="${Math.round(c.rate * 1000) / 10}"><div class="err"></div></div></div>`).join('')}</div>
+      <div class="row3">
+        <div class="field"><label>Minimum per request (₦)</label><input class="input mono" name="min" data-digits maxlength="7" value="${sa.min}"><div class="err"></div></div>
+        <div class="field"><label>Maximum per request (₦)</label><input class="input mono" name="max" data-digits maxlength="7" value="${sa.max}"><div class="err"></div></div>
+        <div class="field"><label>Daily limit per customer (₦)</label><input class="input mono" name="dailyLimit" data-digits maxlength="8" value="${sa.dailyLimit}"><div class="err"></div></div>
+      </div>
+      <button class="btn btn-primary" type="submit">Save settings</button>
+    </form>`;
+  const drawMetrics = () => {
+    $('#saleMetrics').innerHTML = `
+      <div class="card stat" style="--c:var(--warn)"><div class="st-lbl"><i class="fa-solid fa-hourglass-half"></i>Waiting to check</div><div class="st-val">${totals.pending}</div></div>
+      <div class="card stat" style="--c:var(--brand)"><div class="st-lbl"><i class="fa-solid fa-building-columns"></i>Bank transfers to send</div><div class="st-val">${totals.toTransfer} <small class="faint" style="font-size:.7rem">(${fmt(totals.toTransferAmount)})</small></div></div>
+      <div class="card stat" style="--c:var(--success)"><div class="st-lbl"><i class="fa-solid fa-sim-card"></i>Airtime bought</div><div class="st-val">${fmt(totals.airtimeReceived)}</div></div>
+      <div class="card stat" style="--c:var(--accent)"><div class="st-lbl"><i class="fa-solid fa-coins"></i>Your margin</div><div class="st-val">${fmt(totals.margin)}</div></div>`;
+  };
+  const draw = () => {
+    drawMetrics();
+    $('#saleBody').innerHTML = sales.length ? sales.map(s => `<tr data-id="${esc(s.id)}">
+      <td class="muted" style="white-space:nowrap">${esc(fmtDate(s.createdAt))}<div class="mono faint" style="font-size:.72rem">${esc(s.ref)}</div></td>
+      <td><strong>${esc(s.userName)}</strong><div class="faint" style="font-size:.76rem">${esc(s.userEmail)}</div>${s.priorPaid ? `<div class="faint" style="font-size:.74rem">${s.priorPaid} paid before</div>` : '<span class="pill pending" title="This customer has never sold airtime before: check carefully">First sale</span>'}</td>
+      <td style="white-space:nowrap">${netLogo(s.network, 'xs')} <strong class="mono">${fmt(s.amount)}</strong>${s.received != null && s.received !== s.amount ? `<div class="faint" style="font-size:.74rem">received ${fmt(s.received)}</div>` : ''}<div class="faint mono" style="font-size:.76rem">from ${esc(s.senderPhone)}</div><div class="faint mono" style="font-size:.72rem">to ${esc(s.receiverPhone)}</div>${simBadge(s)}</td>
+      <td>${s.method === 'bank' ? `<strong>${esc(s.bankName)}</strong><div class="mono" style="font-size:.82rem">${esc(s.accountNumber)}</div><div style="font-size:.78rem">${esc(s.accountName)} ${s.nameMatch ? '<i class="fa-solid fa-circle-check" style="color:var(--success)" title="Matches the customer’s name"></i>' : '<span class="pill failed">Name differs</span>'}</div>` : '<span class="pill neutral">Wallet</span>'}</td>
+      <td class="mono" style="text-align:right;white-space:nowrap"><strong>${fmt2(s.payout)}</strong><div class="faint" style="font-size:.72rem">${pct(s.rate)}</div></td>
+      <td>${salePill(s.status)}${s.note ? `<div class="faint" style="font-size:.74rem;max-width:180px">${esc(s.note)}</div>` : ''}${s.payoutRef ? `<div class="faint mono" style="font-size:.72rem">${esc(s.payoutRef)}</div>` : ''}${s.reviewedBy ? `<div class="faint" style="font-size:.72rem">by ${esc(s.reviewedBy)}</div>` : ''}</td>
+      <td><div class="row-actions">
+        ${s.status === 'pending' && s.simName && s.simCheck !== 'matched' ? `<button class="btn ${s.simCheck === 'mismatch' ? 'btn-ghost' : 'btn-primary'} btn-sm" data-act="sim">${s.simCheck === 'mismatch' ? 'Re-check SIM' : 'Verify SIM'}</button>` : ''}
+        ${s.status === 'pending' && (!s.simName || s.simCheck === 'matched') ? '<button class="btn btn-soft btn-sm" data-act="approve">Approve</button>' : ''}
+        ${s.status === 'approved' ? '<button class="btn btn-soft btn-sm" data-act="paid">Mark paid</button>' : ''}
+        ${['pending', 'approved'].includes(s.status) ? '<button class="btn btn-ghost btn-sm" data-act="reject">Decline</button>' : ''}</div></td></tr>`).join('')
+      : `<tr><td colspan="7">${emptyState('fa-money-bill-transfer', st.status === 'open' ? 'Nothing to do' : 'No requests', st.status === 'open' ? 'New airtime sales will appear here.' : 'Nothing matches these filters.')}</td></tr>`;
+  };
+  let seq = 0;
+  const load = async () => {
+    const my = ++seq;
+    try {
+      const r = await api('/admin/airtime-sales?' + new URLSearchParams(Object.entries(st).filter(([, v]) => v)).toString());
+      if (my !== seq || isStale()) return;
+      sales = r.sales; totals = r.totals; draw();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  draw();
+  $('#saleSeg').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; st.status = b.dataset.s; $$('#saleSeg button').forEach(x => x.classList.toggle('active', x === b)); load(); });
+  $('#saleQ').addEventListener('input', debounce(e => { st.q = e.target.value.trim(); load(); }, 250));
+  $('#saleBody').addEventListener('click', e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const s = sales.find(x => x.id === b.closest('tr').dataset.id); if (!s) return;
+    ({ approve: saleApproveModal, paid: salePaidModal, reject: saleRejectModal, sim: saleSimModal })[b.dataset.act](s, load);
+  });
+
+  const cfgForm = $('#saleCfg');
+  cfgForm.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(cfgForm);
+    const networks = {};
+    for (const inp of $$('[data-n]', cfgForm)) {
+      const n = (networks[inp.dataset.n] ||= {});
+      n[inp.dataset.k] = inp.dataset.k === 'enabled' ? inp.checked : inp.dataset.k === 'rate' ? Number(inp.value) / 100 : inp.value.trim();
+    }
+    const patch = { sellAirtime: { enabled: cfgForm.elements.enabled.checked, min: cfgForm.elements.min.value, max: cfgForm.elements.max.value, dailyLimit: cfgForm.elements.dailyLimit.value, networks } };
+    const btn = cfgForm.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+    try {
+      await api('/admin/settings', { method: 'PATCH', body: patch });
+      await refreshConfig(); toast('Airtime to cash settings saved.');
+    } catch (err) {
+      const f = err.field?.replace(/^sellAirtime\./, '');
+      if (f && cfgForm.elements[f]) fieldError(cfgForm, f, err.message); else toast(err.message, 'error');
+    } finally { setBusy(btn, false); }
+  });
+}
+
+/** SIM-name line for the admin queue: the declared name, whether it matches the profile, and the admin check. */
+function simBadge(s) {
+  if (!s.simName) return '';
+  const check = { matched: '<span class="pill success" title="Verified by an admin">SIM verified</span>', mismatch: '<span class="pill failed">SIM name mismatch</span>', pending: '<span class="pill pending">SIM not verified</span>' }[s.simCheck] || '';
+  return `<div class="sim-line"><i class="fa-solid fa-id-card"></i> ${esc(s.simName)} ${s.simNameMatch ? '' : '<span class="pill failed">≠ profile</span>'}</div>${check}${s.simCheckNote ? `<div class="faint" style="font-size:.72rem;white-space:normal;max-width:200px">${esc(s.simCheckNote)}</div>` : ''}`;
+}
+
+function saleSimModal(s, done) {
+  const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-id-card"></i></span><div><h3>Verify the SIM name</h3><p>Check who ${esc(s.senderPhone)} is registered to before paying.</p></div></div>
+    <div class="kv"><div><span>Customer (profile)</span><strong>${esc(s.userName)}</strong></div><div><span>Name they gave for the SIM</span><strong>${esc(s.simName)}</strong></div>
+      <div><span>Number</span><strong class="mono" style="display:flex;gap:.4rem;align-items:center">${esc(s.senderPhone)}<button class="icon-btn sm" data-copy="${esc(s.senderPhone)}" aria-label="Copy"><i class="fa-regular fa-copy"></i></button></strong></div>
+      ${s.method === 'bank' ? `<div><span>Bank account name</span><strong>${esc(s.accountName)}</strong></div>` : ''}</div>
+    <div class="sim-how"><strong>Ways to check</strong>
+      <ol><li><b>KYC phone lookup</b> (most reliable): look the number up with your identity-check service (e.g. Dojah, Prembly, Youverify). It returns the name on the SIM’s NIN record.</li>
+        <li><b>Bank app name check</b>: in OPay, PalmPay or Moniepoint, start a transfer to the number as the account number (${esc(s.senderPhone.slice(1))}). The name shown is usually the SIM owner’s. Don’t send money.</li>
+        <li><b>Call the number</b> and ask the caller to confirm their full name and the amount they sent.</li></ol></div>
+    <form id="simForm" novalidate>
+      <div class="field"><label>What did you find? <span class="faint">(required if it doesn’t match)</span></label><input class="input" name="note" maxlength="200" placeholder="e.g. KYC lookup: CHIDI EMMANUEL OKEKE"><div class="err"></div></div>
+      <div class="row2"><button class="btn btn-primary btn-lg" type="submit" data-r="matched"><i class="fa-solid fa-circle-check"></i> Name matches</button>
+        <button class="btn btn-danger-soft btn-lg" type="submit" data-r="mismatch"><i class="fa-solid fa-circle-xmark"></i> Doesn’t match</button></div>
+    </form>`);
+  const f = $('#simForm', box);
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(f);
+    const result = e.submitter?.dataset.r || 'matched';
+    if (result === 'mismatch' && !f.elements.note.value.trim()) return fieldError(f, 'note', 'Write the name you found (or why it doesn’t match).');
+    const btn = e.submitter; setBusy(btn, true, 'Saving…');
+    try {
+      const r = await api(`/admin/airtime-sales/${encodeURIComponent(s.id)}/sim-check`, { method: 'POST', body: { result, note: f.elements.note.value } });
+      closeModal(); done();
+      if (result === 'matched') { toast('SIM name verified. Now check the airtime arrived, then approve.'); saleApproveModal({ ...s, ...r.sale }, done); }
+      else toast('Marked as a mismatch. Decline this sale unless the customer can explain.', 'info');
+    } catch (err) { setBusy(btn, false); showFormError(f, err); }
+  });
+}
+
+function saleSummary(s) {
+  return `<div class="kv"><div><span>Customer</span><strong>${esc(s.userName)}</strong></div><div><span>Network</span><strong>${esc(s.network)}</strong></div>
+    <div><span>Sent from</span><strong class="mono">${esc(s.senderPhone)}</strong></div><div><span>Should arrive on</span><strong class="mono">${esc(s.receiverPhone)}</strong></div>
+    ${s.simName ? `<div><span>SIM registered to</span><strong>${esc(s.simName)} ${s.simCheck === 'matched' ? '<i class="fa-solid fa-circle-check" style="color:var(--success)"></i>' : ''}</strong></div>` : ''}
+    <div><span>Amount claimed</span><strong class="mono">${fmt2(s.amount)}</strong></div><div><span>Pay to</span><strong>${esc(payoutLabel(s))}</strong></div></div>`;
+}
+function saleApproveModal(s, done) {
+  const box = openModal(`<div class="sheet-head">${svcIcon('sellairtime')}<div><h3>Approve airtime sale</h3><p>Only approve after you’ve seen the airtime arrive on ${esc(s.receiverPhone)}.</p></div></div>
+    ${saleSummary(s)}
+    <form id="apForm" novalidate>
+      <div class="field"><label>Airtime that actually arrived (₦)</label><input class="input mono" name="received" data-digits maxlength="7" inputmode="numeric" value="${s.amount}"><div class="hint">Lower it if the customer sent less. The payout follows it.</div><div class="err"></div></div>
+      <div class="field"><label>Note (optional)</label><input class="input" name="note" maxlength="200" placeholder="e.g. Confirmed by SMS at 10:42"><div class="err"></div></div>
+      <div class="total-row"><span>${s.method === 'bank' ? 'You’ll transfer' : 'Wallet credit'}</span><strong id="apPay"></strong></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">${s.method === 'bank' ? 'Approve (then send the transfer)' : 'Approve and credit wallet'}</button>
+    </form>`);
+  const f = $('#apForm', box);
+  const sync = () => { $('#apPay', box).textContent = fmt2(Math.floor((parseInt(f.elements.received.value || '0', 10)) * s.rate * 100) / 100); };
+  f.elements.received.addEventListener('input', sync); sync();
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(f);
+    const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Approving…');
+    try {
+      const r = await api(`/admin/airtime-sales/${encodeURIComponent(s.id)}/approve`, { method: 'POST', body: { received: f.elements.received.value, note: f.elements.note.value } });
+      closeModal();
+      if (r.sale.status === 'approved') { toast('Approved. Now send the bank transfer, then click Mark paid.'); salePaidModal(r.sale, done); } else toast(`${fmt2(r.sale.payout)} added to ${s.userName}’s wallet.`);
+      done();
+    } catch (err) { setBusy(btn, false); showFormError(f, err); }
+  });
+}
+function salePaidModal(s, done) {
+  const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-building-columns"></i></span><div><h3>Send ${fmt2(s.payout)}</h3><p>Transfer from your bank app, then record it here.</p></div></div>
+    <div class="acct-box" style="margin-bottom:1rem"><div class="kv">
+      <div><span>Bank</span><strong>${esc(s.bankName)}</strong></div>
+      <div><span>Account number</span><strong class="mono" style="display:flex;gap:.4rem;align-items:center">${esc(s.accountNumber)}<button class="icon-btn sm" data-copy="${esc(s.accountNumber)}" aria-label="Copy"><i class="fa-regular fa-copy"></i></button></strong></div>
+      <div><span>Account name</span><strong>${esc(s.accountName)}</strong></div>
+      <div><span>Amount</span><strong class="mono" style="display:flex;gap:.4rem;align-items:center">${fmt2(s.payout)}<button class="icon-btn sm" data-copy="${s.payout}" aria-label="Copy"><i class="fa-regular fa-copy"></i></button></strong></div>
+    </div></div>
+    ${s.nameMatch === false ? '<div class="notice" style="word-break:normal"><i class="fa-solid fa-triangle-exclamation"></i> The account name doesn’t match the customer’s name. Check the name your bank app shows before sending.</div>' : ''}
+    <form id="pdForm" novalidate>
+      <div class="field"><label>Transfer reference (optional)</label><input class="input mono" name="payoutRef" maxlength="80" placeholder="From your bank receipt"><div class="err"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">I’ve sent the transfer: mark paid</button>
+    </form>`);
+  const f = $('#pdForm', box);
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+    try { await api(`/admin/airtime-sales/${encodeURIComponent(s.id)}/paid`, { method: 'POST', body: { payoutRef: f.elements.payoutRef.value } }); closeModal(); toast('Marked as paid. The customer has been emailed.'); done(); }
+    catch (err) { setBusy(btn, false); showFormError(f, err); }
+  });
+}
+function saleRejectModal(s, done) {
+  const reasons = ['Airtime not received', 'SIM not registered in your name', 'Amount received doesn’t match', 'Sent from a different number', 'Suspected stolen or borrowed airtime'];
+  const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--danger)"><i class="fa-solid fa-ban"></i></span><div><h3>Decline this sale?</h3><p>Nothing is paid. The customer sees your reason.</p></div></div>
+    ${saleSummary(s)}
+    <form id="rjForm" novalidate>
+      <div class="chips" id="rjChips" style="margin-bottom:.6rem">${reasons.map(r => `<button type="button" class="chip" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>
+      <div class="field"><label>Reason</label><input class="input" name="reason" maxlength="200"><div class="err"></div></div>
+      <button class="btn btn-danger btn-lg btn-block" type="submit">Decline</button>
+    </form>`);
+  const f = $('#rjForm', box);
+  $('#rjChips', box).addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (b) f.elements.reason.value = b.dataset.r; });
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(f);
+    if (!f.elements.reason.value.trim()) return fieldError(f, 'reason', 'Give a reason.');
+    const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Declining…');
+    try { await api(`/admin/airtime-sales/${encodeURIComponent(s.id)}/reject`, { method: 'POST', body: { reason: f.elements.reason.value } }); closeModal(); toast('Sale declined.', 'info'); done(); }
+    catch (err) { setBusy(btn, false); showFormError(f, err); }
+  });
+}
+
+/* ---------- Data plans ---------- */
+/** Admin › Data plans: the VTU provider (ClubKonnect) status, balance and product sync. */
+async function providerCard(onSynced) {
+  const box = $('#providerCard'); if (!box) return;
+  box.innerHTML = `<div class="card pad provider-card">${loadingView()}</div>`;
+  let p;
+  try { p = await api('/admin/provider'); } catch (err) { box.innerHTML = ''; return toast(err.message, 'error'); }
+  if (!$('#providerCard')) return;
+  const live = p.active === 'clubkonnect';
+  const ls = p.lastSync;
+  box.innerHTML = `<div class="card pad provider-card">
+    <div class="card-head"><h3><i class="fa-solid fa-plug" style="color:var(--brand);margin-right:.4rem"></i>ClubKonnect</h3>
+      <span class="pill ${live ? 'success' : 'pending'}">${live ? 'Active: real orders' : 'Not active: orders are simulated'}</span></div>
+    <div class="pv-stats">
+      <div><small>ClubKonnect balance</small><strong class="mono">${p.balance != null ? fmt2(p.balance) : '—'}</strong>${p.balanceError ? `<span class="faint">${esc(p.balanceError)}</span>` : p.balance != null && p.balance < 1000 ? '<span style="color:var(--danger)">Fund it before taking orders</span>' : ''}</div>
+      <div><small>Last sync</small><strong>${ls ? esc(timeAgo(ls.at)) : 'Never'}</strong>${ls ? `<span class="faint">${ls.markupPercent}% markup · min ₦${ls.minProfit} profit</span>` : ''}</div>
+      <div><small>Pending orders</small><strong>${p.pending}</strong>${live && p.pending ? '<button class="btn btn-ghost btn-sm" id="pvCheck">Check now</button>' : ''}</div>
+      <div><small>Plans below cost</small><strong style="color:${p.belowCost ? 'var(--danger)' : 'inherit'}">${p.belowCost}</strong></div>
+    </div>
+    ${p.clubkonnectConfigured ? `<form id="pvSync" class="pv-sync" novalidate>
+      <div class="field"><label>Markup on cost (%)</label><input class="input mono" name="markupPercent" inputmode="decimal" maxlength="5" value="${ls?.markupPercent ?? 5}"></div>
+      <div class="field"><label>Minimum profit per plan (₦)</label><input class="input mono" name="minProfit" data-digits maxlength="5" value="${ls?.minProfit ?? 10}"></div>
+      <label class="check"><input type="checkbox" name="updatePrices" ${ls ? '' : 'checked'}> Re-price plans I already have</label>
+      <button class="btn btn-primary" type="submit"><i class="fa-solid fa-rotate"></i> Sync from ClubKonnect</button>
+    </form>
+    <p class="faint" style="font-size:.8rem;margin-top:.6rem">Loads ClubKonnect’s current data plans (with their costs), cable packages and exam PINs. Selling price = cost + markup, rounded up to ₦5. Plans ClubKonnect doesn’t sell are hidden. Cable prices are set by the TV companies; your profit there is ClubKonnect’s discount plus your cable fee.</p>`
+    : '<div class="notice" style="word-break:normal">Add CLUBKONNECT_USER_ID and CLUBKONNECT_API_KEY to .env and restart to connect ClubKonnect.</div>'}
+  </div>`;
+  $('#pvCheck')?.addEventListener('click', async e => {
+    setBusy(e.currentTarget, true, 'Checking…');
+    try { const r = await api('/admin/provider/check-pending', { method: 'POST', body: {} }); toast(`Checked ${r.checked}: ${r.completed} delivered, ${r.refunded} refunded.`); providerCard(onSynced); }
+    catch (err) { toast(err.message, 'error'); setBusy(e.currentTarget, false); }
+  });
+  $('#pvSync')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = e.target, btn = f.querySelector('[type=submit]');
+    const body = { markupPercent: Number(f.elements.markupPercent.value), minProfit: Number(f.elements.minProfit.value), updatePrices: f.elements.updatePrices.checked };
+    if (!(await confirmDialog({ title: 'Sync from ClubKonnect?', message: `Your data plans will be replaced by ClubKonnect’s current plans${body.updatePrices ? `, all priced at cost + ${body.markupPercent}% (at least ₦${body.minProfit} profit)` : ''}. Cable packages and exam PINs are updated too.`, okText: 'Sync now' }))) return;
+    setBusy(btn, true, 'Loading from ClubKonnect…');
+    try {
+      const r = await api('/admin/provider/sync', { method: 'POST', body });
+      const s = r.summary;
+      toast(`Synced: ${s.plansAdded} new plans, ${s.plansUpdated} updated, ${s.plansHidden} hidden, ${s.cablePackages} cable packages.`);
+      await refreshConfig(); await onSynced(); providerCard(onSynced);
+    } catch (err) { setBusy(btn, false); toast(err.message, 'error'); }
+  });
+}
+
+async function adminPlans(isStale) {
+  let { plans } = await api('/admin/plans');
+  if (isStale()) return;
+  const st = { net: 'all', type: 'all' };
+  const refreshCatalog = async () => { try { CAT = await api('/catalog'); } catch { /* keep old */ } };
+  $('#adminBody').innerHTML = `
+    <div id="providerCard"></div>
+    <div class="filters"><select class="select" id="apNet"><option value="all">All networks</option>${NET_KEYS.map(n => `<option>${esc(n)}</option>`).join('')}</select>
+      <select class="select" id="apType"><option value="all">All types</option>${CAT.planTypes.map(t => `<option>${esc(t)}</option>`).join('')}</select>
+      <div style="flex:1"></div>
+      <button class="btn btn-outline btn-sm" id="apBulk" style="height:44px"><i class="fa-solid fa-percent"></i> Bulk price</button>
+      <button class="btn btn-outline btn-sm" id="apReset" style="height:44px"><i class="fa-solid fa-rotate-left"></i> Reset defaults</button>
+      <button class="btn btn-primary btn-sm" id="apAdd" style="height:44px"><i class="fa-solid fa-plus"></i> Add plan</button></div>
+    <div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Network</th><th>Plan</th><th>Type</th><th>Validity</th><th>Cost (₦)</th><th>Price (₦)</th><th>Profit</th><th>Active</th><th></th></tr></thead><tbody id="apBody"></tbody></table></div>
+    <p class="faint" style="font-size:.8rem;margin-top:.7rem">Tip: change a price or validity and press Enter or click away to save. Hidden plans stay in the list but customers can’t buy them.</p>`;
+  const draw = () => {
+    const list = plans.filter(p => (st.net === 'all' || p.network === st.net) && (st.type === 'all' || p.type === st.type))
+      .sort((a, b) => NET_KEYS.indexOf(a.network) - NET_KEYS.indexOf(b.network) || CAT.planTypes.indexOf(a.type) - CAT.planTypes.indexOf(b.type) || a.price - b.price);
+    $('#apBody').innerHTML = list.length ? list.map(p => `<tr data-id="${esc(p.id)}">
+      <td><div style="display:flex;gap:.6rem;align-items:center">${netLogo(p.network, 'sm')}${esc(p.network)}</div></td><td><strong>${esc(p.size)}</strong></td>
+      <td><select class="price-input" data-type style="width:120px">${CAT.planTypes.map(t => `<option ${t === p.type ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td>
+      <td><input class="price-input" data-validity value="${esc(p.validity)}" maxlength="30" style="width:110px;font-family:var(--font)" aria-label="Validity"></td>
+      <td class="mono muted" title="${esc(p.providerName || '')}">${p.cost != null ? fmt(p.cost) : '—'}</td>
+      <td><input class="price-input" data-price value="${p.price}" inputmode="numeric" data-digits maxlength="7" aria-label="Price"></td>
+      <td class="mono" style="white-space:nowrap;color:${p.cost == null ? 'var(--text-3)' : p.price > p.cost ? 'var(--success)' : 'var(--danger)'}">${p.cost == null ? '—' : (p.price > p.cost ? '+' : '') + fmt(Math.round((p.price - p.cost) * 100) / 100)}</td>
+      <td><label class="switch"><input type="checkbox" data-active ${p.active ? 'checked' : ''}><span></span></label></td>
+      <td><div class="row-actions"><button class="icon-btn sm" data-del aria-label="Delete plan"><i class="fa-solid fa-trash"></i></button></div></td></tr>`).join('')
+      : `<tr><td colspan="9">${emptyState('fa-wifi', 'No plans', 'Add a plan to start selling.')}</td></tr>`;
+  };
+  providerCard(async () => { plans = (await api('/admin/plans')).plans; draw(); await refreshCatalog(); });
+  $('#apNet').addEventListener('change', e => { st.net = e.target.value; draw(); });
+  $('#apType').addEventListener('change', e => { st.type = e.target.value; draw(); });
+  $('#apBody').addEventListener('change', async e => {
+    const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+    const p = plans.find(x => x.id === tr.dataset.id); if (!p) return;
+    const t = e.target;
+    const body = t.matches('[data-price]') ? { price: t.value } : t.matches('[data-active]') ? { active: t.checked } : t.matches('[data-validity]') ? { validity: t.value } : t.matches('[data-type]') ? { type: t.value } : null;
+    if (!body) return;
+    try {
+      const r = await api('/admin/plans/' + encodeURIComponent(p.id), { method: 'PATCH', body });
+      Object.assign(p, r.plan); await refreshCatalog();
+      toast(body.active !== undefined ? `${p.network} ${p.size} ${p.active ? 'enabled' : 'hidden'}.` : `${p.network} ${p.size} updated.`, body.active !== undefined ? 'info' : 'success');
+    } catch (err) { toast(err.message, 'error'); draw(); }
+  });
+  $('#apBody').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('input.price-input')) e.target.blur(); });
+  $('#apBody').addEventListener('click', async e => {
+    const b = e.target.closest('[data-del]'); if (!b) return;
+    const p = plans.find(x => x.id === b.closest('tr').dataset.id);
+    if (!(await confirmDialog({ title: 'Delete plan?', message: `${p.network} ${p.size} (${p.type}) will be removed from the store.`, okText: 'Delete', danger: true }))) return;
+    try { await api('/admin/plans/' + encodeURIComponent(p.id), { method: 'DELETE' }); plans = plans.filter(x => x.id !== p.id); await refreshCatalog(); toast('Plan deleted.'); draw(); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+  $('#apReset').addEventListener('click', async () => {
+    if (!(await confirmDialog({ title: 'Reset all plans?', message: 'This replaces every plan and price with the defaults.', okText: 'Reset', danger: true }))) return;
+    try { ({ plans } = await api('/admin/plans/reset', { method: 'POST', body: {} })); await refreshCatalog(); toast('Plans reset to defaults.'); draw(); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+  $('#apBulk').addEventListener('click', () => {
+    const box = openModal(`<h3>Bulk price change</h3><p class="m-sub">Raise or lower many plan prices at once. Prices are rounded to the nearest naira.</p>
+      <form id="bpForm" novalidate>
+        <div class="row2"><div class="field"><label>Network</label><select class="select" name="network"><option value="all">All networks</option>${NET_KEYS.map(n => `<option ${st.net === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+        <div class="field"><label>Type</label><select class="select" name="type"><option value="all">All types</option>${CAT.planTypes.map(t => `<option ${st.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></div>
+        <div class="field"><label>Change by</label><div class="seg" id="bpMode"><button type="button" class="active" data-m="percent">Percent (%)</button><button type="button" data-m="amount">Naira (₦)</button></div></div>
+        <div class="field"><label id="bpLbl">Percentage (use a minus sign to lower prices)</label><input class="input mono" name="value" inputmode="decimal" placeholder="e.g. 5 or -3"><div class="err"></div></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">Apply to matching plans</button></form>`);
+    let mode = 'percent';
+    $('#bpMode', box).addEventListener('click', ev => { const b = ev.target.closest('[data-m]'); if (!b) return; mode = b.dataset.m; $$('#bpMode button', box).forEach(x => x.classList.toggle('active', x === b)); $('#bpLbl', box).textContent = mode === 'percent' ? 'Percentage (use a minus sign to lower prices)' : 'Naira amount per plan (use a minus sign to lower prices)'; });
+    const f = $('#bpForm', box);
+    f.addEventListener('submit', async ev => {
+      ev.preventDefault(); clearErrors(f);
+      const val = f.elements.value.value.trim();
+      if (!/^-?\d+(\.\d+)?$/.test(val)) return fieldError(f, 'value', 'Enter a number, e.g. 5 or -3.');
+      const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Updating…');
+      try {
+        const r = await api('/admin/plans/bulk', { method: 'POST', body: { network: f.elements.network.value, type: f.elements.type.value, [mode]: val } });
+        plans = r.plans; await refreshCatalog(); closeModal(); toast(`${r.changed} plan price${r.changed === 1 ? '' : 's'} updated.`); draw();
+      } catch (err) { setBusy(btn, false); err.field = 'value'; showFormError(f, err); }
+    });
+  });
+  $('#apAdd').addEventListener('click', () => {
+    const box = openModal(`<h3>Add data plan</h3><p class="m-sub">New plans appear in the store immediately.</p>
+      <form id="apForm" novalidate>
+        <div class="row2"><div class="field"><label>Network</label><select class="select" name="network">${NET_KEYS.map(n => `<option>${esc(n)}</option>`).join('')}</select><div class="err"></div></div>
+        <div class="field"><label>Type</label><select class="select" name="type">${CAT.planTypes.map(t => `<option>${esc(t)}</option>`).join('')}</select><div class="err"></div></div></div>
+        <div class="row2"><div class="field"><label>Size</label><input class="input" name="size" placeholder="e.g. 3GB"><div class="err"></div></div>
+        <div class="field"><label>Validity</label><input class="input" name="validity" value="30 days"><div class="err"></div></div></div>
+        <div class="field"><label>Price (₦)</label><input class="input mono" name="price" data-digits maxlength="7" inputmode="numeric" placeholder="1500"><div class="err"></div></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">Add plan</button></form>`);
+    const f = $('#apForm', box);
+    f.addEventListener('submit', async ev => {
+      ev.preventDefault(); clearErrors(f);
+      const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Adding…');
+      try {
+        const r = await api('/admin/plans', { method: 'POST', body: { network: f.elements.network.value, type: f.elements.type.value, size: f.elements.size.value, validity: f.elements.validity.value, price: f.elements.price.value } });
+        plans.push(r.plan); await refreshCatalog(); closeModal(); toast('Plan added.'); draw();
+      } catch (err) { setBusy(btn, false); showFormError(f, err); }
+    });
+  });
+  draw();
+}
+
+/* ---------- Services & prices ---------- */
+async function adminServices(isStale) {
+  const { settings: s } = await api('/admin/settings');
+  if (isStale()) return;
+  const save = async (patch, msg) => {
+    try { await api('/admin/settings', { method: 'PATCH', body: patch }); await refreshConfig(); toast(msg); return true; }
+    catch (err) { toast(err.message, 'error'); return false; }
+  };
+  $('#adminBody').innerHTML = `
+    <div class="adm-grid">
+      <div class="card pad">
+        <div class="card-head"><h3>Store switches</h3></div>
+        <div class="settings-row"><div class="sr-txt"><strong>Maintenance mode</strong><small>Pauses every purchase for customers. Admins can still buy, to test.</small></div><label class="switch"><input type="checkbox" data-flag="maintenance" ${s.maintenance ? 'checked' : ''}><span></span></label></div>
+        <div class="settings-row"><div class="sr-txt"><strong>Allow new sign-ups</strong><small>Turn off to stop new accounts being created.</small></div><label class="switch"><input type="checkbox" data-flag="signupsOpen" ${s.signupsOpen ? 'checked' : ''}><span></span></label></div>
+        <div class="settings-row"><div class="sr-txt"><strong>AI assistant</strong><small>${CFG.assistant || s.assistantEnabled ? 'The chat helper that answers customers and guides them through the app.' : ''}${!CFG.assistant && s.assistantEnabled ? ' Hidden until an AI key is set in .env (free: GEMINI_API_KEY from aistudio.google.com).' : ''}</small></div><label class="switch"><input type="checkbox" data-flag="assistantEnabled" ${s.assistantEnabled ? 'checked' : ''}><span></span></label></div>
+        <div class="label" style="margin-top:1.2rem">Services</div>
+        ${BUY_SERVICES.map(k => `<div class="settings-row"><div class="sr-txt" style="display:flex;gap:.7rem;align-items:center">${svcIcon(k, 'txn-ic xs')}<div><strong>${esc(SVC[k].label)}</strong><small>${s.services[k] ? 'Active: customers can buy' : 'Paused: hidden from purchase'}</small></div></div><label class="switch"><input type="checkbox" data-svc="${k}" ${s.services[k] ? 'checked' : ''}><span></span></label></div>`).join('')}
+      </div>
+      <div class="card pad">
+        <div class="card-head"><h3>Announcement banner</h3></div>
+        <p class="muted" style="font-size:.86rem;margin-bottom:.8rem">Shown at the top of the website and the app for everyone. Leave empty to hide it.</p>
+        <form id="annForm" novalidate><div class="field"><textarea class="input" name="announcement" maxlength="240" rows="3" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="e.g. MTN data is 10% off this weekend!">${esc(s.announcement)}</textarea><div class="hint"><span id="annCount">${s.announcement.length}</span>/240</div><div class="err"></div></div>
+          <div style="display:flex;gap:.6rem;flex-wrap:wrap"><button class="btn btn-primary" type="submit">${s.announcement ? 'Update announcement' : 'Publish announcement'}</button>
+          ${s.announcement ? '<button class="btn btn-danger-soft" type="button" id="annDelete"><i class="fa-solid fa-trash"></i> Delete announcement</button>' : ''}</div></form>
+        <div class="divider"></div>
+        <div class="card-head"><h3>Exam PIN prices</h3></div>
+        <form id="examForm" novalidate>${CAT.exams.map(e => `<div class="price-row"><span>${esc(e.name)}</span><input class="price-input" name="${esc(e.id)}" value="${s.examPrices[e.id]}" data-digits maxlength="7" inputmode="numeric"></div>`).join('')}
+          <button class="btn btn-primary" type="submit" style="margin-top:.8rem">Save exam prices</button></form>
+        <div class="divider"></div>
+        <div class="card-head"><h3><i class="fa-solid fa-print" style="color:${SVC.recharge.color};margin-right:.4rem"></i>Recharge cards</h3></div>
+        <form id="rcForm" novalidate>
+          <div class="price-row"><span>Your profit per card (₦, at least 3)</span><input class="price-input" name="profit" value="${s.recharge.profit}" data-digits maxlength="3" inputmode="numeric"></div>
+          ${Object.keys(s.recharge.networks).map(n => `<label class="check" style="margin:.35rem 0"><input type="checkbox" name="net_${esc(n)}" ${s.recharge.networks[n] ? 'checked' : ''}> Sell ${esc(n)} cards</label>`).join('')}
+          ${CAT.recharge ? `<div class="hint" style="margin-top:.5rem">Customers pay now: ${Object.entries(CAT.recharge.prices).map(([n, pr]) => `${esc(n)} ${Object.entries(pr).map(([v, p]) => `₦${v}→${fmt2(p)}`).join(', ')}`).join(' · ')}. Price = ClubKonnect’s cost + your profit. No referral commission is paid on cards.</div>` : ''}
+          <button class="btn btn-primary" type="submit" style="margin-top:.8rem">Save recharge card settings</button></form>
+      </div>
+    </div>
+    <form class="card pad" id="rewardsForm" novalidate style="margin-top:1.3rem">
+      <div class="card-head"><h3><i class="fa-solid fa-coins" style="color:var(--success);margin-right:.4rem"></i>Rewards & agents</h3><label class="switch" title="Cashback, referral commission and agent prices"><input type="checkbox" name="enabled" ${s.rewards.enabled ? 'checked' : ''}><span></span></label></div>
+      <p class="muted" style="font-size:.86rem;margin-bottom:1rem">All of this is paid from your profit margin, so keep the rates below your margin on each service. Percentages of each purchase.</p>
+      <div class="rw-grid">
+        <div><div class="label">Cashback (customers)</div>${Object.keys(SVC_NAMES).map(k => `<div class="price-row"><span>${esc(SVC_NAMES[k])}</span><input class="price-input" name="cb_${k}" inputmode="decimal" maxlength="5" value="${Math.round(s.rewards.cashback[k] * 10000) / 100}"><span class="faint">%</span></div>`).join('')}
+          <div class="price-row" style="margin-top:.6rem"><span>Referral commission</span><input class="price-input" name="commission" inputmode="decimal" maxlength="5" value="${Math.round(s.rewards.referralCommission * 10000) / 100}"><span class="faint">%</span></div>
+          <div class="price-row"><span>Minimum to move to wallet (₦)</span><input class="price-input" name="minRedeem" data-digits maxlength="6" value="${s.rewards.minRedeem}"></div></div>
+        <div><div class="label" style="display:flex;justify-content:space-between;align-items:center">Agent accounts <label class="switch"><input type="checkbox" name="agEnabled" ${s.rewards.agent.enabled ? 'checked' : ''}><span></span></label></div>
+          <div class="price-row"><span>Upgrade fee (₦, 0 = free)</span><input class="price-input" name="agFee" data-digits maxlength="6" value="${s.rewards.agent.fee}"></div>
+          ${['data', 'airtime', 'cable', 'exam'].map(k => `<div class="price-row"><span>${esc(SVC_NAMES[k])} discount${k === 'airtime' ? ' (total)' : ''}</span><input class="price-input" name="ag_${k}" inputmode="decimal" maxlength="5" value="${Math.round(s.rewards.agent.discounts[k] * 10000) / 100}"><span class="faint">%</span></div>`).join('')}
+          <label class="check" style="margin-top:.7rem"><input type="checkbox" name="waive" ${s.rewards.agent.waiveElectricityFee ? 'checked' : ''}> No electricity service fee for agents</label></div>
+      </div>
+      <button class="btn btn-primary" type="submit" style="margin-top:.6rem">Save rewards settings</button>
+    </form>
+    <form class="card pad" id="savingsForm" novalidate style="margin-top:1.3rem">
+      <div class="card-head"><h3><i class="fa-solid fa-chart-line" style="color:${SVC.savings.color};margin-right:.4rem"></i>Invest & Earn</h3><label class="switch" title="Let customers start new plans (saves straight away)"><input type="checkbox" name="enabled" id="svEnabled" ${s.savings.enabled ? 'checked' : ''}><span></span></label></div>
+      <div class="notice" style="word-break:normal"><i class="fa-solid fa-triangle-exclamation"></i> The profit is paid from <b>your own money</b>. Holding customers’ savings and paying interest may need a CBN licence or a licensed partner (e.g. a microfinance bank); check before offering it widely. Changes apply to <b>new</b> plans only; running plans keep their rate.</div>
+      <div class="label">Periods and profit (for the whole period)</div>
+      <div id="svPlans" class="sv-plans"></div>
+      <button class="btn btn-ghost btn-sm" type="button" id="svAdd" style="margin:.2rem 0 1rem"><i class="fa-solid fa-plus"></i> Add a period</button>
+      <div class="row3">
+        <div class="field"><label>Minimum (₦)</label><input class="input mono" name="minAmount" data-digits maxlength="8" value="${s.savings.minAmount}"><div class="err"></div></div>
+        <div class="field"><label>Maximum per plan (₦)</label><input class="input mono" name="maxAmount" data-digits maxlength="9" value="${s.savings.maxAmount}"><div class="err"></div></div>
+        <div class="field"><label>Early withdrawal</label><label class="check" style="margin:.6rem 0 0"><input type="checkbox" name="allowEarlyWithdrawal" ${s.savings.allowEarlyWithdrawal ? 'checked' : ''}> Allowed (without profit)</label></div>
+      </div>
+      <button class="btn btn-primary" type="submit">Save Invest & Earn settings</button>
+    </form>
+    <div class="card pad" style="margin-top:1.3rem">
+      <div class="card-head"><h3>Cable TV package prices</h3><span class="faint" style="font-size:.8rem">Service fee is set in Settings</span></div>
+      <form id="cableForm" novalidate><div class="cable-grid">${Object.entries(s.cablePrices).map(([prov, pkgs]) => `<div><div class="label" style="color:${CABLE_COLOR[prov] || 'inherit'}">${esc(prov)}</div>${Object.entries(pkgs).map(([n, p]) => `<div class="price-row"><span>${esc(n)}</span><input class="price-input" data-prov="${esc(prov)}" data-pkg="${esc(n)}" value="${p}" data-digits maxlength="7" inputmode="numeric"></div>`).join('')}</div>`).join('')}</div>
+        <button class="btn btn-primary" type="submit" style="margin-top:1rem">Save cable prices</button></form>
+    </div>`;
+  $('#adminBody').addEventListener('change', async e => {
+    const t = e.target;
+    if (t.dataset.flag) {
+      const on = t.checked;
+      if (t.dataset.flag === 'maintenance' && on && !(await confirmDialog({ title: 'Turn on maintenance mode?', message: 'Customers won’t be able to buy anything until you turn it off.', okText: 'Turn on', danger: true }))) { t.checked = false; return; }
+      const msgs = { maintenance: on ? 'Maintenance mode on.' : 'Store is open again.', signupsOpen: on ? 'Sign-ups open.' : 'Sign-ups paused.', assistantEnabled: on ? 'AI assistant switched on.' : 'AI assistant switched off.' };
+      if (!(await save({ [t.dataset.flag]: on }, msgs[t.dataset.flag]))) t.checked = !on;
+    }
+    if (t.dataset.svc) {
+      const ok = await save({ services: { [t.dataset.svc]: t.checked } }, `${SVC[t.dataset.svc].label} ${t.checked ? 'is active' : 'paused'}.`);
+      if (!ok) t.checked = !t.checked; else t.closest('.settings-row').querySelector('small').textContent = t.checked ? 'Active: customers can buy' : 'Paused: hidden from purchase';
+    }
+  });
+  const ann = $('#annForm');
+  ann.elements.announcement.addEventListener('input', e => { $('#annCount').textContent = e.target.value.length; });
+  ann.addEventListener('submit', async e => {
+    e.preventDefault();
+    const text = ann.elements.announcement.value.trim();
+    if (!text) return fieldError(ann, 'announcement', 'Type an announcement, or use Delete announcement to remove it.');
+    if (await save({ announcement: text }, 'Announcement published.')) render();
+  });
+  $('#annDelete')?.addEventListener('click', async () => {
+    if (!(await confirmDialog({ title: 'Delete the announcement?', message: 'It will disappear from the website and the app for everyone.', okText: 'Delete', danger: true }))) return;
+    if (await save({ announcement: '' }, 'Announcement deleted.')) render();
+  });
+  $('#examForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const examPrices = Object.fromEntries(CAT.exams.map(x => [x.id, e.target.elements[x.id].value]));
+    await save({ examPrices }, 'Exam prices saved.');
+  });
+  $('#rcForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const el = e.target.elements;
+    const profit = parseInt(el.profit.value, 10);
+    if (!(profit >= 3 && profit <= 100)) return toast('Profit per card must be from ₦3 to ₦100.', 'error');
+    const networks = Object.fromEntries(Object.keys(s.recharge.networks).map(n => [n, el['net_' + n].checked]));
+    if (await save({ recharge: { profit, networks } }, 'Recharge card settings saved.')) render();
+  });
+  $('#cableForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const cablePrices = {};
+    for (const inp of $$('[data-prov]', e.target)) (cablePrices[inp.dataset.prov] ||= {})[inp.dataset.pkg] = inp.value;
+    await save({ cablePrices }, 'Cable prices saved.');
+  });
+
+  // Rewards & agents
+  const rwForm = $('#rewardsForm');
+  rwForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const el = rwForm.elements, pc = n => Number(el[n].value) / 100;
+    const vals = [...Object.keys(SVC_NAMES).map(k => pc('cb_' + k)), pc('commission'), ...['data', 'airtime', 'cable', 'exam'].map(k => pc('ag_' + k))];
+    if (vals.some(v => !Number.isFinite(v) || v < 0)) return toast('Enter percentages as numbers, e.g. 1 or 0.5.', 'error');
+    const ok = await save({ rewards: {
+      enabled: el.enabled.checked, referralCommission: pc('commission'), minRedeem: el.minRedeem.value,
+      cashback: Object.fromEntries(Object.keys(SVC_NAMES).map(k => [k, pc('cb_' + k)])),
+      agent: { enabled: el.agEnabled.checked, fee: el.agFee.value, waiveElectricityFee: el.waive.checked, discounts: Object.fromEntries(['data', 'airtime', 'cable', 'exam'].map(k => [k, pc('ag_' + k)])) },
+    } }, 'Rewards settings saved.');
+    if (ok) render();
+  });
+
+  // Save & Earn: editable list of periods (days) and profit rates (%)
+  const svForm = $('#savingsForm');
+  $('#svEnabled').addEventListener('change', async e => {
+    e.stopPropagation();
+    const on = e.target.checked;
+    if (!(await save({ savings: { enabled: on } }, on ? 'Invest & Earn is on: customers can see it now.' : 'Invest & Earn is off for new plans.'))) e.target.checked = !on;
+  });
+  let svPlans = s.savings.plans.map(p => ({ days: p.days, pct: Math.round(p.rate * 10000) / 100 }));
+  const drawPlans = () => {
+    $('#svPlans').innerHTML = svPlans.map((p, i) => `<div class="sv-plan" data-i="${i}">
+      <div class="field"><label>Days</label><input class="input mono" data-k="days" data-digits maxlength="3" inputmode="numeric" value="${p.days}"></div>
+      <div class="field"><label>Profit %</label><input class="input mono" data-k="pct" inputmode="decimal" maxlength="5" value="${p.pct}"></div>
+      <span class="sv-ex faint">₦10,000 → <b class="mono">${fmt(10000 + Math.floor(10000 * (Number(p.pct) || 0) / 100))}</b></span>
+      <button class="icon-btn sm" type="button" data-rm="${i}" aria-label="Remove period" ${svPlans.length <= 1 ? 'disabled' : ''}><i class="fa-solid fa-trash"></i></button></div>`).join('');
+    $('#svAdd').disabled = svPlans.length >= 6;
+  };
+  drawPlans();
+  $('#svPlans').addEventListener('input', e => {
+    const row = e.target.closest('[data-i]'); if (!row) return;
+    svPlans[+row.dataset.i][e.target.dataset.k] = e.target.value;
+    row.querySelector('.sv-ex b').textContent = fmt(10000 + Math.floor(10000 * (Number(svPlans[+row.dataset.i].pct) || 0) / 100));
+  });
+  $('#svPlans').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (!b) return; svPlans.splice(+b.dataset.rm, 1); drawPlans(); });
+  $('#svAdd').addEventListener('click', () => { svPlans.push({ days: '', pct: '' }); drawPlans(); $('#svPlans .sv-plan:last-child input')?.focus(); });
+  svForm.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(svForm);
+    const plans = svPlans.map(p => ({ days: Number(p.days), rate: Number(p.pct) / 100 }));
+    if (plans.some(p => !(p.days >= 7 && p.days <= 730))) return toast('Each period must be 7 to 730 days.', 'error');
+    if (plans.some(p => !(p.rate >= 0 && p.rate <= 0.3))) return toast('Profit must be between 0% and 30%.', 'error');
+    const ok = await save({ savings: { enabled: svForm.elements.enabled.checked, allowEarlyWithdrawal: svForm.elements.allowEarlyWithdrawal.checked, minAmount: svForm.elements.minAmount.value, maxAmount: svForm.elements.maxAmount.value, plans } }, 'Save & Earn settings saved.');
+    if (ok) render();
+  });
+}
+
+/* ---------- Settings ---------- */
+async function adminSettings(isStale) {
+  const { settings: s, defaults, info } = await api('/admin/settings');
+  if (isStale()) return;
+  const feeFields = [
+    ['welcomeBonus', 'Welcome bonus (₦)', 'Given when a new customer verifies their email (locked until the friends below have bought).'],
+    ['welcomeReferrals', 'Friends needed to unlock it', 'Referred friends who must buy before the welcome bonus can be used. 0 = usable straight away.'],
+    ['welcomeMinSpend', 'Each friend must spend (₦)', 'Total successful purchases each referred friend needs.'],
+    ['referralBonus', 'Referral bonus (₦)', 'Paid to the referrer once their friend has bought the amount below.'],
+    ['referralMinSpend', 'Friend must buy (₦) for the referral bonus', 'Total successful purchases the referred friend needs. 0 = paid on their first purchase.'],
+    ['airtimeDiscount', 'Airtime discount (%)', 'Customers pay this much less than the airtime value.'],
+    ['electricityFee', 'Electricity service fee (₦)', 'Added to every electricity payment.'],
+    ['cableFee', 'Cable TV service fee (₦)', 'Added to every cable subscription.'],
+    ['minFunding', 'Minimum wallet top-up (₦)', ''], ['maxFunding', 'Maximum wallet top-up (₦)', ''],
+    ['tariffPerKwh', 'Electricity tariff (₦ per kWh)', 'Used to estimate units on receipts.'],
+    ['fundingFeePercent', 'Card/bank funding charge (%)', 'Added to Paystack payments to cover Paystack’s fee. Match your Paystack pricing.'],
+    ['fundingFeeFlat', 'Funding charge flat part (₦)', 'Added on top of the % for larger payments.'],
+    ['fundingFeeWaiveBelow', 'No flat part below (₦)', 'Payments smaller than this skip the flat part.'],
+    ['fundingFeeCap', 'Funding charge cap (₦)', 'The charge never goes above this (0 = no cap).'],
+  ];
+  const fv = k => k === 'airtimeDiscount' ? +(s.fees[k] * 100).toFixed(2) : s.fees[k];
+  const yes = (b, good = true) => `<span class="pill ${b === good ? 'success' : 'pending'}">${b ? 'On' : 'Off'}</span>`;
+  $('#adminBody').innerHTML = `
+    <div class="adm-grid">
+      <form class="card pad" id="feeForm" novalidate>
+        <div class="card-head"><h3>Fees & bonuses</h3><button type="button" class="btn btn-ghost btn-sm" data-reset="fees"><i class="fa-solid fa-rotate-left"></i> Defaults</button></div>
+        ${feeFields.map(([k, l, h]) => `<div class="field"><label>${esc(l)}</label><input class="input mono" name="${k}" value="${fv(k)}" inputmode="decimal">${h ? `<div class="hint">${esc(h)} Default: ${k === 'airtimeDiscount' ? (defaults.fees[k] * 100) + '%' : k === 'fundingFeePercent' ? defaults.fees[k] + '%' : k === 'welcomeReferrals' ? `${defaults.fees[k]} friends` : fmt(defaults.fees[k])}</div>` : ''}<div class="err"></div></div>`).join('')}
+        <button class="btn btn-primary btn-block" type="submit">Save fees</button>
+      </form>
+      <div style="display:flex;flex-direction:column;gap:1.3rem">
+        <form class="card pad" id="supForm" novalidate>
+          <div class="card-head"><h3>Support contacts</h3><button type="button" class="btn btn-ghost btn-sm" data-reset="support"><i class="fa-solid fa-rotate-left"></i> Defaults</button></div>
+          <div class="field"><label>Phone</label><input class="input" name="phone" value="${esc(s.support.phone)}"><div class="err"></div></div>
+          <div class="field"><label>Email</label><input class="input" name="email" value="${esc(s.support.email)}"><div class="err"></div></div>
+          <div class="field"><label>WhatsApp number (digits with country code)</label><input class="input mono" name="whatsapp" value="${esc(s.support.whatsapp)}" placeholder="2348012345678"><div class="err"></div></div>
+          <div class="field"><label>Address</label><input class="input" name="address" value="${esc(s.support.address)}"><div class="err"></div></div>
+          <button class="btn btn-primary btn-block" type="submit">Save contacts</button>
+        </form>
+        <form class="card pad" id="alForm" novalidate>
+          <div class="card-head"><h3><i class="fa-solid fa-bell" style="color:var(--brand)"></i> Alerts & emails</h3></div>
+          <div class="field"><label>Warn me when the ${esc(info.provider)} balance is below (₦, 0 = off)</label><input class="input mono" name="lowBalance" data-digits maxlength="8" inputmode="numeric" value="${s.alerts.lowBalance}"><div class="hint">You get an email, at most every 6 hours while it stays low, so orders don’t start failing.</div><div class="err"></div></div>
+          <label class="check"><input type="checkbox" name="dailyReport" ${s.alerts.dailyReport ? 'checked' : ''}> Email me a daily summary each morning (yesterday’s sales, profit, problems)</label>
+          <label class="check"><input type="checkbox" name="receipts" ${s.alerts.receipts ? 'checked' : ''}> Email customers a receipt after purchases and top-ups (they can turn it off)</label>
+          <button class="btn btn-primary btn-block" type="submit">Save alert settings</button>
+          <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.7rem"><button type="button" class="btn btn-ghost btn-sm" data-test="balance"><i class="fa-solid fa-wallet"></i> Check balance now</button><button type="button" class="btn btn-ghost btn-sm" data-test="report"><i class="fa-solid fa-envelope"></i> Email me yesterday’s summary now</button></div>
+          ${info.mailLive ? '' : '<p class="faint" style="font-size:.78rem;margin-top:.6rem">Email is not set up, so these are only printed in the server log.</p>'}
+        </form>
+        ${goLiveCard(info.readiness)}
+        <div class="card pad">
+          <div class="card-head"><h3><i class="fa-solid fa-shield-halved" style="color:var(--brand)"></i> Security & system</h3></div>
+          <div class="kv">
+            <div><span>Email verification for new accounts</span><strong>${yes(info.requireEmailVerification)}</strong></div>
+            <div><span>Email delivery</span><strong>${info.mailLive ? `<span class="pill success">${esc(info.mailProvider)}</span>` : '<span class="pill pending">Not set up (codes shown on screen)</span>'}</strong></div>
+            <div><span>Admin auto-lock</span><strong>${info.adminSessionMinutes} min idle</strong></div>
+            <div><span>Admin IP allow-list</span><strong>${info.adminIps.length ? esc(info.adminIps.join(', ')) : 'Any IP'}</strong></div>
+            <div><span>Secure (HTTPS-only) cookies</span><strong>${yes(info.secureCookies)}</strong></div>
+            <div><span>Customer sessions</span><strong>${info.sessionDays} days, auto-extended</strong></div>
+            <div><span>Daily backups kept</span><strong>${info.backupKeep || 'Off'}</strong></div>
+            <div><span>Payments</span><strong>${info.demoMode ? '<span class="pill pending">Demo (simulated)</span>' : '<span class="pill success">Active</span>'}</strong></div>
+            <div><span>VTU provider</span><strong>${esc(info.provider)}</strong></div>
+          </div>
+          <p class="faint" style="font-size:.78rem">These are set in the server’s <code>.env</code> file, so a stolen admin login can’t switch them off. See the README.</p>
+        </div>
+      </div>
+    </div>`;
+  const al = $('#alForm');
+  al.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(al);
+    const lowBalance = parseInt(al.elements.lowBalance.value || '0', 10);
+    try { await api('/admin/settings', { method: 'PATCH', body: { alerts: { lowBalance, dailyReport: al.elements.dailyReport.checked, receipts: al.elements.receipts.checked } } }); toast('Alert settings saved.'); }
+    catch (err) { if (String(err.field || '').includes('lowBalance')) fieldError(al, 'lowBalance', err.message); else toast(err.message, 'error'); }
+  });
+  al.addEventListener('click', async e => {
+    const b = e.target.closest('[data-test]'); if (!b) return;
+    setBusy(b, true, 'Working…');
+    try {
+      const r = await api('/admin/alerts/test', { method: 'POST', body: { what: b.dataset.test } });
+      if (b.dataset.test === 'balance') {
+        const x = r.result;
+        toast(x.checked ? `${info.provider} balance: ${fmt2(x.balance)}${x.low ? ` (below your alert level; email ${r.mailLive ? 'sent to ' + r.to : 'printed in the server log'})` : ' (fine)'}` : `Couldn’t check the balance${x.error ? ': ' + x.error : ' with this provider.'}`, x.checked ? (x.low ? 'error' : 'success') : 'error');
+      } else toast(r.result.sent ? `Summary ${r.mailLive ? 'emailed to ' + r.to : 'printed in the server log'}.` : 'No owner email set (ADMIN_EMAIL).', r.result.sent ? 'success' : 'error');
+    } catch (err) { toast(err.message, 'error'); }
+    setBusy(b, false);
+  });
+  const fee = $('#feeForm');
+  fee.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(fee);
+    const fees = {};
+    for (const [k] of feeFields) {
+      const v = fee.elements[k].value.trim();
+      if (v === '' || Number.isNaN(Number(v))) return fieldError(fee, k, 'Enter a number.');
+      fees[k] = k === 'airtimeDiscount' ? Number(v) / 100 : Number(v);
+    }
+    const btn = fee.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+    try { await api('/admin/settings', { method: 'PATCH', body: { fees } }); await refreshConfig(); toast('Fees saved.'); }
+    catch (err) { const k = String(err.field || '').replace('fees.', ''); if (fee.elements[k]) fieldError(fee, k, err.message); else toast(err.message, 'error'); }
+    setBusy(btn, false);
+  });
+  const sup = $('#supForm');
+  sup.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(sup);
+    const support = Object.fromEntries(['phone', 'email', 'whatsapp', 'address'].map(k => [k, sup.elements[k].value.trim()]));
+    const btn = sup.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+    try { await api('/admin/settings', { method: 'PATCH', body: { support } }); await refreshConfig(); $('#waFab').href = `https://wa.me/${encodeURIComponent(CFG.support.whatsapp)}`; toast('Contacts saved.'); }
+    catch (err) { const k = String(err.field || '').replace('support.', ''); if (sup.elements[k]) fieldError(sup, k, err.message); else toast(err.message, 'error'); }
+    setBusy(btn, false);
+  });
+  $$('[data-reset]', $('#adminBody')).forEach(b => b.addEventListener('click', async () => {
+    const key = b.dataset.reset;
+    if (!(await confirmDialog({ title: 'Restore defaults?', message: `The ${key === 'fees' ? 'fees and bonuses' : 'support contacts'} go back to the values in the server’s .env file.`, okText: 'Restore' }))) return;
+    try { await api('/admin/settings/reset', { method: 'POST', body: { keys: [key] } }); await refreshConfig(); toast('Defaults restored.'); render(); }
+    catch (err) { toast(err.message, 'error'); }
+  }));
+}
+
+function goLiveCard(r) {
+  if (!r) return '';
+  const items = [...r.blockers.map(t => ['bad', 'fa-circle-xmark', t]), ...r.warnings.map(t => ['warn', 'fa-triangle-exclamation', t])];
+  return `<div class="card pad"><div class="card-head"><h3><i class="fa-solid fa-rocket" style="color:var(--accent)"></i> Go-live checklist</h3>${items.length ? `<span class="pill ${r.blockers.length ? 'failed' : 'pending'}">${items.length} to fix</span>` : '<span class="pill success">Ready</span>'}</div>
+    ${items.length ? `<ul class="golive">${items.map(([c, i, t]) => `<li class="${c}"><i class="fa-solid ${i}"></i><span>${esc(t)}</span></li>`).join('')}</ul>
+      <p class="faint" style="font-size:.78rem;margin-top:.8rem">${r.blockers.length ? 'Red items stop the server starting in production (NODE_ENV=production). ' : ''}Fix these in the server’s .env file, then restart.</p>`
+    : '<p class="muted" style="font-size:.88rem">No problems found. The store is configured for real customers.</p>'}</div>`;
+}
+
+/* ---------- Admins (owner approves who can use the admin panel) ---------- */
+async function adminAdmins(isStale) {
+  const d = await api('/admin/admins');
+  if (isStale()) return;
+  const owner = d.youAreOwner;
+  $('#adminBody').innerHTML = `
+    <div class="adm-grid">
+      <div class="card pad">
+        <div class="card-head"><h3>Who can use the admin panel</h3><span class="pill brand">${d.admins.length} admin${d.admins.length === 1 ? '' : 's'}</span></div>
+        <div class="admin-list">${d.admins.map(a => `<div class="admin-item">
+          <span class="avatar">${esc(initials(a.name))}</span>
+          <div class="ai-txt"><strong>${esc(a.name)} ${a.isOwner ? '<span class="pill owner">owner</span>' : ''} ${!a.emailVerified ? '<span class="pill pending">unverified</span>' : ''}</strong><small>${esc(a.email)}</small></div>
+          ${owner && !a.isOwner ? `<button class="btn btn-danger-soft btn-sm" data-revoke="${esc(a.email)}">Remove</button>` : ''}</div>`).join('')}</div>
+        ${d.invites.length ? `<div class="label" style="margin-top:1.2rem">Approved, waiting to sign up</div>
+          <div class="admin-list">${d.invites.map(i => `<div class="admin-item"><span class="avatar" style="background:var(--surface-3);color:var(--text-2)"><i class="fa-solid fa-envelope"></i></span>
+            <div class="ai-txt"><strong>${esc(i.email)}</strong><small>Approved ${esc(timeAgo(i.createdAt))}. Becomes admin when they sign up and verify this email.</small></div>
+            ${owner ? `<button class="btn btn-ghost btn-sm" data-revoke="${esc(i.email)}">Cancel</button>` : ''}</div>`).join('')}</div>` : ''}
+      </div>
+      <div class="card pad">
+        <div class="card-head"><h3><i class="fa-solid fa-crown" style="color:var(--warn)"></i> Approve a new admin</h3></div>
+        ${owner ? `<p class="muted" style="font-size:.88rem;margin-bottom:1rem">Enter the email of someone you trust. If they already have an account, they become an admin now. If not, they become one when they sign up with this email and verify it.</p>
+          <form id="invForm" novalidate><div class="field"><label>Email address</label><div class="input-wrap"><i class="fa-solid fa-envelope lead"></i><input class="input" name="email" type="email" placeholder="person@example.com"></div><div class="err"></div></div>
+          <button class="btn btn-primary btn-block" type="submit"><i class="fa-solid fa-user-plus"></i> Approve as admin</button></form>
+          <div class="notice" style="margin-top:1rem;word-break:normal"><strong>Admins can:</strong> manage customers, wallets, prices, services, settings and refunds. <strong>Only you (the owner) can:</strong> approve or remove admins. Nobody else can change your account.</div>`
+        : `<div class="notice" style="word-break:normal"><i class="fa-solid fa-lock"></i> Only the store owner${d.ownerEmail ? ` (<strong>${esc(d.ownerEmail)}</strong>)` : ''} can approve or remove admins.</div>`}
+      </div>
+    </div>`;
+  const form = $('#invForm');
+  form?.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const email = form.elements.email.value.trim().toLowerCase();
+    if (!isEmail(email)) return fieldError(form, 'email', 'Enter a valid email address.');
+    if (!(await confirmDialog({ title: `Approve ${email} as admin?`, message: 'They’ll get full control of customers, money, prices and settings. Only approve people you trust.', okText: 'Approve', danger: true }))) return;
+    try {
+      const r = await api('/admin/admins', { method: 'POST', body: { email } });
+      toast(r.promoted ? `${r.name} is now an admin.` : `${email} approved. They’ll become admin when they sign up.`);
+      render();
+    } catch (err) { showFormError(form, err); }
+  });
+  $('#adminBody').addEventListener('click', async e => {
+    const b = e.target.closest('[data-revoke]'); if (!b) return;
+    const email = b.dataset.revoke;
+    if (!(await confirmDialog({ title: `Remove admin access for ${email}?`, message: 'They’ll lose access to the admin panel immediately. Their customer account stays.', okText: 'Remove', danger: true }))) return;
+    try { await api('/admin/admins/' + encodeURIComponent(email), { method: 'DELETE' }); toast('Admin access removed.'); render(); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+}
+
+/* ---------- Audit log ---------- */
+const AUDIT_LABELS = {
+  'admin.unlock': ['Unlocked admin panel', 'success'], 'admin.unlock_failed': ['Failed admin unlock', 'failed'], 'admin.lock': ['Locked admin panel', 'neutral'],
+  'settings.update': ['Changed settings', 'brand'], 'settings.reset': ['Restored default settings', 'brand'],
+  'plan.create': ['Added plan', 'brand'], 'plan.update': ['Edited plan', 'brand'], 'plan.delete': ['Deleted plan', 'failed'], 'plan.bulk_price': ['Bulk price change', 'brand'], 'plan.reset_all': ['Reset all plans', 'failed'],
+  'user.update': ['Edited customer', 'brand'], 'user.force_logout': ['Signed customer out', 'pending'], 'user.reset_pin': ['Reset customer PIN', 'pending'],
+  'wallet.credit': ['Credited wallet', 'success'], 'wallet.debit': ['Debited wallet', 'pending'], 'transaction.refund': ['Refunded order', 'pending'],
+  'admin.grant': ['Made admin', 'failed'], 'admin.invite': ['Approved admin email', 'failed'], 'admin.invite_cancel': ['Cancelled admin approval', 'neutral'], 'admin.revoke': ['Removed admin', 'pending'],
+  'users.export': ['Exported customers', 'neutral'], 'transactions.export': ['Exported transactions', 'neutral'],
+};
+function auditDetails(d) {
+  const parts = [];
+  for (const [k, v] of Object.entries(d || {})) {
+    if (Array.isArray(v) && v.length === 2) parts.push(`${k}: ${JSON.stringify(v[0])} → ${JSON.stringify(v[1])}`);
+    else if (k === 'before' || k === 'after') continue;
+    else parts.push(`${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`);
+  }
+  if (d?.after !== undefined) parts.push(`new value: ${JSON.stringify(d.after)}`);
+  return parts.join(' · ');
+}
+async function adminAudit(isStale) {
+  let entries = [], q = '';
+  $('#adminBody').innerHTML = `<div class="filters"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="alQ" placeholder="Search admin, action or target"></div></div>
+    <p class="faint" style="font-size:.82rem;margin:-.3rem 0 1rem"><i class="fa-solid fa-circle-info"></i> Every admin action is recorded here and can’t be edited or deleted from the panel.</p>
+    <div class="card pad-sm"><div id="alList">${loadingView()}</div></div>`;
+  const draw = () => {
+    $('#alList').innerHTML = entries.length ? entries.map(e => {
+      const [label, tone] = AUDIT_LABELS[e.action] || [e.action, 'neutral'];
+      return `<div class="audit-row"><div class="al-when"><strong>${esc(timeAgo(e.createdAt))}</strong><small>${esc(fmtDate(e.createdAt))}</small></div>
+        <div class="al-main"><div><span class="pill ${tone}">${esc(label)}</span> ${e.target ? `<strong>${esc(e.target)}</strong>` : ''}</div>
+        <small>${esc(e.adminName || 'System')} · IP ${esc(e.ip || '—')}${Object.keys(e.details || {}).length ? ' · ' + esc(auditDetails(e.details)) : ''}</small></div></div>`;
+    }).join('') : emptyState('fa-clipboard-list', 'Nothing yet', 'Admin actions will appear here.');
+  };
+  let seq = 0;
+  const load = async () => {
+    const my = ++seq;
+    try { const r = await api('/admin/audit?q=' + encodeURIComponent(q)); if (my !== seq || isStale()) return; entries = r.entries; draw(); }
+    catch (err) { toast(err.message, 'error'); }
+  };
+  $('#alQ').addEventListener('input', debounce(e => { q = e.target.value.trim(); load(); }, 250));
+  await load();
+}
+
+/* =====================================================================
+   GLOBAL EVENTS + INIT
+   ===================================================================== */
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (t.closest('#siteMenu button')) closeSiteMenu();
+  const buy = t.closest('[data-buy]');
+  if (buy) { e.preventDefault(); startOrder(buy.dataset.buy); return; }
+  if (t.closest('[data-install]')) { installApp(); return; }
+  const goEl = t.closest('[data-go]');
+  if (goEl) { e.preventDefault(); const dest = goEl.dataset.go; if (!$('#modalRoot').hidden) { modalOnClose = null; closeModal(); } go(dest); return; }
+  const cp = t.closest('[data-copy]'); if (cp) { e.preventDefault(); copyText(cp.dataset.copy); return; }
+  if (t.closest('[data-close]')) { if (t.closest('a[href]')) modalOnClose = null; closeModal(); return; }
+  if (t.id === 'modalRoot') { closeModal(); return; }
+  const sc = t.closest('[data-scroll]');
+  if (sc) {
+    const id = sc.dataset.scroll;
+    const doScroll = () => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (parseHash().parts[0]) { go(''); setTimeout(doScroll, 80); } else doScroll();
+    return;
+  }
+  if (t.closest('[data-theme-toggle]')) { toggleTheme(); return; }
+  if (t.closest('[data-logout]')) { logout(); return; }
+  const lg = t.closest('[data-legal]'); if (lg) { e.preventDefault(); openLegal(lg.dataset.legal); return; }
+  if (t.closest('[data-setpin]')) { createPinFlow().then(ok => ok && render()); return; }
+  const tx = t.closest('[data-txn]');
+  if (tx) { const tr = TXN_CACHE.get(tx.dataset.txn); if (tr) showReceipt(tr); }
+});
+document.addEventListener('input', e => {
+  if (e.target.matches('[data-digits]')) {
+    const max = e.target.maxLength > 0 ? e.target.maxLength : 20;
+    const v = e.target.value.replace(/\D/g, '').slice(0, max);
+    if (v !== e.target.value) e.target.value = v;
+  }
+}, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#modalRoot').hidden) closeModal(); else { closeDrawer(); closeSiteMenu(); } } });
+function closeSiteMenu() { $('.site-nav')?.classList.remove('menu-open'); $('#siteMenuBtn')?.setAttribute('aria-expanded', 'false'); }
+window.addEventListener('scroll', () => { $('.site-nav')?.classList.toggle('scrolled', window.scrollY > 8); }, { passive: true });
+window.addEventListener('hashchange', render);
+window.addEventListener('offline', () => { $('#offlineBar').hidden = false; });
+window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
+
+(async function init() {
+  applyTheme(pref.get('theme', null) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  $('#menuBtn').addEventListener('click', openDrawer);
+  $('#scrim').addEventListener('click', closeDrawer);
+  $('#siteMenuBtn').addEventListener('click', () => {
+    const open = $('.site-nav').classList.toggle('menu-open');
+    $('#siteMenuBtn').setAttribute('aria-expanded', String(open));
+  });
+  document.documentElement.classList.add('reveal-on');
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* optional */ });
+  }
+  $$('.brand-name').forEach(el => { el.innerHTML = brandHTML(); });
+  $('#yr').textContent = new Date().getFullYear();
+  try {
+    const b = await api('/bootstrap');
+    CFG = b.config; CAT = b.catalog; me = b.user; CFG._for = pricingKey();
+  } catch (err) {
+    $('#boot').innerHTML = `<div class="empty"><div class="em-ic"><i class="fa-solid fa-plug-circle-exclamation"></i></div><h4>Can’t connect to MASTER_TECH</h4><p>${esc(err.message)}</p><button class="btn btn-primary btn-sm" id="retryBoot">Retry</button></div>`;
+    $('#retryBoot').addEventListener('click', () => location.reload());
+    return;
+  }
+  $('#demoPill').hidden = !CFG.demoMode;
+  applyStoreStatus();
+  $('#footDemo').textContent = CFG.demoMode ? 'Demo mode · payments are simulated' : '';
+  $('#footContact').innerHTML = `<a href="tel:${esc(CFG.support.phone.replace(/\s/g, ''))}"><i class="fa-solid fa-phone"></i>${esc(CFG.support.phone)}</a>
+    <a href="mailto:${esc(CFG.support.email)}"><i class="fa-solid fa-envelope"></i>${esc(CFG.support.email)}</a>
+    <a href="https://wa.me/${esc(CFG.support.whatsapp)}" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i>WhatsApp support</a>
+    <div class="fi"><i class="fa-solid fa-location-dot"></i>${esc(CFG.support.address)}</div>`;
+  $('#waFab').href = `https://wa.me/${encodeURIComponent(CFG.support.whatsapp)}`;
+  if (!navigator.onLine) $('#offlineBar').hidden = false;
+  // Back from Paystack (?reference=…): clean the address bar, open the wallet and confirm the payment.
+  const psRef = new URLSearchParams(location.search).get('reference') || new URLSearchParams(location.search).get('trxref');
+  if (psRef) history.replaceState(null, '', location.pathname + '#app/fund');
+  await render();
+  if (psRef) handlePaystackReturn(psRef);
+})();

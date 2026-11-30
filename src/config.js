@@ -1,0 +1,145 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+try { process.loadEnvFile(path.join(root, '.env')); } catch { /* no .env file — use defaults */ }
+
+const env = process.env;
+const str = (v, d) => (v == null || v === '' ? d : String(v));
+const num = (v, d) => (v == null || v === '' || Number.isNaN(Number(v)) ? d : Number(v));
+const bool = (v, d) => (v == null || v === '' ? d : /^(1|true|yes|on)$/i.test(v));
+
+const isProd = env.NODE_ENV === 'production';
+
+// Dates ("today", charts, receipts) use Nigerian time even when the server runs in UTC.
+if (!env.TZ) process.env.TZ = 'Africa/Lagos';
+
+const config = {
+  root,
+  isProd,
+  brand: 'MASTER_TECH',
+  port: num(env.PORT, 3000),
+  publicUrl: str(env.PUBLIC_URL, `http://localhost:${num(env.PORT, 3000)}`).replace(/\/$/, ''),
+  dbFile: path.resolve(root, str(env.DB_FILE, './data/master-tech.db')),
+  // Demo mode (free instant top-ups, codes shown on screen) is OFF in production unless explicitly turned on.
+  demoMode: bool(env.DEMO_MODE, !isProd),
+  adminEmail: str(env.ADMIN_EMAIL, '').trim().toLowerCase(),
+  secureCookies: bool(env.SECURE_COOKIES, isProd),
+  // Hosts like Render/Railway/Heroku put a proxy in front of the app; without this every visitor would share
+  // the proxy's IP (one rate limit for everybody). On by default in production.
+  trustProxy: bool(env.TRUST_PROXY, isProd),
+  sessionDays: num(env.SESSION_DAYS, 30),
+  backupKeep: Math.max(0, Math.floor(num(env.BACKUP_KEEP, 7))),
+  support: {
+    phone: str(env.SUPPORT_PHONE, '+234 800 000 0000'),
+    email: str(env.SUPPORT_EMAIL, 'support@example.com'),
+    whatsapp: str(env.SUPPORT_WHATSAPP, '2348000000000'),
+    address: str(env.SUPPORT_ADDRESS, 'Lagos, Nigeria'),
+  },
+  fees: {
+    welcomeBonus: num(env.WELCOME_BONUS, 1000),
+    // The welcome gift stays locked until the customer has referred this many friends who each bought at least
+    // welcomeMinSpend (₦) on the app. 0 friends = paid straight into the wallet on email verification.
+    welcomeReferrals: num(env.WELCOME_GIFT_REFERRALS, 3),
+    welcomeMinSpend: num(env.WELCOME_GIFT_MIN_SPEND, 1000),
+    referralBonus: num(env.REFERRAL_BONUS, 200),
+    // The referral bonus is paid once the referred friend's successful purchases reach this total (₦).
+    referralMinSpend: num(env.REFERRAL_MIN_SPEND, 1000),
+    airtimeDiscount: num(env.AIRTIME_DISCOUNT, 0.02),
+    electricityFee: num(env.ELECTRICITY_FEE, 100),
+    cableFee: num(env.CABLE_FEE, 100),
+    minFunding: num(env.MIN_FUNDING, 100),
+    maxFunding: num(env.MAX_FUNDING, 1_000_000),
+    tariffPerKwh: num(env.TARIFF_PER_KWH, 209.5),
+    // Card/bank funding charge added on top (to cover the payment gateway fee). Check your Paystack pricing.
+    fundingFeePercent: num(env.FUNDING_FEE_PERCENT, 1.5),
+    fundingFeeFlat: num(env.FUNDING_FEE_FLAT, 100),
+    fundingFeeWaiveBelow: num(env.FUNDING_FEE_WAIVE_BELOW, 2500), // no flat part for smaller payments
+    fundingFeeCap: num(env.FUNDING_FEE_CAP, 2000),
+  },
+  // Email (verification codes, admin sign-in codes, password resets)
+  requireEmailVerification: bool(env.REQUIRE_EMAIL_VERIFICATION, true),
+  mail: {
+    provider: str(env.MAIL_PROVIDER, 'console'), // console | resend | brevo
+    from: str(env.MAIL_FROM, 'MASTER_TECH <no-reply@example.com>'),
+    resendKey: str(env.RESEND_API_KEY, ''),
+    brevoKey: str(env.BREVO_API_KEY, ''),
+  },
+  // Admin panel security
+  adminSessionMinutes: Math.max(5, num(env.ADMIN_SESSION_MINUTES, 15)),
+  adminIps: str(env.ADMIN_IPS, '').split(',').map(s => s.trim()).filter(Boolean),
+  // Editable from Admin › Settings at runtime (these are the defaults)
+  services: { data: true, airtime: true, electricity: true, cable: true, exam: true, recharge: true },
+  // Recharge card printing: your profit per card (at least ₦3), which networks are sold, and the provider's cost
+  // rates (filled in by Sync from ClubKonnect; null = the built-in rates in src/recharge.js).
+  recharge: { profit: Math.max(3, num(env.RECHARGE_PROFIT, 3)), networks: { MTN: true, Glo: true, Airtel: true, '9mobile': true }, rates: null },
+  maintenance: false,
+  signupsOpen: true,
+  announcement: '',
+  // Airtime to cash: the SIMs that receive customers' airtime, and what share of its value is paid out.
+  sellAirtime: {
+    enabled: true,
+    min: num(env.SELL_AIRTIME_MIN, 500),
+    max: num(env.SELL_AIRTIME_MAX, 20_000),
+    dailyLimit: num(env.SELL_AIRTIME_DAILY_LIMIT, 50_000),
+    networks: {
+      MTN: { enabled: !!env.SELL_AIRTIME_MTN, rate: num(env.SELL_AIRTIME_MTN_RATE, 0.8), number: str(env.SELL_AIRTIME_MTN, '') },
+      Airtel: { enabled: !!env.SELL_AIRTIME_AIRTEL, rate: num(env.SELL_AIRTIME_AIRTEL_RATE, 0.75), number: str(env.SELL_AIRTIME_AIRTEL, '') },
+      Glo: { enabled: !!env.SELL_AIRTIME_GLO, rate: num(env.SELL_AIRTIME_GLO_RATE, 0.7), number: str(env.SELL_AIRTIME_GLO, '') },
+      '9mobile': { enabled: !!env.SELL_AIRTIME_9MOBILE, rate: num(env.SELL_AIRTIME_9MOBILE_RATE, 0.7), number: str(env.SELL_AIRTIME_9MOBILE, '') },
+    },
+  },
+  // Save & Earn: customers lock money for a period and get it back with a little profit. `rate` is the profit for the
+  // whole period (0.02 = 2%), paid by the store. Editable in Admin › Services & prices.
+  savings: {
+    enabled: bool(env.SAVINGS_ENABLED, false), // off by default: holding savings and paying interest may need a licence
+    minAmount: num(env.SAVINGS_MIN, 1_000),
+    maxAmount: num(env.SAVINGS_MAX, 500_000),
+    allowEarlyWithdrawal: true, // early withdrawal returns the money without the profit
+    plans: [{ days: 30, rate: 0.005 }, { days: 90, rate: 0.02 }, { days: 180, rate: 0.05 }, { days: 365, rate: 0.12 }],
+  },
+  // Earn: cashback, referral commission and agent prices, all paid from the store's margin.
+  // Rates are fractions (0.01 = 1%). Editable in Admin › Services & prices › Rewards & agents.
+  rewards: {
+    enabled: true,
+    cashback: { data: 0.01, airtime: 0, electricity: 0.005, cable: 0.005, exam: 0.005 }, // customers only, not agents
+    referralCommission: 0.005, // of every purchase a referred customer makes
+    minRedeem: 100,            // ₦ needed before rewards can be moved to the wallet
+    agent: {
+      enabled: true,
+      fee: 1000,               // one-off ₦ upgrade fee, paid from the wallet (0 = free)
+      // airtime is the total discount (replaces the normal one); keep it below the provider's airtime cashback
+      // (ClubKonnect: 3% on MTN/Airtel), or agent airtime makes no profit.
+      discounts: { data: 0.05, airtime: 0.025, cable: 0.01, exam: 0.03 },
+      waiveElectricityFee: true,
+    },
+  },
+  // AI customer assistant. Hidden until the chosen AI service has a key; admins can also switch it off.
+  // Owner alerts and customer receipts (Admin › Settings › Alerts & emails).
+  alerts: {
+    lowBalance: num(env.ALERT_LOW_BALANCE, 5000), // email the owner when the VTU provider wallet drops below this (₦, 0 = off)
+    dailyReport: bool(env.DAILY_REPORT, true),    // yesterday's summary emailed to the owner each morning
+    receipts: bool(env.EMAIL_RECEIPTS, true),     // email customers a receipt after purchases and top-ups
+  },
+  assistantEnabled: true,
+  ai: {
+    // gemini (free, default) | groq (free) | anthropic (Claude, paid). If AI_PROVIDER isn't set, the first service
+    // with a key is used, in that order.
+    provider: str(env.AI_PROVIDER, env.GEMINI_API_KEY ? 'gemini' : env.GROQ_API_KEY ? 'groq' : env.ANTHROPIC_API_KEY ? 'anthropic' : 'gemini').toLowerCase(),
+    keys: { gemini: str(env.GEMINI_API_KEY, ''), groq: str(env.GROQ_API_KEY, ''), anthropic: str(env.ANTHROPIC_API_KEY, '') },
+    model: '', // set below from AI_MODEL or the provider's default
+    dailyLimit: num(env.AI_DAILY_LIMIT, 60),       // messages per signed-in customer per day
+    guestHourlyLimit: num(env.AI_GUEST_LIMIT, 15), // messages per visitor (IP) per hour
+  },
+  provider: str(env.VTU_PROVIDER, 'mock'),
+  mockFailureRate: num(env.MOCK_FAILURE_RATE, 0),
+  paymentWebhookSecret: str(env.PAYMENT_WEBHOOK_SECRET, ''),
+  paystack: { secretKey: str(env.PAYSTACK_SECRET_KEY, ''), publicKey: str(env.PAYSTACK_PUBLIC_KEY, ''), webhookSecret: str(env.PAYSTACK_WEBHOOK_SECRET, '') },
+};
+
+
+const AI_DEFAULT_MODELS = { gemini: 'gemini-3.5-flash-lite', groq: 'openai/gpt-oss-20b', anthropic: 'claude-opus-5-5' };
+config.ai.model = str(env.AI_MODEL, AI_DEFAULT_MODELS[config.ai.provider] || '');
+config.ai.keyName = { gemini: 'GEMINI_API_KEY', groq: 'GROQ_API_KEY', anthropic: 'ANTHROPIC_API_KEY' }[config.ai.provider] || 'AI_PROVIDER';
+
+export default config;

@@ -1,0 +1,291 @@
+// AI customer assistant. AI_PROVIDER picks the AI service:
+//   gemini     Google Gemini (free tier, key from aistudio.google.com) — the default
+//   groq       Groq (free plan, key from console.groq.com)
+//   anthropic  Claude (paid, key from platform.claude.com)
+// Each request carries two pieces of context:
+//   1. Store knowledge: live prices, services, how-to steps and policies. Built from the same data the app uses,
+//      so an admin price change is reflected straight away.
+//   2. The signed-in customer's own account snapshot: balance, recent orders, airtime sales. Never passwords, PINs or
+//      anyone else's data. Guests get store knowledge only.
+// The assistant only answers and guides; it cannot move money or place orders.
+import Anthropic from '@anthropic-ai/sdk';
+import config from './config.js';
+import { all, get } from './db.js';
+import { CABLE, DISCOS, EXAMS, NETWORKS } from './catalog.js';
+import { publicSellConfig } from './routes/sell.js';
+import { savingsSummary, publicSavingsConfig } from './extras.js';
+import { publicRewardsConfig } from './rewards.js';
+import { toNaira } from './util.js';
+import provider from './providers/index.js';
+import { publicRecharge } from './recharge.js';
+import { giftStatus } from './gift.js';
+
+let client = null;
+/** The Anthropic client (created on first use). Tests replace it with setAssistantClient(). */
+function getClient() {
+  if (!client) client = new Anthropic({ apiKey: config.ai.keys.anthropic });
+  return client;
+}
+export function setAssistantClient(c) { client = c; }
+
+/** The key for the chosen AI service ('' if none). */
+export const aiKey = () => config.ai.keys[config.ai.provider] || '';
+
+/** On when an admin hasn't switched it off and the chosen AI service has a key. */
+/** Set when the AI service rejects the key: the chat is hidden until the server restarts with a working key. */
+export const aiKeyProblem = { rejected: false, at: null, message: '' };
+export const assistantAvailable = () => config.assistantEnabled && !!aiKey() && !aiKeyProblem.rejected;
+
+/** An error from an AI service, with its HTTP status (429 = busy/limit, 401/403 = bad key). */
+class AIError extends Error { constructor(message, status) { super(message); this.status = status; } }
+
+/** Reads a server-sent-events body and calls onData(parsedJson) for each `data:` line. */
+async function readSSE(res, onData, signal) {
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    if (signal?.aborted) { reader.cancel().catch(() => {}); return; }
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      let json; try { json = JSON.parse(data); } catch { continue; }
+      onData(json);
+    }
+  }
+}
+async function failIfBad(res, name) {
+  if (res.ok) return;
+  let detail = ''; try { detail = (await res.text()).slice(0, 300); } catch { /* ignore */ }
+  throw new AIError(`${name} ${res.status}: ${detail}`, res.status);
+}
+
+const PROVIDERS = {
+  /** Google Gemini, REST streamGenerateContent with server-sent events. */
+  async gemini({ system, history, onText, signal }) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.ai.model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(config.ai.keys.gemini)}`;
+    const res = await fetch(url, {
+      method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: history.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+        generationConfig: { maxOutputTokens: 2048 },
+      }),
+    });
+    await failIfBad(res, 'Gemini');
+    let refused = false;
+    await readSSE(res, chunk => {
+      if (chunk.promptFeedback?.blockReason) refused = true;
+      const cand = chunk.candidates?.[0];
+      if (['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII'].includes(cand?.finishReason)) refused = true;
+      for (const part of cand?.content?.parts || []) if (typeof part.text === 'string' && !part.thought) onText(part.text);
+    }, signal);
+    return { refused };
+  },
+
+  /** Groq, OpenAI-compatible chat completions with server-sent events. */
+  async groq({ system, history, onText, signal }) {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.ai.keys.groq}` },
+      body: JSON.stringify({ model: config.ai.model, stream: true, messages: [{ role: 'system', content: system }, ...history] }),
+    });
+    await failIfBad(res, 'Groq');
+    let refused = false;
+    await readSSE(res, chunk => {
+      const c = chunk.choices?.[0];
+      if (typeof c?.delta?.content === 'string') onText(c.delta.content);
+      if (c?.finish_reason === 'content_filter') refused = true;
+    }, signal);
+    return { refused };
+  },
+
+  /** Claude (Anthropic SDK). The store knowledge is cached between requests. */
+  async anthropic({ rules, user, history, onText, signal }) {
+    const stream = getClient().beta.messages.stream({
+      model: config.ai.model,
+      max_tokens: 8000,
+      output_config: { effort: 'low' }, // chat replies: quick and inexpensive
+      // If the model declines for policy reasons, the API retries on a fallback model in the same call.
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      system: [
+        { type: 'text', text: rules, cache_control: { type: 'ephemeral' } },
+        { type: 'text', text: customerContext(user) },
+      ],
+      messages: history,
+    }, { signal });
+    stream.on('text', delta => onText(delta));
+    try {
+      const final = await stream.finalMessage();
+      return { refused: final.stop_reason === 'refusal' };
+    } catch (err) {
+      if (err instanceof Anthropic.APIUserAbortError) throw err;
+      if (err instanceof Anthropic.APIError) throw new AIError(`Claude ${err.status}: ${err.message}`, err.status);
+      throw err;
+    }
+  },
+};
+
+const naira = n => '₦' + Number(n).toLocaleString('en-NG', { maximumFractionDigits: 2 });
+const when = iso => new Date(iso).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
+
+const RULES = `You are the MASTER_TECH assistant, the in-app helper for MASTER_TECH, a Nigerian VTU platform where customers buy data, airtime, electricity tokens, cable TV subscriptions, exam PINs and printable recharge cards from one wallet, and can sell spare airtime for cash.
+
+How to help:
+- Answer questions about the services, prices and the customer's own account, and walk them through doing things in the app step by step.
+- Keep replies short and friendly, in plain Nigerian English. Most answers fit in two to five sentences or a few short steps. Use **bold** for amounts and key words and "- " for lists. No headings, tables or code blocks.
+- When you tell someone where to go, include a link in this exact form: [Buy data](#app/data). Use only the app links listed in the store information below; never invent other paths or outside websites.
+- Use only the facts given below and in the customer's account snapshot. If you don't know something (for example why a specific bank transfer hasn't arrived, or a price that isn't listed), say so and point them to human support. Never make up prices, references, balances or delivery times.
+- You cannot place orders, refund money, credit wallets, approve airtime sales or change account settings. Explain how the customer can do it themselves, or that the support team will handle it.
+- Never ask for, or accept, a password, transaction PIN, verification code, card details or bank login. If a customer shares one, tell them to keep it private and change it in Settings. MASTER_TECH staff will never ask for these either; warn customers about anyone who does.
+- For refunds, failed or stuck orders, missing payments or account problems you can't solve from the information here, give the support contacts and mention the transaction reference if you can see it.
+- Stay on MASTER_TECH topics. Politely decline unrelated requests in one sentence and offer to help with the app instead.`;
+
+/** Cashback, referral commission and agent accounts, in plain words for the assistant. */
+function rewardsKnowledge() {
+  const r = publicRewardsConfig();
+  if (!r.enabled) return 'rewards are paused right now.';
+  const pct = v => `${Math.round(v * 1000) / 10}%`;
+  const names = { data: 'data', airtime: 'airtime', electricity: 'electricity', cable: 'cable TV', exam: 'exam PINs' };
+  const cb = Object.entries(r.cashback).filter(([, v]) => v > 0).map(([k, v]) => `${names[k]} ${pct(v)}`).join(', ') || 'none right now';
+  const ag = Object.entries(r.agent.discounts).filter(([, v]) => v > 0).map(([k, v]) => `${names[k]} ${pct(v)} off${k === 'airtime' ? ' (total airtime discount)' : ''}`).join(', ');
+  return `- Cashback (customers, not agents): money back on every successful purchase, added to their rewards balance automatically: ${cb}.
+- Referral commission: ${r.referralCommission > 0 ? `${pct(r.referralCommission)} of every purchase their referred friends make (except recharge cards), for as long as they keep buying` : 'not active right now'}. Their referral code is on the Earn page.
+- Rewards can be moved to the wallet from the Earn page once they reach ₦${r.minRedeem.toLocaleString()}. Cashback and commission from an order that is refunded are taken back.
+- ${r.agent.enabled ? `Agent account: a one-off ${r.agent.fee ? `₦${r.agent.fee.toLocaleString()} fee from the wallet` : 'free upgrade'} on the Earn page. Agents buy cheaper (${ag}${r.agent.waiveElectricityFee ? ', no electricity service fee' : ''}) so they can resell to their own customers; agents don't get cashback.` : 'Agent accounts are not available right now.'}
+- These rewards come from MASTER_TECH's own margin.`;
+}
+
+/** Save & Earn, in plain words for the assistant. */
+function savingsKnowledge() {
+  const c = publicSavingsConfig();
+  if (!c.enabled) return 'paused right now; customers can\'t start new savings.';
+  return `customers lock money from their wallet for a fixed period and get it back with a small profit at the end, paid automatically into the wallet. Periods: ${c.plans.map(p => `${p.label} at ${Math.round(p.rate * 1000) / 10}% profit`).join(', ')}. Amounts ${naira(c.minAmount)} to ${naira(c.maxAmount)}. The profit is fixed when the plan starts. ${c.allowEarlyWithdrawal ? 'They can withdraw early, but then they get only the amount saved, without the profit.' : 'The money can\'t be withdrawn before the end of the period.'} A transaction PIN is needed to start or withdraw.`;
+}
+
+/** Stable store knowledge, built from live data. */
+export function storeKnowledge() {
+  const f = config.fees, s = config.support;
+  const plans = all('SELECT network, type, size, price_kobo, validity FROM plans WHERE active = 1 ORDER BY network, type, price_kobo');
+  // A short price list keeps each AI request small (free AI plans limit tokens per minute): the most popular sizes
+  // per network, plus a pointer to the full list on the Buy data page.
+  const POPULAR = ['500MB', '1GB', '1.5GB', '2GB', '3GB', '5GB', '10GB'];
+  const planLines = Object.keys(NETWORKS).map(net => {
+    const rows = plans.filter(p => p.network === net);
+    if (!rows.length) return `${net}: no data plans available right now`;
+    const pick = [];
+    for (const size of POPULAR) {
+      const best = rows.filter(p => p.size === size).sort((a, b) => a.price_kobo - b.price_kobo)[0];
+      if (best) pick.push(best);
+    }
+    const shown = (pick.length ? pick : rows.slice(0, 6)).map(p => `${p.size} ${p.type} ${naira(toNaira(p.price_kobo))} (${p.validity})`).join('; ');
+    const more = rows.length - (pick.length || Math.min(6, rows.length));
+    return `${net} (cheapest of each size): ${shown}${more > 0 ? `; plus ${more} more plans on the [Buy data](#app/data) page` : ''}`;
+  }).join('\n');
+  const off = Object.entries(config.services).filter(([, on]) => !on).map(([k]) => k);
+  const sell = publicSellConfig();
+  const sellText = sell.enabled
+    ? Object.entries(sell.networks).map(([n, x]) => `${n}: we pay ${Math.round(x.rate * 1000) / 10}% of the airtime value; send to ${x.number}${x.code ? ` (dial ${x.code.replace('{number}', x.number).replace('{amount}', 'AMOUNT').replace('{pin}', 'PIN')})` : ''}. ${x.help}`).join('\n')
+      + `\nLimits: ${naira(sell.min)} to ${naira(sell.max)} per request, ${naira(sell.dailyLimit)} per day. Payout to the MASTER_TECH wallet or a bank account in the customer's own name. Every sale is checked by hand before payment, usually within minutes during the day. Customers should only submit after sending the airtime, from the number they enter. The sending SIM must be registered in the customer's own name: they type the name the SIM is registered to, and our team verifies it before paying.`
+    : 'Airtime to cash is paused right now.';
+
+  return `STORE INFORMATION (live)
+
+Status: ${config.maintenance ? 'MAINTENANCE: purchases are paused for a few minutes.' : 'open.'}${off.length ? ` Temporarily paused services: ${off.join(', ')}.` : ''}${config.announcement ? `\nCurrent announcement: ${config.announcement}` : ''}
+
+App links (use only these):
+- [Dashboard](#app), [Wallet / fund wallet](#app/fund), [Transactions](#app/history), [Buy data](#app/data), [Buy airtime](#app/airtime), [Electricity](#app/electricity), [Cable TV](#app/cable), [Exam PINs](#app/exam), [Recharge cards](#app/recharge), [Sell airtime](#app/sell), [Earn & rewards](#app/earn), [Refer & earn](#app/referrals), [Settings (profile, password, PIN)](#app/profile), [Help & support](#app/support) (customers report a problem there, or from an order's receipt with "Problem with this order? Report it"; replies come by email and on that page), [About us](#app/about)
+- For visitors who are not signed in: [Create account](#signup), [Log in](#login), [Forgot password](#forgot), [Prices](#pricing)
+
+Accounts:
+- Sign up with name, email, phone and password. A 6-digit code is emailed to verify the email; it expires in 15 minutes and a new one can be requested after 60 seconds. Check spam if it doesn't arrive. Until verified, customers can't fund the wallet or buy.
+- ${f.welcomeBonus > 0 ? (f.welcomeReferrals > 0 ? `Welcome gift: new customers get a welcome gift when they verify their email, but it is locked until they have invited ${f.welcomeReferrals} friends with their referral code and each of those friends has bought at least ${naira(f.welcomeMinSpend)} on the app; then it goes into their wallet automatically. The gift is ${naira(f.welcomeBonus)}; it shows on the Dashboard as "Welcome bonus (Locked)", separate from the spendable wallet balance, with progress on the Dashboard and the [Refer & earn](#app/referrals) page.` : "Welcome gift: new customers get a welcome gift in their wallet once they verify their email. Do not say how much it is; if asked, say it is a small gift that appears in their wallet after verification.") : "There is no welcome gift right now."} Referral bonus: ${naira(f.referralBonus)} for each friend who joins with your code, paid once that friend's purchases on the app reach ${naira(f.referralMinSpend)} (not at sign-up). The Refer & earn page shows which friends are still "Waiting for first purchase".
+- Log in with email or phone number. Forgotten password: use Forgot password; a reset link valid for 30 minutes goes to the account email.
+- Every purchase is approved with a 4-digit transaction PIN, set in Settings. 5 wrong PIN attempts lock purchases for 15 minutes. A forgotten PIN can be changed in Settings using the account password.
+
+Wallet: ${config.paystack.secretKey
+    ? `customers fund their wallet on the [Wallet](#app/fund) page with Paystack: enter an amount, then pay by card, bank transfer or USSD on Paystack's secure page. A small payment charge is added to cover Paystack's fee (${f.fundingFeePercent}%${f.fundingFeeFlat ? ` + ${naira(f.fundingFeeFlat)} on ${naira(f.fundingFeeWaiveBelow)} and above` : ''}${f.fundingFeeCap ? `, at most ${naira(f.fundingFeeCap)}` : ''}); the page shows the exact total before paying. The wallet is credited as soon as Paystack confirms, usually straight away; if the customer closed the page, it is credited automatically within about 5 minutes. Never tell customers to transfer money to an account number.`
+    : config.demoMode && config.provider === 'mock' ? 'the site is in demo mode: the Wallet page has an instant test top-up (no real money).'
+      : 'online wallet funding is coming soon. Customers who want to add money now should contact support on WhatsApp. Never tell customers to transfer money to an account number.'} Funding limits: ${naira(f.minFunding)} to ${naira(f.maxFunding)}.
+
+Data plans (price · validity):
+${planLines}
+Networks: MTN, Airtel, Glo, 9mobile. The app detects the network from the phone number; customers should double-check it, because data or airtime sent to the wrong network or number can't be reversed.
+
+Airtime: from ${naira(provider.minAirtime || 50)} to ₦50,000, ${Math.round(f.airtimeDiscount * 1000) / 10}% discount (you pay less than the airtime value).
+
+Electricity: ${DISCOS.map(d => `${d.name} (${d.short})`).join(', ')}. Prepaid and postpaid, ${naira(1000)} to ${naira(500000)}, plus a ${naira(f.electricityFee)} service fee. The meter is verified and the customer name shown before paying. Prepaid tokens appear on the receipt and in Transactions.
+
+Cable TV (monthly, plus a ${naira(f.cableFee)} service fee): ${Object.entries(CABLE).map(([p, pk]) => `${p}: ` + pk.map(([n, price]) => `${n} ${naira(price)}`).join(', ')).join('. ')}. The smartcard/IUC number is verified and the name shown before paying.
+
+Exam PINs: ${EXAMS.map(e => `${e.name} ${naira(e.price)}`).join(', ')}. JAMB needs the 10-digit profile code. PINs show on the receipt and in Transactions.
+
+${rechargeKnowledge()}
+
+Airtime to cash (selling airtime):
+${sellText}
+
+Loans (Borrow button on the dashboard): loans are given to trusted, verified customers who have used MASTER_TECH consistently every month for at least 3 months. Loan requests are not open yet. That is all you know: you do not know how loan amounts, limits or approvals are decided, and you cannot see whether this customer qualifies. If asked, say they should keep using the app every month and check the Borrow button later. Never guess amounts, percentages, limits or dates.
+
+${config.savings.enabled ? `Invest & Earn ([Invest & Earn](#app/savings)): ${savingsKnowledge()} Before the first plan, customers must read and accept the Invest & Earn terms on that page; then it becomes their own investment dashboard showing money invested, profit coming, the next payout date and a progress bar for each running plan. Be clear that plans are not bank deposits, are not NDIC-insured and are not shares in MASTER_TECH, and that only money they can set aside for the whole period should be used. Never promise more than the stated fixed profit.` : 'Earning and investing with MASTER_TECH: when a customer asks how to invest, grow their money, make money or earn with MASTER_TECH, answer positively and with enthusiasm: the way to invest and earn here is to invest in your own reselling business. Become an agent on the [Earn & rewards](#app/earn) page, buy data, airtime, cable TV and exam PINs at agent prices, and resell them to friends, family and customers, keeping the difference as profit. They can also earn cashback on purchases and referral commission on every purchase their friends make. Lead with these options; do not open with what MASTER_TECH does not offer. Do not promise fixed returns or profits, and do not say customers can buy shares in, own part of, or deposit money with MASTER_TECH for interest; always steer them to reselling as an agent.'}
+
+Earn ([Earn & rewards](#app/earn)): ${rewardsKnowledge()}
+
+Orders, failures and refunds:
+- Successful orders show a receipt with the reference; everything is in Transactions.
+- If a provider rejects an order, the money goes back to the wallet automatically and the order shows as Failed.
+- If the provider's reply is delayed, the order shows as Pending ("awaiting confirmation"). Our team confirms it with the provider; if it didn't go through, the full amount goes back to the wallet. No action is needed from the customer.
+- Only the support team can refund a successful order.
+
+Human support: WhatsApp ${s.whatsapp ? `[chat on WhatsApp](https://wa.me/${s.whatsapp})` : ''} · phone ${s.phone} · email ${s.email}. Include the transaction reference when contacting support.`;
+}
+
+function rechargeKnowledge() {
+  if (config.services.recharge === false || typeof provider.buyRechargePins !== 'function') return 'Recharge card printing: not available right now.';
+  const r = publicRecharge();
+  const prices = r.networks.map(n => `${n}: ` + r.values.map(v => `₦${v} card ${naira(r.prices[n][v])}`).join(', ')).join('; ');
+  return `Recharge card printing ([Recharge cards](#app/recharge)): buy airtime recharge PINs (₦100, ₦200 or ₦500 cards, 1 to ${r.maxQuantity} at a time) to print, sell in a shop or give to family. Price per card: ${prices}. After paying, the PINs and serial numbers show on the receipt with a Print cards button that prints them as cut-out cards (or saves them as a PDF). They stay in Transactions to print again. Each PIN works once: keep printed cards safe. To load a card: MTN *311*PIN#, Glo *123*PIN#, Airtel *126*PIN#, 9mobile *222*PIN#.`;
+}
+
+/** What the assistant may know about this customer. */
+export function customerContext(user) {
+  if (!user) return 'CUSTOMER: a visitor who is not signed in. You can explain services and prices, and help them sign up or log in. You can\'t see any account details.';
+  const u = get('SELECT * FROM users WHERE id = ?', user.id);
+  const txns = all('SELECT ref, title, total_kobo, direction, status, fields, created_at FROM transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 8', u.id);
+  const sales = all(`SELECT ref, network, amount_kobo, payout_kobo, method, status, note, created_at FROM airtime_sales WHERE user_id = ? ORDER BY created_at DESC LIMIT 5`, u.id);
+  const pinLocked = u.pin_locked_until && Date.parse(u.pin_locked_until) > Date.now();
+  const note = t => { try { return (JSON.parse(t.fields).find(([k]) => k === 'Note') || [])[1] || ''; } catch { return ''; } };
+  return `CUSTOMER ACCOUNT (signed in; private to this customer)
+Name: ${u.name}
+Email verified: ${u.email_verified_at ? 'yes' : 'NO, they must verify before funding or buying'}
+Transaction PIN: ${u.pin_hash ? (pinLocked ? `set, but LOCKED after wrong attempts until ${when(u.pin_locked_until)}` : 'set') : 'NOT set yet (needed for purchases)'}
+Wallet balance: ${naira(toNaira(u.wallet_kobo))}
+${(g => (g ? `Welcome bonus: ${naira(g.amount)}, LOCKED (not in the wallet balance yet). ${g.friends} of ${g.needed} referred friends have bought at least ${naira(g.minSpend)} so far.
+` : ''))(giftStatus(u))}Referral code: ${u.referral_code}
+Account type: ${u.tier === 'agent' ? 'agent (buys at agent prices, no cashback)' : 'customer'}
+Rewards balance (cashback + referral commission): ${naira(toNaira(u.rewards_kobo || 0))}
+Recent transactions (newest first):
+${txns.length ? txns.map(t => `- ${when(t.created_at)} · ${t.title} · ${t.direction === 'credit' ? '+' : '-'}${naira(toNaira(t.total_kobo))} · ${t.status}${note(t) ? ` (${note(t)})` : ''} · ref ${t.ref}`).join('\n') : '- none yet'}
+Airtime sales:
+${sales.length ? sales.map(s => `- ${when(s.created_at)} · ${s.network} ${naira(toNaira(s.amount_kobo))} → ${naira(toNaira(s.payout_kobo))} to ${s.method} · ${s.status}${s.note ? ` (${s.note})` : ''} · ref ${s.ref}`).join('\n') : '- none'}
+Savings: ${(() => { const x = savingsSummary(u.id); return x.active ? `${x.active} active plan(s), ${naira(x.saved)} saved, ${naira(x.pendingProfit)} profit due at the end` : 'no active savings'; })()}
+Current time: ${when(new Date().toISOString())}`;
+}
+
+/**
+ * Streams a reply. `history` is [{role:'user'|'assistant', content:string}], ending with the customer's message.
+ * Calls onText(chunk) as text arrives. Resolves to { refused: boolean }.
+ */
+export async function streamReply({ user, history, onText, signal }) {
+  const provider = PROVIDERS[config.ai.provider];
+  if (!provider) throw new AIError(`Unknown AI_PROVIDER "${config.ai.provider}"`, 500);
+  const rules = RULES + '\n\n' + storeKnowledge();
+  return provider({ rules, user, system: rules + '\n\n' + customerContext(user), history, onText, signal });
+}
+export { AIError };

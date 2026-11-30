@@ -1,0 +1,68 @@
+// Finishes orders that were left "pending" because the provider hadn't confirmed them yet.
+// Every few minutes, asks the provider about each pending order (by our reference):
+//   delivered → mark successful (and add any token/PINs), award cashback/commission
+//   failed    → refund the wallet and mark failed
+//   still processing → try again next time (after 3 days it's left for an admin)
+// Each change is a conditional update inside a transaction, so an order is never finished twice.
+import provider from './providers/index.js';
+import { all, get, run, tx } from './db.js';
+import { SERVICES } from './catalog.js';
+import { awardForPurchase } from './rewards.js';
+import { rechargeSecret } from './recharge.js';
+import { sendReceipt } from './alerts.js';
+
+const svcList = SERVICES.map(s => `'${s}'`).join(',');
+
+export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_400_000 } = {}) {
+  if (typeof provider.checkOrder !== 'function') return { checked: 0, completed: 0, refunded: 0 };
+  const rows = all(`SELECT * FROM transactions WHERE status = 'pending' AND direction = 'debit' AND service IN (${svcList})
+                    AND created_at <= ? AND created_at >= ? ORDER BY created_at LIMIT 50`,
+  new Date(Date.now() - minAgeMs).toISOString(), new Date(Date.now() - maxAgeMs).toISOString());
+  let completed = 0, refunded = 0;
+  for (const t of rows) {
+    let r;
+    try { r = await provider.checkOrder(t.ref); } catch { continue; } // provider unreachable: try again later
+    if (r.state === 'done') {
+      let card = null; // recharge card order: which network/value, and every card must be there
+      if (t.service === 'recharge') {
+        const f = Object.fromEntries(JSON.parse(t.fields));
+        card = { network: f.Network, value: Number(String(f['Card value'] || '').replace(/\D/g, '')), quantity: Number(f.Quantity) || 1 };
+        if ((r.pins?.length || 0) < card.quantity) continue; // not all cards yet: check again next time
+      }
+      tx(() => {
+        const cur = get('SELECT * FROM transactions WHERE id = ?', t.id);
+        if (cur.status !== 'pending') return;
+        const fields = JSON.parse(cur.fields).filter(([k]) => k !== 'Note');
+        if (r.providerRef) fields.push(['Provider ref', String(r.providerRef)]);
+        const secret = r.token ? { label: 'Electricity token', values: [r.token] }
+          : card ? rechargeSecret(card.network, card.value, r.pins.slice(0, card.quantity))
+          : r.pins?.length ? { label: 'PINs', values: r.pins.map(p => (p.serial ? `PIN ${p.pin} · S/N ${p.serial}` : `PIN ${p.pin}`)) } : null;
+        const pref = r.providerRef && !get('SELECT 1 FROM transactions WHERE provider_ref = ?', String(r.providerRef)) ? String(r.providerRef) : null;
+        run(`UPDATE transactions SET status = 'success', fields = ?, secret = COALESCE(?, secret), provider_ref = COALESCE(?, provider_ref) WHERE id = ? AND status = 'pending'`,
+          JSON.stringify(fields), secret ? JSON.stringify(secret) : null, pref, t.id);
+        if (Number(r.cost) > 0) run('UPDATE transactions SET cost_kobo = ? WHERE id = ?', Math.round(Number(r.cost) * 100), t.id); // provider's real charge
+        awardForPurchase(t.id);
+        completed++;
+      });
+      sendReceipt(t.id);
+    } else if (r.state === 'failed' || (r.state === 'notfound' && Date.now() - Date.parse(t.created_at) > 15 * 60_000)) {
+      tx(() => {
+        const cur = get('SELECT * FROM transactions WHERE id = ?', t.id);
+        if (cur.status !== 'pending') return;
+        const fields = [...JSON.parse(cur.fields).filter(([k]) => k !== 'Note'), ['Note', 'Not delivered by the network. Amount refunded to your wallet']];
+        if (!run(`UPDATE transactions SET status = 'failed', fields = ? WHERE id = ? AND status = 'pending'`, JSON.stringify(fields), t.id).changes) return;
+        run('UPDATE users SET wallet_kobo = wallet_kobo + ? WHERE id = ?', cur.total_kobo, cur.user_id);
+        refunded++;
+      });
+    }
+  }
+  return { checked: rows.length, completed, refunded };
+}
+
+let timer = null;
+/** Starts the background check (every 2 minutes) when the provider supports it. */
+export function startPendingChecker() {
+  if (timer || typeof provider.checkOrder !== 'function') return;
+  timer = setInterval(() => { checkPendingOrders().catch(err => console.error('[pending]', err.message)); }, 2 * 60_000);
+  timer.unref();
+}
