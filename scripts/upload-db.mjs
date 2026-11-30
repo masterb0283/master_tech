@@ -7,7 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const [url, token, file = path.resolve(import.meta.dirname, '..', 'data', 'master-tech.db')] = process.argv.slice(2);
+const [url, tokenArg, file = path.resolve(import.meta.dirname, '..', 'data', 'master-tech.db')] = process.argv.slice(2);
+// No token given: read IMPORT_TOKEN from the private .env.railway file next to the project (never printed).
+let token = tokenArg;
+if (!token) {
+  const envFile = path.resolve(import.meta.dirname, '..', '.env.railway');
+  if (fs.existsSync(envFile)) token = (/^IMPORT_TOKEN=(.+)$/m.exec(fs.readFileSync(envFile, 'utf8'))?.[1] || '').trim().replace(/^"|"$/g, '');
+}
 if (!url || !token) {
   console.error('Usage: npm run upload-db -- https://your-app.up.railway.app <IMPORT_TOKEN> [path/to/master-tech.db]');
   process.exit(1);

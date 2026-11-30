@@ -4,3 +4,4 @@ data/
 *.log
 .env.*
 !.env.example
+COPY-DATA-TO-RAILWAY.bat
