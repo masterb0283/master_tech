@@ -534,7 +534,6 @@ function pageHome() {
   <section class="section family"><div class="container family-grid">
     <figure class="family-photo reveal">
       <img src="/images/happy-nigerian-family.jpg" width="1400" height="1050" loading="lazy" decoding="async" alt="A happy Nigerian family in matching orange agbada and fila, laughing together">
-      <figcaption>Photo: Lanre Agboola, Pexels</figcaption>
     </figure>
     <div class="family-copy reveal">
       <span class="eyebrow">Made for Nigerian families</span>
@@ -1659,43 +1658,80 @@ function pageRecharge(params) {
   });
 }
 
-/** Opens a print-ready sheet of recharge cards (cut along the dashed lines). Print, or "Save as PDF". */
+/** Opens a print-ready sheet of designed recharge cards (cut along the dashed lines). Print, or "Save as PDF". */
 function printRechargeCards(t) {
   const cards = t.secret?.cards || [];
   if (!cards.length) return;
   const w = window.open('', '_blank');
   if (!w) return toast('Allow pop-ups for this site to print the cards.', 'error');
   const codes = CAT.recharge?.loadCodes || { MTN: '*311*PIN#', Glo: '*123*PIN#', Airtel: '*126*PIN#', '9mobile': '*222*PIN#' };
-  const colors = { MTN: ['#FFCC00', '#000'], Glo: ['#1B8E3E', '#fff'], Airtel: ['#E40000', '#fff'], '9mobile': ['#006B3F', '#fff'] };
+  // [header gradient, header text, accent for the PIN box]
+  const theme = {
+    MTN: ['linear-gradient(135deg,#FFD400 0%,#FFB800 100%)', '#111', '#B88700'],
+    Glo: ['linear-gradient(135deg,#2FB34A 0%,#0F7A2E 100%)', '#fff', '#178A36'],
+    Airtel: ['linear-gradient(135deg,#FF2D2D 0%,#C40000 100%)', '#fff', '#D10F0F'],
+    '9mobile': ['linear-gradient(135deg,#1F8A4C 0%,#00502A 100%)', '#fff', '#0B6B3A'],
+  };
   const pin = p => String(p).replace(/(\d{4})(?=\d)/g, '$1 ');
-  const shop = esc(CFG.brand || 'MASTER_TECH');
+  const brand = esc(CFG.brand || 'MASTER_TECH');
+  const phone = esc(CFG.support?.phone || '');
+  const total = cards.reduce((sum, c) => sum + Number(c.value || 0), 0);
+  const bolt = color => `<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="${color}" d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>`;
+  const scissors = '<svg class="cut" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="#9a9a9a" d="M9.6 7.6A3.5 3.5 0 1 0 6 10.9l2.3 1.1L6 13.1a3.5 3.5 0 1 0 3.6 3.3l2.4-1.2 8 3.8V18l-6.3-3 6.3-3V11l-8 3.8-2.4-1.2zM6 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm0 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>';
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Recharge cards · ${esc(t.ref)}</title>
 <style>
-  *{box-sizing:border-box} body{margin:0;padding:16px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#111;background:#fff}
-  .bar{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:14px}
-  .bar button{font:inherit;font-weight:600;padding:10px 18px;border-radius:8px;border:0;background:#111;color:#fff;cursor:pointer}
-  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:0}
-  .card{border:1px dashed #999;padding:10px 12px;break-inside:avoid;page-break-inside:avoid;min-height:150px;display:flex;flex-direction:column;gap:4px}
-  .top{display:flex;justify-content:space-between;align-items:center}
-  .net{font-weight:800;font-size:13px;padding:2px 8px;border-radius:4px}
-  .val{font-weight:800;font-size:22px}
-  .lbl{font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:#666;margin-top:2px}
-  .pin{font-family:ui-monospace,Consolas,monospace;font-size:17px;font-weight:700;letter-spacing:.04em}
-  .sn{font-family:ui-monospace,Consolas,monospace;font-size:11px}
-  .foot{margin-top:auto;font-size:10px;color:#444;display:flex;justify-content:space-between;gap:6px}
-  @media print{body{padding:0}.bar{display:none}.grid{grid-template-columns:repeat(3,1fr)}@page{size:A4;margin:10mm}}
+  *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body{margin:0;padding:18px;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#15121F;background:#F3F1F8}
+  .bar{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 auto 16px;max-width:1100px;background:#fff;border-radius:14px;padding:14px 16px;box-shadow:0 2px 10px rgba(20,10,50,.06)}
+  .bar h1{font-size:17px;margin:0} .bar p{margin:2px 0 0;font-size:12px;color:#6B6680}
+  .bar button{font:inherit;font-weight:700;padding:11px 18px;border-radius:10px;border:0;background:#6D28D9;color:#fff;cursor:pointer}
+  .sheet{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:0;background:#fff;border-radius:6px}
+  .cell{position:relative;padding:9px;border:1px dashed #BDBDBD;break-inside:avoid;page-break-inside:avoid}
+  .cut{position:absolute;top:-7px;left:10px;background:#fff}
+  .card{border-radius:12px;overflow:hidden;border:1px solid #E4E1EC;background:#fff;display:flex;flex-direction:column;height:100%}
+  .head{position:relative;padding:10px 12px 9px;display:flex;align-items:center;justify-content:space-between;overflow:hidden}
+  .head::before,.head::after{content:"";position:absolute;border-radius:50%;background:rgba(255,255,255,.18)}
+  .head::before{width:90px;height:90px;right:-22px;top:-38px} .head::after{width:54px;height:54px;right:46px;bottom:-34px}
+  .net{position:relative;font-weight:900;font-size:19px;letter-spacing:.02em;line-height:1}
+  .net small{display:block;font-size:8.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;opacity:.85;margin-top:3px}
+  .val{position:relative;background:#fff;color:#15121F;border-radius:999px;padding:5px 11px;font-weight:900;font-size:18px;box-shadow:0 2px 6px rgba(0,0,0,.15)}
+  .body{padding:10px 12px 8px;display:flex;flex-direction:column;gap:6px;flex:1}
+  .lbl{font-size:8.5px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#7A7590}
+  .pinbox{border:1.5px dashed var(--acc);background:color-mix(in srgb,var(--acc) 7%,#fff);border-radius:9px;padding:7px 8px;text-align:center}
+  .pin{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:15px;font-weight:800;letter-spacing:.02em;color:#15121F;white-space:nowrap}
+  .meta{display:flex;justify-content:space-between;gap:8px;font-size:9.5px;color:#4A4560}
+  .meta b{font-family:ui-monospace,Consolas,monospace;font-weight:600;color:#15121F}
+  .how{font-size:10px;color:#4A4560;background:#F6F5FA;border-radius:7px;padding:5px 7px}
+  .how b{font-family:ui-monospace,Consolas,monospace;color:#15121F}
+  .foot{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 12px;border-top:1px solid #EEECF4;font-size:9.5px;color:#6B6680}
+  .brand{display:flex;align-items:center;gap:5px;font-weight:900;color:#15121F;letter-spacing:.01em}
+  .brand em{font-style:normal;color:#FF6A3D}
+  .mark{width:17px;height:17px;border-radius:5px;background:#6D28D9;display:inline-flex;align-items:center;justify-content:center}
+  @media print{
+    body{padding:0;background:#fff} .bar{display:none}
+    .sheet{max-width:none;grid-template-columns:repeat(3,1fr);border-radius:0}
+    @page{size:A4;margin:8mm}
+  }
 </style></head><body>
-<div class="bar"><div><strong>${cards.length} recharge card${cards.length > 1 ? 's' : ''}</strong> · ${esc(t.ref)}</div><button id="printNow">Print / Save as PDF</button></div>
-<div class="grid">${cards.map(c => { const [bg, ink] = colors[c.network] || ['#333', '#fff']; return `<div class="card">
-  <div class="top"><span class="net" style="background:${bg};color:${ink}">${esc(c.network)}</span><span class="val">₦${esc(c.value)}</span></div>
-  <div class="lbl">Recharge PIN</div><div class="pin">${esc(pin(c.pin))}</div>
-  ${c.serial ? `<div class="lbl">Serial no.</div><div class="sn">${esc(c.serial)}</div>` : ''}
-  <div class="foot"><span>Dial ${esc(codes[c.network] || '')}</span><span>${shop}</span></div></div>`; }).join('')}</div>
+<div class="bar"><div><h1>${cards.length} recharge card${cards.length > 1 ? 's' : ''} · ₦${total.toLocaleString()} airtime</h1><p>Order ${esc(t.ref)} · Print in colour, then cut along the dashed lines.</p></div><button id="printNow">Print / Save as PDF</button></div>
+<div class="sheet">${cards.map(c => {
+    const [bg, ink, acc] = theme[c.network] || ['linear-gradient(135deg,#444,#222)', '#fff', '#444'];
+    const code = codes[c.network] || '';
+    return `<div class="cell">${scissors}<div class="card" style="--acc:${acc}">
+    <div class="head" style="background:${bg};color:${ink}"><div class="net">${esc(c.network)}<small>Airtime recharge</small></div><div class="val">₦${esc(Number(c.value).toLocaleString())}</div></div>
+    <div class="body">
+      <div class="lbl">Recharge PIN</div>
+      <div class="pinbox"><div class="pin">${esc(pin(c.pin))}</div></div>
+      <div class="meta">${c.serial ? `<span>S/N <b>${esc(c.serial)}</b></span>` : '<span></span>'}${c.batch ? `<span>Batch <b>${esc(c.batch)}</b></span>` : ''}</div>
+      <div class="how">To load, dial <b>${esc(code)}</b> (replace PIN with the number above)</div>
+    </div>
+    <div class="foot"><span class="brand"><span class="mark">${bolt('#fff')}</span><span>${brand.includes('_') ? brand.replace('_', '_<em>') + '</em>' : brand}</span></span><span>${phone ? 'Help: ' + phone : 'Sold by ' + brand}</span></div>
+  </div></div>`; }).join('')}</div>
 </body></html>`);
   w.document.close();
   // The site's security rules block scripts inside the sheet, so the buttons are wired from here.
   w.document.getElementById('printNow').addEventListener('click', () => w.print());
-  setTimeout(() => { try { w.focus(); w.print(); } catch { /* closed */ } }, 400);
+  setTimeout(() => { try { w.focus(); w.print(); } catch { /* closed */ } }, 500);
 }
 
 /* =====================================================================
