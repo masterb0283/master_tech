@@ -10,6 +10,7 @@ import { SERVICES } from './catalog.js';
 import { awardForPurchase } from './rewards.js';
 import { rechargeSecret } from './recharge.js';
 import { sendReceipt } from './alerts.js';
+import { notify } from './notify.js';
 
 const svcList = SERVICES.map(s => `'${s}'`).join(',');
 
@@ -53,6 +54,7 @@ export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_
         if (!run(`UPDATE transactions SET status = 'failed', fields = ? WHERE id = ? AND status = 'pending'`, JSON.stringify(fields), t.id).changes) return;
         run('UPDATE users SET wallet_kobo = wallet_kobo + ? WHERE id = ?', cur.total_kobo, cur.user_id);
         refunded++;
+        notify(cur.user_id, 'orderRefunded', { title: cur.title, amount: cur.total_kobo / 100, ref: cur.ref, balance: get('SELECT wallet_kobo FROM users WHERE id = ?', cur.user_id).wallet_kobo / 100 });
       });
     }
   }

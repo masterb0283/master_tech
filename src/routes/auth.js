@@ -10,6 +10,7 @@ import { issueCode, consumeCode, secondsSinceLastCode, codesInLastHour } from '.
 import { mailVerifyCode, mailResetLink, mailIsLive } from '../mailer.js';
 import { creditWallet, getUser, publicUser } from '../ledger.js';
 import { HttpError, bad, cleanName, isEmail, isPhone, normalizePhone, newId, now, toKobo, firstName } from '../util.js';
+import { notify } from '../notify.js';
 
 const router = Router();
 const authLimit = rateLimit({ name: 'auth', windowMs: 15 * 60_000, max: 25 });
@@ -45,6 +46,7 @@ function payBonuses(userId) {
       else creditWallet(userId, toKobo(config.fees.welcomeBonus), { service: 'bonus', title: 'Welcome gift' });
     }
     // The referrer's bonus is paid later, once this friend has bought something (see src/gift.js).
+    notify(userId, 'welcome', { referralCode: u.referral_code });
   });
 }
 
@@ -273,6 +275,7 @@ router.post('/login', authLimit, async (req, res) => {
     throw new HttpError(401, 'Incorrect email/phone or password.', { field: 'password' });
   }
   loginFails.delete(user.id);
+  if (user.status === 'deleted') throw new HttpError(401, 'Incorrect email/phone or password.');
   if (user.status !== 'active') throw new HttpError(403, 'This account has been suspended. Contact support.');
   createSession(res, user.id, req);
   res.json({ user: publicUser(getUser(user.id)) });
@@ -311,6 +314,7 @@ router.post('/reset', resetLimit, async (req, res) => {
   const wasUnverified = !getUser(row.user_id)?.email_verified_at;
   tx(() => {
     run('UPDATE users SET pass_hash = ? WHERE id = ?', hash, row.user_id);
+    notify(row.user_id, 'passwordChanged', { reset: true });
     run('UPDATE password_resets SET used = 1 WHERE user_id = ?', row.user_id);
     // Opening the emailed link proves the customer owns the email, so it counts as verification.
     if (wasUnverified) run('UPDATE users SET email_verified_at = ? WHERE id = ?', now(), row.user_id);

@@ -4,6 +4,7 @@ import { SERVICES } from './catalog.js';
 import { creditWallet, debitWallet, getUser } from './ledger.js';
 import { HttpError, newId, newRef, now, toNaira } from './util.js';
 import config from './config.js';
+import { notify } from './notify.js';
 
 /* ---------------- Loans ----------------
    PRIVATE business rules: customers only ever see whether they qualify, never how amounts are worked out.
@@ -106,7 +107,10 @@ export function createSaving(user, { amountNaira, days }) {
     run(`INSERT INTO savings (id, ref, user_id, amount_kobo, days, rate, interest_kobo, status, created_at, matures_at) VALUES (?,?,?,?,?,?,?,'active',?,?)`,
       id, newRef(), user.id, amountKobo, days, plan.rate, interestKobo, start.toISOString(), matures.toISOString());
   });
-  return get('SELECT * FROM savings WHERE id = ?', id);
+  const saved = get('SELECT * FROM savings WHERE id = ?', id);
+  notify(user.id, 'investStarted', { amount: amountKobo / 100, period: savingsLabel(days), profit: interestKobo / 100, total: (amountKobo + interestKobo) / 100,
+    ends: matures.toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }), ref: saved.ref });
+  return saved;
 }
 
 /** Pays out every plan whose period has ended (for one customer, or everyone). Safe to call any time. */
@@ -122,6 +126,7 @@ export function payMaturedSavings(userId = null) {
         fields: [['Amount saved', `₦${toNaira(s.amount_kobo).toLocaleString()}`], ['Profit', `₦${toNaira(s.interest_kobo).toLocaleString()}`], ['Savings ref', s.ref]],
       });
       paid++;
+      notify(s.user_id, 'investMatured', { total: total / 100, amount: s.amount_kobo / 100, profit: s.interest_kobo / 100, period: savingsLabel(s.days), ref: s.ref });
     });
   }
   return paid;
@@ -145,6 +150,7 @@ export function withdrawSaving(user, id) {
     });
     result = get('SELECT * FROM savings WHERE id = ?', s.id);
   });
+  notify(user.id, 'investWithdrawn', { amount: result.amount_kobo / 100, ref: result.ref });
   return result;
 }
 

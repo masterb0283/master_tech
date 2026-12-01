@@ -9,6 +9,7 @@ import { agentPrice, airtimeDiscount, electricityFeeKobo, awardForPurchase } fro
 import { NETWORKS, DISCOS, CABLE, EXAMS } from '../catalog.js';
 import { RECHARGE_VALUES, RECHARGE_MAX_QTY, rechargeCostKobo, rechargePriceKobo, rechargeNetworkOn, rechargeSecret } from '../recharge.js';
 import { HttpError, bad, isPhone, normalizePhone, maskPhone, newId, now, parseAmount, toKobo, toNaira } from '../util.js';
+import { notify } from '../notify.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -243,6 +244,7 @@ export async function performPurchase(user, b, { pinChecked = false } = {}) {
       const fields = [...JSON.parse(t.fields), ['Note', 'Amount refunded to your wallet']];
       run(`UPDATE transactions SET status = 'failed', fields = ?, balance_after_kobo = balance_before_kobo WHERE id = ?`, JSON.stringify(fields), txnId);
     });
+    notify(userId, 'orderRefunded', { title: order.title, amount: toNaira(total), ref, balance: toNaira(getUser(userId).wallet_kobo) });
     return { status: 502, body: {
       error: 'The provider couldn’t complete this order. Your wallet has been refunded.', code: 'PROVIDER_FAILED',
       transaction: publicTxn(getTxn(txnId)), user: publicUser(getUser(userId)),

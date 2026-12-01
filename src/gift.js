@@ -5,6 +5,7 @@ import config from './config.js';
 import { get, run } from './db.js';
 import { SERVICES } from './catalog.js';
 import { creditWallet } from './ledger.js';
+import { notify } from './notify.js';
 
 const svcList = SERVICES.map(s => `'${s}'`).join(',');
 
@@ -34,6 +35,7 @@ export function maybePayReferralBonus(buyerId) {
   if (!referrer || referrer.status !== 'active') return false;
   const first = String(u.name).split(' ')[0];
   creditWallet(referrer.id, Math.round(config.fees.referralBonus * 100), { service: 'referral', title: `Referral bonus · ${first}`, fields: [['Referred user', first], ['Reason', 'Your friend made their first purchases']] });
+  notify(referrer.id, 'referralBonus', { amount: config.fees.referralBonus, friend: first });
   return true;
 }
 
@@ -45,5 +47,6 @@ export function maybeUnlockGift(userId) {
   const amount = u.gift_locked_kobo;
   if (!run('UPDATE users SET gift_locked_kobo = 0 WHERE id = ? AND gift_locked_kobo = ?', userId, amount).changes) return false;
   creditWallet(userId, amount, { service: 'bonus', title: 'Welcome gift unlocked', fields: [['Reason', `${config.fees.welcomeReferrals} friends you referred are now buying on the app`]] });
+  notify(userId, 'giftUnlocked', { amount: amount / 100 });
   return true;
 }

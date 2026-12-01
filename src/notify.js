@@ -1,0 +1,84 @@
+// Account emails for everything important that happens to a customer.
+//   Security notices (password, PIN, account suspended/deleted) are always sent.
+//   Everything else follows the customer's "Email receipts & updates" switch (users.email_receipts) and the
+//   store-wide receipts switch (Admin › Settings › Alerts & emails).
+// Sending never blocks or breaks the action that triggered it.
+import config from './config.js';
+import { get } from './db.js';
+import { mailNotice } from './mailer.js';
+
+const N = n => '₦' + Number(n || 0).toLocaleString('en-NG', { maximumFractionDigits: 2 });
+const app = path => `${config.publicUrl}/#${path}`;
+const help = () => `Wasn’t you, or need help? Contact us${config.support.whatsapp ? ` on WhatsApp (+${config.support.whatsapp})` : ''} or at ${config.support.email}.`;
+
+const TEMPLATES = {
+  welcome: (d) => ({ security: false,
+    subject: `Welcome to ${config.brand}!`, title: `Welcome, ${d.first}!`,
+    intro: `Your ${config.brand} account is ready. Fund your wallet and buy data, airtime, electricity, cable TV, exam PINs and recharge cards in seconds.`,
+    rows: [['Your referral code', d.referralCode]],
+    note: 'Share your referral code with friends to earn rewards when they buy.', button: [app('app'), 'Open my dashboard'] }),
+  passwordChanged: (d) => ({ security: true,
+    subject: `Your ${config.brand} password was changed`, title: 'Password changed',
+    intro: `Hi ${d.first}, the password for your ${config.brand} account was ${d.reset ? 'reset' : 'changed'} on ${d.when}. You were signed out on other devices.`,
+    note: help(), button: [app('login'), 'Log in'] }),
+  pinChanged: (d) => ({ security: true,
+    subject: `Your ${config.brand} transaction PIN was ${d.first_time ? 'set' : 'changed'}`, title: `Transaction PIN ${d.first_time ? 'set' : 'changed'}`,
+    intro: `Hi ${d.first}, the transaction PIN for your ${config.brand} account was ${d.first_time ? 'set' : 'changed'} on ${d.when}.`,
+    note: help() }),
+  orderRefunded: (d) => ({ security: false,
+    subject: `Refunded: ${d.title} (${N(d.amount)})`, title: 'Order not delivered: money refunded',
+    intro: `Hi ${d.first}, your order “${d.title}” couldn’t be delivered, so ${N(d.amount)} has been returned to your ${config.brand} wallet.`,
+    rows: [['Reference', d.ref], ['Refunded', N(d.amount)], ['Wallet balance', N(d.balance)]],
+    note: 'You can try again any time.', button: [app('app/history'), 'See my transactions'] }),
+  walletAdjusted: (d) => ({ security: false,
+    subject: `Your wallet was ${d.credit ? 'credited' : 'debited'}: ${d.credit ? '+' : '−'}${N(d.amount)}`, title: d.credit ? 'Wallet credited' : 'Wallet debited',
+    intro: `Hi ${d.first}, our team ${d.credit ? 'added' : 'removed'} ${N(d.amount)} ${d.credit ? 'to' : 'from'} your ${config.brand} wallet.`,
+    rows: [['Reason', d.note], ['Reference', d.ref], ['Wallet balance', N(d.balance)]], button: [app('app/history'), 'See my transactions'] }),
+  referralBonus: (d) => ({ security: false,
+    subject: `You earned ${N(d.amount)}: ${d.friend} made their first purchases`, title: 'Referral bonus earned',
+    intro: `Hi ${d.first}, your friend ${d.friend} has started buying on ${config.brand}, so ${N(d.amount)} has been added to your wallet. Thank you for spreading the word!`,
+    button: [app('app/referrals'), 'Invite more friends'] }),
+  giftUnlocked: (d) => ({ security: false,
+    subject: `Your ${N(d.amount)} welcome bonus is unlocked!`, title: 'Welcome bonus unlocked 🎉',
+    intro: `Hi ${d.first}, your friends are now buying on ${config.brand}, so your ${N(d.amount)} welcome bonus has moved into your wallet. You can spend it now.`,
+    button: [app('app'), 'Spend it now'] }),
+  investStarted: (d) => ({ security: false,
+    subject: `Investment started: ${N(d.amount)} for ${d.period}`, title: 'Investment started',
+    intro: `Hi ${d.first}, your Invest & Earn plan is running.`,
+    rows: [['Amount', N(d.amount)], ['Period', d.period], ['Profit', N(d.profit)], ['You get back', N(d.total)], ['Paid on', d.ends], ['Reference', d.ref]],
+    button: [app('app/savings'), 'My investments'] }),
+  investMatured: (d) => ({ security: false,
+    subject: `Investment paid: ${N(d.total)} is in your wallet`, title: 'Investment paid out',
+    intro: `Hi ${d.first}, your ${d.period} plan has ended. ${N(d.total)} (your ${N(d.amount)} plus ${N(d.profit)} profit) is now in your wallet.`,
+    rows: [['Reference', d.ref]], button: [app('app/savings'), 'Invest again'] }),
+  investWithdrawn: (d) => ({ security: false,
+    subject: `Investment withdrawn early: ${N(d.amount)} returned`, title: 'Investment withdrawn',
+    intro: `Hi ${d.first}, you withdrew your plan early. ${N(d.amount)} is back in your wallet; the profit was not paid.`,
+    rows: [['Reference', d.ref]], button: [app('app/savings'), 'My investments'] }),
+  agentUpgraded: (d) => ({ security: false,
+    subject: `You’re now a ${config.brand} agent`, title: 'Welcome, agent!',
+    intro: `Hi ${d.first}, your account is now an agent account. You buy data, airtime, cable TV and exam PINs at agent prices, so you can resell and keep the profit.`,
+    button: [app('app/earn'), 'See agent prices'] }),
+  accountStatus: (d) => ({ security: true,
+    subject: d.suspended ? `Your ${config.brand} account has been suspended` : `Your ${config.brand} account is active again`,
+    title: d.suspended ? 'Account suspended' : 'Account reactivated',
+    intro: d.suspended ? `Hi ${d.first}, your ${config.brand} account has been suspended, so you can’t log in or make purchases for now.` : `Hi ${d.first}, your ${config.brand} account has been reactivated. You can log in and use it as normal.`,
+    note: help() }),
+  accountDeleted: (d) => ({ security: true,
+    subject: `Your ${config.brand} account has been closed`, title: 'Account closed',
+    intro: `Hi ${d.first}, your ${config.brand} account has been closed and your personal details removed.${d.balance ? ` The ${N(d.balance)} left in it was ${d.note ? `handled as follows: ${d.note}` : 'settled by our team'}.` : ''}`,
+    note: help() }),
+};
+
+/** Sends one notification email to a customer (never throws, never waits). */
+export function notify(userId, kind, data = {}) {
+  try {
+    const make = TEMPLATES[kind];
+    if (!make) return;
+    const u = data.__user || get('SELECT name, email, email_verified_at, email_receipts, status FROM users WHERE id = ?', userId);
+    if (!u?.email || /@deleted\.invalid$/.test(u.email)) return;
+    const msg = make({ ...data, first: String(u.name || '').split(' ')[0] || 'there', when: new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) });
+    if (!msg.security && (!config.alerts.receipts || u.email_receipts === 0 || !u.email_verified_at)) return;
+    mailNotice(u.email, msg).catch(() => {});
+  } catch (err) { console.error('[notify]', err.message); }
+}

@@ -29,7 +29,8 @@ export function readinessChecks() {
   if (!config.adminEmail) {
     (config.isProd ? blockers : warnings).push('ADMIN_EMAIL is empty: nobody can be the store owner or open the admin panel.');
   }
-  if (live && (!config.paymentWebhookSecret || config.paymentWebhookSecret === 'change-me')) {
+  // Only relevant for the old generic gateway hook; with Paystack connected it isn't used at all.
+  if (live && !config.paystack.secretKey && (!config.paymentWebhookSecret || config.paymentWebhookSecret === 'change-me')) {
     warnings.push('PAYMENT_WEBHOOK_SECRET is not set: wallets can only be funded by admins manually until the payment gateway is connected.');
   }
   if (config.demoMode && config.provider !== 'mock') {

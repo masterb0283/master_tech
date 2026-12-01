@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import QRCode from 'qrcode';
+import { HttpError } from '../util.js';
 import config from '../config.js';
 import { all } from '../db.js';
 import { NETWORKS, PLAN_TYPES, DISCOS, CABLE, EXAMS } from '../catalog.js';
@@ -52,6 +54,17 @@ router.get('/bootstrap', optionalAuth, (req, res) => {
 });
 
 router.get('/catalog', optionalAuth, (req, res) => res.json(publicCatalog(req.user)));
+
+/**
+ * QR code (SVG) for a link on this website, e.g. the home page or a referral link: GET /api/qr.svg?path=/#signup?ref=ABC
+ * Only links to this site can be made, so it can't be used as a free QR service for other addresses.
+ */
+router.get('/qr.svg', async (req, res) => {
+  const p = String(req.query.path || '/');
+  if (!p.startsWith('/') || p.startsWith('//') || p.length > 200 || /[\s<>"]/.test(p)) throw new HttpError(400, 'Bad link.');
+  const svg = await QRCode.toString(config.publicUrl + (p === '/' ? '' : p), { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#0F0B1E', light: '#FFFFFF' } });
+  res.set('Content-Type', 'image/svg+xml').set('Cache-Control', 'public, max-age=3600').send(svg);
+});
 
 router.get('/health', (_req, res) => res.json({ ok: true, time: new Date().toISOString() }));
 

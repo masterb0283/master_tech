@@ -8,6 +8,7 @@ import { savingsSummary, payMaturedSavings } from '../extras.js';
 import { startFunding, confirmPayment } from '../paystack.js';
 const PURCHASES = SERVICES.map(s => "'" + s + "'").join(','); // real purchases (not top-ups, reserves or adjustments)
 import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
+import { notify } from '../notify.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -38,6 +39,7 @@ router.post('/me/password', secretLimit, async (req, res) => {
   if (!(await verifySecret(current, req.user.pass_hash))) throw new HttpError(400, 'Current password is incorrect.', { field: 'current' });
   if (next.length < 8 || next.length > 128) throw bad('Use 8 to 128 characters.', 'next');
   run('UPDATE users SET pass_hash = ? WHERE id = ?', await hashSecret(next), req.user.id);
+  notify(req.user.id, 'passwordChanged', {});
   destroyAllSessions(req.user.id); // sign out other devices
   createSession(res, req.user.id, req);
   res.json({ ok: true });
@@ -53,6 +55,7 @@ router.post('/me/pin', secretLimit, async (req, res) => {
   if (!/^\d{4}$/.test(pin)) throw bad('Your PIN must be exactly 4 digits.', 'pin');
   if (weakPin(pin)) throw bad('That PIN is too easy to guess.', 'pin');
   run('UPDATE users SET pin_hash = ?, pin_attempts = 0, pin_locked_until = NULL WHERE id = ?', await hashSecret(pin), req.user.id);
+  notify(req.user.id, 'pinChanged', { first_time: !req.user.pin_hash });
   res.json({ user: publicUser(getUser(req.user.id)) });
 });
 

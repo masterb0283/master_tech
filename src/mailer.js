@@ -12,16 +12,16 @@ function parseFrom(from) {
 }
 
 function layout(title, bodyHtml) {
-  return `<!doctype html><html><body style="margin:0;background:#F6F5FB;font-family:Segoe UI,Arial,sans-serif;color:#15121F">
+  return `<!doctype html><html><body style="margin:0;background:#F5F6F8;font-family:Segoe UI,Arial,sans-serif;color:#0B0D12">
   <div style="max-width:480px;margin:0 auto;padding:32px 20px">
     <div style="font-weight:800;font-size:20px;margin-bottom:20px">MASTER<span style="color:#FF6A3D">_TECH</span></div>
-    <div style="background:#fff;border-radius:16px;padding:28px;border:1px solid #E6E3F0">
+    <div style="background:#fff;border-radius:16px;padding:28px;border:1px solid #E2E5EA">
       <h1 style="font-size:20px;margin:0 0 12px">${esc(title)}</h1>${bodyHtml}
     </div>
-    <p style="font-size:12px;color:#8E89A2;margin-top:16px">If you didn’t request this, you can ignore this email. Need help? ${esc(config.support.email)}</p>
+    <p style="font-size:12px;color:#7B8494;margin-top:16px">If you didn’t request this, you can ignore this email. Need help? ${esc(config.support.email)}</p>
   </div></body></html>`;
 }
-const codeBlock = code => `<div style="font-family:Consolas,monospace;font-size:32px;font-weight:700;letter-spacing:8px;background:#F3EDFF;color:#4C1D95;border-radius:12px;padding:16px;text-align:center;margin:18px 0">${esc(code)}</div>`;
+const codeBlock = code => `<div style="font-family:Consolas,monospace;font-size:32px;font-weight:700;letter-spacing:8px;background:#EFECFD;color:#2E1A8A;border-radius:12px;padding:16px;text-align:center;margin:18px 0">${esc(code)}</div>`;
 
 /** Sends an email. Resolves to { delivered: boolean, via }. Never throws. */
 export async function sendMail({ to, subject, text, html }) {
@@ -31,7 +31,7 @@ export async function sendMail({ to, subject, text, html }) {
       const r = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: `Bearer ${config.mail.resendKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: config.mail.from, to: [to], subject, text, html }),
+        body: JSON.stringify({ from: config.mail.from, to: [to], reply_to: config.support.email, subject, text, html }),
         signal: AbortSignal.timeout(10_000),
       });
       if (!r.ok) throw new Error(`Resend ${r.status}: ${(await r.text()).slice(0, 200)}`);
@@ -41,7 +41,7 @@ export async function sendMail({ to, subject, text, html }) {
       const r = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
         headers: { 'api-key': config.mail.brevoKey, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ sender: parseFrom(config.mail.from), to: [{ email: to }], subject, textContent: text, htmlContent: html }),
+        body: JSON.stringify({ sender: parseFrom(config.mail.from), replyTo: { email: config.support.email, name: config.brand }, to: [{ email: to }], subject, textContent: text, htmlContent: html }),
         signal: AbortSignal.timeout(10_000),
       });
       if (!r.ok) throw new Error(`Brevo ${r.status}: ${(await r.text()).slice(0, 200)}`);
@@ -62,17 +62,17 @@ export const mailIsLive = () =>
 export const mailVerifyCode = (to, name, code) => sendMail({
   to, subject: `${code} is your MASTER_TECH verification code`,
   text: `Hi ${name},\n\nYour MASTER_TECH verification code is: ${code}\n\nIt expires in 15 minutes.`,
-  html: layout('Verify your email', `<p>Hi ${esc(name)}, enter this code to verify your email and activate your wallet:</p>${codeBlock(code)}<p style="color:#5C5770;font-size:14px">The code expires in 15 minutes.</p>`),
+  html: layout('Verify your email', `<p>Hi ${esc(name)}, enter this code to verify your email and activate your wallet:</p>${codeBlock(code)}<p style="color:#4A5261;font-size:14px">The code expires in 15 minutes.</p>`),
 });
 export const mailAdminCode = (to, name, code, ip) => sendMail({
   to, subject: `${code} is your MASTER_TECH admin sign-in code`,
   text: `Hi ${name},\n\nSomeone (hopefully you) is unlocking the MASTER_TECH admin panel from IP ${ip}.\nYour admin code is: ${code}\n\nIt expires in 10 minutes. If this wasn't you, change your password now.`,
-  html: layout('Admin sign-in code', `<p>Hi ${esc(name)}, use this code to unlock the admin panel. Request from IP <strong>${esc(ip)}</strong>.</p>${codeBlock(code)}<p style="color:#5C5770;font-size:14px">Expires in 10 minutes. If this wasn’t you, change your password immediately.</p>`),
+  html: layout('Admin sign-in code', `<p>Hi ${esc(name)}, use this code to unlock the admin panel. Request from IP <strong>${esc(ip)}</strong>.</p>${codeBlock(code)}<p style="color:#4A5261;font-size:14px">Expires in 10 minutes. If this wasn’t you, change your password immediately.</p>`),
 });
 export const mailResetLink = (to, name, link) => sendMail({
   to, subject: 'Reset your MASTER_TECH password',
   text: `Hi ${name},\n\nReset your password with this link (valid for 30 minutes):\n${link}`,
-  html: layout('Reset your password', `<p>Hi ${esc(name)}, click the button below to choose a new password. The link is valid for 30 minutes.</p><p style="margin:22px 0"><a href="${esc(link)}" style="background:#6D28D9;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;display:inline-block">Reset password</a></p>`),
+  html: layout('Reset your password', `<p>Hi ${esc(name)}, click the button below to choose a new password. The link is valid for 30 minutes.</p><p style="margin:22px 0"><a href="${esc(link)}" style="background:#4F2BD9;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;display:inline-block">Reset password</a></p>`),
 });
 
 /* ---------------- Airtime to cash ---------------- */
@@ -80,7 +80,7 @@ const naira = kobo => '₦' + (kobo / 100).toLocaleString('en-NG', { maximumFrac
 export const mailNewSale = (to, s, customer) => sendMail({
   to, subject: `New airtime sale: ${s.network} ${naira(s.amount_kobo)} from ${customer.name}`,
   text: `${customer.name} (${customer.email}) says they sent ${naira(s.amount_kobo)} ${s.network} airtime from ${s.sender_phone} to ${s.receiver_phone}.\nPayout: ${naira(s.payout_kobo)} to ${s.method === 'bank' ? 'their bank account' : 'their wallet'}.\nRef: ${s.ref}\n\nCheck the SIM, then approve or reject it in Admin › Airtime to cash: ${config.publicUrl}/#admin/sales`,
-  html: layout('New airtime-to-cash request', `<p><strong>${esc(customer.name)}</strong> says they sent <strong>${esc(naira(s.amount_kobo))} ${esc(s.network)}</strong> airtime from <strong>${esc(s.sender_phone)}</strong> to <strong>${esc(s.receiver_phone)}</strong>.</p><p>Payout: <strong>${esc(naira(s.payout_kobo))}</strong> to ${s.method === 'bank' ? 'their bank account' : 'their wallet'}. Ref ${esc(s.ref)}.</p><p style="color:#5C5770;font-size:14px">Check that the airtime arrived on the SIM before approving.</p><p style="margin:22px 0"><a href="${esc(config.publicUrl)}/#admin/sales" style="background:#6D28D9;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;display:inline-block">Open the queue</a></p>`),
+  html: layout('New airtime-to-cash request', `<p><strong>${esc(customer.name)}</strong> says they sent <strong>${esc(naira(s.amount_kobo))} ${esc(s.network)}</strong> airtime from <strong>${esc(s.sender_phone)}</strong> to <strong>${esc(s.receiver_phone)}</strong>.</p><p>Payout: <strong>${esc(naira(s.payout_kobo))}</strong> to ${s.method === 'bank' ? 'their bank account' : 'their wallet'}. Ref ${esc(s.ref)}.</p><p style="color:#4A5261;font-size:14px">Check that the airtime arrived on the SIM before approving.</p><p style="margin:22px 0"><a href="${esc(config.publicUrl)}/#admin/sales" style="background:#4F2BD9;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;display:inline-block">Open the queue</a></p>`),
 });
 export function mailSaleUpdate(to, name, s) {
   const amount = naira(s.payout_kobo);
@@ -94,14 +94,14 @@ export function mailSaleUpdate(to, name, s) {
   return sendMail({
     to, subject: `${title} · ${s.network} ${naira(s.amount_kobo)} (${s.ref})`,
     text: `Hi ${name},\n\n${msg}\n\nReference: ${s.ref}`,
-    html: layout(title, `<p>Hi ${esc(name)},</p><p>${esc(msg)}</p><p style="color:#5C5770;font-size:14px">Reference: ${esc(s.ref)}</p>`),
+    html: layout(title, `<p>Hi ${esc(name)},</p><p>${esc(msg)}</p><p style="color:#4A5261;font-size:14px">Reference: ${esc(s.ref)}</p>`),
   });
 }
 
 /* ---------------- Owner alerts ---------------- */
 const fmtN = n => '₦' + Number(n || 0).toLocaleString('en-NG', { maximumFractionDigits: 2 });
-const button = (href, label) => `<p style="margin:22px 0"><a href="${esc(href)}" style="background:#6D28D9;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;display:inline-block">${esc(label)}</a></p>`;
-const rows = list => `<table style="width:100%;border-collapse:collapse;font-size:14px;margin:12px 0">${list.map(([k, v, strong]) => `<tr><td style="padding:7px 0;color:#5C5770;border-bottom:1px solid #F0EEF6">${esc(k)}</td><td style="padding:7px 0;text-align:right;border-bottom:1px solid #F0EEF6;${strong ? 'font-weight:700' : ''}">${esc(v)}</td></tr>`).join('')}</table>`;
+const button = (href, label) => `<p style="margin:22px 0"><a href="${esc(href)}" style="background:#4F2BD9;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;display:inline-block">${esc(label)}</a></p>`;
+const rows = list => `<table style="width:100%;border-collapse:collapse;font-size:14px;margin:12px 0">${list.map(([k, v, strong]) => `<tr><td style="padding:7px 0;color:#4A5261;border-bottom:1px solid #F0EEF6">${esc(k)}</td><td style="padding:7px 0;text-align:right;border-bottom:1px solid #F0EEF6;${strong ? 'font-weight:700' : ''}">${esc(v)}</td></tr>`).join('')}</table>`;
 
 export const mailLowBalance = (to, { balance, limit, provider }) => sendMail({
   to, subject: `⚠️ Low ${provider} balance: ${fmtN(balance)}`,
@@ -133,11 +133,11 @@ export function mailReceipt(to, name, t) {
   const secretVals = t.secret?.values || [];
   const shown = secretVals.slice(0, 20);
   const secretText = secretVals.length ? `\n${t.secret.label}:\n${shown.join('\n')}${secretVals.length > 20 ? `\n…and ${secretVals.length - 20} more in the app` : ''}` : '';
-  const secretHtml = secretVals.length ? `<div style="background:#F3EDFF;border-radius:12px;padding:12px 14px;margin:12px 0"><div style="font-size:12px;font-weight:700;color:#4C1D95;text-transform:uppercase;letter-spacing:.06em">${esc(t.secret.label)}</div>${shown.map(v => `<div style="font-family:Consolas,monospace;font-size:14px;margin-top:6px">${esc(v)}</div>`).join('')}${secretVals.length > 20 ? `<div style="font-size:12px;margin-top:6px;color:#5C5770">…and ${secretVals.length - 20} more. Open the receipt in the app to see and print them all.</div>` : ''}</div>` : '';
+  const secretHtml = secretVals.length ? `<div style="background:#EFECFD;border-radius:12px;padding:12px 14px;margin:12px 0"><div style="font-size:12px;font-weight:700;color:#2E1A8A;text-transform:uppercase;letter-spacing:.06em">${esc(t.secret.label)}</div>${shown.map(v => `<div style="font-family:Consolas,monospace;font-size:14px;margin-top:6px">${esc(v)}</div>`).join('')}${secretVals.length > 20 ? `<div style="font-size:12px;margin-top:6px;color:#4A5261">…and ${secretVals.length - 20} more. Open the receipt in the app to see and print them all.</div>` : ''}</div>` : '';
   return sendMail({
     to, subject: `Receipt: ${t.title} · ${credit ? '+' : ''}${fmtN(t.total)}`,
     text: `Hi ${name},\n\n${credit ? 'Your wallet was credited' : 'Your order was successful'}.\n${t.title}: ${fmtN(t.total)}\n` + details.map(([k, v]) => `${k}: ${v}`).join('\n') + secretText + `\n\nYou can turn these emails off in Settings: ${config.publicUrl}/#app/profile`,
-    html: layout(credit ? 'Wallet credited' : 'Order successful', `<p>Hi ${esc(name)},</p><p style="font-size:22px;font-weight:800;margin:6px 0">${credit ? '+' : ''}${esc(fmtN(t.total))}</p><p style="margin:0 0 6px;color:#5C5770">${esc(t.title)}</p>${secretHtml}${rows(details)}<p style="color:#8E89A2;font-size:12px">Don’t want receipt emails? Turn them off in <a href="${esc(config.publicUrl)}/#app/profile">Settings</a>.</p>`),
+    html: layout(credit ? 'Wallet credited' : 'Order successful', `<p>Hi ${esc(name)},</p><p style="font-size:22px;font-weight:800;margin:6px 0">${credit ? '+' : ''}${esc(fmtN(t.total))}</p><p style="margin:0 0 6px;color:#4A5261">${esc(t.title)}</p>${secretHtml}${rows(details)}<p style="color:#7B8494;font-size:12px">Don’t want receipt emails? Turn them off in <a href="${esc(config.publicUrl)}/#app/profile">Settings</a>.</p>`),
   });
 }
 
@@ -145,10 +145,20 @@ export function mailReceipt(to, name, t) {
 export const mailNewTicket = (to, k) => sendMail({
   to, subject: `New support request ${k.ref}: ${k.topicLabel} (${k.userName})`,
   text: `${k.userName} (${k.userEmail}, ${k.userPhone}) needs help.\nTopic: ${k.topicLabel}${k.txn ? `\nTransaction: ${k.txn.title} (${k.txn.ref})` : ''}\n\n${k.message}\n\nAnswer it: ${config.publicUrl}/#admin/support`,
-  html: layout('New support request', `<p><strong>${esc(k.userName)}</strong> (${esc(k.userEmail)}, ${esc(k.userPhone)}) needs help.</p>${rows([['Request', k.ref], ['Topic', k.topicLabel], ...(k.txn ? [['Transaction', `${k.txn.title} (${k.txn.ref})`]] : [])])}<p style="white-space:pre-wrap;background:#F6F5FB;border-radius:10px;padding:12px">${esc(k.message)}</p>${button(`${config.publicUrl}/#admin/support`, 'Answer it')}`),
+  html: layout('New support request', `<p><strong>${esc(k.userName)}</strong> (${esc(k.userEmail)}, ${esc(k.userPhone)}) needs help.</p>${rows([['Request', k.ref], ['Topic', k.topicLabel], ...(k.txn ? [['Transaction', `${k.txn.title} (${k.txn.ref})`]] : [])])}<p style="white-space:pre-wrap;background:#F5F6F8;border-radius:10px;padding:12px">${esc(k.message)}</p>${button(`${config.publicUrl}/#admin/support`, 'Answer it')}`),
 });
 export const mailTicketReply = (to, name, k) => sendMail({
   to, subject: `Reply to your request ${k.ref}`,
   text: `Hi ${name},\n\nWe’ve replied to your request (${k.topicLabel}):\n\n${k.reply}\n\n${k.status === 'closed' ? 'This request is now closed. ' : ''}See it in the app: ${config.publicUrl}/#app/support`,
-  html: layout('We’ve replied to your request', `<p>Hi ${esc(name)}, here is our reply to your request <strong>${esc(k.ref)}</strong> (${esc(k.topicLabel)}):</p><p style="white-space:pre-wrap;background:#F3EDFF;border-radius:10px;padding:12px">${esc(k.reply)}</p>${k.status === 'closed' ? '<p style="color:#5C5770;font-size:14px">This request is now closed. If you still need help, open a new one in the app.</p>' : ''}${button(`${config.publicUrl}/#app/support`, 'Open in the app')}`),
+  html: layout('We’ve replied to your request', `<p>Hi ${esc(name)}, here is our reply to your request <strong>${esc(k.ref)}</strong> (${esc(k.topicLabel)}):</p><p style="white-space:pre-wrap;background:#EFECFD;border-radius:10px;padding:12px">${esc(k.reply)}</p>${k.status === 'closed' ? '<p style="color:#4A5261;font-size:14px">This request is now closed. If you still need help, open a new one in the app.</p>' : ''}${button(`${config.publicUrl}/#app/support`, 'Open in the app')}`),
 });
+
+/* ---------------- Account notifications (built by src/notify.js) ---------------- */
+/** A simple notice: { subject, title, intro, rows: [[label, value]], note, button: [href, label] }. */
+export function mailNotice(to, { subject, title, intro, rows: list = [], note = '', button: btn = null }) {
+  const text = `${intro}\n` + list.map(([k, v]) => `${k}: ${v}`).join('\n') + (note ? `\n\n${note}` : '') + (btn ? `\n\n${btn[1]}: ${btn[0]}` : '');
+  return sendMail({
+    to, subject, text,
+    html: layout(title, `<p>${esc(intro)}</p>${list.length ? rows(list) : ''}${note ? `<p style="color:#4A5261;font-size:14px">${esc(note)}</p>` : ''}${btn ? button(btn[0], btn[1]) : ''}`),
+  });
+}

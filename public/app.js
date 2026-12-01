@@ -20,9 +20,9 @@ const NET_STYLE = {
 };
 const NET_KEYS = Object.keys(NET_STYLE);
 const CABLE_COLOR = { DStv: '#0072CE', GOtv: '#00A859', StarTimes: '#F28C00' };
-const EXAM_COLOR = { waec: '#1D4ED8', neco: '#047857', nabteb: '#B45309', jamb: '#7C3AED' };
+const EXAM_COLOR = { waec: '#1D4ED8', neco: '#047857', nabteb: '#B45309', jamb: '#5B3BF0' };
 const SVC = {
-  data:        { label: 'Data',           icon: 'fa-wifi',                 color: '#7C3AED', route: 'app/data' },
+  data:        { label: 'Data',           icon: 'fa-wifi',                 color: '#5B3BF0', route: 'app/data' },
   airtime:     { label: 'Airtime',        icon: 'fa-mobile-screen-button', color: '#2563EB', route: 'app/airtime' },
   electricity: { label: 'Electricity',    icon: 'fa-bolt',                 color: '#D97706', route: 'app/electricity' },
   cable:       { label: 'Cable TV',       icon: 'fa-tv',                   color: '#DB2777', route: 'app/cable' },
@@ -210,7 +210,7 @@ const pref = {
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   $$('[data-theme-toggle] i').forEach(i => { i.className = 'fa-solid ' + (t === 'dark' ? 'fa-sun' : 'fa-moon'); });
-  const m = $('meta[name=theme-color]'); if (m) m.content = t === 'dark' ? '#0C0A14' : '#6D28D9';
+  const m = $('meta[name=theme-color]'); if (m) m.content = t === 'dark' ? '#0C0A14' : '#4F2BD9';
 }
 function toggleTheme() {
   const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -653,7 +653,7 @@ function pageHome() {
   <section class="section alt"><div class="container">
     <div class="sec-head reveal"><div class="kicker">Made for you</div><h2>Whoever you are, it just works</h2></div>
     <div class="personas">
-      <div class="persona reveal"><span class="ps-ic" style="--c:#7C3AED"><i class="fa-solid fa-user"></i></span><h4>Everyday users</h4><p>Cheaper data and airtime than buying from your network directly, on your schedule.</p></div>
+      <div class="persona reveal"><span class="ps-ic" style="--c:#5B3BF0"><i class="fa-solid fa-user"></i></span><h4>Everyday users</h4><p>Cheaper data and airtime than buying from your network directly, on your schedule.</p></div>
       <div class="persona reveal"><span class="ps-ic" style="--c:#059669"><i class="fa-solid fa-graduation-cap"></i></span><h4>Students</h4><p>Exam PINs, result checkers and data bundles that last the whole month.</p></div>
       <div class="persona reveal"><span class="ps-ic" style="--c:#D97706"><i class="fa-solid fa-house-chimney"></i></span><h4>Families</h4><p>Keep the lights on and the decoder running for everyone at home.</p></div>
       <div class="persona reveal"><span class="ps-ic" style="--c:#DB2777"><i class="fa-solid fa-store"></i></span><h4>Small businesses</h4><p>Buy for customers, save their numbers, and export statements for your records.</p></div>
@@ -979,16 +979,27 @@ function pinModal({ title, sub, needCurrent }) {
 const createPinFlow = () => pinModal({ title: 'Create transaction PIN', sub: 'You’ll use this to approve every purchase.', needCurrent: false });
 const changePinFlow = () => pinModal({ title: 'Change transaction PIN', sub: 'Forgot your PIN? Use your account password instead.', needCurrent: true });
 
-function insufficientModal(total) {
+/** An order waiting for a wallet top-up: kept for 2 hours, then resumed after the payment is confirmed. */
+const resumeOrder = {
+  save(order) { pref.set('resumeOrder', { order, at: Date.now(), user: me?.id }); },
+  take() {
+    const x = pref.get('resumeOrder', null); pref.set('resumeOrder', null);
+    return x && x.user === me?.id && Date.now() - x.at < 2 * 3600_000 ? x.order : null;
+  },
+  peek() { const x = pref.get('resumeOrder', null); return x && x.user === me?.id && Date.now() - x.at < 2 * 3600_000 ? x.order : null; },
+};
+function insufficientModal(total, order = null) {
+  if (order) resumeOrder.save(order);
   openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--danger)"><i class="fa-solid fa-wallet"></i></span><div><h3>Insufficient balance</h3><p>Top up to complete this order.</p></div></div>
     <div class="kv"><div><span>Order total</span><strong class="mono">${fmt2(total)}</strong></div><div><span>Wallet balance</span><strong class="mono">${fmt2(me.wallet)}</strong></div><div><span>Shortfall</span><strong class="mono" style="color:var(--danger)">${fmt2(total - me.wallet)}</strong></div></div>
-    <button class="btn btn-primary btn-lg btn-block" data-go="app/fund?amount=${Math.ceil(total - me.wallet)}">Fund wallet</button>`);
+    <button class="btn btn-primary btn-lg btn-block" data-go="app/fund?amount=${Math.ceil(total - me.wallet)}">Fund wallet</button>
+    ${order ? '<p class="faint" style="font-size:.8rem;text-align:center;margin-top:.7rem"><i class="fa-solid fa-rotate-right"></i> After you pay, we’ll bring you straight back to finish this order.</p>' : ''}`);
 }
 
 /** order: { service, title, amount, fee, saved, fields, payload } — the server re-prices everything. */
 async function checkout(order) {
   const total = round2(order.amount + (order.fee || 0));
-  if (me.wallet < total) return insufficientModal(total);
+  if (me.wallet < total) return insufficientModal(total, order);
   if (!me.hasPin) { const ok = await createPinFlow(); if (!ok) return; }
   const s = SVC[order.service];
   const box = openModal(`
@@ -1033,7 +1044,7 @@ async function checkout(order) {
         me = err.data.user; refreshChrome(); cacheTxns([err.data.transaction]);
         return showReceipt(err.data.transaction, true);
       }
-      if (err.code === 'INSUFFICIENT') { if (err.data?.balance != null) me.wallet = err.data.balance; refreshChrome(); return insufficientModal(err.data?.total ?? total); }
+      if (err.code === 'INSUFFICIENT') { if (err.data?.balance != null) me.wallet = err.data.balance; refreshChrome(); return insufficientModal(err.data?.total ?? total, order); }
       if (err.code === 'NO_PIN') { me.hasPin = false; closeModal(); return createPinFlow(); }
       closeModal();
       toast(err.message, 'error');
@@ -1681,10 +1692,10 @@ function printRechargeCards(t) {
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Recharge cards · ${esc(t.ref)}</title>
 <style>
   *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  body{margin:0;padding:18px;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#15121F;background:#F3F1F8}
+  body{margin:0;padding:18px;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#0B0D12;background:#F3F1F8}
   .bar{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 auto 16px;max-width:1100px;background:#fff;border-radius:14px;padding:14px 16px;box-shadow:0 2px 10px rgba(20,10,50,.06)}
   .bar h1{font-size:17px;margin:0} .bar p{margin:2px 0 0;font-size:12px;color:#6B6680}
-  .bar button{font:inherit;font-weight:700;padding:11px 18px;border-radius:10px;border:0;background:#6D28D9;color:#fff;cursor:pointer}
+  .bar button{font:inherit;font-weight:700;padding:11px 18px;border-radius:10px;border:0;background:#4F2BD9;color:#fff;cursor:pointer}
   .sheet{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:0;background:#fff;border-radius:6px}
   .cell{position:relative;padding:9px;border:1px dashed #BDBDBD;break-inside:avoid;page-break-inside:avoid}
   .cut{position:absolute;top:-7px;left:10px;background:#fff}
@@ -1694,19 +1705,19 @@ function printRechargeCards(t) {
   .head::before{width:90px;height:90px;right:-22px;top:-38px} .head::after{width:54px;height:54px;right:46px;bottom:-34px}
   .net{position:relative;font-weight:900;font-size:19px;letter-spacing:.02em;line-height:1}
   .net small{display:block;font-size:8.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;opacity:.85;margin-top:3px}
-  .val{position:relative;background:#fff;color:#15121F;border-radius:999px;padding:5px 11px;font-weight:900;font-size:18px;box-shadow:0 2px 6px rgba(0,0,0,.15)}
+  .val{position:relative;background:#fff;color:#0B0D12;border-radius:999px;padding:5px 11px;font-weight:900;font-size:18px;box-shadow:0 2px 6px rgba(0,0,0,.15)}
   .body{padding:10px 12px 8px;display:flex;flex-direction:column;gap:6px;flex:1}
   .lbl{font-size:8.5px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#7A7590}
   .pinbox{border:1.5px dashed var(--acc);background:color-mix(in srgb,var(--acc) 7%,#fff);border-radius:9px;padding:7px 8px;text-align:center}
-  .pin{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:15px;font-weight:800;letter-spacing:.02em;color:#15121F;white-space:nowrap}
+  .pin{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:15px;font-weight:800;letter-spacing:.02em;color:#0B0D12;white-space:nowrap}
   .meta{display:flex;justify-content:space-between;gap:8px;font-size:9.5px;color:#4A4560}
-  .meta b{font-family:ui-monospace,Consolas,monospace;font-weight:600;color:#15121F}
+  .meta b{font-family:ui-monospace,Consolas,monospace;font-weight:600;color:#0B0D12}
   .how{font-size:10px;color:#4A4560;background:#F6F5FA;border-radius:7px;padding:5px 7px}
-  .how b{font-family:ui-monospace,Consolas,monospace;color:#15121F}
+  .how b{font-family:ui-monospace,Consolas,monospace;color:#0B0D12}
   .foot{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 12px;border-top:1px solid #EEECF4;font-size:9.5px;color:#6B6680}
-  .brand{display:flex;align-items:center;gap:5px;font-weight:900;color:#15121F;letter-spacing:.01em}
+  .brand{display:flex;align-items:center;gap:5px;font-weight:900;color:#0B0D12;letter-spacing:.01em}
   .brand em{font-style:normal;color:#FF6A3D}
-  .mark{width:17px;height:17px;border-radius:5px;background:#6D28D9;display:inline-flex;align-items:center;justify-content:center}
+  .mark{width:17px;height:17px;border-radius:5px;background:#4F2BD9;display:inline-flex;align-items:center;justify-content:center}
   @media print{
     body{padding:0;background:#fff} .bar{display:none}
     .sheet{max-width:none;grid-template-columns:repeat(3,1fr);border-radius:0}
@@ -2173,7 +2184,15 @@ async function handlePaystackReturn(reference) {
     if (r.status === 'success') {
       pref.set('psPending', null);
       me = r.user; refreshChrome(); closeModal();
-      if (r.transaction) { cacheTxns([r.transaction]); showReceipt(r.transaction, true); } else { toast('Payment confirmed. Your wallet has been funded.'); render(); }
+      if (r.transaction) cacheTxns([r.transaction]);
+      // The customer was topping up to finish an order: take them straight back to it.
+      const waiting = resumeOrder.take();
+      if (waiting && me.wallet >= round2(waiting.amount + (waiting.fee || 0))) {
+        toast('Payment confirmed. Now let’s finish your order.');
+        checkout(waiting);
+        return true;
+      }
+      if (r.transaction) showReceipt(r.transaction, true); else { toast('Payment confirmed. Your wallet has been funded.'); render(); }
       return true;
     }
     if (r.status === 'failed' || r.status === 'abandoned') { closeModal(); toast(r.status === 'abandoned' ? 'The payment wasn’t completed. You haven’t been charged.' : 'The payment failed. You haven’t been charged.', 'error'); return true; }
@@ -2191,6 +2210,7 @@ async function pageFund(params, isStale) {
   const f = CFG.fees;
   $('#appMain').innerHTML = `
     <div class="page-head"><div><h1>Wallet</h1><p>Add money to your wallet to start paying.</p></div><div class="top-bal" style="display:flex"><i class="fa-solid fa-wallet"></i><span class="mono">${fmt2(me.wallet)}</span></div></div>
+    ${(w => w ? `<div class="banner" id="resumeBanner" style="margin-bottom:1.1rem"><span class="b-ic"><i class="fa-solid fa-cart-shopping"></i></span><div class="b-txt"><strong>Finishing an order: ${esc(w.title)} · ${fmt2(round2(w.amount + (w.fee || 0)))}</strong>After your payment is confirmed, we’ll take you straight back to confirm it with your PIN.</div><button class="btn btn-ghost btn-sm" id="resumeCancel">Cancel order</button></div>` : '')(resumeOrder.peek())}
     <div class="two-col">
       <div style="display:flex; flex-direction:column; gap:1.3rem">
         ${CFG.paystack ? `
@@ -2227,6 +2247,7 @@ async function pageFund(params, isStale) {
           <div class="txn-list">${transactions.length ? transactions.map(t => txnRow(t)).join('') : emptyState('fa-arrow-down', 'No top-ups yet', 'Funds you add will appear here.')}</div></div>
       </aside>
     </div>`;
+  $('#resumeCancel')?.addEventListener('click', () => { resumeOrder.take(); $('#resumeBanner')?.remove(); toast('Order cancelled. You can still fund your wallet.', 'info'); });
   bindPaystackForm();
   const form = $('#fundForm');
   if (!form) return;
@@ -2309,6 +2330,11 @@ async function pageReferrals(_params, isStale) {
           </div>
         </div>
         ${giftCard()}
+        <div class="card pad" style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
+          <img src="${qrSrc('/#signup?ref=' + r.code)}" alt="QR code of your referral link" width="128" height="128" style="border-radius:10px;border:1px solid var(--border);background:#fff;padding:6px">
+          <div style="flex:1;min-width:170px"><h3 style="margin:0 0 .3rem">Your QR code</h3><p class="muted" style="font-size:.86rem;margin:0 0 .7rem">Friends scan it with their phone camera to sign up with your code. Show it on your phone, or download and share it.</p>
+            <a class="btn btn-soft btn-sm" href="${qrSrc('/#signup?ref=' + r.code)}" download="my-mastertech-qr.svg"><i class="fa-solid fa-download"></i> Download QR</a></div>
+        </div>
         <div class="card pad"><div class="card-head"><h3>Your referrals</h3><span class="pill neutral">${r.referred.length}</span></div>
           ${r.referred.length ? `<div class="txn-list">${r.referred.map(u => `<div class="txn"><span class="avatar" style="width:40px;height:40px">${esc(initials(u.name))}</span><span class="txn-main"><span class="txn-title">${esc(u.name)}</span><span class="txn-sub">Joined ${esc(timeAgo(u.createdAt))}</span></span>${u.bonusPaid ? `<span class="txn-amt mono pos">+${fmt(r.bonus)}</span>` : '<span class="pill pending">Waiting for first purchase</span>'}</div>`).join('')}</div>`
             : emptyState('fa-user-group', 'No referrals yet', 'Share your link — your friends will show up here once they join.')}
@@ -2408,7 +2434,7 @@ async function adminSupport(isStale, params) {
     if (e.target.closest('[data-reopen]')) { await api(`/admin/support/${encodeURIComponent(k.id)}/reply`, { method: 'POST', body: { reopen: true } }); toast('Reopened.'); render(); return; }
     if (!e.target.closest('[data-reply]')) return;
     const box = openModal(`<h3>Reply to ${esc(k.userName || 'customer')}</h3><p class="faint" style="font-size:.85rem;margin:.3rem 0 1rem">${esc(k.ref)} · ${esc(k.topicLabel)}${k.txn ? ` · ${esc(k.txn.ref)}` : ''}</p>
-      <p class="ticket-msg" style="background:var(--surface-2,#F6F5FB);border-radius:10px;padding:.8rem">${esc(k.message)}</p>
+      <p class="ticket-msg" style="background:var(--surface-2,#F5F6F8);border-radius:10px;padding:.8rem">${esc(k.message)}</p>
       <form id="rpForm" novalidate><div class="field"><label>Your reply (emailed to the customer)</label><textarea class="input" name="reply" rows="5" maxlength="2000" style="height:auto;padding:.8rem .95rem;resize:vertical">${esc(k.reply || '')}</textarea><div class="err"></div></div>
         <label class="check"><input type="checkbox" name="close" checked> Close the request after replying</label>
         <button class="btn btn-primary btn-block" type="submit"><i class="fa-solid fa-paper-plane"></i> Send reply</button></form>`);
@@ -2457,7 +2483,7 @@ function pageProfile() {
           <div class="settings-row"><div class="sr-txt"><strong>Transaction PIN</strong><small>${me.hasPin ? 'Required for every purchase' : 'Not set yet'}</small></div><button class="btn btn-sm btn-soft" id="pinBtn">${me.hasPin ? 'Change' : 'Set PIN'}</button></div>
           <div class="settings-row"><div class="sr-txt"><strong>Dark mode</strong><small>Easier on the eyes at night</small></div><label class="switch"><input type="checkbox" id="themeSwitch" ${document.documentElement.dataset.theme === 'dark' ? 'checked' : ''}><span></span></label></div>
           <div class="settings-row"><div class="sr-txt"><strong>Hide balance</strong><small>Mask your balance on this device</small></div><label class="switch"><input type="checkbox" id="hideSwitch" ${pref.get('hideBal', false) ? 'checked' : ''}><span></span></label></div>
-          <div class="settings-row"><div class="sr-txt"><strong>Email receipts</strong><small>Get an email after every purchase and top-up</small></div><label class="switch"><input type="checkbox" id="receiptSwitch" ${me.emailReceipts !== false ? 'checked' : ''}><span></span></label></div>
+          <div class="settings-row"><div class="sr-txt"><strong>Email receipts & updates</strong><small>Receipts, refunds, bonuses and investment updates. Security alerts are always sent.</small></div><label class="switch"><input type="checkbox" id="receiptSwitch" ${me.emailReceipts !== false ? 'checked' : ''}><span></span></label></div>
           <div class="settings-row"><div class="sr-txt"><strong>Member since</strong><small>${esc(new Date(me.createdAt).toLocaleDateString('en-NG', { dateStyle: 'long' }))}</small></div></div>
         </div>
         <div class="card pad">
@@ -3019,7 +3045,7 @@ async function adminUsers(isStale) {
   const st = { q: '', filter: '' };
   let users = [];
   $('#adminBody').innerHTML = `<div class="filters"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="auQ" placeholder="Search name, email, phone or account no."></div>
-      <select class="select" id="auF"><option value="">All customers</option><option value="admins">Admins</option><option value="agents">Agents</option><option value="unverified">Unverified</option><option value="suspended">Suspended</option></select>
+      <select class="select" id="auF"><option value="">All customers</option><option value="admins">Admins</option><option value="agents">Agents</option><option value="unverified">Unverified</option><option value="deleted">Deleted</option><option value="suspended">Suspended</option></select>
       <button class="btn btn-outline btn-sm" id="auCsv" style="height:44px"><i class="fa-solid fa-download"></i> Export</button></div>
     <div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Customer</th><th>Phone</th><th>Wallet</th><th>Orders</th><th>Status</th><th>Joined</th><th></th></tr></thead><tbody id="auBody"><tr><td colspan="7">${loadingView()}</td></tr></tbody></table></div>`;
   const draw = () => {
@@ -3074,7 +3100,7 @@ async function userDetail(id, onChange) {
       <div class="lp-row"><span>Loan limit (${Math.round(d.loan.share * 100)}%)</span><strong class="mono">${fmt2(d.loan.loanLimit)}</strong></div>
       <div class="lp-row"><span>Status</span><strong>${d.loan.eligible ? '<span class="pill success">Eligible</span>' : '<span class="pill neutral">Not yet</span>'}</strong></div></div>` : ''}
     <div class="label">Actions</div>
-    ${locked ? '<div class="notice"><i class="fa-solid fa-crown"></i> This is the store owner’s account. Only the owner can change it.</div><div class="ud-actions" hidden>' : '<div class="ud-actions">'}
+    ${u.status === 'deleted' ? '<div class="notice"><i class="fa-solid fa-user-slash"></i> This account was deleted. Its orders stay in the records; nobody can log in to it.</div><div class="ud-actions" hidden>' : locked ? '<div class="notice"><i class="fa-solid fa-crown"></i> This is the store owner’s account. Only the owner can change it.</div><div class="ud-actions" hidden>' : '<div class="ud-actions">'}
       <button class="btn btn-soft btn-sm" data-act="wallet"><i class="fa-solid fa-wallet"></i> Credit / debit</button>
       <button class="btn btn-soft btn-sm" data-act="edit"><i class="fa-solid fa-pen"></i> Edit details</button>
       ${self && u.emailVerified ? '' : `<button class="btn btn-soft btn-sm" data-act="verify"><i class="fa-solid fa-envelope-circle-check"></i> ${u.emailVerified ? 'Mark unverified' : 'Mark verified'}</button>`}
@@ -3082,7 +3108,8 @@ async function userDetail(id, onChange) {
       <button class="btn btn-soft btn-sm" data-act="tier"><i class="fa-solid fa-store"></i> ${u.tier === 'agent' ? 'Remove agent' : 'Make agent (free)'}</button>
       ${self ? '' : `<button class="btn btn-soft btn-sm" data-act="logout"><i class="fa-solid fa-right-from-bracket"></i> Sign out everywhere</button>
       ${ADMIN_IS_OWNER ? `<button class="btn btn-soft btn-sm" data-act="role"><i class="fa-solid fa-user-shield"></i> ${u.role === 'admin' ? 'Remove admin' : 'Make admin'}</button>` : ''}
-      <button class="btn ${u.status === 'suspended' ? 'btn-soft' : 'btn-danger-soft'} btn-sm" data-act="status"><i class="fa-solid ${u.status === 'suspended' ? 'fa-circle-check' : 'fa-ban'}"></i> ${u.status === 'suspended' ? 'Activate' : 'Suspend'}</button>`}
+      <button class="btn ${u.status === 'suspended' ? 'btn-soft' : 'btn-danger-soft'} btn-sm" data-act="status"><i class="fa-solid ${u.status === 'suspended' ? 'fa-circle-check' : 'fa-ban'}"></i> ${u.status === 'suspended' ? 'Activate' : 'Suspend'}</button>
+      ${u.role === 'admin' || u.isOwner ? '' : '<button class="btn btn-danger-soft btn-sm" data-act="delete"><i class="fa-solid fa-trash"></i> Delete account</button>'}`}
     </div>
     <div class="label" style="margin-top:1.2rem">Recent transactions</div>
     <div class="txn-list ud-txns">${d.transactions.length ? d.transactions.map(t => txnRow(t)).join('') : '<p class="faint" style="font-size:.86rem">No transactions yet.</p>'}</div>
@@ -3120,12 +3147,93 @@ async function userDetail(id, onChange) {
       else reopen();
       return;
     }
+    if (act === 'delete') return deleteUserModal(u, () => { onChange?.(); closeModal(); });
     if (act === 'status') {
       const suspend = u.status !== 'suspended';
       if (await confirmDialog({ title: suspend ? `Suspend ${u.name}?` : `Activate ${u.name}?`, message: suspend ? 'They’ll be signed out and won’t be able to log in or make purchases.' : 'They’ll regain full access to their account.', okText: suspend ? 'Suspend' : 'Activate', danger: suspend }))
         call(base, { status: suspend ? 'suspended' : 'active' }, 'PATCH', suspend ? 'Account suspended.' : 'Account activated.');
       else reopen();
     }
+  });
+}
+/** QR code image for a link on this site (path like "/" or "/#signup?ref=CODE"). */
+const qrSrc = path => `${location.origin}/api/qr.svg?path=${encodeURIComponent(path)}`;
+
+/** Admin: a printable A4 poster with a QR code to the website. */
+function printQrPoster() {
+  const w = window.open('', '_blank');
+  if (!w) return toast('Allow pop-ups for this site to print the poster.', 'error');
+  const site = location.origin.replace(/^https?:\/\//, '');
+  const brand = esc(CFG.brand || 'MASTER_TECH');
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${brand} QR poster</title>
+<style>
+  *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:#E9E7F0;color:#0F0B1E}
+  .bar{max-width:210mm;margin:14px auto;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:0 10px}
+  .bar button{font:inherit;font-weight:700;padding:11px 18px;border-radius:10px;border:0;background:#4F2BD9;color:#fff;cursor:pointer}
+  .poster{width:210mm;min-height:297mm;margin:0 auto 20px;background:#fff;display:flex;flex-direction:column;overflow:hidden}
+  .top{background:linear-gradient(140deg,#1B1146 0%,#3B1FA8 55%,#5B34F0 100%);color:#fff;padding:20mm 16mm 14mm;text-align:center;position:relative}
+  .logo{display:inline-flex;align-items:center;gap:10px;font-weight:900;font-size:30px;letter-spacing:.01em}
+  .logo i{width:44px;height:44px;border-radius:12px;background:#fff;display:inline-flex;align-items:center;justify-content:center}
+  .logo em{font-style:normal;color:#FF7A45}
+  .top h1{font-size:34px;line-height:1.15;margin:14px 0 8px;font-weight:900}
+  .top p{margin:0;font-size:17px;opacity:.9}
+  .mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12mm 16mm 6mm;text-align:center}
+  .qr{width:105mm;height:105mm;padding:6mm;border-radius:8mm;background:#fff;box-shadow:0 0 0 2.5mm #4F2BD9, 0 8px 30px rgba(40,20,120,.18)}
+  .qr img{width:100%;height:100%;display:block}
+  .scan{margin:9mm 0 2mm;font-size:24px;font-weight:900}
+  .url{font-size:18px;font-weight:700;color:#4F2BD9;word-break:break-all}
+  .svc{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:9mm 0 0}
+  .svc span{border:1.5px solid #DCD6F5;border-radius:999px;padding:7px 14px;font-weight:700;font-size:14px;color:#2A2350}
+  .foot{background:#F4F2FB;padding:7mm 16mm;display:flex;justify-content:space-between;gap:10px;font-size:14px;color:#3A3355;flex-wrap:wrap}
+  .foot b{color:#0F0B1E}
+  @media print{body{background:#fff}.bar{display:none}.poster{margin:0}@page{size:A4;margin:0}}
+</style></head><body>
+<div class="bar"><strong>Print on A4, in colour.</strong><button id="printNow">Print / Save as PDF</button></div>
+<div class="poster">
+  <div class="top">
+    <div class="logo"><i><svg viewBox="0 0 24 24" width="26" height="26"><path fill="#4F2BD9" d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg></i><span>${brand.includes('_') ? brand.replace('_', '_<em>') + '</em>' : brand}</span></div>
+    <h1>Cheap data, airtime & bills<br>in seconds</h1>
+    <p>MTN · Airtel · Glo · 9mobile · Electricity · DStv · GOtv · Exam PINs</p>
+  </div>
+  <div class="mid">
+    <div class="qr"><img id="qrImg" src="${qrSrc('/')}" alt="QR code to ${esc(site)}"></div>
+    <div class="scan">Scan with your phone camera</div>
+    <div class="url">${esc(site)}</div>
+    <div class="svc"><span>⚡ Instant delivery</span><span>🔒 PIN-protected wallet</span><span>↩ Automatic refunds</span><span>🎁 Rewards for referrals</span></div>
+  </div>
+  <div class="foot"><span>Need help? <b>${esc(CFG.support?.phone || '')}</b></span>${CFG.support?.whatsapp ? `<span>WhatsApp: <b>+${esc(CFG.support.whatsapp)}</b></span>` : ''}<span><b>${esc(CFG.support?.email || '')}</b></span></div>
+</div></body></html>`);
+  w.document.close();
+  w.document.getElementById('printNow').addEventListener('click', () => w.print());
+}
+
+/** Admin: delete (close) a customer account, after a clear warning. */
+function deleteUserModal(u, done) {
+  const money = round2((u.wallet || 0) + (u.rewards || 0));
+  const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--danger)"><i class="fa-solid fa-trash"></i></span><div><h3>Delete ${esc(u.name)}’s account?</h3><p>${esc(u.email)} · ${esc(u.phone)}</p></div></div>
+    <ul style="font-size:.88rem;color:var(--text-2);display:flex;flex-direction:column;gap:.4rem;margin:.6rem 0 1rem 1rem">
+      <li>They are signed out and can never log in to this account again.</li>
+      <li>Their name, email, phone, password, PIN and saved numbers are wiped.</li>
+      <li>Their past orders and payments stay in your records (needed for your accounts).</li>
+      <li>This can’t be undone. The email and phone can be used to sign up again later.</li></ul>
+    <form id="delForm" novalidate>
+      ${money > 0 ? `<div class="notice" style="word-break:normal"><i class="fa-solid fa-triangle-exclamation"></i> This account still holds <b>${fmt2(money)}</b>${u.rewards ? ' (wallet and rewards)' : ''}. Refund it to the customer first, or tick below to remove it.</div>
+        <label class="check"><input type="checkbox" name="removeBalance"> Remove the ${fmt2(money)} balance (recorded in the money history)</label>` : ''}
+      <div class="field"><label>Reason (for the audit log)</label><input class="input" name="note" maxlength="140" placeholder="e.g. Customer asked to close the account"></div>
+      <div class="field"><label>Type DELETE to confirm</label><input class="input mono" name="confirm" autocomplete="off"><div class="err"></div></div>
+      <button class="btn btn-danger btn-block" type="submit"><i class="fa-solid fa-trash"></i> Delete account</button>
+    </form>`);
+  const f = $('#delForm', box);
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(f);
+    if (f.elements.confirm.value.trim().toUpperCase() !== 'DELETE') return fieldError(f, 'confirm', 'Type DELETE to confirm.');
+    if (money > 0 && !f.elements.removeBalance.checked) return toast('Refund the balance first, or tick “Remove the balance”.', 'error');
+    const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Deleting…');
+    try {
+      await api(`/admin/users/${encodeURIComponent(u.id)}/delete`, { method: 'POST', body: { confirm: true, removeBalance: money > 0, note: f.elements.note.value.trim() } });
+      toast('Account deleted.'); done?.();
+    } catch (err) { setBusy(btn, false); toast(err.message, 'error'); }
   });
 }
 function shortUA(ua) {
@@ -3766,6 +3874,14 @@ async function adminSettings(isStale) {
           <div class="field"><label>Address</label><input class="input" name="address" value="${esc(s.support.address)}"><div class="err"></div></div>
           <button class="btn btn-primary btn-block" type="submit">Save contacts</button>
         </form>
+        <div class="card pad">
+          <div class="card-head"><h3><i class="fa-solid fa-qrcode" style="color:var(--brand)"></i> Website QR code</h3></div>
+          <div style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
+            <img src="${qrSrc('/')}" alt="QR code to your website" width="120" height="120" style="border-radius:10px;border:1px solid var(--border);background:#fff;padding:6px">
+            <div style="flex:1;min-width:180px"><p class="muted" style="font-size:.86rem;margin:0 0 .7rem">People scan it with their phone camera to open <b>${esc(location.host)}</b>. Print the poster for your shop, or download the code for flyers and WhatsApp.</p>
+              <div style="display:flex;gap:.5rem;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" id="qrPoster"><i class="fa-solid fa-print"></i> Print poster</button><a class="btn btn-ghost btn-sm" href="${qrSrc('/')}" download="mastertech-qr.svg"><i class="fa-solid fa-download"></i> Download QR</a></div></div>
+          </div>
+        </div>
         <form class="card pad" id="alForm" novalidate>
           <div class="card-head"><h3><i class="fa-solid fa-bell" style="color:var(--brand)"></i> Alerts & emails</h3></div>
           <div class="field"><label>Warn me when the ${esc(info.provider)} balance is below (₦, 0 = off)</label><input class="input mono" name="lowBalance" data-digits maxlength="8" inputmode="numeric" value="${s.alerts.lowBalance}"><div class="hint">You get an email, at most every 6 hours while it stays low, so orders don’t start failing.</div><div class="err"></div></div>
@@ -3793,6 +3909,7 @@ async function adminSettings(isStale) {
         </div>
       </div>
     </div>`;
+  $('#qrPoster').addEventListener('click', printQrPoster);
   const al = $('#alForm');
   al.addEventListener('submit', async e => {
     e.preventDefault(); clearErrors(al);

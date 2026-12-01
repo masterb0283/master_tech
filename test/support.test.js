@@ -158,3 +158,30 @@ test('alerts: admins change the alert settings; bad values are refused', async (
   await settle();
   assert.equal(mails.filter(x => /^Receipt:/.test(x.subject || '')).length, 0, 'receipts switched off store-wide');
 });
+
+test('account emails: refunds, wallet changes and security notices are sent (security ones even when updates are off)', async () => {
+  await owner('/admin/settings', { method: 'PATCH', body: { alerts: { receipts: true } } });
+  await bola('/me/preferences', { method: 'PATCH', body: { emailReceipts: true } });
+  mails.length = 0;
+  config.mockFailureRate = 1;
+  await bola('/purchase', { method: 'POST', body: { service: 'data', planId: plan.id, phone: '08051234567', pin: '2580' } });
+  config.mockFailureRate = 0;
+  await settle();
+  assert.ok(mails.find(x => x.to === 'bola@sup.test' && /^Refunded:/.test(x.subject)), 'refund email');
+
+  const bolaId = (await bola('/me')).data.user.id;
+  mails.length = 0;
+  await owner(`/admin/users/${bolaId}/wallet`, { method: 'POST', body: { direction: 'credit', amount: '500', note: 'Goodwill' } });
+  await settle();
+  assert.ok(mails.find(x => x.to === 'bola@sup.test' && /wallet was credited/.test(x.subject)), 'wallet adjustment email');
+
+  await bola('/me/preferences', { method: 'PATCH', body: { emailReceipts: false } });
+  mails.length = 0;
+  await bola('/me/password', { method: 'POST', body: { current: 'Secret123!', next: 'Secret456!' } });
+  await bola('/me/pin', { method: 'POST', body: { pin: '1357', current: 'Secret456!' } });
+  await owner(`/admin/users/${bolaId}/wallet`, { method: 'POST', body: { direction: 'credit', amount: '100', note: 'Test' } });
+  await settle();
+  assert.ok(mails.find(x => x.to === 'bola@sup.test' && /password was changed/.test(x.subject)), 'password alert always sent');
+  assert.ok(mails.find(x => x.to === 'bola@sup.test' && /PIN was changed/.test(x.subject)), 'PIN alert always sent');
+  assert.equal(mails.filter(x => /wallet was credited/.test(x.subject || '')).length, 0, 'updates respect the off switch');
+});

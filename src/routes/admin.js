@@ -21,6 +21,7 @@ import { checkProviderBalance, sendDailyReport } from '../alerts.js';
 import { publicSale } from './sell.js';
 import { readinessChecks } from '../readiness.js';
 import { HttpError, bad, isEmail, isPhone, normalizePhone, cleanName, likeEscape, newId, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
+import { notify } from '../notify.js';
 
 const router = Router();
 const SVC_SQL = SERVICES.map(s => "'" + s + "'").join(','); // purchase services, for counting real orders
@@ -36,9 +37,9 @@ router.get('/overview', (_req, res) => {
   const bySvc = Object.fromEntries(SERVICES.map(s => [s, 0]));
   for (const r of all(`SELECT service, SUM(total_kobo) AS s FROM transactions WHERE direction='debit' AND status='success' AND service IN (${svcList}) GROUP BY service`)) bySvc[r.service] = toNaira(r.s);
   res.json({
-    customers: get('SELECT COUNT(*) AS n FROM users').n,
+    customers: get(`SELECT COUNT(*) AS n FROM users WHERE status <> 'deleted'`).n,
     newToday: get('SELECT COUNT(*) AS n FROM users WHERE created_at >= ?', today.toISOString()).n,
-    unverified: get('SELECT COUNT(*) AS n FROM users WHERE email_verified_at IS NULL').n,
+    unverified: get(`SELECT COUNT(*) AS n FROM users WHERE email_verified_at IS NULL AND status <> 'deleted'`).n,
     suspended: get(`SELECT COUNT(*) AS n FROM users WHERE status = 'suspended'`).n,
     totalSales: toNaira(sales.s), orders: sales.n,
     todaySales: toNaira(todays.s), todayOrders: todays.n,
@@ -259,9 +260,10 @@ router.post('/plans/reset', (req, res) => {
 /* ---------------- Customers ---------------- */
 function userRows(q, filter) {
   const like = '%' + likeEscape(String(q || '').slice(0, 80)) + '%';
-  const extra = { agents: `AND u.tier = 'agent'`, admins: `AND u.role = 'admin'`, suspended: `AND u.status = 'suspended'`, unverified: 'AND u.email_verified_at IS NULL' }[filter] || '';
+  const extra = { agents: `AND u.tier = 'agent'`, admins: `AND u.role = 'admin'`, suspended: `AND u.status = 'suspended'`, unverified: 'AND u.email_verified_at IS NULL', deleted: `AND u.status = 'deleted'` }[filter] || '';
+  const hideDeleted = filter === 'deleted' ? '' : `AND u.status <> 'deleted'`;
   return all(`SELECT u.*, (SELECT COUNT(*) FROM transactions t WHERE t.user_id = u.id AND t.direction = 'debit' AND t.service IN (${SVC_SQL})) AS orders
-              FROM users u WHERE (u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\' OR u.phone LIKE ? ESCAPE '\\' OR u.account_number LIKE ? ESCAPE '\\') ${extra}
+              FROM users u WHERE (u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\' OR u.phone LIKE ? ESCAPE '\\' OR u.account_number LIKE ? ESCAPE '\\') ${extra} ${hideDeleted}
               ORDER BY u.created_at DESC LIMIT 500`, like, like, like, like);
 }
 const adminUser = u => ({
@@ -319,6 +321,7 @@ router.patch('/users/:id', (req, res) => {
     run('UPDATE users SET status = ? WHERE id = ?', b.status, u.id);
     if (b.status === 'suspended') destroyAllSessions(u.id);
     changes.status = [u.status, b.status];
+    if (b.status !== u.status) notify(u.id, 'accountStatus', { suspended: b.status === 'suspended' });
   }
   if (b.role !== undefined) {
     if (!isOwner(req.user)) throw new HttpError(403, 'Only the store owner can make or remove admins.', { code: 'OWNER_ONLY' });
@@ -384,7 +387,46 @@ router.post('/users/:id/wallet', (req, res) => {
     : debitWallet(u.id, { amountKobo: toKobo(amount), service: 'admin', title: 'Wallet debit', fields }));
   if (!id) throw bad('Amount is more than the wallet balance.', 'amount');
   audit(req, `wallet.${direction}`, `${u.name} <${u.email}>`, { amount, note, ref: getTxn(id).ref });
+  notify(u.id, 'walletAdjusted', { credit: direction === 'credit', amount, note, ref: getTxn(id).ref, balance: toNaira(getUser(u.id).wallet_kobo) });
   res.json({ transaction: publicTxn(getTxn(id), { withUser: true }), wallet: toNaira(getUser(u.id).wallet_kobo) });
+});
+
+/**
+ * Delete (close) a customer account: { confirm: true, removeBalance?: true, note? }.
+ * Orders and payments are financial records, so they stay; everything that identifies the person is wiped and the
+ * account can never be used again. Money left in the wallet/rewards must be removed explicitly (it is recorded).
+ */
+router.post('/users/:id/delete', (req, res) => {
+  const u = targetUser(req);
+  protectOwner(req, u);
+  notSelf(req, u, 'delete');
+  if (isOwner(u)) throw new HttpError(400, 'The store owner’s account can’t be deleted.');
+  if (u.role === 'admin') throw new HttpError(400, 'Remove admin access first, then delete the account.');
+  if (u.status === 'deleted') throw new HttpError(400, 'This account is already deleted.');
+  if (req.body?.confirm !== true) throw bad('Confirm the deletion.', 'confirm');
+  const busy = get(`SELECT COUNT(*) AS n FROM transactions WHERE user_id = ? AND status = 'pending'`, u.id).n
+    + get(`SELECT COUNT(*) AS n FROM airtime_sales WHERE user_id = ? AND status IN ('pending','approved')`, u.id).n
+    + get(`SELECT COUNT(*) AS n FROM savings WHERE user_id = ? AND status = 'active'`, u.id).n;
+  if (busy) throw new HttpError(409, 'This customer has orders, airtime sales or investments still in progress. Finish or refund them first.', { code: 'BUSY' });
+  const money = u.wallet_kobo + (u.rewards_kobo || 0);
+  if (money > 0 && req.body?.removeBalance !== true) {
+    throw new HttpError(409, `This account still holds ₦${toNaira(money).toLocaleString()}. Refund it to the customer first, or confirm removing the balance.`, { code: 'HAS_BALANCE', extra: { balance: toNaira(money) } });
+  }
+  const before = { name: u.name, email: u.email, phone: u.phone, wallet: toNaira(u.wallet_kobo), rewards: toNaira(u.rewards_kobo || 0) };
+  const note = String(req.body?.note || '').trim().slice(0, 140);
+  notify(u.id, 'accountDeleted', { __user: { ...u, email_receipts: 1 }, balance: toNaira(money), note }); // sent before the details are wiped
+  tx(() => {
+    if (u.wallet_kobo > 0) debitWallet(u.id, { amountKobo: u.wallet_kobo, service: 'admin', title: 'Balance removed: account deleted', fields: [['Reason', note || 'Account deleted by admin'], ['By', req.user.name]] });
+    const short = u.id.replace(/[^a-z0-9]/gi, '').slice(-10);
+    run(`UPDATE users SET name = 'Deleted customer', email = ?, phone = ?, pass_hash = ?, pin_hash = NULL, status = 'deleted',
+           referral_code = ?, rewards_kobo = 0, gift_locked_kobo = 0, email_receipts = 0, invest_terms_at = NULL, email_verified_at = NULL WHERE id = ?`,
+      `deleted-${u.id}@deleted.invalid`, `deleted-${short}`, 'deleted:' + newId('x'), `DEL${short.toUpperCase()}`, u.id);
+    run('DELETE FROM beneficiaries WHERE user_id = ?', u.id);
+    run('DELETE FROM codes WHERE user_id = ?', u.id);
+    destroyAllSessions(u.id);
+  });
+  audit(req, 'user.delete', `${before.name} <${before.email}>`, { ...before, note });
+  res.json({ ok: true });
 });
 
 /* ---------------- Admins (owner approves who is an admin) ---------------- */
@@ -453,6 +495,7 @@ router.post('/transactions/:id/refund', (req, res) => {
     return { id, t };
   });
   audit(req, 'transaction.refund', result.t.ref, { amount: toNaira(result.t.total_kobo), title: result.t.title, wasStatus: result.t.status });
+  notify(result.t.user_id, 'orderRefunded', { title: result.t.title, amount: toNaira(result.t.total_kobo), ref: result.t.ref, balance: toNaira(getUser(result.t.user_id).wallet_kobo) });
   res.json({ transaction: publicTxn(getTxn(result.id), { withUser: true }) });
 });
 

@@ -10,6 +10,7 @@ import { SERVICES } from './catalog.js';
 import { creditWallet, debitWallet, getUser } from './ledger.js';
 import { maybeUnlockGift, maybePayReferralBonus } from './gift.js';
 import { HttpError, newId, now, toNaira } from './util.js';
+import { notify } from './notify.js';
 
 /* ---------------- Prices ---------------- */
 export const isAgent = user => !!user && user.tier === 'agent' && config.rewards.enabled && config.rewards.agent.enabled;
@@ -100,6 +101,7 @@ export function upgradeToAgent(user) {
       if (!id) throw new HttpError(402, 'Insufficient wallet balance.', { code: 'INSUFFICIENT', extra: { balance: toNaira(u.wallet_kobo), total: a.fee } });
     }
     run(`UPDATE users SET tier = 'agent' WHERE id = ?`, u.id);
+    notify(u.id, 'agentUpgraded', {});
     return getUser(u.id);
   });
 }
