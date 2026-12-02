@@ -121,6 +121,9 @@ const config = {
     lowBalance: num(env.ALERT_LOW_BALANCE, 5000), // email the owner when the VTU provider wallet drops below this (₦, 0 = off)
     dailyReport: bool(env.DAILY_REPORT, true),    // yesterday's summary emailed to the owner each morning
     receipts: bool(env.EMAIL_RECEIPTS, true),     // email customers a receipt after purchases and top-ups
+    priceGuard: str(env.PRICE_GUARD, 'raise'),     // daily price check vs ClubKonnect: raise | alert | off
+    priceMinProfit: num(env.PRICE_MIN_PROFIT, 10), // ₦ every data plan / exam PIN must earn at least
+    emailBackup: bool(env.EMAIL_BACKUP, true),     // email the owner an encrypted database backup every night
   },
   assistantEnabled: true,
   ai: {

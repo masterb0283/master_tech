@@ -296,6 +296,22 @@ be changed in Admin › Settings; set friends to 0 to pay the gift straight away
 All of it is set in Admin › Settings › Alerts & emails, which also has buttons to check the balance and send the summary now.
 Emails need `MAIL_PROVIDER` set up (otherwise they are printed in the server log). Links in emails use `PUBLIC_URL`.
 
+## Price protection and nightly backups
+
+- **Price protection** (Admin › Settings › Alerts & emails): every morning from 6am the app compares your prices with
+  ClubKonnect's current costs. In "raise" mode (default) any data plan or WAEC PIN selling below cost + your minimum
+  profit (`PRICE_MIN_PROFIT`, default ₦10) is raised, and plans ClubKonnect no longer sells are hidden. "Only email me"
+  changes nothing but reports it. Costs, recharge card rates and the betting company list are refreshed either way.
+  You're emailed whenever something changed. "Check prices now" runs it straight away.
+- **Nightly backup email**: from 1am each night the whole database is compressed, **encrypted with `BACKUP_PASSWORD`**
+  (AES-256-GCM) and emailed to `ADMIN_EMAIL` as `master-tech-backup-YYYY-MM-DD.txt`. Without the password the file is
+  useless, so keep the password somewhere safe (it is also in your private `.env.railway`). Nothing is ever sent
+  unencrypted: no password, no email. To restore:
+  ```
+  node scripts/restore-backup.mjs master-tech-backup-2026-12-02.txt restored.db
+  npm run upload-db -- https://new-server <IMPORT_TOKEN> restored.db
+  ```
+
 ## Fund betting
 
 Customers top up their account at Bet9ja, SportyBet, 1xBet, BetKing, BetWay, NairaBet, MSport, BetPawa, BangBet,

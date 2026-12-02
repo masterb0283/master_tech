@@ -24,15 +24,15 @@ function layout(title, bodyHtml) {
 const codeBlock = code => `<div style="font-family:Consolas,monospace;font-size:32px;font-weight:700;letter-spacing:8px;background:#EFECFD;color:#2E1A8A;border-radius:12px;padding:16px;text-align:center;margin:18px 0">${esc(code)}</div>`;
 
 /** Sends an email. Resolves to { delivered: boolean, via }. Never throws. */
-export async function sendMail({ to, subject, text, html }) {
+export async function sendMail({ to, subject, text, html, attachments = [] }) {
   const p = config.mail.provider;
   try {
     if (p === 'resend' && config.mail.resendKey) {
       const r = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: `Bearer ${config.mail.resendKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: config.mail.from, to: [to], reply_to: config.support.email, subject, text, html }),
-        signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({ from: config.mail.from, to: [to], reply_to: config.support.email, subject, text, html, ...(attachments.length ? { attachments: attachments.map(a => ({ filename: a.name, content: a.content })) } : {}) }),
+        signal: AbortSignal.timeout(attachments.length ? 30_000 : 10_000),
       });
       if (!r.ok) throw new Error(`Resend ${r.status}: ${(await r.text()).slice(0, 200)}`);
       return { delivered: true, via: 'resend' };
@@ -41,14 +41,14 @@ export async function sendMail({ to, subject, text, html }) {
       const r = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
         headers: { 'api-key': config.mail.brevoKey, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ sender: parseFrom(config.mail.from), replyTo: { email: config.support.email, name: config.brand }, to: [{ email: to }], subject, textContent: text, htmlContent: html }),
-        signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({ sender: parseFrom(config.mail.from), replyTo: { email: config.support.email, name: config.brand }, to: [{ email: to }], subject, textContent: text, htmlContent: html, ...(attachments.length ? { attachment: attachments.map(a => ({ name: a.name, content: a.content })) } : {}) }),
+        signal: AbortSignal.timeout(attachments.length ? 30_000 : 10_000),
       });
       if (!r.ok) throw new Error(`Brevo ${r.status}: ${(await r.text()).slice(0, 200)}`);
       return { delivered: true, via: 'brevo' };
     }
     if (p !== 'console') console.warn(`[mail] MAIL_PROVIDER=${p} is missing its API key; printing the email instead.`);
-    console.log(`\n[mail] To: ${to}\n[mail] Subject: ${subject}\n${text.split('\n').map(l => '[mail]   ' + l).join('\n')}\n`);
+    console.log(`\n[mail] To: ${to}\n[mail] Subject: ${subject}\n${attachments.map(a => `[mail] Attachment: ${a.name} (${Math.round(a.content.length * 0.75 / 1024)} KB)\n`).join('')}${text.split('\n').map(l => '[mail]   ' + l).join('\n')}\n`);
     return { delivered: false, via: 'console' };
   } catch (err) {
     console.error('[mail] sending failed:', err.message);

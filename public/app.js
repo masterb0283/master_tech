@@ -3973,8 +3973,16 @@ async function adminSettings(isStale) {
           <div class="field"><label>Warn me when the ${esc(info.provider)} balance is below (₦, 0 = off)</label><input class="input mono" name="lowBalance" data-digits maxlength="8" inputmode="numeric" value="${s.alerts.lowBalance}"><div class="hint">You get an email, at most every 6 hours while it stays low, so orders don’t start failing.</div><div class="err"></div></div>
           <label class="check"><input type="checkbox" name="dailyReport" ${s.alerts.dailyReport ? 'checked' : ''}> Email me a daily summary each morning (yesterday’s sales, profit, problems)</label>
           <label class="check"><input type="checkbox" name="receipts" ${s.alerts.receipts ? 'checked' : ''}> Email customers a receipt after purchases and top-ups (they can turn it off)</label>
+          <div class="label" style="margin-top:1rem">Price protection (daily, against ${esc(info.provider)} costs)</div>
+          <div class="row2">
+            <div class="field"><select class="select input" name="priceGuard"><option value="raise" ${s.alerts.priceGuard === 'raise' ? 'selected' : ''}>Raise prices that would lose money</option><option value="alert" ${s.alerts.priceGuard === 'alert' ? 'selected' : ''}>Only email me</option><option value="off" ${s.alerts.priceGuard === 'off' ? 'selected' : ''}>Off</option></select></div>
+            <div class="field"><input class="input mono" name="priceMinProfit" data-digits maxlength="4" inputmode="numeric" value="${s.alerts.priceMinProfit}" title="Minimum profit per data plan / exam PIN (₦)"><div class="hint">Minimum profit per order (₦)</div><div class="err"></div></div>
+          </div>
+          <p class="faint" style="font-size:.78rem;margin:-.4rem 0 .6rem">${info.priceCheck ? `Last check ${esc(timeAgo(info.priceCheck.at))}: ${info.priceCheck.checked} plans checked, ${info.priceCheck.raised} raised, ${info.priceCheck.hidden} hidden${info.priceCheck.losing ? `, <b style="color:var(--danger)">${info.priceCheck.losing} below cost</b>` : ''}.` : 'Not run yet. It runs every morning from 6am.'}</p>
+          <label class="check"><input type="checkbox" name="emailBackup" ${s.alerts.emailBackup ? 'checked' : ''}> Email me an encrypted backup of the whole database every night</label>
+          ${info.backupPasswordSet ? '' : '<p class="faint" style="font-size:.78rem;margin:-.3rem 0 .6rem;color:var(--danger)">BACKUP_PASSWORD isn’t set on the server yet, so backups can’t be sent.</p>'}
           <button class="btn btn-primary btn-block" type="submit">Save alert settings</button>
-          <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.7rem"><button type="button" class="btn btn-ghost btn-sm" data-test="balance"><i class="fa-solid fa-wallet"></i> Check balance now</button><button type="button" class="btn btn-ghost btn-sm" data-test="report"><i class="fa-solid fa-envelope"></i> Email me yesterday’s summary now</button></div>
+          <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.7rem"><button type="button" class="btn btn-ghost btn-sm" data-test="balance"><i class="fa-solid fa-wallet"></i> Check balance now</button><button type="button" class="btn btn-ghost btn-sm" data-test="report"><i class="fa-solid fa-envelope"></i> Email me yesterday’s summary now</button><button type="button" class="btn btn-ghost btn-sm" data-test="prices"><i class="fa-solid fa-scale-balanced"></i> Check prices now</button><button type="button" class="btn btn-ghost btn-sm" data-test="backup"><i class="fa-solid fa-box-archive"></i> Email me a backup now</button></div>
           ${info.mailLive ? '' : '<p class="faint" style="font-size:.78rem;margin-top:.6rem">Email is not set up, so these are only printed in the server log.</p>'}
         </form>
         ${goLiveCard(info.readiness)}
@@ -4001,7 +4009,9 @@ async function adminSettings(isStale) {
   al.addEventListener('submit', async e => {
     e.preventDefault(); clearErrors(al);
     const lowBalance = parseInt(al.elements.lowBalance.value || '0', 10);
-    try { await api('/admin/settings', { method: 'PATCH', body: { alerts: { lowBalance, dailyReport: al.elements.dailyReport.checked, receipts: al.elements.receipts.checked } } }); toast('Alert settings saved.'); }
+    const priceMinProfit = parseInt(al.elements.priceMinProfit.value || '0', 10);
+    if (!(priceMinProfit >= 1)) return fieldError(al, 'priceMinProfit', 'At least ₦1.');
+    try { await api('/admin/settings', { method: 'PATCH', body: { alerts: { lowBalance, dailyReport: al.elements.dailyReport.checked, receipts: al.elements.receipts.checked, priceGuard: al.elements.priceGuard.value, priceMinProfit, emailBackup: al.elements.emailBackup.checked } } }); toast('Alert settings saved.'); }
     catch (err) { if (String(err.field || '').includes('lowBalance')) fieldError(al, 'lowBalance', err.message); else toast(err.message, 'error'); }
   });
   al.addEventListener('click', async e => {
@@ -4012,6 +4022,12 @@ async function adminSettings(isStale) {
       if (b.dataset.test === 'balance') {
         const x = r.result;
         toast(x.checked ? `${info.provider} balance: ${fmt2(x.balance)}${x.low ? ` (below your alert level; email ${r.mailLive ? 'sent to ' + r.to : 'printed in the server log'})` : ' (fine)'}` : `Couldn’t check the balance${x.error ? ': ' + x.error : ' with this provider.'}`, x.checked ? (x.low ? 'error' : 'success') : 'error');
+      } else if (b.dataset.test === 'prices') {
+        const x = r.result;
+        toast(x.error || x.skipped || `Checked ${x.checked} plans: ${x.raised.length} raised, ${x.hidden.length} hidden${x.losing.length ? `, ${x.losing.length} below cost (email sent)` : ''}${x.costChanged ? `, ${x.costChanged} costs updated` : ''}.`, x.error || x.losing?.length ? 'error' : 'success');
+        if (!x.error && !x.skipped) render();
+      } else if (b.dataset.test === 'backup') {
+        toast(r.result.sent ? `Encrypted backup ${r.mailLive ? 'emailed to ' + r.to : 'printed in the server log'}.` : `Backup not sent: ${r.result.reason}`, r.result.sent ? 'success' : 'error');
       } else toast(r.result.sent ? `Summary ${r.mailLive ? 'emailed to ' + r.to : 'printed in the server log'}.` : 'No owner email set (ADMIN_EMAIL).', r.result.sent ? 'success' : 'error');
     } catch (err) { toast(err.message, 'error'); }
     setBusy(b, false);

@@ -273,3 +273,37 @@ test('betting: the ID is checked with ClubKonnect, then the right company, ID an
   const cat = (await owner('/catalog')).data.betting;
   assert.ok(cat.companies.some(c => c.code === 'prd-sporty-bet' && c.name === 'Sporty Bet'), 'company list from the sync');
 });
+
+test('price protection: raised costs never leave a plan selling at a loss; dropped plans are hidden', async () => {
+  const { checkPrices } = await import('../src/priceGuard.js');
+  const { get, run } = await import('../src/db.js');
+  const planOf = code => get(`SELECT * FROM plans WHERE network = 'MTN' AND provider_code = ?`, code);
+  const p10 = PLANS.MOBILE_NETWORK.MTN[0].PRODUCT.find(x => x.PRODUCT_CODE === '10');
+  const before = planOf('10');
+  const oldAmount = p10.PRODUCT_AMOUNT;
+
+  // ClubKonnect raises its cost above our price: "alert" mode changes nothing but reports it.
+  p10.PRODUCT_AMOUNT = String(before.price_kobo / 100 + 50);
+  const a = await checkPrices({ mode: 'alert', email: false });
+  assert.equal(a.losing.length, 1);
+  assert.equal(planOf('10').price_kobo, before.price_kobo, 'alert mode: price unchanged');
+  assert.equal(planOf('10').cost_kobo, Math.round(Number(p10.PRODUCT_AMOUNT) * 100), 'cost is still kept up to date');
+
+  // "raise" mode fixes it: price ≥ cost + minimum profit.
+  const r = await checkPrices({ mode: 'raise', email: false });
+  assert.equal(r.raised.length, 1);
+  const after = planOf('10');
+  assert.ok(after.price_kobo >= after.cost_kobo + 1000, `price ${after.price_kobo} covers cost ${after.cost_kobo} + ₦10`);
+
+  // A plan ClubKonnect stops selling is hidden.
+  const groups = PLANS.MOBILE_NETWORK.MTN[0];
+  const removed = groups.PRODUCT.splice(groups.PRODUCT.findIndex(x => x.PRODUCT_CODE === '4'), 1)[0];
+  const h = await checkPrices({ mode: 'raise', email: false });
+  assert.ok(h.hidden.some(n => /MTN/.test(n)));
+  assert.equal(planOf('4').active, 0);
+  // restore the fake catalogue for any later tests
+  groups.PRODUCT.push(removed); p10.PRODUCT_AMOUNT = oldAmount;
+  run(`UPDATE plans SET active = 1 WHERE provider_code = '4'`);
+  const again = await checkPrices({ mode: 'raise', email: false });
+  assert.equal(again.raised.length + again.losing.length, 0, 'nothing left to fix');
+});

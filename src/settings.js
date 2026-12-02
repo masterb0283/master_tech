@@ -90,7 +90,9 @@ function validate(patch) {
     out.alerts = {};
     for (const [k, v] of Object.entries(patch.alerts)) {
       if (k === 'lowBalance') out.alerts.lowBalance = Math.round(numberIn(v, [0, 10_000_000], 'alerts.lowBalance'));
-      else if (k === 'dailyReport' || k === 'receipts') out.alerts[k] = !!v;
+      else if (k === 'dailyReport' || k === 'receipts' || k === 'emailBackup') out.alerts[k] = !!v;
+      else if (k === 'priceGuard') { if (!['raise', 'alert', 'off'].includes(v)) throw bad('Choose raise, alert or off.', 'alerts.priceGuard'); out.alerts.priceGuard = v; }
+      else if (k === 'priceMinProfit') out.alerts.priceMinProfit = Math.round(numberIn(v, [1, 5000], 'alerts.priceMinProfit'));
       else throw bad(`Unknown alert setting “${k}”.`);
     }
   }

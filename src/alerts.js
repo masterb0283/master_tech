@@ -11,6 +11,8 @@ import { moneyReport } from './finance.js';
 import { mailLowBalance, mailDailyReport, mailReceipt } from './mailer.js';
 import { publicTxn } from './ledger.js';
 import { now } from './util.js';
+import { checkPrices } from './priceGuard.js';
+import { emailBackup } from './backupMail.js';
 
 const STATE_KEY = 'alertState';
 const getState = () => { try { return JSON.parse(get('SELECT value FROM settings WHERE key = ?', STATE_KEY)?.value || '{}'); } catch { return {}; } };
@@ -70,11 +72,29 @@ export function sendReceipt(txnId) {
   } catch (err) { console.error('[receipt]', err.message); }
 }
 
+/** Once a day: the price check (from 6am) and the encrypted backup email (from 1am). */
+export async function dailyJobs() {
+  const today = new Date().toLocaleDateString('en-CA'), hour = new Date().getHours(), state = getState();
+  if (config.alerts.priceGuard !== 'off' && hour >= 6 && state.priceDate !== today) {
+    setState({ priceDate: today });
+    await checkPrices().catch(err => console.error('[prices]', err.message));
+  }
+  if (config.alerts.emailBackup && hour >= 1 && state.backupDate !== today) {
+    setState({ backupDate: today });
+    const r = await emailBackup().catch(err => ({ sent: false, reason: err.message }));
+    if (!r.sent) console.error('[backup-email] not sent:', r.reason);
+  }
+}
+
 let timer = null;
 /** Runs the balance check and the daily summary every 10 minutes (and once shortly after start-up). */
 export function startAlerts() {
   if (timer) return;
-  const tick = () => { checkProviderBalance().catch(() => {}); sendDailyReport().catch(err => console.error('[alerts]', err.message)); };
+  const tick = () => {
+    checkProviderBalance().catch(() => {});
+    sendDailyReport().catch(err => console.error('[alerts]', err.message));
+    dailyJobs().catch(err => console.error('[daily]', err.message));
+  };
   setTimeout(tick, 30_000).unref();
   timer = setInterval(tick, 10 * 60_000);
   timer.unref();

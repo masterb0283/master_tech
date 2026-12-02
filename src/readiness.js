@@ -53,6 +53,9 @@ export function readinessChecks() {
   if (config.savings.enabled) {
     warnings.push('Invest & Earn is on: holding customers’ savings and paying interest may require a CBN licence or a licensed partner (e.g. a microfinance bank). The profit is paid from your own funds; see Admin › Overview for what you owe.');
   }
+  if (config.alerts.emailBackup && config.adminEmail && (process.env.BACKUP_PASSWORD || '').length < 12) {
+    warnings.push('BACKUP_PASSWORD is not set: the nightly encrypted backup can’t be emailed to you. Set a long password (12+ characters) and keep a copy somewhere safe.');
+  }
   if (config.isProd && !config.secureCookies) {
     warnings.push('SECURE_COOKIES is off in production: login cookies can travel over plain HTTP. Serve the site over HTTPS and set SECURE_COOKIES=true.');
   }

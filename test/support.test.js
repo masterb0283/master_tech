@@ -152,7 +152,12 @@ test('alerts: admins change the alert settings; bad values are refused', async (
   assert.equal((await owner('/admin/settings', { method: 'PATCH', body: { alerts: { lowBalance: -5 } } })).status, 400);
   assert.equal((await owner('/admin/settings', { method: 'PATCH', body: { alerts: { foo: 1 } } })).status, 400);
   assert.equal((await owner('/admin/settings', { method: 'PATCH', body: { alerts: { lowBalance: 10000, dailyReport: false, receipts: false } } })).status, 200);
-  assert.deepEqual((await owner('/admin/settings')).data.settings.alerts, { lowBalance: 10000, dailyReport: false, receipts: false });
+  const al = (await owner('/admin/settings')).data.settings.alerts;
+  assert.deepEqual([al.lowBalance, al.dailyReport, al.receipts], [10000, false, false]);
+  assert.equal((await owner('/admin/settings', { method: 'PATCH', body: { alerts: { priceGuard: 'sometimes' } } })).status, 400);
+  assert.equal((await owner('/admin/settings', { method: 'PATCH', body: { alerts: { priceGuard: 'alert', priceMinProfit: 15, emailBackup: false } } })).status, 200);
+  const al2 = (await owner('/admin/settings')).data.settings.alerts;
+  assert.deepEqual([al2.priceGuard, al2.priceMinProfit, al2.emailBackup], ['alert', 15, false]);
   mails.length = 0;
   await bola('/purchase', { method: 'POST', body: { service: 'data', planId: plan.id, phone: '08051234567', pin: '2580' } });
   await settle();

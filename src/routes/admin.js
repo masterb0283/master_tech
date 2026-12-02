@@ -18,6 +18,8 @@ import { moneyReport, moneyNow } from '../finance.js';
 import { mailIsLive, mailSaleUpdate, mailTicketReply } from '../mailer.js';
 import { publicTicket } from './support.js';
 import { checkProviderBalance, sendDailyReport } from '../alerts.js';
+import { checkPrices, lastPriceCheck } from '../priceGuard.js';
+import { emailBackup, backupPassword } from '../backupMail.js';
 import { publicSale } from './sell.js';
 import { readinessChecks } from '../readiness.js';
 import { HttpError, bad, isEmail, isPhone, normalizePhone, cleanName, likeEscape, newId, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
@@ -92,6 +94,8 @@ router.post('/alerts/test', async (req, res) => {
   const what = req.body?.what;
   if (what === 'balance') return res.json({ result: await checkProviderBalance({ force: true }), to: config.adminEmail, mailLive: mailIsLive() });
   if (what === 'report') return res.json({ result: await sendDailyReport({ force: true }), to: config.adminEmail, mailLive: mailIsLive() });
+  if (what === 'prices') { const result = await checkPrices({ mode: config.alerts.priceGuard === 'off' ? 'alert' : config.alerts.priceGuard }); audit(req, 'prices.check', null, { raised: result.raised?.length, hidden: result.hidden?.length }); return res.json({ result }); }
+  if (what === 'backup') { const result = await emailBackup(); audit(req, 'backup.email', null, { sent: result.sent }); return res.json({ result, to: config.adminEmail, mailLive: mailIsLive() }); }
   throw bad('Choose what to test.', 'what');
 });
 
@@ -103,6 +107,7 @@ router.get('/settings', (_req, res) => res.json({
     mailProvider: config.mail.provider, mailLive: mailIsLive(), adminSessionMinutes: config.adminSessionMinutes,
     adminIps: config.adminIps, secureCookies: config.secureCookies, sessionDays: config.sessionDays, backupKeep: config.backupKeep,
     readiness: readinessChecks(),
+    priceCheck: lastPriceCheck(), backupPasswordSet: backupPassword().length >= 12,
     paystackWebhook: (() => { try { return JSON.parse(get(`SELECT value FROM settings WHERE key = 'paystackWebhook'`)?.value || 'null'); } catch { return null; } })(),
   },
 }));

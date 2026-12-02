@@ -12,7 +12,7 @@ const BASE = 'https://www.nellobytesystems.com/';
 const NETWORK_KEYS = { MTN: 'MTN', Glo: 'Glo', m_9mobile: '9mobile', '9mobile': '9mobile', Airtel: 'Airtel' };
 const TV_KEYS = { DStv: 'DStv', GOtv: 'GOtv', Startimes: 'StarTimes', StarTimes: 'StarTimes' };
 
-async function list(endpoint) {
+export async function list(endpoint) {
   const userId = process.env.CLUBKONNECT_USER_ID;
   if (!userId) throw new Error('CLUBKONNECT_USER_ID is not set in .env.');
   if (process.env.NODE_TEST_CONTEXT && !userId.startsWith('CKTEST')) throw new Error('Blocked: tests must never call the real ClubKonnect account.');
