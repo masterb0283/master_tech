@@ -27,7 +27,8 @@ const SVC = {
   electricity: { label: 'Electricity',    icon: 'fa-bolt',                 color: '#D97706', route: 'app/electricity' },
   cable:       { label: 'Cable TV',       icon: 'fa-tv',                   color: '#DB2777', route: 'app/cable' },
   exam:        { label: 'Exam PINs',      icon: 'fa-graduation-cap',       color: '#059669', route: 'app/exam' },
-  recharge:    { label: 'Recharge cards', icon: 'fa-print',                color: '#0891B2', route: 'app/recharge' },
+  betting:     { label: 'Fund betting',   icon: 'fa-futbol',               color: '#16A34A', route: 'app/betting' },
+  recharge:    { label: 'Print recharge card', icon: 'fa-print',                color: '#0891B2', route: 'app/recharge' },
   funding:     { label: 'Wallet funding', icon: 'fa-arrow-down',           color: '#059669' },
   bonus:       { label: 'Bonus',          icon: 'fa-gift',                 color: '#FF6A3D' },
   referral:    { label: 'Referral',       icon: 'fa-user-group',           color: '#FF6A3D' },
@@ -37,7 +38,7 @@ const SVC = {
   savings:     { label: 'Invest & Earn',     icon: 'fa-piggy-bank',          color: '#16A34A', route: 'app/savings' },
   reserve:     { label: 'Emergency data (ended)', icon: 'fa-life-ring',    color: '#64748B' },
 };
-const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'recharge'];
+const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge'];
 
 /* =====================================================================
    API CLIENT
@@ -227,7 +228,7 @@ function parseHash() {
   return { parts: decodeURIComponent(path).split('/').filter(Boolean), params: new URLSearchParams(q || '') };
 }
 function go(h) { if (location.hash.slice(1) === h) render(); else location.hash = h; }
-const TITLES = { app: 'Dashboard', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', recharge: 'Recharge cards', about: 'About us', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
+const TITLES = { app: 'Dashboard', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', about: 'About us', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
 
 async function render() {
   const seq = ++renderSeq;
@@ -250,7 +251,7 @@ async function render() {
     try {
       if (r === 'admin') await pageAdmin(parts[1] || 'overview', isStale);
       else {
-        const pages = { '': pageDashboard, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, recharge: pageRecharge, about: pageAbout, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
+        const pages = { '': pageDashboard, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, about: pageAbout, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
         await (pages[parts[1] || ''] || pageDashboard)(params, isStale);
         if (!isStale() && BUY_SERVICES.includes(parts[1])) serviceStatusBanner(parts[1]);
       }
@@ -907,7 +908,8 @@ function renderShell(parts) {
     ${link('app/electricity', 'fa-bolt', 'Electricity')}
     ${link('app/cable', 'fa-tv', 'Cable TV')}
     ${link('app/exam', 'fa-graduation-cap', 'Exam PINs')}
-    ${link('app/recharge', 'fa-print', 'Recharge cards')}
+    ${link('app/betting', 'fa-futbol', 'Fund betting')}
+    ${link('app/recharge', 'fa-print', 'Print recharge card')}
     ${CFG.sellAirtime?.enabled ? link('app/sell', 'fa-money-bill-transfer', 'Sell airtime') : ''}
     ${CFG.savings?.enabled ? link('app/savings', 'fa-chart-line', 'Invest & Earn') : ''}
     <div class="side-label">Account</div>
@@ -1607,12 +1609,91 @@ function pageExam(params) {
 }
 
 /* =====================================================================
+   FUND BETTING
+   ===================================================================== */
+function pageBetting(params) {
+  const B = CAT.betting;
+  if (!B || !B.companies.length) {
+    $('#appMain').innerHTML = `<div class="page-head"><div><h1>Fund betting</h1></div></div><div class="card pad">${emptyState('fa-futbol', 'Betting top-ups are not available right now', 'Please check back later.')}</div>`;
+    return;
+  }
+  const st = { company: B.companies.find(c => c.code === params.get('company'))?.code || B.companies[0].code, verified: null, verifying: 0 };
+  const co = () => B.companies.find(c => c.code === st.company);
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Fund betting</h1><p>Top up Bet9ja, SportyBet, 1xBet, BetKing and more, straight from your wallet.</p></div></div>
+    ${needPinBanner()}
+    <div class="two-col">
+      <form class="card pad" id="svcForm" novalidate>
+        <div class="step-label"><span>1</span>Betting company</div>
+        <div class="field"><select class="select input" name="company" id="betCo">${B.companies.map(c => `<option value="${esc(c.code)}" ${c.code === st.company ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+        <div class="step-label"><span>2</span>Customer ID</div>
+        ${benefChips('betting')}
+        <div class="field"><div class="input-group"><input class="input mono" name="customerId" maxlength="30" autocomplete="off" placeholder="Your betting user ID" value="${esc(params.get('id') || '')}"><button type="button" class="btn btn-soft" id="verifyBtn" style="height:48px">Check</button></div>
+          <div class="hint">Find it in your betting account (profile or deposit page). We check the name before you pay.</div><div class="err"></div></div>
+        <div id="verifiedBox"></div>
+        <div class="step-label"><span>3</span>Amount</div>
+        <div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="5" inputmode="numeric" placeholder="${fmt(B.min)} – ${fmt(B.max)}"></div><div class="err"></div>
+          <div class="chips" id="amtChips">${[200, 500, 1000, 2000, 5000].filter(v => v >= B.min && v <= B.max).map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div></div>
+        <label class="check"><input type="checkbox" name="save"> Save this betting ID</label>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="payBtn">Continue</button>
+        <p class="faint" style="font-size:.78rem;margin-top:.8rem;text-align:center"><i class="fa-solid fa-circle-info"></i> 18+ only. Please bet responsibly. Funds go straight to the betting company and can’t be reversed once delivered.</p>
+      </form>
+      <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>Order summary</h3></div><div id="sum"></div></div></aside>
+    </div>`;
+  const form = $('#svcForm');
+  const amt = () => parseInt(form.elements.amount.value || '0', 10);
+  const draw = () => {
+    const a = amt(), fee = B.fee;
+    $$('#amtChips .chip').forEach(c => c.classList.toggle('active', +c.dataset.amt === a));
+    $('#verifiedBox').innerHTML = st.verified ? `<div class="verified"><i class="fa-solid fa-circle-check"></i><div><strong>${esc(st.verified.name)}</strong>${esc(co().name)} account found</div></div>` : '';
+    $('#sum').innerHTML = `<div class="kv"><div><span>Company</span><strong>${esc(co().name)}</strong></div><div><span>Customer ID</span><strong class="mono">${esc(form.elements.customerId.value || '—')}</strong></div><div><span>Account name</span><strong>${esc(st.verified?.name || 'Not checked')}</strong></div><div><span>Amount</span><strong class="mono">${fmt2(a)}</strong></div><div><span>Service fee</span><strong class="mono">${fmt2(fee)}</strong></div></div><div class="total-row"><span>Total</span><strong>${fmt2(a ? a + fee : 0)}</strong></div>`;
+    $('#payBtn').innerHTML = !st.verified ? 'Check customer ID to continue' : a ? `Continue · ${fmt2(a + fee)}` : 'Enter an amount';
+  };
+  const verify = async () => {
+    clearErrors(form);
+    const id = form.elements.customerId.value.trim();
+    if (!/^[A-Za-z0-9_-]{3,30}$/.test(id)) { fieldError(form, 'customerId', 'Enter your betting customer ID.'); return false; }
+    const token = ++st.verifying;
+    const btn = $('#verifyBtn'); setBusy(btn, true, '');
+    try {
+      const r = await api('/verify/betting', { method: 'POST', body: { company: st.company, customerId: id } });
+      if (token !== st.verifying) return false;
+      st.verified = r; draw(); return true;
+    } catch (err) {
+      if (token === st.verifying) { st.verified = null; draw(); fieldError(form, 'customerId', err.message); }
+      return false;
+    } finally { setBusy(btn, false); }
+  };
+  $('#betCo').addEventListener('change', e => { st.company = e.target.value; st.verified = null; st.verifying++; draw(); if (form.elements.customerId.value.trim()) verify(); });
+  form.elements.customerId.addEventListener('input', () => { st.verified = null; st.verifying++; draw(); });
+  form.elements.customerId.addEventListener('change', () => { if (form.elements.customerId.value.trim()) verify(); });
+  $('#verifyBtn').addEventListener('click', verify);
+  $('#amtChips').addEventListener('click', e => { const b = e.target.closest('[data-amt]'); if (!b) return; form.elements.amount.value = b.dataset.amt; draw(); });
+  form.elements.amount.addEventListener('input', draw);
+  bindBenef(form, b => { form.elements.customerId.value = b.number; st.company = b.provider; $('#betCo').value = b.provider; st.verified = null; draw(); verify(); });
+  draw();
+  if (form.elements.customerId.value) verify();
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!st.verified && !(await verify())) return;
+    const a = amt(), c = co();
+    if (!(a >= c.min && a <= c.max)) return fieldError(form, 'amount', `Enter an amount from ${fmt(c.min)} to ${fmt(c.max)}.`);
+    const id = form.elements.customerId.value.trim();
+    checkout({
+      service: 'betting', title: `${c.name} top-up ${fmt(a)}`, amount: a, fee: B.fee,
+      fields: [['Betting company', c.name], ['Customer ID', id], ['Account name', st.verified.name]],
+      payload: { company: c.code, customerId: id, amount: String(a), saveBeneficiary: form.elements.save.checked },
+    });
+  });
+}
+
+/* =====================================================================
    RECHARGE CARD PRINTING
    ===================================================================== */
 function pageRecharge(params) {
   const R = CAT.recharge;
   if (!R || !R.networks.length) {
-    $('#appMain').innerHTML = `<div class="page-head"><div><h1>Recharge cards</h1></div></div><div class="card pad">${emptyState('fa-print', 'Recharge cards are not available right now', 'Please check back later.')}</div>`;
+    $('#appMain').innerHTML = `<div class="page-head"><div><h1>Print recharge card</h1></div></div><div class="card pad">${emptyState('fa-print', 'Recharge cards are not available right now', 'Please check back later.')}</div>`;
     return;
   }
   const st = {
@@ -1621,7 +1702,7 @@ function pageRecharge(params) {
     qty: Math.min(R.maxQuantity, Math.max(1, parseInt(params.get('qty'), 10) || 1)),
   };
   $('#appMain').innerHTML = `
-    <div class="page-head"><div><h1>Recharge cards</h1><p>Buy airtime PINs and print them as cards to sell in your shop or give to family.</p></div></div>
+    <div class="page-head"><div><h1>Print recharge card</h1><p>Buy airtime PINs and print them as cards to sell in your shop or give to family.</p></div></div>
     ${needPinBanner()}
     <div class="two-col">
       <form class="card pad" id="svcForm" novalidate>
@@ -2451,7 +2532,7 @@ async function adminSupport(isStale, params) {
 
 function pageProfile() {
   const benefs = me.beneficiaries || [];
-  const kindIcon = b => b.network ? netLogo(b.network) : svcIcon(b.kind === 'meter' ? 'electricity' : 'cable');
+  const kindIcon = b => b.network ? netLogo(b.network) : svcIcon(b.kind === 'meter' ? 'electricity' : b.kind === 'betting' ? 'betting' : 'cable');
   $('#appMain').innerHTML = `
     <div class="page-head"><div><h1>Profile & settings</h1><p>Manage your details, security and preferences.</p></div></div>
     <div class="two-col">
@@ -3702,7 +3783,7 @@ async function adminServices(isStale) {
         <form id="examForm" novalidate>${CAT.exams.map(e => `<div class="price-row"><span>${esc(e.name)}</span><input class="price-input" name="${esc(e.id)}" value="${s.examPrices[e.id]}" data-digits maxlength="7" inputmode="numeric"></div>`).join('')}
           <button class="btn btn-primary" type="submit" style="margin-top:.8rem">Save exam prices</button></form>
         <div class="divider"></div>
-        <div class="card-head"><h3><i class="fa-solid fa-print" style="color:${SVC.recharge.color};margin-right:.4rem"></i>Recharge cards</h3></div>
+        <div class="card-head"><h3><i class="fa-solid fa-print" style="color:${SVC.recharge.color};margin-right:.4rem"></i>Print recharge card</h3></div>
         <form id="rcForm" novalidate>
           <div class="price-row"><span>Your profit per card (₦, at least 3)</span><input class="price-input" name="profit" value="${s.recharge.profit}" data-digits maxlength="3" inputmode="numeric"></div>
           ${Object.keys(s.recharge.networks).map(n => `<label class="check" style="margin:.35rem 0"><input type="checkbox" name="net_${esc(n)}" ${s.recharge.networks[n] ? 'checked' : ''}> Sell ${esc(n)} cards</label>`).join('')}
@@ -3849,6 +3930,7 @@ async function adminSettings(isStale) {
     ['airtimeDiscount', 'Airtime discount (%)', 'Customers pay this much less than the airtime value.'],
     ['electricityFee', 'Electricity service fee (₦)', 'Added to every electricity payment.'],
     ['cableFee', 'Cable TV service fee (₦)', 'Added to every cable subscription.'],
+    ['bettingFee', 'Betting top-up service fee (₦)', 'Added to every betting top-up (your profit: the provider discount is only 0.05%).'],
     ['minFunding', 'Minimum wallet top-up (₦)', ''], ['maxFunding', 'Maximum wallet top-up (₦)', ''],
     ['tariffPerKwh', 'Electricity tariff (₦ per kWh)', 'Used to estimate units on receipts.'],
     ['fundingFeePercent', 'Card/bank funding charge (%)', 'Added to Paystack payments to cover Paystack’s fee. Match your Paystack pricing.'],

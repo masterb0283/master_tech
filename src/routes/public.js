@@ -10,6 +10,7 @@ import { toNaira } from '../util.js';
 import { publicSellConfig } from './sell.js';
 import provider from '../providers/index.js';
 import { publicRecharge } from '../recharge.js';
+import { publicBetting } from '../betting.js';
 import { paystackEnabled } from '../paystack.js';
 import { assistantAvailable } from '../assistant.js';
 import { publicRewardsConfig, isAgent, agentPrice, airtimeDiscount, electricityFeeKobo } from '../rewards.js';
@@ -30,6 +31,7 @@ export function publicCatalog(user = null) {
     exams: (isAgent(user) ? EXAMS.map(e => ({ ...e, price: toNaira(agentPrice(user, 'exam', e.price * 100, (config.examCosts?.[e.id] || 0) * 100 || null)), normalPrice: e.price })) : EXAMS)
       .filter(e => !provider.supportsExam || provider.supportsExam(e.id)),
     recharge: typeof provider.buyRechargePins === 'function' ? publicRecharge() : null,
+    betting: typeof provider.fundBetting === 'function' ? publicBetting() : null,
   };
 }
 

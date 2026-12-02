@@ -31,6 +31,12 @@ export default {
   },
 
   async buyData() { return { providerRef: await deliver() }; },
+  async verifyBetting({ customerId }) {
+    await latency();
+    if (customerId.startsWith('000')) throw new HttpError(404, 'Betting account not found. Check the customer ID and company.', { field: 'customerId' });
+    return { name: pseudoPick(customerId, NAMES) };
+  },
+  async fundBetting() { return { providerRef: await deliver() }; },
   async buyAirtime() { return { providerRef: await deliver() }; },
 
   async payElectricity({ type, amount }) {

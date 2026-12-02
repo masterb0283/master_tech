@@ -147,6 +147,20 @@ export default {
     return { name: verified(d, 'iuc', 'Smartcard/IUC number'), currentPackage: d.current_package || d.customer_package || packages?.[0]?.[0] || '', dueDate: d.due_date || null };
   },
 
+  /** Betting customer ID check: { name } or a 404 for an unknown ID. */
+  async verifyBetting({ company, customerId }) {
+    const d = await ckCall('APIVerifyBettingV1.asp', { BettingCompany: company, CustomerID: customerId }, { timeoutMs: 20_000 })
+      .catch(err => { throw new HttpError(503, 'We couldn’t check the betting ID right now. Please try again.', { field: 'customerId', extra: { reason: err.message } }); });
+    const name = String(d.customer_name || '').trim();
+    if (!name || /^error|invalid|not.?found|missing/i.test(name)) throw new HttpError(404, 'Betting account not found. Check the customer ID and company.', { field: 'customerId' });
+    return { name };
+  },
+
+  async fundBetting({ company, customerId, amount, ref }) {
+    const d = await placeAndWait('APIBettingV1.asp', { BettingCompany: company, CustomerID: customerId, Amount: amount }, ref);
+    return { providerRef: d.orderid, cost: chargedOf(d) };
+  },
+
   async buyAirtime({ network, phone, amount, ref }) {
     const d = await placeAndWait('APIAirtimeV1.asp', { MobileNetwork: NETWORK_CODES[network], Amount: amount, MobileNumber: phone }, ref);
     const charged = chargedOf(d);

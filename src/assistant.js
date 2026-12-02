@@ -18,6 +18,7 @@ import { publicRewardsConfig } from './rewards.js';
 import { toNaira } from './util.js';
 import provider from './providers/index.js';
 import { publicRecharge } from './recharge.js';
+import { publicBetting } from './betting.js';
 import { giftStatus } from './gift.js';
 
 let client = null;
@@ -200,7 +201,7 @@ export function storeKnowledge() {
 Status: ${config.maintenance ? 'MAINTENANCE: purchases are paused for a few minutes.' : 'open.'}${off.length ? ` Temporarily paused services: ${off.join(', ')}.` : ''}${config.announcement ? `\nCurrent announcement: ${config.announcement}` : ''}
 
 App links (use only these):
-- [Dashboard](#app), [Wallet / fund wallet](#app/fund), [Transactions](#app/history), [Buy data](#app/data), [Buy airtime](#app/airtime), [Electricity](#app/electricity), [Cable TV](#app/cable), [Exam PINs](#app/exam), [Recharge cards](#app/recharge), [Sell airtime](#app/sell), [Earn & rewards](#app/earn), [Refer & earn](#app/referrals), [Settings (profile, password, PIN)](#app/profile), [Help & support](#app/support) (customers report a problem there, or from an order's receipt with "Problem with this order? Report it"; replies come by email and on that page), [About us](#app/about)
+- [Dashboard](#app), [Wallet / fund wallet](#app/fund), [Transactions](#app/history), [Buy data](#app/data), [Buy airtime](#app/airtime), [Electricity](#app/electricity), [Cable TV](#app/cable), [Exam PINs](#app/exam), [Fund betting](#app/betting), [Print recharge card](#app/recharge), [Sell airtime](#app/sell), [Earn & rewards](#app/earn), [Refer & earn](#app/referrals), [Settings (profile, password, PIN)](#app/profile), [Help & support](#app/support) (customers report a problem there, or from an order's receipt with "Problem with this order? Report it"; replies come by email and on that page), [About us](#app/about)
 - For visitors who are not signed in: [Create account](#signup), [Log in](#login), [Forgot password](#forgot), [Prices](#pricing)
 
 Accounts:
@@ -226,6 +227,8 @@ Cable TV (monthly, plus a ${naira(f.cableFee)} service fee): ${Object.entries(CA
 
 Exam PINs: ${EXAMS.map(e => `${e.name} ${naira(e.price)}`).join(', ')}. JAMB needs the 10-digit profile code. PINs show on the receipt and in Transactions.
 
+${bettingKnowledge()}
+
 ${rechargeKnowledge()}
 
 Airtime to cash (selling airtime):
@@ -246,11 +249,17 @@ Orders, failures and refunds:
 Human support: WhatsApp ${s.whatsapp ? `[chat on WhatsApp](https://wa.me/${s.whatsapp})` : ''} · phone ${s.phone} · email ${s.email}. Include the transaction reference when contacting support.`;
 }
 
+function bettingKnowledge() {
+  if (config.services.betting === false || typeof provider.fundBetting !== 'function') return 'Betting top-ups: not available right now.';
+  const b = publicBetting();
+  return `Fund betting ([Fund betting](#app/betting)): customers top up their betting account at ${b.companies.map(c => c.name).join(', ')} from the wallet. They choose the company, enter their betting customer ID (shown in their betting account's profile or deposit page), and the account name is checked before paying. Amount ${naira(b.min)} to ${naira(b.max)} per top-up, plus a ${naira(b.fee)} service fee. Funds go straight to the betting company and can't be reversed once delivered. 18+ only; encourage responsible betting and never encourage anyone to gamble.`;
+}
+
 function rechargeKnowledge() {
   if (config.services.recharge === false || typeof provider.buyRechargePins !== 'function') return 'Recharge card printing: not available right now.';
   const r = publicRecharge();
   const prices = r.networks.map(n => `${n}: ` + r.values.map(v => `₦${v} card ${naira(r.prices[n][v])}`).join(', ')).join('; ');
-  return `Recharge card printing ([Recharge cards](#app/recharge)): buy airtime recharge PINs (₦100, ₦200 or ₦500 cards, 1 to ${r.maxQuantity} at a time) to print, sell in a shop or give to family. Price per card: ${prices}. After paying, the PINs and serial numbers show on the receipt with a Print cards button that prints them as cut-out cards (or saves them as a PDF). They stay in Transactions to print again. Each PIN works once: keep printed cards safe. To load a card: MTN *311*PIN#, Glo *123*PIN#, Airtel *126*PIN#, 9mobile *222*PIN#.`;
+  return `Recharge card printing ([Print recharge card](#app/recharge)): buy airtime recharge PINs (₦100, ₦200 or ₦500 cards, 1 to ${r.maxQuantity} at a time) to print, sell in a shop or give to family. Price per card: ${prices}. After paying, the PINs and serial numbers show on the receipt with a Print cards button that prints them as cut-out cards (or saves them as a PDF). They stay in Transactions to print again. Each PIN works once: keep printed cards safe. To load a card: MTN *311*PIN#, Glo *123*PIN#, Airtel *126*PIN#, 9mobile *222*PIN#.`;
 }
 
 /** What the assistant may know about this customer. */

@@ -7,6 +7,7 @@ import { debitWallet, getTxn, getUser, publicTxn, publicUser } from '../ledger.j
 import { sendReceipt } from '../alerts.js';
 import { agentPrice, airtimeDiscount, electricityFeeKobo, awardForPurchase } from '../rewards.js';
 import { NETWORKS, DISCOS, CABLE, EXAMS } from '../catalog.js';
+import { bettingCompany } from '../betting.js';
 import { RECHARGE_VALUES, RECHARGE_MAX_QTY, rechargeCostKobo, rechargePriceKobo, rechargeNetworkOn, rechargeSecret } from '../recharge.js';
 import { HttpError, bad, isPhone, normalizePhone, maskPhone, newId, now, parseAmount, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
@@ -29,6 +30,18 @@ function meterType(v) { return v === 'postpaid' ? 'postpaid' : 'prepaid'; }
 router.post('/verify/meter', verifyLimit, async (req, res) => {
   const disco = discoOf(req.body?.disco), meter = meterOf(req.body?.meter), type = meterType(req.body?.type);
   res.json(await provider.verifyMeter({ disco: disco.id, meter, type }));
+});
+function bettingOf(b) {
+  const co = bettingCompany(String(b?.company || ''));
+  if (!co) throw bad('Choose a betting company.', 'company');
+  if (typeof provider.fundBetting !== 'function') throw new HttpError(503, 'Betting top-ups are not available right now.', { code: 'SERVICE_OFF' });
+  const customerId = String(b?.customerId || '').trim();
+  if (!/^[A-Za-z0-9_-]{3,30}$/.test(customerId)) throw bad('Enter your betting customer ID (user ID) as shown in your betting account.', 'customerId');
+  return { co, customerId };
+}
+router.post('/verify/betting', verifyLimit, async (req, res) => {
+  const { co, customerId } = bettingOf(req.body);
+  res.json(await provider.verifyBetting({ company: co.code, customerId }));
 });
 router.post('/verify/smartcard', verifyLimit, async (req, res) => {
   const prov = cableOf(req.body?.provider), iuc = iucOf(req.body?.iuc);
@@ -133,6 +146,21 @@ const builders = {
         const r = await provider.buyExamPins({ exam, quantity, profileCode, phone: user.phone, ref });
         return { providerRef: r.providerRef, cost: r.cost, secret: { label: quantity > 1 ? `${exam.short} PINs` : `${exam.short} PIN`, values: r.pins.map(p => `PIN ${p.pin} · S/N ${p.serial}`) } };
       },
+    };
+  },
+
+  async betting(b, user) {
+    const { co, customerId } = bettingOf(b);
+    const amount = parseAmount(b.amount);
+    if (!(amount >= co.min && amount <= co.max)) throw bad(`Enter an amount from ₦${co.min.toLocaleString()} to ₦${co.max.toLocaleString()}.`, 'amount');
+    const customer = await provider.verifyBetting({ company: co.code, customerId }); // never fund an unknown account
+    return {
+      title: `${co.name} top-up ₦${amount.toLocaleString()}`, amountKobo: toKobo(amount), feeKobo: toKobo(Number(config.fees.bettingFee) || 0),
+      fields: [['Betting company', co.name], ['Customer ID', customerId], ['Account name', customer.name], ['Amount', `₦${amount.toLocaleString()}`]],
+      again: `app/betting?company=${encodeURIComponent(co.code)}&id=${encodeURIComponent(customerId)}`,
+      beneficiary: { kind: 'betting', number: customerId, provider: co.code, label: `${co.name} · ${customerId}` },
+      costKobo: Math.round(toKobo(amount) * (co.rate || 1)),
+      fulfil: async ref => { const r = await provider.fundBetting({ company: co.code, customerId, amount, phone: user.phone, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
     };
   },
 

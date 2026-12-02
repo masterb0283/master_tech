@@ -51,6 +51,8 @@ globalThis.fetch = async (url, opts) => {
   if (ep === 'APIWalletBalanceV1.asp') return json({ date: 'x', id: 'CKTEST1', balance: '12345.50' });
   if (ep === 'APIVerifyElectricityV1.asp') return json({ customer_name: p.MeterNo.startsWith('000') ? 'INVALID_METERNO' : 'ADEBAYO OGUNLEYE' });
   if (ep === 'APIVerifyCableTVV1.asp') return json({ customer_name: 'CHIOMA EZE' });
+  if (ep === 'APIVerifyBettingV1.asp') return json({ customer_name: p.CustomerID === '999' ? 'Error, Invalid Customer ID' : 'BALOGUN SUNDAY (BKwise)' });
+  if (ep === 'APIBettingCompaniesV2.asp') return json({ BETTING_COMPANY: [{ PRODUCT_CODE: 'BET9JA', PRODUCT_DESCRIPTION: 'Bet9ja', PRODUCT_DISCOUNT_AMOUNT: '0.9995', MINAMOUNT: '100', MAXAMOUNT: '5000' }, { PRODUCT_CODE: 'prd-sporty-bet', PRODUCT_DESCRIPTION: 'Sporty Bet', PRODUCT_DISCOUNT_AMOUNT: '0.9995', MINAMOUNT: '100', MAXAMOUNT: '5000' }] });
   if (ep === 'APIQueryV1.asp') return json(orders.get(p.RequestID) || { status: 'INVALID_REQUESTID' });
   // purchases
   const reply = nextBuy ? nextBuy(p, ep) : { orderid: 'O' + p.RequestID, statuscode: '200', status: 'ORDER_COMPLETED' };
@@ -257,4 +259,17 @@ test('recharge cards: PINs come back for printing, priced at ClubKonnect cost + 
   assert.equal(done.status, 'success');
   assert.deepEqual(done.secret.cards.map(c => c.pin), ['14819613681469924', '14819613681469925']);
   nextBuy = null;
+});
+
+test('betting: the ID is checked with ClubKonnect, then the right company, ID and amount are sent', async () => {
+  const bad = await owner('/purchase', { method: 'POST', body: { service: 'betting', company: 'BET9JA', customerId: '999', amount: '500', pin: '2580' } });
+  assert.equal(bad.status, 404, 'invalid ID refused before paying');
+  nextBuy = null;
+  const r = await owner('/purchase', { method: 'POST', body: { service: 'betting', company: 'BET9JA', customerId: '57025731', amount: '1000', pin: '2580' } });
+  assert.equal(r.status, 200);
+  const sent = calls.filter(c => c.ep === 'APIBettingV1.asp').at(-1).p;
+  assert.deepEqual([sent.BettingCompany, sent.CustomerID, sent.Amount, sent.RequestID], ['BET9JA', '57025731', '1000', r.data.transaction.ref]);
+  assert.ok(r.data.transaction.fields.some(([k, v]) => k === 'Account name' && /BALOGUN/.test(v)));
+  const cat = (await owner('/catalog')).data.betting;
+  assert.ok(cat.companies.some(c => c.code === 'prd-sporty-bet' && c.name === 'Sporty Bet'), 'company list from the sync');
 });

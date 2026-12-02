@@ -39,7 +39,7 @@ const DEFAULTS = {
 /* ---- validation rules: [min, max] for numbers ---- */
 const FEE_RULES = {
   welcomeBonus: [0, 100_000], welcomeReferrals: [0, 20], welcomeMinSpend: [0, 1_000_000], referralBonus: [0, 100_000], referralMinSpend: [0, 1_000_000], airtimeDiscount: [0, 0.2],
-  electricityFee: [0, 10_000], cableFee: [0, 10_000], minFunding: [50, 1_000_000], maxFunding: [100, 50_000_000], tariffPerKwh: [1, 10_000],
+  electricityFee: [0, 10_000], cableFee: [0, 10_000], bettingFee: [0, 1_000], minFunding: [50, 1_000_000], maxFunding: [100, 50_000_000], tariffPerKwh: [1, 10_000],
   fundingFeePercent: [0, 10], fundingFeeFlat: [0, 1_000], fundingFeeWaiveBelow: [0, 1_000_000], fundingFeeCap: [0, 100_000],
 };
 const SUPPORT_RULES = { phone: 40, email: 120, whatsapp: 20, address: 120 };
@@ -211,6 +211,7 @@ function apply(s) {
   config.assistantEnabled = s.assistantEnabled ?? DEFAULTS.assistantEnabled;
   config.providerExams = Array.isArray(s.providerExams) ? s.providerExams : null; // set by the provider sync
   config.examCosts = s.examCosts || {};
+  config.bettingCompanies = Array.isArray(s.bettingCompanies) ? s.bettingCompanies : null; // set by the provider sync
   config.savings = { ...clone(DEFAULTS.savings), ...(s.savings || {}) };
   const rw = s.rewards || {};
   config.rewards = {

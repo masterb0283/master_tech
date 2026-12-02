@@ -48,6 +48,7 @@ const config = {
     airtimeDiscount: num(env.AIRTIME_DISCOUNT, 0.02),
     electricityFee: num(env.ELECTRICITY_FEE, 100),
     cableFee: num(env.CABLE_FEE, 100),
+    bettingFee: num(env.BETTING_FEE, 20), // ₦ service fee per betting top-up (ClubKonnect's own discount is only 0.05%)
     minFunding: num(env.MIN_FUNDING, 100),
     maxFunding: num(env.MAX_FUNDING, 1_000_000),
     tariffPerKwh: num(env.TARIFF_PER_KWH, 209.5),
@@ -69,7 +70,7 @@ const config = {
   adminSessionMinutes: Math.max(5, num(env.ADMIN_SESSION_MINUTES, 15)),
   adminIps: str(env.ADMIN_IPS, '').split(',').map(s => s.trim()).filter(Boolean),
   // Editable from Admin › Settings at runtime (these are the defaults)
-  services: { data: true, airtime: true, electricity: true, cable: true, exam: true, recharge: true },
+  services: { data: true, airtime: true, electricity: true, cable: true, exam: true, recharge: true, betting: true },
   // Recharge card printing: your profit per card (at least ₦3), which networks are sold, and the provider's cost
   // rates (filled in by Sync from ClubKonnect; null = the built-in rates in src/recharge.js).
   recharge: { profit: Math.max(3, num(env.RECHARGE_PROFIT, 3)), networks: { MTN: true, Glo: true, Airtel: true, '9mobile': true }, rates: null },

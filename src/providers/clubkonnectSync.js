@@ -47,9 +47,9 @@ export function sellingPrice(costNaira, { markupPercent, minProfit }) {
  *   ones are only raised if they would sell below cost).
  */
 export async function syncFromClubKonnect({ markupPercent = 5, minProfit = 10, updatePrices = false } = {}) {
-  const [plansData, cableData, waecData, jambData, epinData] = await Promise.all([
+  const [plansData, cableData, waecData, jambData, epinData, betData] = await Promise.all([
     list('APIDatabundlePlansV2.asp'), list('APICableTVPackagesV2.asp'), list('APIWAECPackagesV2.asp').catch(() => null), list('APIJAMBPackagesV2.asp').catch(() => null),
-    list('APIEPINDiscountV2.asp').catch(() => null),
+    list('APIEPINDiscountV2.asp').catch(() => null), list('APIBettingCompaniesV2.asp').catch(() => null),
   ]);
   const opts = { markupPercent, minProfit };
   const summary = { plansAdded: 0, plansUpdated: 0, plansHidden: 0, cablePackages: 0, exams: [] };
@@ -130,6 +130,15 @@ export async function syncFromClubKonnect({ markupPercent = 5, minProfit = 10, u
       if (network && r > 0.5 && r <= 1) rates[network] = r;
     }
     if (Object.keys(rates).length) { save('rechargeRates', rates); summary.rechargeRates = rates; }
+
+    /* ---- Betting companies: codes, names, rates and limits ---- */
+    const betList = Array.isArray(betData) ? betData : (betData?.BETTING_COMPANY || betData?.BETTING_TYPE || betData?.PRODUCT || Object.values(betData || {}).find(Array.isArray) || []);
+    const companies = betList.map(x => ({
+      code: String(x.PRODUCT_CODE || x.ID || x.CODE || '').trim(), name: String(x.PRODUCT_DESCRIPTION || x.PRODUCT_NAME || x.NAME || '').trim(),
+      rate: Number(x.PRODUCT_DISCOUNT_AMOUNT) > 0.5 && Number(x.PRODUCT_DISCOUNT_AMOUNT) <= 1 ? Number(x.PRODUCT_DISCOUNT_AMOUNT) : 1,
+      min: Number(x.MINAMOUNT) > 0 ? Number(x.MINAMOUNT) : 100, max: Number(x.MAXAMOUNT) > 0 ? Number(x.MAXAMOUNT) : 5000,
+    })).filter(c => c.code && c.name);
+    if (companies.length) { save('bettingCompanies', companies); summary.bettingCompanies = companies.length; }
     save('clubkonnectSync', { at: now(), markupPercent, minProfit, ...summary });
   });
 
