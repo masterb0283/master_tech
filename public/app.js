@@ -3989,6 +3989,7 @@ async function adminSettings(isStale) {
             <div><span>Customer sessions</span><strong>${info.sessionDays} days, auto-extended</strong></div>
             <div><span>Daily backups kept</span><strong>${info.backupKeep || 'Off'}</strong></div>
             <div><span>Payments</span><strong>${info.demoMode ? '<span class="pill pending">Demo (simulated)</span>' : '<span class="pill success">Active</span>'}</strong></div>
+            <div><span>Paystack webhook</span><strong>${(w => !w ? '<span class="pill pending">Nothing received yet</span>' : w.badAt && (!w.okAt || w.badAt > w.okAt) ? '<span class="pill failed" title="Paystack’s signing secret doesn’t match PAYSTACK_WEBHOOK_SECRET on the server">Wrong secret · ' + esc(timeAgo(w.badAt)) + '</span>' : '<span class="pill success">Working · last ' + esc(timeAgo(w.okAt)) + '</span>')(info.paystackWebhook)}</strong></div>
             <div><span>VTU provider</span><strong>${esc(info.provider)}</strong></div>
           </div>
           <p class="faint" style="font-size:.78rem">These are set in the server’s <code>.env</code> file, so a stolen admin login can’t switch them off. See the README.</p>

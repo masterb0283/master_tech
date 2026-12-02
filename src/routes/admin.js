@@ -103,6 +103,7 @@ router.get('/settings', (_req, res) => res.json({
     mailProvider: config.mail.provider, mailLive: mailIsLive(), adminSessionMinutes: config.adminSessionMinutes,
     adminIps: config.adminIps, secureCookies: config.secureCookies, sessionDays: config.sessionDays, backupKeep: config.backupKeep,
     readiness: readinessChecks(),
+    paystackWebhook: (() => { try { return JSON.parse(get(`SELECT value FROM settings WHERE key = 'paystackWebhook'`)?.value || 'null'); } catch { return null; } })(),
   },
 }));
 router.patch('/settings', (req, res) => {

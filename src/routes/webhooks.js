@@ -7,7 +7,7 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import config from '../config.js';
-import { get, tx } from '../db.js';
+import { get, run, tx } from '../db.js';
 import { creditWallet } from '../ledger.js';
 import { HttpError, toKobo } from '../util.js';
 import { validWebhook, confirmPayment } from '../paystack.js';
@@ -15,9 +15,25 @@ import { validWebhook, confirmPayment } from '../paystack.js';
 const router = Router();
 
 /** Paystack: charge.success → confirm the payment with Paystack directly, then credit the wallet (once). */
+/** Remembers the last Paystack webhook (good or with a wrong signature) so Admin › Settings can show it works. */
+function noteWebhook(patch) {
+  try {
+    const cur = JSON.parse(get(`SELECT value FROM settings WHERE key = 'paystackWebhook'`)?.value || '{}');
+    run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('paystackWebhook', ?, ?, 'paystack')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, JSON.stringify({ ...cur, ...patch }), new Date().toISOString());
+  } catch { /* never block a webhook */ }
+}
+
 router.post('/paystack', async (req, res) => {
-  if (!validWebhook(req)) throw new HttpError(401, 'Invalid signature.');
+  const signed = !!(req.get('paystack-signature') || req.get('x-paystack-signature'));
+  if (!validWebhook(req)) {
+    // Signed by Paystack but not with our secret: the PAYSTACK_WEBHOOK_SECRET on the server doesn't match.
+    if (signed) { console.warn('[paystack] webhook rejected: signature does not match PAYSTACK_WEBHOOK_SECRET'); noteWebhook({ badAt: new Date().toISOString() }); }
+    throw new HttpError(401, 'Invalid signature.');
+  }
   const { event, data } = req.body || {};
+  console.log(`[paystack] webhook ${event || '?'}${data?.reference ? ' ' + data.reference : ''}`);
+  noteWebhook({ okAt: new Date().toISOString(), event: event || null });
   if (event === 'charge.success' && data?.reference) {
     try { await confirmPayment(String(data.reference)); } catch (err) { console.error('[paystack] webhook confirm failed:', err.message); }
   }
