@@ -213,7 +213,80 @@ db.exec(`CREATE TABLE IF NOT EXISTS avatars (
   data       BLOB NOT NULL,
   updated_at TEXT NOT NULL
 )`);
-addColumn('users', 'avatar_at', 'TEXT'); // when the profile photo last changed (null = no photo)
+addColumn('users', 'avatar_at', 'TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS notifications (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL DEFAULT 'info',
+  title      TEXT NOT NULL,
+  body       TEXT NOT NULL DEFAULT '',
+  link       TEXT,
+  read_at    TEXT,
+  created_at TEXT NOT NULL
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at)');
+db.exec(`CREATE TABLE IF NOT EXISTS reviews (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  location   TEXT,
+  text       TEXT NOT NULL,
+  rating     INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  active     INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS promos (
+  code              TEXT PRIMARY KEY,
+  kind              TEXT NOT NULL CHECK (kind IN ('percent','fixed')),
+  value             REAL NOT NULL,
+  max_discount_kobo INTEGER,
+  min_order_kobo    INTEGER NOT NULL DEFAULT 0,
+  services          TEXT,
+  max_uses          INTEGER,
+  per_user          INTEGER,
+  starts_at         TEXT,
+  ends_at           TEXT,
+  active            INTEGER NOT NULL DEFAULT 1,
+  note              TEXT,
+  created_at        TEXT NOT NULL
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS promo_uses (
+  id            TEXT PRIMARY KEY,
+  code          TEXT NOT NULL,
+  user_id       TEXT NOT NULL,
+  txn_id        TEXT NOT NULL,
+  discount_kobo INTEGER NOT NULL,
+  created_at    TEXT NOT NULL
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_promo_uses_code ON promo_uses(code, user_id)');
+db.exec(`CREATE TABLE IF NOT EXISTS passkeys (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cred_id      TEXT NOT NULL UNIQUE,
+  public_key   BLOB NOT NULL,
+  counter      INTEGER NOT NULL DEFAULT 0,
+  transports   TEXT,
+  name         TEXT,
+  created_at   TEXT NOT NULL,
+  last_used_at TEXT
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS known_devices (
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  device_hash TEXT NOT NULL,
+  ua          TEXT,
+  ip          TEXT,
+  first_seen  TEXT NOT NULL,
+  last_seen   TEXT NOT NULL,
+  PRIMARY KEY (user_id, device_hash)
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS push_subs (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint   TEXT NOT NULL UNIQUE,
+  p256dh     TEXT NOT NULL,
+  auth       TEXT NOT NULL,
+  ua         TEXT,
+  created_at TEXT NOT NULL
+)`); // when the profile photo last changed (null = no photo)
 addColumn('users', 'email_receipts', 'INTEGER NOT NULL DEFAULT 1'); // 0 = customer turned receipt emails off
 db.exec(`CREATE TABLE IF NOT EXISTS tickets (
   id          TEXT PRIMARY KEY,

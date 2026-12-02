@@ -1,4 +1,5 @@
 import path from 'node:path';
+import fs from 'node:fs';
 import express from 'express';
 import config from './src/config.js';
 import { db, get } from './src/db.js';
@@ -21,6 +22,8 @@ import { startPendingChecker } from './src/pending.js';
 import { startPaymentReconciler } from './src/paystack.js';
 import { startAlerts } from './src/alerts.js';
 import supportRoutes from './src/routes/support.js';
+import passkeyRoutes from './src/routes/passkeys.js';
+import transferRoutes from './src/routes/transfer.js';
 import importDbRoutes from './src/routes/importDb.js';
 
 export const app = express();
@@ -37,12 +40,14 @@ api.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 api.use('/system/import-db', importDbRoutes); // one-time database move to a new server (off unless IMPORT_TOKEN is set)
 api.use('/', publicRoutes);
 api.use('/auth', authRoutes);
+api.use('/', passkeyRoutes);  // /passkeys (signed in) and /auth/passkey (log in with fingerprint)
 api.use('/webhooks', webhookRoutes);
 api.use('/admin-auth', adminAuthRoutes); // unlock / lock the admin panel
 api.use('/admin', adminRoutes);
 api.use('/', assistantRoutes); // /assistant/chat              (visitors and customers)
 api.use('/', sellRoutes);      // /sell-airtime                  (auth required)
 api.use('/', extrasRoutes);    // /loan, /savings (Save & Earn)  (auth required)
+api.use('/', transferRoutes);  // /transfer (send money)       (auth required)
 api.use('/', supportRoutes);   // /support (help requests)      (auth required)
 api.use('/', serviceRoutes);   // /verify/*, /purchase   (auth required)
 api.use('/', accountRoutes);   // /me, /dashboard, /transactions, /referrals, /wallet (auth required)
@@ -51,13 +56,44 @@ app.use('/api', api);
 
 /* ---------------- Frontend ---------------- */
 const publicDir = path.join(config.root, 'public');
+
+// The page itself, with link-preview tags (WhatsApp, Facebook, X, Google) pointing at this site's real address.
+const escAttr = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+let pageCache = null;
+function renderPage() {
+  if (pageCache && config.isProd) return pageCache;
+  const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+  const url = config.publicUrl, title = `${config.brand} — Cheap Data, Airtime, Electricity & Cable TV`;
+  const desc = 'Buy cheap data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity and DStv/GOtv bills, get exam PINs and fund betting in seconds. Instant delivery, automatic refunds.';
+  const org = { '@context': 'https://schema.org', '@type': 'Organization', name: config.brand, url, logo: `${url}/icons/icon-512.png`,
+    contactPoint: { '@type': 'ContactPoint', telephone: config.support.phone, email: config.support.email, contactType: 'customer support', areaServed: 'NG' } };
+  const tags = [
+    `<link rel="canonical" href="${escAttr(url)}/">`,
+    '<meta property="og:type" content="website">', `<meta property="og:site_name" content="${escAttr(config.brand)}">`,
+    `<meta property="og:title" content="${escAttr(title)}">`, `<meta property="og:description" content="${escAttr(desc)}">`,
+    `<meta property="og:url" content="${escAttr(url)}/">`, `<meta property="og:image" content="${escAttr(url)}/images/og-image.jpg">`,
+    '<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">', '<meta property="og:locale" content="en_NG">',
+    '<meta name="twitter:card" content="summary_large_image">', `<meta name="twitter:title" content="${escAttr(title)}">`,
+    `<meta name="twitter:description" content="${escAttr(desc)}">`, `<meta name="twitter:image" content="${escAttr(url)}/images/og-image.jpg">`,
+    `<script type="application/ld+json">${JSON.stringify(org).replace(/</g, '\\u003c')}</script>`,
+  ].join('\n');
+  pageCache = html.replace('</head>', `${tags}\n</head>`);
+  return pageCache;
+}
+const sendPage = (_req, res) => res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }).send(renderPage());
+app.get('/', sendPage);
+app.get('/index.html', sendPage);
+app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${config.publicUrl}/sitemap.xml\n`));
+app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${escAttr(config.publicUrl)}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url></urlset>\n`));
+app.get('/favicon.ico', (_req, res) => res.set('Cache-Control', 'public, max-age=86400').sendFile(path.join(publicDir, 'icons', 'icon-192.png')));
+
 app.use(express.static(publicDir, {
-  index: 'index.html',
+  index: false,
   // Pages, scripts and styles are always revalidated (cheap 304s) so a new release is picked up at once;
   // icons can be cached for a day.
   setHeaders: (res, file) => res.set('Cache-Control', /\.(png|svg|ico|jpe?g|webp)$/.test(file) ? 'public, max-age=86400' : 'no-cache'),
 }));
-app.use((req, res, next) => (req.method === 'GET' ? res.sendFile(path.join(publicDir, 'index.html')) : next()));
+app.use((req, res, next) => (req.method === 'GET' && !req.path.startsWith('/api/') ? sendPage(req, res) : next()));
 
 /* ---------------- Errors ---------------- */
 // eslint-disable-next-line no-unused-vars

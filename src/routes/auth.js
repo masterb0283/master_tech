@@ -12,6 +12,7 @@ import { creditWallet, getUser, publicUser } from '../ledger.js';
 import { HttpError, bad, cleanName, isEmail, isPhone, normalizePhone, newId, now, toKobo, firstName } from '../util.js';
 import { notify } from '../notify.js';
 import { tgAlert } from '../telegram.js';
+import { afterLogin } from '../devices.js';
 
 const router = Router();
 const authLimit = rateLimit({ name: 'auth', windowMs: 15 * 60_000, max: 25 });
@@ -280,6 +281,7 @@ router.post('/login', authLimit, async (req, res) => {
   if (user.status === 'deleted') throw new HttpError(401, 'Incorrect email/phone or password.');
   if (user.status !== 'active') throw new HttpError(403, 'This account has been suspended. Contact support.');
   createSession(res, user.id, req);
+  afterLogin(user, req, 'password', res);
   res.json({ user: publicUser(getUser(user.id)) });
 });
 

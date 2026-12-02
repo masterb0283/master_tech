@@ -14,6 +14,7 @@ import { now } from './util.js';
 import { checkPrices } from './priceGuard.js';
 import { emailBackup } from './backupMail.js';
 import { tgAlert } from './telegram.js';
+import { inbox } from './inbox.js';
 
 const STATE_KEY = 'alertState';
 const getState = () => { try { return JSON.parse(get('SELECT value FROM settings WHERE key = ?', STATE_KEY)?.value || '{}'); } catch { return {}; } };
@@ -66,9 +67,13 @@ export async function sendDailyReport({ force = false } = {}) {
 /** Emails the customer a receipt for a successful purchase or top-up (never throws). */
 export function sendReceipt(txnId) {
   try {
-    if (!config.alerts.receipts) return;
     const t = get('SELECT * FROM transactions WHERE id = ?', txnId);
     if (!t || t.status !== 'success') return;
+    const amt = '₦' + (t.total_kobo / 100).toLocaleString('en-NG', { maximumFractionDigits: 2 });
+    inbox(t.user_id, t.direction === 'credit'
+      ? { title: `Wallet funded: +${amt}`, body: `${t.title} · Ref ${t.ref}`, link: 'app/history', kind: 'deposit' }
+      : { title: `Successful: ${t.title}`, body: `${amt} · Ref ${t.ref}`, link: 'app/history', kind: 'order' });
+    if (!config.alerts.receipts) return;
     const u = get('SELECT name, email, email_verified_at, email_receipts FROM users WHERE id = ?', t.user_id);
     if (!u?.email || !u.email_verified_at || u.email_receipts === 0) return;
     mailReceipt(u.email, String(u.name).split(' ')[0], publicTxn(t)).catch(() => {});

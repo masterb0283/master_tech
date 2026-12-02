@@ -35,6 +35,9 @@ const config = {
     email: str(env.SUPPORT_EMAIL, 'support@example.com'),
     whatsapp: str(env.SUPPORT_WHATSAPP, '2348000000000'),
     address: str(env.SUPPORT_ADDRESS, 'Lagos, Nigeria'),
+    // Optional trust details shown in the footer / About us (empty = hidden)
+    cac: str(env.CAC_NUMBER, ''), instagram: str(env.SOCIAL_INSTAGRAM, ''), facebook: str(env.SOCIAL_FACEBOOK, ''),
+    twitter: str(env.SOCIAL_X, ''), tiktok: str(env.SOCIAL_TIKTOK, ''),
   },
   fees: {
     welcomeBonus: num(env.WELCOME_BONUS, 1000),
@@ -116,6 +119,8 @@ const config = {
     },
   },
   // AI customer assistant. Hidden until the chosen AI service has a key; admins can also switch it off.
+  // Send money between customers (₦): per transfer and per day.
+  transfer: { enabled: bool(env.TRANSFER_ENABLED, true), min: num(env.TRANSFER_MIN, 50), max: num(env.TRANSFER_MAX, 50_000), daily: num(env.TRANSFER_DAILY, 100_000) },
   // Owner alerts and customer receipts (Admin › Settings › Alerts & emails).
   alerts: {
     lowBalance: num(env.ALERT_LOW_BALANCE, 5000), // email the owner when the VTU provider wallet drops below this (₦, 0 = off)

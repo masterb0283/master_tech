@@ -1,7 +1,7 @@
 // MASTER_TECH service worker: makes the app installable and lets the shell open offline.
 // Network-first for everything, so users always get the latest version when online.
 // API calls (/api/*) are never cached: balances and orders must always be live.
-const CACHE = 'mt-shell-v1';
+const CACHE = 'mt-shell-v2';
 const SHELL = ['/', '/styles.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', e => {
@@ -26,4 +26,21 @@ self.addEventListener('fetch', e => {
       })
       .catch(() => caches.match(req.mode === 'navigate' ? '/' : req).then(r => r || caches.match('/'))),
   );
+});
+
+// Push notifications: show them even when the site is closed, and open the right page when tapped.
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'MASTER_TECH', body: e.data && e.data.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'MASTER_TECH', {
+    body: d.body || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', tag: d.tag, data: { url: d.url || '/#app' },
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || '/#app', self.location.origin).href;
+  e.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    for (const c of list) if (c.url.startsWith(self.location.origin)) { c.navigate(url).catch(() => {}); return c.focus(); }
+    return clients.openWindow(url);
+  }));
 });

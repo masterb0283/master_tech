@@ -296,6 +296,24 @@ be changed in Admin › Settings; set friends to 0 to pay the gift straight away
 All of it is set in Admin › Settings › Alerts & emails, which also has buttons to check the balance and send the summary now.
 Emails need `MAIL_PROVIDER` set up (otherwise they are printed in the server log). Links in emails use `PUBLIC_URL`.
 
+## Notifications, fingerprint login, promo codes, send money, reviews
+
+- **Notification bell** (top bar): orders delivered, wallet funded, refunds, bonuses, transfers, support replies,
+  security notices. **Phone notifications** (Settings) send the same as push notifications to the phone/computer,
+  using `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` (generate with `npx web-push generate-vapid-keys`). On iPhone, the
+  site must be added to the Home Screen first (Safari 16.4+).
+- **Fingerprint / Face ID login** (passkeys, Settings › Fingerprint / Face ID login). Tied to the address in
+  `PUBLIC_URL`: after moving to a new domain, customers set it up again. Purchases still need the PIN.
+- **New-device alerts**: signing in from a browser the account hasn't used before emails + notifies the customer.
+- **Promo codes** (Admin › Promos): % (with a cap) or fixed ₦ off, per service, minimum order, dates, total and
+  per-customer limits. Failed/refunded orders don't use a code. Customers enter it on the confirm screen.
+- **Send money** (wallet to wallet, free): by phone, email or Customer ID, name shown before sending, PIN required.
+  Limits `TRANSFER_MIN` (₦50), `TRANSFER_MAX` (₦50,000), `TRANSFER_DAILY` (₦100,000).
+- **Customer reviews** (Admin › Settings › Customer reviews) appear on the home page once you add one.
+  **Trust details** (Admin › Settings › Support contacts): CAC number and social links in the footer / About us.
+- **SEO and sharing**: link-preview tags (WhatsApp/Facebook/X) with `/images/og-image.jpg`, `robots.txt`,
+  `sitemap.xml` and organisation data for Google, all using `PUBLIC_URL`.
+
 ## Telegram alerts
 
 Instant alerts on the owner's phone (they never land in spam). Setup:

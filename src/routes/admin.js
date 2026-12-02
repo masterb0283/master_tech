@@ -25,6 +25,8 @@ import { readinessChecks } from '../readiness.js';
 import { HttpError, bad, isEmail, isPhone, normalizePhone, cleanName, likeEscape, newId, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
 import { publicTelegram, startLink, finishLink, updateTelegram, unlinkTelegram, testTelegram } from '../telegram.js';
+import { inbox } from '../inbox.js';
+import { listPromos, savePromo, cleanCode } from '../promos.js';
 
 const router = Router();
 const SVC_SQL = SERVICES.map(s => "'" + s + "'").join(','); // purchase services, for counting real orders
@@ -59,6 +61,38 @@ router.get('/overview', (_req, res) => {
   });
 });
 
+/* ---------------- Customer reviews (shown on the home page) ---------------- */
+router.get('/reviews', (_req, res) => res.json({ reviews: all('SELECT * FROM reviews ORDER BY created_at DESC') }));
+router.post('/reviews', (req, res) => {
+  const b = req.body || {};
+  const name = String(b.name || '').trim().slice(0, 60), text = String(b.text || '').trim().slice(0, 400), location = String(b.location || '').trim().slice(0, 60);
+  const rating = Math.round(Number(b.rating));
+  if (name.length < 2) throw bad('Enter the customer’s name.', 'name');
+  if (text.length < 10) throw bad('Enter what they said (at least 10 characters).', 'text');
+  if (!(rating >= 1 && rating <= 5)) throw bad('Choose 1 to 5 stars.', 'rating');
+  run('INSERT INTO reviews (id, name, location, text, rating, active, created_at) VALUES (?,?,?,?,?,1,?)', newId('rv'), name, location || null, text, rating, now());
+  audit(req, 'review.add', name);
+  res.json({ reviews: all('SELECT * FROM reviews ORDER BY created_at DESC') });
+});
+router.delete('/reviews/:id', (req, res) => {
+  run('DELETE FROM reviews WHERE id = ?', req.params.id);
+  audit(req, 'review.delete', req.params.id);
+  res.json({ reviews: all('SELECT * FROM reviews ORDER BY created_at DESC') });
+});
+
+/* ---------------- Promo codes ---------------- */
+router.get('/promos', (_req, res) => res.json({ promos: listPromos() }));
+router.post('/promos', (req, res) => {
+  const code = savePromo(req.body || {});
+  audit(req, 'promo.save', code, req.body || {});
+  res.json({ promos: listPromos() });
+});
+router.post('/promos/:code/active', (req, res) => {
+  run('UPDATE promos SET active = ? WHERE code = ?', req.body?.active ? 1 : 0, cleanCode(req.params.code));
+  audit(req, 'promo.active', cleanCode(req.params.code), { active: !!req.body?.active });
+  res.json({ promos: listPromos() });
+});
+
 /* ---------------- Support requests ---------------- */
 router.get('/support', (req, res) => {
   const status = ['open', 'answered', 'closed'].includes(req.query.status) ? req.query.status : null;
@@ -87,6 +121,7 @@ router.post('/support/:id/reply', (req, res) => {
   const fresh = publicTicket(get('SELECT * FROM tickets WHERE id = ?', t.id), { withUser: true });
   const u = getUser(t.user_id);
   if (u?.email) mailTicketReply(u.email, u.name.split(' ')[0], fresh).catch(() => {});
+  inbox(t.user_id, { title: `Support replied to ${fresh.ref}`, body: reply.slice(0, 200), link: 'app/support', kind: 'support' });
   res.json({ ticket: fresh });
 });
 
@@ -558,6 +593,9 @@ const getSale = id => get(`${SALE_SELECT} WHERE s.id = ?`, id);
 const saleLabel = s => `${s.network} ₦${toNaira(s.amount_kobo).toLocaleString()} · ${s.user_name || s.user_id}`;
 function notifySale(s) {
   mailSaleUpdate(s.user_email, s.user_name, s).catch(() => {});
+  const amt = '₦' + toNaira(s.payout_kobo).toLocaleString();
+  const t = { paid: `Airtime sale paid: ${amt}`, approved: `Airtime received: ${amt} on its way`, rejected: 'Airtime sale declined' }[s.status];
+  if (t) inbox(s.user_id, { title: t, body: `${s.network} ₦${toNaira(s.amount_kobo).toLocaleString()} · Ref ${s.ref}${s.status === 'rejected' && s.note ? ' · ' + s.note : ''}`, link: 'app/sell', kind: 'sale' });
 }
 
 router.get('/airtime-sales', (req, res) => {

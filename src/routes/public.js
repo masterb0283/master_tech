@@ -32,6 +32,7 @@ export function publicCatalog(user = null) {
       .filter(e => !provider.supportsExam || provider.supportsExam(e.id)),
     recharge: typeof provider.buyRechargePins === 'function' ? publicRecharge() : null,
     betting: typeof provider.fundBetting === 'function' ? publicBetting() : null,
+    reviews: all('SELECT name, location, text, rating FROM reviews WHERE active = 1 ORDER BY created_at DESC LIMIT 9'),
   };
 }
 

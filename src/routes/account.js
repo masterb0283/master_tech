@@ -7,8 +7,9 @@ import { ALL_TXN_SERVICES, SERVICES } from '../catalog.js';
 import { savingsSummary, payMaturedSavings } from '../extras.js';
 import { startFunding, confirmPayment } from '../paystack.js';
 const PURCHASES = SERVICES.map(s => "'" + s + "'").join(','); // real purchases (not top-ups, reserves or adjustments)
-import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
+import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, newId, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
+import { inbox, unreadCount, pushConfigured, publicVapidKey, sendPush } from '../inbox.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -32,6 +33,36 @@ router.patch('/me/preferences', (req, res) => {
   if (typeof req.body?.emailReceipts !== 'boolean') throw bad('Choose on or off.', 'emailReceipts');
   run('UPDATE users SET email_receipts = ? WHERE id = ?', req.body.emailReceipts ? 1 : 0, req.user.id);
   res.json({ user: publicUser(getUser(req.user.id)) });
+});
+
+/* ---------------- Notifications (the bell) and phone notifications ---------------- */
+router.get('/notifications', (req, res) => {
+  const list = all('SELECT id, kind, title, body, link, read_at, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 40', req.user.id)
+    .map(n => ({ id: n.id, kind: n.kind, title: n.title, body: n.body, link: n.link, read: !!n.read_at, createdAt: n.created_at }));
+  res.json({ notifications: list, unread: unreadCount(req.user.id), push: { available: pushConfigured(), key: publicVapidKey(), devices: get('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?', req.user.id).n } });
+});
+router.post('/notifications/read', (req, res) => {
+  if (req.body?.id) run('UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL', now(), String(req.body.id), req.user.id);
+  else run('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL', now(), req.user.id);
+  res.json({ unread: unreadCount(req.user.id) });
+});
+/** Turn on phone/computer notifications for this browser: { endpoint, keys: { p256dh, auth } } from PushManager. */
+router.post('/push/subscribe', secretLimit, (req, res) => {
+  if (!pushConfigured()) throw new HttpError(503, 'Phone notifications aren’t available yet.');
+  const { endpoint, keys } = req.body || {};
+  if (!/^https:\/\/[^\s]{10,1000}$/.test(String(endpoint || '')) || !/^[A-Za-z0-9_-]{40,200}$/.test(String(keys?.p256dh || '')) || !/^[A-Za-z0-9_-]{10,60}$/.test(String(keys?.auth || ''))) throw bad('Invalid subscription.', 'endpoint');
+  run(`INSERT INTO push_subs (id, user_id, endpoint, p256dh, auth, ua, created_at) VALUES (?,?,?,?,?,?,?)
+       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, ua = excluded.ua`,
+    newId('ps'), req.user.id, endpoint, keys.p256dh, keys.auth, String(req.get('user-agent') || '').slice(0, 200), now());
+  res.json({ ok: true });
+});
+router.post('/push/unsubscribe', (req, res) => {
+  run('DELETE FROM push_subs WHERE user_id = ? AND endpoint = ?', req.user.id, String(req.body?.endpoint || ''));
+  res.json({ ok: true });
+});
+router.post('/push/test', secretLimit, async (req, res) => {
+  const n = await sendPush(req.user.id, { title: `${config.brand}: notifications are on 🎉`, body: 'You’ll get a message here when your orders are delivered or your wallet is funded.', link: 'app' });
+  res.json({ sent: n });
 });
 
 /* ---------------- Profile photo ----------------

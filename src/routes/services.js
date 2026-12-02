@@ -12,6 +12,7 @@ import { RECHARGE_VALUES, RECHARGE_MAX_QTY, rechargeCostKobo, rechargePriceKobo,
 import { HttpError, bad, isPhone, normalizePhone, maskPhone, newId, now, parseAmount, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
 import { tgAlert } from '../telegram.js';
+import { promoDiscount, recordPromoUse } from '../promos.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -229,16 +230,27 @@ export async function performPurchase(user, b, { pinChecked = false } = {}) {
   if (config.maintenance && user.role !== 'admin') throw new HttpError(503, 'We’re doing quick maintenance. Purchases are paused for a few minutes.', { code: 'MAINTENANCE' });
   if (config.services[b.service] === false) throw new HttpError(503, 'This service is temporarily unavailable. Please try again later.', { code: 'SERVICE_OFF' });
   const order = await build(b, user);
+  // Promo code: checked before the PIN so a bad code doesn't use up a PIN attempt.
+  const promo = b.promo ? promoDiscount(b.promo, { userId: user.id, service: b.service, amountKobo: order.amountKobo }) : null;
+  if (promo) {
+    order.amountKobo -= promo.discountKobo;
+    order.fields = [...order.fields, ['Promo', `${promo.code} (−₦${toNaira(promo.discountKobo).toLocaleString()})`]];
+  }
   if (!pinChecked) await checkPin(user, b.pin);
 
   const userId = user.id;
   const total = order.amountKobo + order.feeKobo;
 
   // 1) Reserve funds atomically (status: pending).
-  const txnId = tx(() => debitWallet(userId, {
-    amountKobo: order.amountKobo, feeKobo: order.feeKobo, service: b.service, title: order.title,
-    fields: order.fields, again: order.again, status: 'pending',
-  }));
+  const txnId = tx(() => {
+    if (promo) promoDiscount(promo.code, { userId, service: b.service, amountKobo: order.amountKobo + promo.discountKobo }); // re-check limits inside the transaction
+    const id = debitWallet(userId, {
+      amountKobo: order.amountKobo, feeKobo: order.feeKobo, service: b.service, title: order.title,
+      fields: order.fields, again: order.again, status: 'pending',
+    });
+    if (id && promo) recordPromoUse(promo.code, userId, id, promo.discountKobo);
+    return id;
+  });
   if (!txnId) {
     const bal = getUser(userId).wallet_kobo;
     throw new HttpError(402, 'Insufficient wallet balance.', { code: 'INSUFFICIENT', extra: { balance: toNaira(bal), total: toNaira(total) } });
@@ -301,6 +313,16 @@ export async function performPurchase(user, b, { pinChecked = false } = {}) {
   sendReceipt(txnId);
   return { status: 200, body: { transaction: publicTxn(getTxn(txnId)), user: publicUser(getUser(userId)) } };
 }
+
+/** Preview a promo code at checkout: { code, service, amount (₦, before fees) }. */
+router.post('/promo/check', verifyLimit, (req, res) => {
+  const b = req.body || {};
+  const amountKobo = Math.round(Number(b.amount) * 100);
+  if (!(amountKobo > 0)) throw bad('Enter the order amount.', 'amount');
+  const p = promoDiscount(b.code, { userId: req.user.id, service: String(b.service || ''), amountKobo });
+  if (!p) throw bad('Enter a promo code.', 'promo');
+  res.json({ code: p.code, discount: toNaira(p.discountKobo), label: p.label });
+});
 
 router.post('/purchase', buyLimit, requireVerified, async (req, res) => {
   const r = await performPurchase(req.user, req.body);

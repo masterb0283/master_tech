@@ -6,6 +6,7 @@
 import config from './config.js';
 import { get } from './db.js';
 import { mailNotice } from './mailer.js';
+import { inbox } from './inbox.js';
 
 const N = n => '₦' + Number(n || 0).toLocaleString('en-NG', { maximumFractionDigits: 2 });
 const app = path => `${config.publicUrl}/#${path}`;
@@ -59,6 +60,19 @@ const TEMPLATES = {
     subject: `You’re now a ${config.brand} agent`, title: 'Welcome, agent!',
     intro: `Hi ${d.first}, your account is now an agent account. You buy data, airtime, cable TV and exam PINs at agent prices, so you can resell and keep the profit.`,
     button: [app('app/earn'), 'See agent prices'] }),
+  transferIn: (d) => ({ security: false,
+    subject: `You received ${N(d.amount)} from ${d.from}`, title: `You received ${N(d.amount)}`,
+    intro: `Hi ${d.first}, ${d.from} sent you ${N(d.amount)}. It’s already in your ${config.brand} wallet.`,
+    rows: [['From', d.from], ...(d.note ? [['Note', d.note]] : []), ['Reference', d.ref]], button: [app('app/history'), 'See my wallet'] }),
+  transferOut: (d) => ({ security: false,
+    subject: `You sent ${N(d.amount)} to ${d.to}`, title: `You sent ${N(d.amount)}`,
+    intro: `Hi ${d.first}, ${N(d.amount)} was sent from your wallet to ${d.to}.`,
+    rows: [['To', d.to], ['Reference', d.ref]], note: 'If you didn’t make this transfer, change your password and PIN now and contact us.', button: [app('app/history'), 'See my transactions'] }),
+  newDevice: (d) => ({ security: true,
+    subject: `New sign-in to your ${config.brand} account`, title: 'New sign-in detected',
+    intro: `Hi ${d.first}, your account was just signed into from a new device${d.method === 'fingerprint' ? ' using fingerprint login' : ''}.`,
+    rows: [['Device', d.device], ['IP address', d.ip], ['Time', d.when]],
+    note: `If this was you, there’s nothing to do. If it wasn’t, change your password and transaction PIN now, then contact us.`, button: [app('app/profile'), 'Secure my account'] }),
   accountStatus: (d) => ({ security: true,
     subject: d.suspended ? `Your ${config.brand} account has been suspended` : `Your ${config.brand} account is active again`,
     title: d.suspended ? 'Account suspended' : 'Account reactivated',
@@ -78,6 +92,7 @@ export function notify(userId, kind, data = {}) {
     const u = data.__user || get('SELECT name, email, email_verified_at, email_receipts, status FROM users WHERE id = ?', userId);
     if (!u?.email || /@deleted\.invalid$/.test(u.email)) return;
     const msg = make({ ...data, first: String(u.name || '').split(' ')[0] || 'there', when: new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) });
+    if (kind !== 'accountDeleted') inbox(userId, { title: msg.title, body: msg.intro.replace(/^Hi [^,]+, /, '').replace(/^./, c => c.toUpperCase()), link: msg.button ? String(msg.button[0]).split('#')[1] || 'app' : 'app', kind });
     if (!msg.security && (!config.alerts.receipts || u.email_receipts === 0 || !u.email_verified_at)) return;
     mailNotice(u.email, msg).catch(() => {});
   } catch (err) { console.error('[notify]', err.message); }
