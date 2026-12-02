@@ -44,11 +44,11 @@ function layout(title, bodyHtml, opts = {}) {
   </table>
 </td></tr></table></body></html>`;
 }
-// Email apps can't run scripts, so "Copy code" opens a tiny page on our site that copies it. The code is after the
-// "#", which browsers never send to the server. The code itself is also selectable with one tap in most apps.
-const codeBlock = code => `<div style="background:#F3F1FE;border:1px solid #DFD8FB;border-radius:12px;padding:16px;text-align:center;margin:20px 0">
+// The code can be selected with one tap in most email apps. The verification email also has a one-tap
+// "Verify my email" button, so customers don't have to copy anything.
+const codeBlock = (code, link = null) => `<div style="background:#F3F1FE;border:1px solid #DFD8FB;border-radius:12px;padding:16px;text-align:center;margin:20px 0">
   <div style="font-family:Consolas,'Courier New',monospace;font-size:32px;font-weight:800;letter-spacing:10px;color:#2E1A8A;-webkit-user-select:all;user-select:all">${esc(code)}</div>
-  <a href="${esc(config.publicUrl)}/copy#${encodeURIComponent(code)}" style="display:inline-block;margin-top:12px;padding:9px 18px;background:#4F2BD9;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;border-radius:9px;font-family:Arial,sans-serif">&#128203; Copy code</a></div>`;
+  ${link ? `<a href="${esc(link)}" style="display:inline-block;margin-top:14px;padding:12px 26px;background:#4F2BD9;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;border-radius:10px;font-family:Arial,sans-serif">Verify my email &rarr;</a>` : ''}</div>`;
 
 /** Sends an email. Resolves to { delivered: boolean, via }. Never throws. */
 export async function sendMail({ to, subject, text, html, attachments = [] }) {
@@ -86,10 +86,10 @@ export async function sendMail({ to, subject, text, html, attachments = [] }) {
 export const mailIsLive = () =>
   (config.mail.provider === 'resend' && !!config.mail.resendKey) || (config.mail.provider === 'brevo' && !!config.mail.brevoKey);
 
-export const mailVerifyCode = (to, name, code) => sendMail({
+export const mailVerifyCode = (to, name, code, link = null) => sendMail({
   to, subject: `${code} is your MASTER_TECH verification code`,
-  text: `Hi ${name},\n\nYour MASTER_TECH verification code is: ${code}\n\nIt expires in 15 minutes.`,
-  html: layout('Verify your email', `<p>Hi ${esc(name)}, enter this code to verify your email and activate your wallet:</p>${codeBlock(code)}<p style="color:#4A5261;font-size:14px">The code expires in 15 minutes.</p>`, { reason: 'If you didn’t request this, you can safely ignore this email.', preheader: `Your code is ${code}` }),
+  text: `Hi ${name},\n\nYour MASTER_TECH verification code is: ${code}\n${link ? `\nOr verify with one tap: ${link}\n` : ''}\nIt expires in 15 minutes.`,
+  html: layout('Verify your email', `<p>Hi ${esc(name)}, ${link ? 'tap the button to verify your email and activate your wallet, or enter this code in the app' : 'enter this code to verify your email and activate your wallet'}:</p>${codeBlock(code, link)}<p style="color:#4A5261;font-size:14px">The code expires in 15 minutes.</p>`, { reason: 'If you didn’t request this, you can safely ignore this email.', preheader: `Your code is ${code}` }),
 });
 export const mailAdminCode = (to, name, code, ip) => sendMail({
   to, subject: `${code} is your MASTER_TECH admin sign-in code`,

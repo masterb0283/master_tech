@@ -53,10 +53,13 @@ function payBonuses(userId) {
   });
 }
 
+/** The one-tap link in the verification email. Everything after "#" stays in the browser (never sent to servers). */
+const verifyLink = (kind, id, code) => `${config.publicUrl}/#verify-link?k=${kind}.${encodeURIComponent(id)}&c=${code}`;
+
 /** Emails a fresh verification code. In demo mode without a live mail provider, the code is also returned. */
 async function sendVerification(user) {
   const code = issueCode(user.id, 'verify_email', 15);
-  const sent = await mailVerifyCode(user.email, firstName(user.name), code);
+  const sent = await mailVerifyCode(user.email, firstName(user.name), code, verifyLink('u', user.id, code));
   return { email: user.email, delivered: sent.delivered, ...(config.demoMode && !mailIsLive() ? { devCode: code } : {}) };
 }
 
@@ -132,7 +135,7 @@ setInterval(purgePending, 10 * 60_000).unref();
 function loadPending(req) {
   const token = getCookie(req, PENDING_COOKIE);
   if (!token) return null;
-  return get('SELECT * FROM pending_signups WHERE token_hash = ? AND expires_at > ?', sha256(token), now()) || null;
+  return get('SELECT * FROM pending_signups WHERE token_hash = ? AND expires_at > ? AND completed_at IS NULL', sha256(token), now()) || null;
 }
 const recentSends = p => { const t = Date.now(); return JSON.parse(p.sends || '[]').filter(x => t - x < 3600_000); };
 function checkSendCap(p) {
@@ -144,7 +147,7 @@ async function sendPendingCode(p) {
   run('UPDATE pending_signups SET code_hash = ?, code_expires_at = ?, attempts = 0, sends = ?, expires_at = ? WHERE id = ?',
     pendingCodeHash(p.id, code), new Date(Date.now() + CODE_TTL_MIN * 60_000).toISOString(),
     JSON.stringify([...recentSends(p), Date.now()]), new Date(Date.now() + PENDING_TTL_MS).toISOString(), p.id);
-  const sent = await mailVerifyCode(p.email, firstName(p.name), code);
+  const sent = await mailVerifyCode(p.email, firstName(p.name), code, verifyLink('p', p.id, code));
   return { email: p.email, delivered: sent.delivered, ...(config.demoMode && !mailIsLive() ? { devCode: code } : {}) };
 }
 function checkPendingCode(p, code) {
@@ -166,7 +169,9 @@ const signupExpired = () => new HttpError(401, 'Your sign-up has expired. Please
 /** The sign-up waiting for a code in this browser (so the code screen survives a page reload). */
 router.get('/signup/pending', (req, res) => {
   const p = loadPending(req);
-  res.json({ pending: p ? { email: p.email, name: p.name } : null });
+  const token = !p && getCookie(req, PENDING_COOKIE);
+  const done = token && get('SELECT 1 FROM pending_signups WHERE token_hash = ? AND completed_at IS NOT NULL', sha256(token)); // finished from the email link
+  res.json({ pending: p ? { email: p.email, name: p.name } : null, ...(done ? { completed: true } : {}) });
 });
 /** "Start again": forget the waiting sign-up. */
 router.post('/signup/cancel', (req, res) => {
@@ -198,6 +203,41 @@ router.post('/verify', codeLimit, optionalAuth, (req, res) => {
   run('UPDATE users SET email_verified_at = ? WHERE id = ?', now(), req.user.id);
   payBonuses(req.user.id);
   res.json({ user: publicUser(getUser(req.user.id)) });
+});
+
+/**
+ * One-tap "Verify my email" link from the email: #verify-link?k=p.<sign-up id>|u.<user id>&c=<code>.
+ * Works in any browser (the email app's own browser too), so it doesn't rely on the sign-up cookie.
+ * The code rules are the same as typing it (expiry, 5 wrong tries). The page posts this from JavaScript, so link
+ * scanners that only open links can't use the code up.
+ */
+router.post('/verify/link', codeLimit, optionalAuth, (req, res) => {
+  const [kind, id] = String(req.body?.k || '').split('.');
+  const code = String(req.body?.c || '').trim();
+  const gone = () => new HttpError(400, 'This link has expired or was already used. Log in, or sign up again.', { code: 'LINK_EXPIRED' });
+  if (kind === 'p' && id) {
+    const p = get('SELECT * FROM pending_signups WHERE id = ? AND expires_at > ?', id, now());
+    if (!p) throw gone();
+    if (p.completed_at) throw new HttpError(400, 'Your email is already verified. Log in to continue.', { code: 'ALREADY' });
+    checkPendingCode(p, code);
+    const uid = createAccount(p);
+    run('UPDATE pending_signups SET completed_at = ? WHERE id = ?', now(), p.id);
+    createSession(res, uid, req);
+    if (getCookie(req, PENDING_COOKIE)) setNamedCookie(res, PENDING_COOKIE, '', 0);
+    payBonuses(uid);
+    return res.json({ user: publicUser(getUser(uid)), signedIn: true });
+  }
+  if (kind === 'u' && id) {
+    const u = getUser(id);
+    if (!u || u.status !== 'active') throw gone();
+    if (u.email_verified_at) return res.json({ already: true, signedIn: req.user?.id === u.id });
+    consumeCode(u.id, 'verify_email', code);
+    run('UPDATE users SET email_verified_at = ? WHERE id = ?', now(), u.id);
+    payBonuses(u.id);
+    // Existing accounts aren't signed in by the link: only a browser already signed in to this account continues.
+    return res.json({ signedIn: req.user?.id === u.id, ...(req.user?.id === u.id ? { user: publicUser(getUser(u.id)) } : {}) });
+  }
+  throw gone();
 });
 
 router.post('/verify/resend', codeLimit, optionalAuth, async (req, res) => {

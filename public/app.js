@@ -276,6 +276,27 @@ async function render() {
     } catch (err) {
       if (!isStale() && err.code !== 'AUTH') $('#appMain').innerHTML = errorView(err, location.hash.slice(1));
     }
+  } else if (r === 'verify-link') {
+    show('authView');
+    $('#authView').innerHTML = `<div class="unlock-wrap fade-in" style="min-height:100vh;display:grid;place-items:center;padding:16px"><div class="card pad unlock-card" style="text-align:center"><div class="verify-ic"><i class="fa-solid fa-envelope-circle-check"></i></div><h1 style="font-size:1.3rem">Verifying your email…</h1><p class="muted" id="vlMsg">One moment.</p></div></div>`;
+    const k = params.get('k') || '', c = params.get('c') || '';
+    history.replaceState(null, '', location.pathname + '#verify-link'); // don't leave the code in the address bar
+    try {
+      const res = await api('/auth/verify/link', { method: 'POST', body: { k, c } });
+      if (seq !== renderSeq) return;
+      if (res.signedIn) {
+        me = (await api('/me')).user; pendingVerification = null;
+        toast(res.already ? 'Your email is already verified.' : 'Email verified. Welcome to MASTER_TECH!');
+        location.replace('#' + (nextRoute || 'app')); return;
+      }
+      toast(res.already ? 'Your email is already verified. Log in to continue.' : 'Email verified. Log in to continue.');
+      location.replace('#login'); return;
+    } catch (err) {
+      if (seq !== renderSeq) return;
+      if (err.code === 'ALREADY') { toast(err.message, 'info'); location.replace(me ? '#app' : '#login'); return; }
+      $('#vlMsg').innerHTML = `${esc(err.message)}<br><br><button class="btn btn-primary" data-go="${me ? 'verify' : 'login'}">${me ? 'Enter the code instead' : 'Log in'}</button>`;
+      return;
+    }
   } else if (r === 'verify') {
     if (!pendingVerification?.signup) {   // a sign-up waiting for its code in this browser (e.g. after a page reload)?
       try { const p = (await api('/auth/signup/pending')).pending; if (p) pendingVerification = { email: p.email, signup: true, resumed: true }; } catch { /* offline */ }
@@ -3420,6 +3441,20 @@ function pageVerify() {
     tick(); timer = setInterval(tick, 1000);
   };
   if (v && !v.resumed) cooldown(60);
+  // If the customer taps "Verify my email" in the email (another tab or app), carry on here too.
+  if (isSignup) {
+    const watch = setInterval(async () => {
+      if (!document.body.contains(form)) return clearInterval(watch);
+      try {
+        const st = await api('/auth/signup/pending');
+        if (!st.completed) return;
+        clearInterval(watch); pendingVerification = null;
+        try { me = (await api('/me')).user; } catch { me = null; }
+        if (me) { toast('Email verified. Welcome to MASTER_TECH!'); go(nextRoute || 'app'); }
+        else { toast('Your email is verified. Log in to continue.', 'info'); go('login'); }
+      } catch { /* offline: try again */ }
+    }, 4000);
+  }
   resend.addEventListener('click', async () => {
     try {
       const r = await api('/auth/verify/resend', { method: 'POST', body: {} });

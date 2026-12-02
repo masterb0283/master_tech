@@ -102,7 +102,6 @@ const sendHelp = (res, html, status = 200) => res.status(status).set({ 'Content-
 const helpView = (req, p) => { try { recordView(req, { path: p, ref: req.get('referer'), entry: true }); } catch { /* never break the page */ } };
 app.get('/help', (req, res) => { helpView(req, 'help'); sendHelp(res, helpIndexPage()); });
 app.get('/help/:slug', (req, res) => { const html = helpArticlePage(req.params.slug); if (html) helpView(req, `help/${req.params.slug}`); return html ? sendHelp(res, html) : sendHelp(res, helpIndexPage(), 404); });
-app.get('/copy', (_req, res) => res.set('Cache-Control', 'public, max-age=3600').sendFile(path.join(publicDir, 'copy.html'))); // "Copy code" button in emails
 app.get('/favicon.ico', (_req, res) => res.set('Cache-Control', 'public, max-age=86400').sendFile(path.join(publicDir, 'icons', 'icon-192.png')));
 
 app.use(express.static(publicDir, {

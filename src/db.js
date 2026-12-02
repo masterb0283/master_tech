@@ -451,6 +451,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS pending_signups (
 );
 CREATE INDEX IF NOT EXISTS idx_pending_email ON pending_signups(email);
 CREATE INDEX IF NOT EXISTS idx_pending_phone ON pending_signups(phone);`);
+addColumn('pending_signups', 'completed_at', 'TEXT'); // finished by tapping the link in the email
 
 const cache = new Map();
 const stmt = sql => {

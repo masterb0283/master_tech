@@ -55,18 +55,3 @@ test('help centre pages are plain HTML, linked in the sitemap, and counted', asy
   assert.ok(analyticsReport(1).pages.some(p => p.path === 'help/check-data-and-airtime-balance'));
 });
 
-test('code emails have a "Copy code" button; the copy page keeps the code out of the server request', async () => {
-  const config = (await import('../src/config.js')).default;
-  const { mailVerifyCode } = await import('../src/mailer.js');
-  const saved = { ...config.mail }, realFetch = globalThis.fetch;
-  let body = null;
-  Object.assign(config.mail, { provider: 'brevo', brevoKey: 'test-only' });
-  globalThis.fetch = async (_u, o) => { body = JSON.parse(o.body); return new Response('{}', { status: 201 }); }; // never reaches Brevo
-  try { await mailVerifyCode('ada@an.test', 'Ada', '482913'); } finally { globalThis.fetch = realFetch; Object.assign(config.mail, saved); }
-  assert.match(body.htmlContent, /href="https:\/\/shop.example\/copy#482913"/);
-  assert.match(body.htmlContent, /Copy code/);
-  const page = await fetch(root + '/copy');
-  assert.equal(page.status, 200);
-  assert.match(await page.text(), /<script src="\/copy.js"><\/script>/);
-  assert.equal((await fetch(root + '/copy.js')).status, 200);
-});
