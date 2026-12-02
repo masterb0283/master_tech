@@ -1396,6 +1396,7 @@ async function pageDashboard(_params, isStale) {
   const max = Math.max(...d.chart.map(c => c.total), 1);
   const weekTotal = d.chart.reduce((s, c) => s + c.total, 0);
   const quick = BUY_SERVICES.map(k => `<button class="q-tile ${serviceOff(k) ? 'off' : ''}" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><i class="fa-solid ${SVC[k].icon}"></i>${esc(SVC[k].label)}${serviceOff(k) ? '<small class="off-tag">Paused</small>' : ''}</button>`).join('')
+    + `<button class="q-tile" data-go="app/bulk" style="--c:#7C3AED"><i class="fa-solid fa-layer-group"></i>Bulk buy</button>`
     + (CFG.sellAirtime?.enabled ? `<button class="q-tile" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><i class="fa-solid fa-money-bill-transfer"></i>Sell airtime</button>` : '')
     + (CFG.savings?.enabled ? `<button class="q-tile" data-go="app/savings" style="--c:${SVC.savings.color}"><i class="fa-solid fa-chart-line"></i>Invest</button>` : '')
     + `<button class="q-tile" data-go="app/send" style="--c:${SVC.transfer.color}"><i class="fa-solid fa-paper-plane"></i>Send</button>`
