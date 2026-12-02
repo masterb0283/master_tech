@@ -101,6 +101,8 @@ Other risks are printed as warnings. All of them are listed in **Admin › Setti
 
 New customers get a 6-digit code by email after signing up. Until they enter it they can browse, but they can't fund their wallet or buy anything. The welcome and referral bonuses are paid at verification, which stops people farming bonuses with fake accounts. Codes expire after 15 minutes and stop working after 5 wrong tries, and a new code can be requested once every 60 seconds.
 
+The email also has a **Verify my email** button (`#verify-link?k=…&c=…`): one tap verifies the email in any browser, with the same expiry and wrong-try rules as the code. New sign-ups are signed in by the link, and the original sign-up tab follows automatically. Existing accounts are verified but not signed in by the link. The code is after `#`, so it never reaches the server in the link itself.
+
 **Sending real emails.** By default (`MAIL_PROVIDER=console`), emails are printed in the server terminal and, in demo mode, the code is also shown on screen. To send real emails:
 1. Create a free account at [resend.com](https://resend.com) (or [brevo.com](https://brevo.com)) and verify your domain or sender address.
 2. In `.env`, set `MAIL_PROVIDER=resend`, `RESEND_API_KEY=…` and `MAIL_FROM=MASTER_TECH <no-reply@yourdomain.com>`. For Brevo, set `MAIL_PROVIDER=brevo` and `BREVO_API_KEY=…` instead.

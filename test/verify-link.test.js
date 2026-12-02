@@ -48,7 +48,7 @@ test('the email has a one-tap "Verify my email" button and no copy link', async 
 
   // Wrong code: refused, attempt counted
   const emailApp = client();
-  assert.equal((await emailApp('/auth/verify/link', { method: 'POST', body: { k: link.k, c: link.c === '000000' ? '111111' : '000000' } })).data.code, 'BAD_CODE');
+  assert.equal((await emailApp('/auth/verify/link', { method: 'POST', body: { k: link.k, c: link.c === '000000' ? '111111' : '000000' } })).data.code, 'LINK_EXPIRED', 'an old link says it has expired');
   // Tapped in a different browser (the email app): account created and signed in there
   const r = await emailApp('/auth/verify/link', { method: 'POST', body: link });
   assert.equal(r.status, 200);

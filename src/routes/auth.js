@@ -211,6 +211,8 @@ router.post('/verify', codeLimit, optionalAuth, (req, res) => {
  * The code rules are the same as typing it (expiry, 5 wrong tries). The page posts this from JavaScript, so link
  * scanners that only open links can't use the code up.
  */
+// A link from an older email (a newer code was sent since) or an expired one: say so plainly. Wrong tries still count.
+const staleLink = err => (['BAD_CODE', 'CODE_EXPIRED'].includes(err?.code) ? new HttpError(400, 'This link has expired. Use the button in the newest email we sent, or enter the code.', { code: 'LINK_EXPIRED' }) : err);
 router.post('/verify/link', codeLimit, optionalAuth, (req, res) => {
   const [kind, id] = String(req.body?.k || '').split('.');
   const code = String(req.body?.c || '').trim();
@@ -219,7 +221,7 @@ router.post('/verify/link', codeLimit, optionalAuth, (req, res) => {
     const p = get('SELECT * FROM pending_signups WHERE id = ? AND expires_at > ?', id, now());
     if (!p) throw gone();
     if (p.completed_at) throw new HttpError(400, 'Your email is already verified. Log in to continue.', { code: 'ALREADY' });
-    checkPendingCode(p, code);
+    try { checkPendingCode(p, code); } catch (err) { throw staleLink(err); }
     const uid = createAccount(p);
     run('UPDATE pending_signups SET completed_at = ? WHERE id = ?', now(), p.id);
     createSession(res, uid, req);
@@ -231,7 +233,7 @@ router.post('/verify/link', codeLimit, optionalAuth, (req, res) => {
     const u = getUser(id);
     if (!u || u.status !== 'active') throw gone();
     if (u.email_verified_at) return res.json({ already: true, signedIn: req.user?.id === u.id });
-    consumeCode(u.id, 'verify_email', code);
+    try { consumeCode(u.id, 'verify_email', code); } catch (err) { throw staleLink(err); }
     run('UPDATE users SET email_verified_at = ? WHERE id = ?', now(), u.id);
     payBonuses(u.id);
     // Existing accounts aren't signed in by the link: only a browser already signed in to this account continues.

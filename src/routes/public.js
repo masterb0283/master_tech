@@ -42,6 +42,7 @@ export function publicConfig(user = null) {
     brand: config.brand, demoMode: config.demoMode, demoTopup: config.demoMode && config.provider === 'mock', provider: config.provider, support: config.support,
     fees: { ...config.fees, airtimeDiscount: airtimeDiscount(user), electricityFee: toNaira(electricityFeeKobo(user)) },
     services: config.services, maintenance: config.maintenance, signupsOpen: config.signupsOpen,
+    withdraw: { enabled: config.withdraw.enabled, fee: config.withdraw.fee, holdHours: config.withdraw.holdHours },
     announcement: config.announcement, requireEmailVerification: config.requireEmailVerification,
     assistant: assistantAvailable(),
     rewards: publicRewardsConfig(),
