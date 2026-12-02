@@ -296,6 +296,14 @@ be changed in Admin › Settings; set friends to 0 to pay the gift straight away
 All of it is set in Admin › Settings › Alerts & emails, which also has buttons to check the balance and send the summary now.
 Emails need `MAIL_PROVIDER` set up (otherwise they are printed in the server log). Links in emails use `PUBLIC_URL`.
 
+## Fund betting
+
+Customers top up their account at Bet9ja, SportyBet, 1xBet, BetKing, BetWay, NairaBet, MSport, BetPawa, BangBet,
+LiveScoreBet, BetLand, NaijaBet or iLOTBet (ClubKonnect `APIBettingV1.asp`). The customer ID is checked first
+(`APIVerifyBettingV1.asp`) and the account name is shown, so nobody pays into a wrong account. ₦100–₦5,000 per top-up.
+ClubKonnect's own discount is only 0.05%, so a service fee is added per top-up: `BETTING_FEE` (default ₦20), editable in
+Admin › Settings. No referral commission is paid on betting. Sync from ClubKonnect refreshes the company list.
+
 ## Recharge card printing
 
 Customers (everyone, not just agents) buy airtime recharge PINs on **Recharge cards** (`#app/recharge`):

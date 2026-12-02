@@ -1670,7 +1670,11 @@ function pageBetting(params) {
   $('#verifyBtn').addEventListener('click', verify);
   $('#amtChips').addEventListener('click', e => { const b = e.target.closest('[data-amt]'); if (!b) return; form.elements.amount.value = b.dataset.amt; draw(); });
   form.elements.amount.addEventListener('input', draw);
-  bindBenef(form, b => { form.elements.customerId.value = b.number; st.company = b.provider; $('#betCo').value = b.provider; st.verified = null; draw(); verify(); });
+  bindBenef(form, b => {
+    form.elements.customerId.value = b.number; st.verified = null;
+    if (B.companies.some(c => c.code === b.provider)) { st.company = b.provider; $('#betCo').value = b.provider; draw(); verify(); }
+    else { draw(); toast('That betting company isn’t available any more. Please choose one from the list.', 'info'); }
+  });
   draw();
   if (form.elements.customerId.value) verify();
   form.addEventListener('submit', async e => {

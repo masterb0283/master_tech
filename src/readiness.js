@@ -51,7 +51,7 @@ export function readinessChecks() {
     warnings.push(`${config.ai.keyName} is not set: the AI assistant is hidden. For free AI, get a Gemini key at aistudio.google.com and set GEMINI_API_KEY.`);
   }
   if (config.savings.enabled) {
-    warnings.push('Save & Earn is on: holding customers’ savings and paying interest may require a CBN licence or a licensed partner (e.g. a microfinance bank). The profit is paid from your own funds; see Admin › Overview for what you owe.');
+    warnings.push('Invest & Earn is on: holding customers’ savings and paying interest may require a CBN licence or a licensed partner (e.g. a microfinance bank). The profit is paid from your own funds; see Admin › Overview for what you owe.');
   }
   if (config.isProd && !config.secureCookies) {
     warnings.push('SECURE_COOKIES is off in production: login cookies can travel over plain HTTP. Serve the site over HTTPS and set SECURE_COOKIES=true.');
