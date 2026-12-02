@@ -300,6 +300,7 @@ const adminUser = u => ({
   accountNumber: u.account_number, referralCode: u.referral_code, hasPin: !!u.pin_hash,
   pinLocked: !!(u.pin_locked_until && Date.parse(u.pin_locked_until) > Date.now()),
   isOwner: isOwner(u), tier: u.tier || 'customer', rewards: toNaira(u.rewards_kobo || 0),
+  avatar: u.avatar_at ? `/api/avatar/${u.id}?v=${encodeURIComponent(u.avatar_at)}` : null,
 });
 const withOrders = u => ({ ...u, orders: get(`SELECT COUNT(*) AS n FROM transactions WHERE user_id = ? AND direction = 'debit' AND service IN (${SVC_SQL})`, u.id).n });
 function targetUser(req) {
@@ -447,9 +448,10 @@ router.post('/users/:id/delete', (req, res) => {
     if (u.wallet_kobo > 0) debitWallet(u.id, { amountKobo: u.wallet_kobo, service: 'admin', title: 'Balance removed: account deleted', fields: [['Reason', note || 'Account deleted by admin'], ['By', req.user.name]] });
     const short = u.id.replace(/[^a-z0-9]/gi, '').slice(-10);
     run(`UPDATE users SET name = 'Deleted customer', email = ?, phone = ?, pass_hash = ?, pin_hash = NULL, status = 'deleted',
-           referral_code = ?, rewards_kobo = 0, gift_locked_kobo = 0, email_receipts = 0, invest_terms_at = NULL, email_verified_at = NULL WHERE id = ?`,
+           referral_code = ?, avatar_at = NULL, rewards_kobo = 0, gift_locked_kobo = 0, email_receipts = 0, invest_terms_at = NULL, email_verified_at = NULL WHERE id = ?`,
       `deleted-${u.id}@deleted.invalid`, `deleted-${short}`, 'deleted:' + newId('x'), `DEL${short.toUpperCase()}`, u.id);
     run('DELETE FROM beneficiaries WHERE user_id = ?', u.id);
+    run('DELETE FROM avatars WHERE user_id = ?', u.id);
     run('DELETE FROM codes WHERE user_id = ?', u.id);
     destroyAllSessions(u.id);
   });

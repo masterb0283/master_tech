@@ -207,6 +207,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS cable_packages (
 )`);
 addColumn('users', 'rewards_kobo', 'INTEGER NOT NULL DEFAULT 0 CHECK (rewards_kobo >= 0)');
 addColumn('users', 'tier', `TEXT NOT NULL DEFAULT 'customer'`); // customer | agent
+db.exec(`CREATE TABLE IF NOT EXISTS avatars (
+  user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  mime       TEXT NOT NULL,
+  data       BLOB NOT NULL,
+  updated_at TEXT NOT NULL
+)`);
+addColumn('users', 'avatar_at', 'TEXT'); // when the profile photo last changed (null = no photo)
 addColumn('users', 'email_receipts', 'INTEGER NOT NULL DEFAULT 1'); // 0 = customer turned receipt emails off
 db.exec(`CREATE TABLE IF NOT EXISTS tickets (
   id          TEXT PRIMARY KEY,

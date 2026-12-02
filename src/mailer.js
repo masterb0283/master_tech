@@ -11,17 +11,40 @@ function parseFrom(from) {
   return m ? { name: m[1] || config.brand, email: m[2] } : { name: config.brand, email: from.trim() };
 }
 
-function layout(title, bodyHtml) {
-  return `<!doctype html><html><body style="margin:0;background:#F5F6F8;font-family:Segoe UI,Arial,sans-serif;color:#0B0D12">
-  <div style="max-width:480px;margin:0 auto;padding:32px 20px">
-    <div style="font-weight:800;font-size:20px;margin-bottom:20px">MASTER<span style="color:#FF6A3D">_TECH</span></div>
-    <div style="background:#fff;border-radius:16px;padding:28px;border:1px solid #E2E5EA">
-      <h1 style="font-size:20px;margin:0 0 12px">${esc(title)}</h1>${bodyHtml}
-    </div>
-    <p style="font-size:12px;color:#7B8494;margin-top:16px">If you didn’t request this, you can ignore this email. Need help? ${esc(config.support.email)}</p>
-  </div></body></html>`;
+/**
+ * Branded email layout. opts.preheader: the grey preview line inboxes show; opts.reason: the small print at the bottom.
+ * Tables + inline styles so it renders the same in Gmail, Outlook, Yahoo and phone mail apps.
+ */
+function layout(title, bodyHtml, opts = {}) {
+  const s = config.support, site = config.publicUrl.replace(/^https?:\/\//, '');
+  const reason = opts.reason || `You’re receiving this email because you have a ${config.brand} account.`;
+  const contact = [s.phone && esc(s.phone), s.whatsapp && `WhatsApp +${esc(s.whatsapp)}`, s.email && `<a href="mailto:${esc(s.email)}" style="color:#4F2BD9;text-decoration:none">${esc(s.email)}</a>`].filter(Boolean).join(' &nbsp;·&nbsp; ');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(title)}</title></head>
+<body style="margin:0;padding:0;background:#EEF0F4;-webkit-text-size-adjust:100%;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${esc(opts.preheader || title)}&#8203;&nbsp;&#8203;&nbsp;&#8203;&nbsp;</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#EEF0F4;">
+<tr><td align="center" style="padding:28px 12px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0B0D12;">
+    <tr><td style="background:#1B1146;background-image:linear-gradient(135deg,#1B1146 0%,#3B1FA8 60%,#4F2BD9 100%);border-radius:16px 16px 0 0;padding:20px 28px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+        <td style="vertical-align:middle;white-space:nowrap;"><span style="display:inline-block;width:30px;height:30px;line-height:30px;text-align:center;background:#ffffff;border-radius:8px;font-size:17px;vertical-align:middle;">&#9889;</span>
+          <span style="font-weight:800;font-size:19px;color:#ffffff;vertical-align:middle;letter-spacing:.3px;margin-left:8px;">MASTER<span style="color:#FF8A5B;">_TECH</span></span></td>
+        <td align="right" style="vertical-align:middle;font-size:10px;color:#C9C2FF;letter-spacing:1.2px;padding-left:10px;text-transform:uppercase;font-weight:700;">${esc(opts.label || 'Data · Airtime · Bills')}</td>
+      </tr></table>
+    </td></tr>
+    <tr><td style="background:#ffffff;padding:30px 28px 26px;border-left:1px solid #E2E5EA;border-right:1px solid #E2E5EA;">
+      <h1 style="margin:0 0 14px;font-size:21px;line-height:1.3;font-weight:800;color:#0B0D12;">${esc(title)}</h1>
+      <div style="font-size:15px;line-height:1.6;color:#2B3140;">${bodyHtml}</div>
+    </td></tr>
+    <tr><td style="background:#F7F8FA;border:1px solid #E2E5EA;border-top:0;border-radius:0 0 16px 16px;padding:18px 28px;font-size:12.5px;line-height:1.6;color:#5B6372;">
+      <div style="font-weight:700;color:#0B0D12;margin-bottom:2px;">Need help? We’re here.</div>
+      <div>${contact}</div>
+      <div style="margin-top:10px;color:#8A92A1;">${esc(reason)}<br>${esc(config.brand)}${s.address ? ' · ' + esc(s.address) : ''} · <a href="${esc(config.publicUrl)}" style="color:#8A92A1;">${esc(site)}</a></div>
+    </td></tr>
+  </table>
+</td></tr></table></body></html>`;
 }
-const codeBlock = code => `<div style="font-family:Consolas,monospace;font-size:32px;font-weight:700;letter-spacing:8px;background:#EFECFD;color:#2E1A8A;border-radius:12px;padding:16px;text-align:center;margin:18px 0">${esc(code)}</div>`;
+const codeBlock = code => `<div style="font-family:Consolas,'Courier New',monospace;font-size:32px;font-weight:800;letter-spacing:10px;background:#F3F1FE;color:#2E1A8A;border:1px solid #DFD8FB;border-radius:12px;padding:16px;text-align:center;margin:20px 0">${esc(code)}</div>`;
 
 /** Sends an email. Resolves to { delivered: boolean, via }. Never throws. */
 export async function sendMail({ to, subject, text, html, attachments = [] }) {
@@ -62,17 +85,17 @@ export const mailIsLive = () =>
 export const mailVerifyCode = (to, name, code) => sendMail({
   to, subject: `${code} is your MASTER_TECH verification code`,
   text: `Hi ${name},\n\nYour MASTER_TECH verification code is: ${code}\n\nIt expires in 15 minutes.`,
-  html: layout('Verify your email', `<p>Hi ${esc(name)}, enter this code to verify your email and activate your wallet:</p>${codeBlock(code)}<p style="color:#4A5261;font-size:14px">The code expires in 15 minutes.</p>`),
+  html: layout('Verify your email', `<p>Hi ${esc(name)}, enter this code to verify your email and activate your wallet:</p>${codeBlock(code)}<p style="color:#4A5261;font-size:14px">The code expires in 15 minutes.</p>`, { reason: 'If you didn’t request this, you can safely ignore this email.', preheader: 'Your verification code is inside' }),
 });
 export const mailAdminCode = (to, name, code, ip) => sendMail({
   to, subject: `${code} is your MASTER_TECH admin sign-in code`,
   text: `Hi ${name},\n\nSomeone (hopefully you) is unlocking the MASTER_TECH admin panel from IP ${ip}.\nYour admin code is: ${code}\n\nIt expires in 10 minutes. If this wasn't you, change your password now.`,
-  html: layout('Admin sign-in code', `<p>Hi ${esc(name)}, use this code to unlock the admin panel. Request from IP <strong>${esc(ip)}</strong>.</p>${codeBlock(code)}<p style="color:#4A5261;font-size:14px">Expires in 10 minutes. If this wasn’t you, change your password immediately.</p>`),
+  html: layout('Admin sign-in code', `<p>Hi ${esc(name)}, use this code to unlock the admin panel. Request from IP <strong>${esc(ip)}</strong>.</p>${codeBlock(code)}<p style="color:#4A5261;font-size:14px">Expires in 10 minutes. If this wasn’t you, change your password immediately.</p>`, { reason: 'If you didn’t request this, you can safely ignore this email.', preheader: 'Your admin sign-in code is inside' }),
 });
 export const mailResetLink = (to, name, link) => sendMail({
   to, subject: 'Reset your MASTER_TECH password',
   text: `Hi ${name},\n\nReset your password with this link (valid for 30 minutes):\n${link}`,
-  html: layout('Reset your password', `<p>Hi ${esc(name)}, click the button below to choose a new password. The link is valid for 30 minutes.</p><p style="margin:22px 0"><a href="${esc(link)}" style="background:#4F2BD9;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;display:inline-block">Reset password</a></p>`),
+  html: layout('Reset your password', `<p>Hi ${esc(name)}, click the button below to choose a new password. The link is valid for 30 minutes.</p><p style="margin:22px 0"><a href="${esc(link)}" style="background:#4F2BD9;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;display:inline-block">Reset password</a></p>`, { reason: 'If you didn’t request this, you can safely ignore this email.', preheader: 'Reset your password with the link inside' }),
 });
 
 /* ---------------- Airtime to cash ---------------- */
@@ -100,8 +123,8 @@ export function mailSaleUpdate(to, name, s) {
 
 /* ---------------- Owner alerts ---------------- */
 const fmtN = n => '₦' + Number(n || 0).toLocaleString('en-NG', { maximumFractionDigits: 2 });
-const button = (href, label) => `<p style="margin:22px 0"><a href="${esc(href)}" style="background:#4F2BD9;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;display:inline-block">${esc(label)}</a></p>`;
-const rows = list => `<table style="width:100%;border-collapse:collapse;font-size:14px;margin:12px 0">${list.map(([k, v, strong]) => `<tr><td style="padding:7px 0;color:#4A5261;border-bottom:1px solid #F0EEF6">${esc(k)}</td><td style="padding:7px 0;text-align:right;border-bottom:1px solid #F0EEF6;${strong ? 'font-weight:700' : ''}">${esc(v)}</td></tr>`).join('')}</table>`;
+const button = (href, label) => `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0 6px"><tr><td style="border-radius:10px;background:#4F2BD9;"><a href="${esc(href)}" style="display:inline-block;padding:13px 24px;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;border-radius:10px;">${esc(label)} &rarr;</a></td></tr></table>`;
+const rows = list => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;font-size:14px;margin:14px 0;border:1px solid #E2E5EA;border-radius:12px;">${list.map(([k, v, strong], i) => `<tr><td style="padding:10px 14px;color:#5B6372;${i ? 'border-top:1px solid #EEF0F4;' : ''}">${esc(k)}</td><td style="padding:10px 14px;text-align:right;color:#0B0D12;font-weight:${strong ? 800 : 600};${i ? 'border-top:1px solid #EEF0F4;' : ''}">${esc(v)}</td></tr>`).join('')}</table>`;
 
 export const mailLowBalance = (to, { balance, limit, provider }) => sendMail({
   to, subject: `⚠️ Low ${provider} balance: ${fmtN(balance)}`,
@@ -129,15 +152,21 @@ export function mailDailyReport(to, r, x) {
 /* ---------------- Customer receipts ---------------- */
 export function mailReceipt(to, name, t) {
   const credit = t.direction === 'credit';
-  const details = [...(t.fields || []).filter(([k]) => k !== 'Note'), ...(t.fee ? [['Service fee', fmtN(t.fee)]] : []), ['Reference', t.ref], ['Date', new Date(t.createdAt).toLocaleString('en-NG')], ['Wallet balance after', fmtN(t.balanceAfter)]];
+  const details = [...(t.fields || []).filter(([k]) => k !== 'Note'), ...(t.fee ? [['Service fee', fmtN(t.fee)]] : []), ['Date & time', new Date(t.createdAt).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })], ['Wallet balance after', fmtN(t.balanceAfter)], ['Reference', t.ref, true]];
   const secretVals = t.secret?.values || [];
   const shown = secretVals.slice(0, 20);
   const secretText = secretVals.length ? `\n${t.secret.label}:\n${shown.join('\n')}${secretVals.length > 20 ? `\n…and ${secretVals.length - 20} more in the app` : ''}` : '';
-  const secretHtml = secretVals.length ? `<div style="background:#EFECFD;border-radius:12px;padding:12px 14px;margin:12px 0"><div style="font-size:12px;font-weight:700;color:#2E1A8A;text-transform:uppercase;letter-spacing:.06em">${esc(t.secret.label)}</div>${shown.map(v => `<div style="font-family:Consolas,monospace;font-size:14px;margin-top:6px">${esc(v)}</div>`).join('')}${secretVals.length > 20 ? `<div style="font-size:12px;margin-top:6px;color:#4A5261">…and ${secretVals.length - 20} more. Open the receipt in the app to see and print them all.</div>` : ''}</div>` : '';
+  const secretHtml = secretVals.length ? `<div style="background:#F3F1FE;border:1px dashed #9C8CF0;border-radius:12px;padding:12px 14px;margin:16px 0 4px"><div style="font-size:11px;font-weight:800;color:#2E1A8A;text-transform:uppercase;letter-spacing:1px">${esc(t.secret.label)}</div>${shown.map(v => `<div style="font-family:Consolas,'Courier New',monospace;font-size:15px;font-weight:700;margin-top:7px;color:#0B0D12">${esc(v)}</div>`).join('')}${secretVals.length > 20 ? `<div style="font-size:12px;margin-top:8px;color:#5B6372">…and ${secretVals.length - 20} more. Open the receipt in the app to see and print them all.</div>` : ''}</div>` : '';
+  const hero = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 6px;"><tr><td align="center" style="padding:18px 12px;background:#F7F8FA;border-radius:14px;">
+    <div style="font-size:13px;color:#5B6372;font-weight:600;">${esc(t.title)}</div>
+    <div style="font-size:34px;font-weight:800;letter-spacing:-.5px;margin:6px 0;color:${credit ? '#047857' : '#0B0D12'};font-family:'Segoe UI',Roboto,Arial,sans-serif;">${credit ? '+' : ''}${esc(fmtN(t.total))}</div>
+    <span style="display:inline-block;padding:5px 12px;border-radius:999px;background:#E4F5EE;color:#047857;font-size:12px;font-weight:800;">&#10003; ${credit ? 'Wallet credited' : 'Successful'}</span>
+  </td></tr></table>`;
   return sendMail({
     to, subject: `Receipt: ${t.title} · ${credit ? '+' : ''}${fmtN(t.total)}`,
     text: `Hi ${name},\n\n${credit ? 'Your wallet was credited' : 'Your order was successful'}.\n${t.title}: ${fmtN(t.total)}\n` + details.map(([k, v]) => `${k}: ${v}`).join('\n') + secretText + `\n\nYou can turn these emails off in Settings: ${config.publicUrl}/#app/profile`,
-    html: layout(credit ? 'Wallet credited' : 'Order successful', `<p>Hi ${esc(name)},</p><p style="font-size:22px;font-weight:800;margin:6px 0">${credit ? '+' : ''}${esc(fmtN(t.total))}</p><p style="margin:0 0 6px;color:#4A5261">${esc(t.title)}</p>${secretHtml}${rows(details)}<p style="color:#7B8494;font-size:12px">Don’t want receipt emails? Turn them off in <a href="${esc(config.publicUrl)}/#app/profile">Settings</a>.</p>`),
+    html: layout(credit ? 'Your wallet has been credited' : 'Your order was successful', `<p style="margin:0 0 14px">Hi ${esc(name)}, here’s your receipt.</p>${hero}${secretHtml}${rows(details)}${button(`${config.publicUrl}/#app/history`, 'View in the app')}<p style="color:#8A92A1;font-size:12px;margin:14px 0 0">Don’t want receipt emails? Turn them off in <a href="${esc(config.publicUrl)}/#app/profile" style="color:#4F2BD9">Settings</a>.</p>`,
+      { label: 'Receipt', preheader: `${credit ? '+' : ''}${fmtN(t.total)} · ${t.title} · Ref ${t.ref}` }),
   });
 }
 

@@ -13,10 +13,10 @@ let ADMIN_UNTIL = null;         // when the admin unlock expires (ISO)
 const TXN_CACHE = new Map();
 
 const NET_STYLE = {
-  MTN:       { short: 'MTN', color: 'var(--mtn)',    ink: 'var(--mtn-ink)' },
-  Airtel:    { short: 'A',   color: 'var(--airtel)', ink: '#fff' },
-  Glo:       { short: 'G',   color: 'var(--glo)',    ink: '#fff' },
-  '9mobile': { short: '9m',  color: 'var(--nine)',   ink: '#fff' },
+  MTN:       { short: 'MTN', color: 'var(--mtn)',    ink: 'var(--mtn-ink)', logo: '/images/networks/mtn.svg' },
+  Airtel:    { short: 'A',   color: 'var(--airtel)', ink: '#fff',           logo: '/images/networks/airtel.png' },
+  Glo:       { short: 'G',   color: 'var(--glo)',    ink: '#fff',           logo: '/images/networks/glo.png' },
+  '9mobile': { short: '9m',  color: 'var(--nine)',   ink: '#fff',           logo: '/images/networks/9mobile.svg' },
 };
 const NET_KEYS = Object.keys(NET_STYLE);
 const CABLE_COLOR = { DStv: '#0072CE', GOtv: '#00A859', StarTimes: '#F28C00' };
@@ -124,7 +124,11 @@ function detectNetwork(phone) {
   for (const [k, pre] of Object.entries(nets)) if (pre.includes(phone.slice(0, 4))) return k;
   return null;
 }
-function netLogo(n, size = '') { const x = NET_STYLE[n]; if (!x) return ''; return `<span class="net-logo ${size}" style="background:${x.color};color:${x.ink}">${esc(x.short)}</span>`; }
+/** The network’s real logo (its colour and initials sit underneath while the image loads). */
+function netLogo(n, size = '') {
+  const x = NET_STYLE[n]; if (!x) return '';
+  return `<span class="net-logo net-img ${size}" style="background:${x.color};color:${x.ink}" title="${esc(n)}"><img src="${x.logo}" alt="${esc(n)}" loading="lazy" decoding="async"><b>${esc(x.short)}</b></span>`;
+}
 function svcIcon(key, cls = 'txn-ic') { const s = SVC[key] || SVC.admin; return `<span class="${cls}" style="--c:${s.color}"><i class="fa-solid ${s.icon}"></i></span>`; }
 function statusLabel(s) { return { success: 'Successful', refunded: 'Refunded', failed: 'Failed', pending: 'Pending' }[s] || s; }
 function activePlans(net) { return CAT.plans.filter(p => p.network === net).sort((a, b) => CAT.planTypes.indexOf(a.type) - CAT.planTypes.indexOf(b.type) || a.price - b.price); }
@@ -923,11 +927,42 @@ function renderShell(parts) {
   $$('#bottomNav button').forEach(b => b.classList.toggle('active', b.dataset.r === route || (b.dataset.r === 'app/services' && BUY_SERVICES.some(s => route === 'app/' + s))));
   refreshChrome();
 }
+/** A person's profile photo, or their initials when they haven't added one. */
+function avatarHTML(u, cls = '', style = '') {
+  if (u?.avatar) return `<span class="avatar has-photo ${cls}" style="${style}"><img src="${esc(u.avatar)}" alt="${esc(u.name || '')}" loading="lazy" decoding="async"></span>`;
+  return `<span class="avatar ${cls}" style="${style}">${esc(initials(u?.name || '?'))}</span>`;
+}
+/** Shrinks a chosen photo to a square JPEG (cropped to the centre) so it uploads fast. Resolves to a data: URL. */
+function squarePhoto(file, size = 320) {
+  return new Promise((resolve, reject) => {
+    if (!file || !/^image\//.test(file.type)) return reject(new Error('Please choose a photo (JPG or PNG).'));
+    if (file.size > 15 * 1024 * 1024) return reject(new Error('That photo is too large (over 15 MB).'));
+    // Read as a data: URL (the site's security rules don't allow blob: images).
+    const reader = new FileReader(), img = new Image();
+    img.onload = () => {
+      const side = Math.min(img.naturalWidth, img.naturalHeight);
+      const c = document.createElement('canvas'); c.width = c.height = size;
+      const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+      g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+      let q = 0.86, out = c.toDataURL('image/jpeg', q);
+      while (out.length > 90_000 && q > 0.4) { q -= 0.12; out = c.toDataURL('image/jpeg', q); }
+      resolve(out);
+    };
+    img.onerror = () => reject(new Error('That file couldn’t be opened as a photo.'));
+    reader.onload = () => { img.src = reader.result; };
+    reader.onerror = () => reject(new Error('That file couldn’t be read.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 function refreshChrome() {
   if (!me) return;
   $('#topBal').textContent = pref.get('hideBal', false) ? '₦ ••••' : fmt2(me.wallet);
-  $('#topAvatar').textContent = initials(me.name);
-  $('#sideAvatar').textContent = initials(me.name);
+  for (const id of ['#topAvatar', '#sideAvatar']) {
+    const el = $(id); if (!el) continue;
+    el.classList.toggle('has-photo', !!me.avatar);
+    el.innerHTML = me.avatar ? `<img src="${esc(me.avatar)}" alt="">` : esc(initials(me.name));
+  }
   $('#sideName').textContent = me.name;
   $('#sideEmail').textContent = me.email;
   applyTheme(document.documentElement.dataset.theme);
@@ -1059,27 +1094,47 @@ function showReceipt(t, fresh = false) {
   const owner = !t.userId || t.userId === me?.id;
   const statusText = fresh ? (t.status === 'success' ? 'Transaction successful' : t.status === 'failed' ? 'Transaction failed — wallet refunded' : t.status === 'pending' ? 'Processing — awaiting confirmation' : statusLabel(t.status)) : t.status === 'pending' ? 'Processing — awaiting confirmation' : statusLabel(t.status);
   const icon = t.status === 'success' ? 'fa-check' : t.status === 'refunded' ? 'fa-rotate-left' : t.status === 'pending' ? 'fa-hourglass-half' : 'fa-xmark';
+  const net = (t.fields || []).find(([k]) => k === 'Network')?.[1];
+  const badge = { success: ['Successful', 'fa-circle-check'], pending: ['Processing', 'fa-hourglass-half'], failed: [credit ? 'Failed' : 'Failed · refunded', 'fa-circle-xmark'], refunded: ['Refunded', 'fa-rotate-left'] }[t.status] || [statusLabel(t.status), 'fa-circle-info'];
+  const rows = [
+    ...(t.fields || []).filter(([k]) => k !== 'Note'),
+    ...(t.fee ? [['Service fee', fmt2(t.fee)]] : []),
+    ...(!owner ? [['Customer', t.userName || '']] : []),
+    ['Date & time', fmtDate(t.createdAt)],
+    ['Balance after', fmt2(t.balanceAfter)],
+  ];
+  const note = (t.fields || []).find(([k]) => k === 'Note')?.[1];
   const box = openModal(`
-    <div class="receipt" id="receipt">
-      <div class="rc-check ${esc(t.status)}"><i class="fa-solid ${icon}"></i></div>
-      <div class="rc-status">${esc(statusText)}</div>
-      <div class="rc-amount mono" style="${credit ? 'color:var(--success)' : ''}${t.status === 'failed' ? ';text-decoration:line-through;opacity:.6' : ''}">${credit ? '+' : '−'}${fmt2(t.total)}</div>
-      <div class="rc-title">${esc(t.title)}</div>
-      ${t.status === 'pending' && t.direction === 'debit' ? '<div class="notice" style="text-align:left;word-break:normal">Your order is being confirmed with the provider. This usually takes a few minutes. If it doesn’t go through, the full amount goes back to your wallet.</div>' : ''}
-      ${t.secret?.cards?.length ? `<button class="btn btn-primary btn-block no-print" id="rcCards" style="margin:.8rem 0"><i class="fa-solid fa-print"></i>Print ${t.secret.cards.length} card${t.secret.cards.length > 1 ? 's' : ''}</button>` : ''}
-      ${t.secret ? `<div class="secret-box"><div class="lbl">${esc(t.secret.label)}</div>${t.secret.values.slice(0, t.secret.cards ? 5 : Infinity).map(v => `<div class="secret-row"><code>${esc(v)}</code><button class="icon-btn sm no-print" data-copy="${esc(v)}" aria-label="Copy"><i class="fa-regular fa-copy"></i></button></div>`).join('')}${t.secret.cards && t.secret.values.length > 5 ? `<div class="secret-row"><span class="faint">+${t.secret.values.length - 5} more: use Print cards or Copy all</span><button class="icon-btn sm no-print" data-copy="${esc(t.secret.values.join(String.fromCharCode(10)))}" aria-label="Copy all PINs"><i class="fa-regular fa-copy"></i></button></div>` : ''}</div>` : ''}
-      <div class="kv">
-        ${(t.fields || []).map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('')}
-        ${t.fee ? `<div><span>Service fee</span><strong class="mono">${fmt2(t.fee)}</strong></div>` : ''}
-        <div><span>Reference</span><strong class="mono" style="display:flex;gap:.4rem;align-items:center;justify-content:flex-end">${esc(t.ref)} <button class="no-print" data-copy="${esc(t.ref)}" aria-label="Copy reference" style="color:var(--text-3)"><i class="fa-regular fa-copy"></i></button></strong></div>
-        <div><span>Date</span><strong>${esc(fmtDate(t.createdAt))}</strong></div>
-        <div><span>Balance after</span><strong class="mono">${fmt2(t.balanceAfter)}</strong></div>
-        ${!owner ? `<div><span>Customer</span><strong>${esc(t.userName || '')}</strong></div>` : ''}
+    <div class="receipt rc2" id="receipt">
+      <div class="rc2-head">
+        <div class="rc2-brand"><span class="rc2-mark"><i class="fa-solid fa-bolt"></i></span><span>MASTER<em>_TECH</em></span></div>
+        <div class="rc2-doc">Transaction receipt</div>
       </div>
-      <div class="rc-brand">MASTER_TECH · ${esc(CFG.support.email)}</div>
+      <div class="rc2-body">
+        <div class="rc2-hero">
+          ${net && NET_STYLE[net] ? netLogo(net, 'lg') : svcIcon(t.service, 'txn-ic rc2-svc')}
+          <div class="rc2-amount mono ${credit ? 'pos' : ''} ${t.status === 'failed' ? 'void' : ''}">${credit ? '+' : '−'}${fmt2(t.total)}</div>
+          <div class="rc2-title">${esc(t.title)}</div>
+          <span class="rc2-badge ${esc(t.status)}"><i class="fa-solid ${badge[1]}"></i> ${esc(fresh && t.status === 'success' ? (credit ? 'Wallet credited' : 'Transaction successful') : badge[0])}</span>
+        </div>
+        ${t.status === 'pending' && t.direction === 'debit' ? '<div class="notice" style="text-align:left;word-break:normal;margin-top:1rem">Your order is being confirmed with the provider. This usually takes a few minutes. If it doesn’t go through, the full amount goes back to your wallet.</div>' : ''}
+        ${note && t.status !== 'pending' ? `<div class="rc2-note"><i class="fa-solid fa-circle-info"></i> ${esc(note)}</div>` : ''}
+        ${t.secret?.cards?.length ? `<button class="btn btn-primary btn-block no-print" id="rcCards" style="margin:1rem 0 0"><i class="fa-solid fa-print"></i>Print ${t.secret.cards.length} card${t.secret.cards.length > 1 ? 's' : ''}</button>` : ''}
+        ${t.secret ? `<div class="secret-box rc2-secret"><div class="lbl">${esc(t.secret.label)}</div>${t.secret.values.slice(0, t.secret.cards ? 5 : Infinity).map(v => `<div class="secret-row"><code>${esc(v)}</code><button class="icon-btn sm no-print" data-copy="${esc(v)}" aria-label="Copy"><i class="fa-regular fa-copy"></i></button></div>`).join('')}${t.secret.cards && t.secret.values.length > 5 ? `<div class="secret-row"><span class="faint">+${t.secret.values.length - 5} more: use Print cards or Copy all</span><button class="icon-btn sm no-print" data-copy="${esc(t.secret.values.join(String.fromCharCode(10)))}" aria-label="Copy all PINs"><i class="fa-regular fa-copy"></i></button></div>` : ''}</div>` : ''}
+        <div class="rc2-cut" aria-hidden="true"></div>
+        <dl class="rc2-rows">
+          ${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}
+          <div><dt>Reference</dt><dd class="mono rc2-ref">${esc(t.ref)}<button class="no-print" data-copy="${esc(t.ref)}" aria-label="Copy reference"><i class="fa-regular fa-copy"></i></button></dd></div>
+        </dl>
+        <div class="rc2-foot">
+          <strong>Thank you for choosing ${esc(CFG.brand || 'MASTER_TECH')}</strong>
+          <span>Need help? ${esc(CFG.support.phone || '')}${CFG.support.whatsapp ? ' · WhatsApp +' + esc(CFG.support.whatsapp) : ''} · ${esc(CFG.support.email)}</span>
+          <span class="faint">This is an electronic receipt and is valid without a signature.</span>
+        </div>
+      </div>
     </div>
     <div class="rc-actions no-print">
-      <button class="btn btn-soft" id="rcPrint"><i class="fa-solid fa-print"></i>Save / Print</button>
+      <button class="btn btn-soft" id="rcPrint"><i class="fa-solid fa-file-arrow-down"></i>Download PDF</button>
       <button class="btn btn-soft" id="rcShare"><i class="fa-solid fa-share-nodes"></i>Share</button>
       ${t.again && owner ? `<button class="btn btn-soft" data-go="${esc(t.again)}"><i class="fa-solid fa-rotate-right"></i>${t.status === 'failed' ? 'Try again' : 'Buy again'}</button>` : '<button class="btn btn-soft" data-close><i class="fa-solid fa-xmark"></i>Close</button>'}
     </div>
@@ -1155,8 +1210,6 @@ async function pageDashboard(_params, isStale) {
   if (isStale()) return;
   me = d.user; refreshChrome();
   const hidden = pref.get('hideBal', false);
-  const hr = new Date().getHours();
-  const greet = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
   const max = Math.max(...d.chart.map(c => c.total), 1);
   const weekTotal = d.chart.reduce((s, c) => s + c.total, 0);
   const quick = BUY_SERVICES.map(k => `<button class="q-tile ${serviceOff(k) ? 'off' : ''}" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><i class="fa-solid ${SVC[k].icon}"></i>${esc(SVC[k].label)}${serviceOff(k) ? '<small class="off-tag">Paused</small>' : ''}</button>`).join('')
@@ -1172,7 +1225,7 @@ async function pageDashboard(_params, isStale) {
     ${needPinBanner()}
     <div class="dash">
       <div class="dash-left">
-        <div class="greet"><h1>${greet}, ${esc(firstName(me.name))} 👋</h1><p>What would you like to pay for today?</p></div>
+        <div class="greet">${avatarHTML(me, 'greet-av')}<div class="greet-txt"><h1 title="${esc(me.name)}">Hi, <span>${esc(firstName(me.name))}</span> 👋</h1><p>What would you like to pay for today?</p></div></div>
         <div class="wallet">
           <div class="w-top"><div class="w-lbl">Wallet balance <button id="eyeBtn" aria-label="${hidden ? 'Show' : 'Hide'} balance"><i class="fa-solid ${hidden ? 'fa-eye-slash' : 'fa-eye'}"></i></button></div><span class="pill" style="background:rgba(255,255,255,.15);color:#fff">${me.role === 'admin' ? 'Admin' : me.tier === 'agent' ? 'Agent' : 'Personal'}</span></div>
           <div class="w-amt"${me.gift?.locked ? ' style="margin-bottom:.7rem"' : ''}>${hidden ? '₦ ••••••' : fmt2(me.wallet)}</div>
@@ -1790,6 +1843,8 @@ function printRechargeCards(t) {
   .head::before{width:90px;height:90px;right:-22px;top:-38px} .head::after{width:54px;height:54px;right:46px;bottom:-34px}
   .net{position:relative;font-weight:900;font-size:19px;letter-spacing:.02em;line-height:1}
   .net small{display:block;font-size:8.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;opacity:.85;margin-top:3px}
+  .lft{position:relative;display:flex;align-items:center;gap:8px}
+  .nl{width:32px;height:32px;border-radius:8px;object-fit:cover;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2)}
   .val{position:relative;background:#fff;color:#0B0D12;border-radius:999px;padding:5px 11px;font-weight:900;font-size:18px;box-shadow:0 2px 6px rgba(0,0,0,.15)}
   .body{padding:10px 12px 8px;display:flex;flex-direction:column;gap:6px;flex:1}
   .lbl{font-size:8.5px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#7A7590}
@@ -1814,7 +1869,7 @@ function printRechargeCards(t) {
     const [bg, ink, acc] = theme[c.network] || ['linear-gradient(135deg,#444,#222)', '#fff', '#444'];
     const code = codes[c.network] || '';
     return `<div class="cell">${scissors}<div class="card" style="--acc:${acc}">
-    <div class="head" style="background:${bg};color:${ink}"><div class="net">${esc(c.network)}<small>Airtime recharge</small></div><div class="val">₦${esc(Number(c.value).toLocaleString())}</div></div>
+    <div class="head" style="background:${bg};color:${ink}"><div class="lft">${NET_STYLE[c.network] ? `<img class="nl" src="${location.origin}${NET_STYLE[c.network].logo}" alt="">` : ''}<div class="net">${esc(c.network)}<small>Airtime recharge</small></div></div><div class="val">₦${esc(Number(c.value).toLocaleString())}</div></div>
     <div class="body">
       <div class="lbl">Recharge PIN</div>
       <div class="pinbox"><div class="pin">${esc(pin(c.pin))}</div></div>
@@ -2541,6 +2596,12 @@ function pageProfile() {
     <div class="page-head"><div><h1>Profile & settings</h1><p>Manage your details, security and preferences.</p></div></div>
     <div class="two-col">
       <div style="display:flex; flex-direction:column; gap:1.3rem">
+        <div class="card pad photo-card">
+          ${avatarHTML(me, 'photo-lg')}
+          <div style="flex:1;min-width:160px"><h3 style="margin:0 0 .2rem">Profile photo</h3><p class="muted" style="font-size:.85rem;margin:0 0 .7rem">Add a clear photo of yourself. Only you and our support team can see it.</p>
+            <div style="display:flex;gap:.5rem;flex-wrap:wrap"><label class="btn btn-primary btn-sm" style="cursor:pointer"><i class="fa-solid fa-camera"></i> ${me.avatar ? 'Change photo' : 'Upload photo'}<input type="file" id="photoInput" accept="image/*" hidden></label>
+            ${me.avatar ? '<button class="btn btn-ghost btn-sm" type="button" id="photoRemove">Remove</button>' : ''}</div></div>
+        </div>
         <form class="card pad" id="infoForm" novalidate>
           <div class="card-head"><h3>Personal information</h3><span class="pill ${esc(me.role)}">${esc(me.role)}</span></div>
           <div class="field"><label>Full name</label><input class="input" name="name" value="${esc(me.name)}" autocomplete="name"><div class="err"></div></div>
@@ -2603,6 +2664,19 @@ function pageProfile() {
     finally { setBusy(btn, false); }
   });
   $('#pinBtn').addEventListener('click', async () => { if (await (me.hasPin ? changePinFlow() : createPinFlow())) pageProfile(); });
+  $('#photoInput')?.addEventListener('change', async e => {
+    const file = e.target.files?.[0]; if (!file) return;
+    const label = e.target.closest('label'); setBusy(label, true, 'Uploading…');
+    try {
+      const image = await squarePhoto(file);
+      const r = await api('/me/avatar', { method: 'POST', body: { image } });
+      me = r.user; refreshChrome(); toast('Profile photo updated.'); render();
+    } catch (err) { toast(err.message, 'error'); render(); }
+  });
+  $('#photoRemove')?.addEventListener('click', async () => {
+    if (!(await confirmDialog({ title: 'Remove your profile photo?', message: 'Your initials will show instead.', okText: 'Remove' }))) return;
+    try { const r = await api('/me/avatar', { method: 'DELETE' }); me = r.user; refreshChrome(); toast('Photo removed.'); render(); } catch (err) { toast(err.message, 'error'); }
+  });
   $('#receiptSwitch')?.addEventListener('change', async e => {
     const on = e.target.checked;
     try { const r = await api('/me/preferences', { method: 'PATCH', body: { emailReceipts: on } }); me = r.user; toast(on ? 'Email receipts on.' : 'Email receipts off.'); }
@@ -3135,7 +3209,7 @@ async function adminUsers(isStale) {
     <div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Customer</th><th>Phone</th><th>Wallet</th><th>Orders</th><th>Status</th><th>Joined</th><th></th></tr></thead><tbody id="auBody"><tr><td colspan="7">${loadingView()}</td></tr></tbody></table></div>`;
   const draw = () => {
     $('#auBody').innerHTML = users.length ? users.map(u => `<tr data-id="${esc(u.id)}" style="cursor:pointer">
-      <td><div class="u-cell"><span class="avatar">${esc(initials(u.name))}</span><div><strong>${esc(u.name)}</strong>${u.isOwner ? ' <span class="pill owner">owner</span>' : u.role === 'admin' ? ' <span class="pill admin">admin</span>' : ''}${!u.emailVerified ? ' <span class="pill pending">unverified</span>' : ''}<small>${esc(u.email)}</small></div></div></td>
+      <td><div class="u-cell">${avatarHTML(u)}<div><strong>${esc(u.name)}</strong>${u.isOwner ? ' <span class="pill owner">owner</span>' : u.role === 'admin' ? ' <span class="pill admin">admin</span>' : ''}${!u.emailVerified ? ' <span class="pill pending">unverified</span>' : ''}<small>${esc(u.email)}</small></div></div></td>
       <td class="mono">${esc(u.phone)}</td><td class="mono"><strong>${fmt2(u.wallet)}</strong></td><td>${u.orders}</td>
       <td><span class="pill ${u.status === 'suspended' ? 'suspended' : 'success'}">${esc(u.status)}</span></td><td class="muted">${esc(new Date(u.createdAt).toLocaleDateString('en-NG'))}</td>
       <td><div class="row-actions"><button class="btn btn-soft btn-sm" data-manage>Manage</button></div></td></tr>`).join('')
@@ -3161,7 +3235,7 @@ async function userDetail(id, onChange) {
   const u = d.user, self = u.id === me.id;
   const locked = u.isOwner && !ADMIN_IS_OWNER; // other admins can't change the owner's account
   const box = openModal(`
-    <div class="ud-head"><span class="avatar" style="width:52px;height:52px;font-size:1rem">${esc(initials(u.name))}</span>
+    <div class="ud-head">${avatarHTML(u, '', 'width:52px;height:52px;font-size:1rem')}
       <div style="min-width:0"><h3 style="margin:0">${esc(u.name)}</h3><div class="muted" style="font-size:.86rem;word-break:break-all">${esc(u.email)} · <span class="mono">${esc(u.phone)}</span></div>
       <div class="chips" style="margin-top:.5rem">${u.isOwner ? '<span class="pill owner">store owner</span>' : u.role === 'admin' ? '<span class="pill admin">admin</span>' : '<span class="pill user">customer</span>'}<span class="pill ${u.status === 'suspended' ? 'suspended' : 'success'}">${esc(u.status)}</span><span class="pill ${u.emailVerified ? 'success' : 'pending'}">${u.emailVerified ? 'email verified' : 'unverified'}</span>${u.pinLocked ? '<span class="pill failed">PIN locked</span>' : ''}${u.tier === 'agent' ? '<span class="pill brand"><i class="fa-solid fa-store"></i> agent</span>' : ''}</div></div></div>
     <div class="ud-stats">
@@ -4147,7 +4221,7 @@ async function adminAdmins(isStale) {
       <div class="card pad">
         <div class="card-head"><h3>Who can use the admin panel</h3><span class="pill brand">${d.admins.length} admin${d.admins.length === 1 ? '' : 's'}</span></div>
         <div class="admin-list">${d.admins.map(a => `<div class="admin-item">
-          <span class="avatar">${esc(initials(a.name))}</span>
+          ${avatarHTML(a)}
           <div class="ai-txt"><strong>${esc(a.name)} ${a.isOwner ? '<span class="pill owner">owner</span>' : ''} ${!a.emailVerified ? '<span class="pill pending">unverified</span>' : ''}</strong><small>${esc(a.email)}</small></div>
           ${owner && !a.isOwner ? `<button class="btn btn-danger-soft btn-sm" data-revoke="${esc(a.email)}">Remove</button>` : ''}</div>`).join('')}</div>
         ${d.invites.length ? `<div class="label" style="margin-top:1.2rem">Approved, waiting to sign up</div>

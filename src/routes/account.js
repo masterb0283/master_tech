@@ -7,7 +7,7 @@ import { ALL_TXN_SERVICES, SERVICES } from '../catalog.js';
 import { savingsSummary, payMaturedSavings } from '../extras.js';
 import { startFunding, confirmPayment } from '../paystack.js';
 const PURCHASES = SERVICES.map(s => "'" + s + "'").join(','); // real purchases (not top-ups, reserves or adjustments)
-import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
+import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
 
 const router = Router();
@@ -32,6 +32,35 @@ router.patch('/me/preferences', (req, res) => {
   if (typeof req.body?.emailReceipts !== 'boolean') throw bad('Choose on or off.', 'emailReceipts');
   run('UPDATE users SET email_receipts = ? WHERE id = ?', req.body.emailReceipts ? 1 : 0, req.user.id);
   res.json({ user: publicUser(getUser(req.user.id)) });
+});
+
+/* ---------------- Profile photo ----------------
+   The app shrinks the photo to a small square on the phone first, so uploads stay tiny. Only real JPEG/PNG/WebP
+   images up to 200 KB are accepted. Photos are only shown to the customer themselves and to admins. */
+const IMAGE_MAGIC = { 'image/jpeg': [0xff, 0xd8, 0xff], 'image/png': [0x89, 0x50, 0x4e, 0x47], 'image/webp': [0x52, 0x49, 0x46, 0x46] };
+router.post('/me/avatar', secretLimit, (req, res) => {
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body?.image || ''));
+  if (!m) throw bad('Choose a JPG, PNG or WebP photo.', 'image');
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length < 100 || buf.length > 200 * 1024) throw bad('That photo is too large. Please choose another one.', 'image');
+  if (!IMAGE_MAGIC[m[1]].every((b, i) => buf[i] === b) || (m[1] === 'image/webp' && buf.subarray(8, 12).toString('latin1') !== 'WEBP')) throw bad('That file isn’t a valid photo.', 'image');
+  const at = now();
+  run(`INSERT INTO avatars (user_id, mime, data, updated_at) VALUES (?,?,?,?)
+       ON CONFLICT(user_id) DO UPDATE SET mime = excluded.mime, data = excluded.data, updated_at = excluded.updated_at`, req.user.id, m[1], buf, at);
+  run('UPDATE users SET avatar_at = ? WHERE id = ?', at, req.user.id);
+  res.json({ user: publicUser(getUser(req.user.id)) });
+});
+router.delete('/me/avatar', (req, res) => {
+  run('DELETE FROM avatars WHERE user_id = ?', req.user.id);
+  run('UPDATE users SET avatar_at = NULL WHERE id = ?', req.user.id);
+  res.json({ user: publicUser(getUser(req.user.id)) });
+});
+/** A profile photo: visible to its owner and to admins only. */
+router.get('/avatar/:id', (req, res) => {
+  if (req.params.id !== req.user.id && req.user.role !== 'admin') throw new HttpError(404, 'Not found.');
+  const a = get('SELECT mime, data FROM avatars WHERE user_id = ?', req.params.id);
+  if (!a) throw new HttpError(404, 'Not found.');
+  res.set({ 'Content-Type': a.mime, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' }).send(Buffer.from(a.data));
 });
 
 router.post('/me/password', secretLimit, async (req, res) => {
