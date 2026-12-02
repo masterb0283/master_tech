@@ -27,6 +27,8 @@ import { notify } from '../notify.js';
 import { publicTelegram, startLink, finishLink, updateTelegram, unlinkTelegram, testTelegram } from '../telegram.js';
 import { inbox } from '../inbox.js';
 import { listPromos, savePromo, cleanCode } from '../promos.js';
+import { adminWithdrawalRoutes } from './withdraw.js';
+import { analyticsReport } from '../analytics.js';
 
 const router = Router();
 const SVC_SQL = SERVICES.map(s => "'" + s + "'").join(','); // purchase services, for counting real orders
@@ -53,6 +55,7 @@ router.get('/overview', (_req, res) => {
     pendingOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status='pending'`).n,
     pendingSales: get(`SELECT COUNT(*) AS n FROM airtime_sales WHERE status IN ('pending','approved')`).n,
     openTickets: get(`SELECT COUNT(*) AS n FROM tickets WHERE status = 'open'`).n,
+    pendingWithdrawals: get(`SELECT COUNT(*) AS n FROM withdrawals WHERE status = 'pending'`).n,
     savings: savingsTotals(),
     rewards: rewardsTotals(),
     bySvc,
@@ -60,6 +63,9 @@ router.get('/overview', (_req, res) => {
     recent: queryTxns({}, null, 8).map(t => publicTxn(t, { withUser: true })),
   });
 });
+
+adminWithdrawalRoutes(router, audit); // /admin/withdrawals
+router.get('/analytics', (req, res) => res.json(analyticsReport(req.query.days)));
 
 /* ---------------- Customer reviews (shown on the home page) ---------------- */
 router.get('/reviews', (_req, res) => res.json({ reviews: all('SELECT * FROM reviews ORDER BY created_at DESC') }));

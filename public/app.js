@@ -30,6 +30,7 @@ const SVC = {
   betting:     { label: 'Fund betting',   icon: 'fa-futbol',               color: '#16A34A', route: 'app/betting' },
   recharge:    { label: 'Print recharge card', icon: 'fa-print',                color: '#0891B2', route: 'app/recharge' },
   transfer:    { label: 'Send money',     icon: 'fa-paper-plane',          color: '#4F2BD9', route: 'app/send' },
+  withdrawal:  { label: 'Withdraw to bank', icon: 'fa-building-columns',   color: '#0F766E', route: 'app/withdraw' },
   funding:     { label: 'Wallet funding', icon: 'fa-arrow-down',           color: '#059669' },
   bonus:       { label: 'Bonus',          icon: 'fa-gift',                 color: '#FF6A3D' },
   referral:    { label: 'Referral',       icon: 'fa-user-group',           color: '#FF6A3D' },
@@ -233,13 +234,25 @@ function parseHash() {
   return { parts: decodeURIComponent(path).split('/').filter(Boolean), params: new URLSearchParams(q || '') };
 }
 function go(h) { if (location.hash.slice(1) === h) render(); else location.hash = h; }
-const TITLES = { app: 'Dashboard', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', about: 'About us', send: 'Send money', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
+const TITLES = { app: 'Dashboard', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
+
+// Page views for the owner's Analytics tab: our own server only, no cookies, no third parties.
+let trackedOnce = false, lastTracked = null;
+function trackView(parts) {
+  if (parts[0] === 'admin') return;
+  const p = (parts[0] === 'app' ? ['app', parts[1]].filter(Boolean).join('/') : parts[0]) || '/';
+  if (p === lastTracked) return;
+  lastTracked = p;
+  const entry = !trackedOnce; trackedOnce = true;
+  try { fetch('/api/t', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'X-MT-Client': 'web', 'Content-Type': 'application/json' }, body: JSON.stringify({ path: p, entry, ref: entry ? document.referrer : '' }) }).catch(() => {}); } catch { /* ignore */ }
+}
 
 async function render() {
   const seq = ++renderSeq;
   closeDrawer();
   const { parts, params } = parseHash();
   const r = parts[0] || '';
+  trackView(parts);
   $('#boot').hidden = true;
   if (CFG._for !== pricingKey()) { await refreshConfig(); if (seq !== renderSeq) return; } // prices depend on who is signed in (agents pay less)
 
@@ -256,7 +269,7 @@ async function render() {
     try {
       if (r === 'admin') await pageAdmin(parts[1] || 'overview', isStale);
       else {
-        const pages = { '': pageDashboard, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, about: pageAbout, send: pageSend, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
+        const pages = { '': pageDashboard, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
         await (pages[parts[1] || ''] || pageDashboard)(params, isStale);
         if (!isStale() && BUY_SERVICES.includes(parts[1])) serviceStatusBanner(parts[1]);
       }
@@ -923,6 +936,10 @@ function renderShell(parts) {
     ${link('app/fund', 'fa-wallet', 'Wallet')}
     ${link('app/history', 'fa-clock-rotate-left', 'Transactions')}
     ${link('app/send', 'fa-paper-plane', 'Send money')}
+    ${link('app/withdraw', 'fa-building-columns', 'Withdraw')}
+    ${link('app/auto', 'fa-rotate', 'Auto top-ups')}
+    ${link('app/bulk', 'fa-layer-group', 'Bulk buy')}
+    ${link('app/developer', 'fa-code', 'Developer API')}
     <div class="side-label">Services</div>
     ${link('app/data', 'fa-wifi', 'Buy data')}
     ${link('app/airtime', 'fa-mobile-screen-button', 'Airtime')}
@@ -938,6 +955,7 @@ function renderShell(parts) {
     ${link('app/referrals', 'fa-gift', 'Refer & earn')}
     ${link('app/profile', 'fa-gear', 'Settings')}
     ${link('app/support', 'fa-headset', 'Help & support')}
+    <a class="side-link" href="/help"><i class="fa-solid fa-book-open"></i>Help articles</a>
     ${link('app/about', 'fa-circle-info', 'About us')}
     ${me.role === 'admin' ? link('admin', 'fa-shield-halved', 'Admin panel') : ''}
     <button class="side-link" data-theme-toggle><i class="fa-solid fa-moon"></i>Toggle theme</button>`;
@@ -1179,6 +1197,7 @@ async function checkout(order) {
       ${order.fee ? `<div><span>Service fee</span><strong class="mono">${fmt2(order.fee)}</strong></div>` : ''}
       ${order.saved ? `<div><span>You save</span><strong class="mono" style="color:var(--success)">${fmt2(order.saved)}</strong></div>` : ''}
     </div>
+    ${['data', 'airtime', 'cable', 'electricity'].includes(order.service) ? `<div class="repeat-row"><i class="fa-solid fa-rotate"></i><span>Repeat automatically</span><select class="select input" id="coRepeat"><option value="">No</option><option value="weekly">Every week</option><option value="monthly">Every month</option></select></div>` : ''}
     <div class="promo-box" id="promoBox"><button type="button" class="promo-link" id="promoOpen"><i class="fa-solid fa-tag"></i> Have a promo code?</button></div>
     <div class="total-row"><span>Total</span><strong id="coTotal">${fmt2(total)}</strong></div>
     <div class="after-note">Balance after: <span class="mono" id="coAfter">${fmt2(me.wallet - total)}</span></div>
@@ -1225,8 +1244,11 @@ async function checkout(order) {
     setBusy(btn, true, 'Processing payment…'); pinInput.disabled = true;
     $('.modal-x', box).hidden = true;
     try {
-      const r = await api('/purchase', { method: 'POST', body: { ...order.payload, service: order.service, pin, ...(promo ? { promo: promo.code } : {}) } });
+      const repeat = $('#coRepeat', box)?.value || '';
+      const r = await api('/purchase', { method: 'POST', body: { ...order.payload, service: order.service, pin, ...(promo ? { promo: promo.code } : {}), ...(repeat ? { repeat } : {}) } });
       me = r.user; refreshChrome();
+      if (r.schedule) setTimeout(() => toast(`Auto top-up set: this will repeat ${r.schedule.every === 'weekly' ? 'every week' : 'every month'}. Manage it in Auto top-ups.`), 600);
+      if (r.scheduleError) setTimeout(() => toast(r.scheduleError, 'error'), 600);
       cacheTxns([r.transaction]);
       showReceipt(r.transaction, true);
     } catch (err) {
@@ -1820,6 +1842,321 @@ function pageExam(params) {
       fields.push(['Profile code', pc]); payload.profileCode = pc;
     }
     checkout({ service: 'exam', title: `${x.short} ${x.id === 'jamb' ? 'e-PIN' : 'PIN'}${q > 1 ? ' × ' + q : ''}`, amount: x.price * q, fee: 0, fields, payload });
+  });
+}
+
+/* =====================================================================
+   BULK BUY (data or airtime to many numbers)
+   ===================================================================== */
+function detectNet(phone) { return Object.entries(CAT.networks).find(([, pre]) => pre.some(p => phone.startsWith(p)))?.[0] || null; }
+function parseBulk(text) {
+  const seen = new Set(), ok = [], bad = []; let dup = 0;
+  const parts = [];
+  for (const seg of String(text || '').split(/[\n\r,;]+/).map(x => x.trim()).filter(Boolean)) {
+    const joined = seg.replace(/[\s\-().]/g, '');
+    if (isPhone(normalizePhone(joined))) parts.push(joined); else parts.push(...seg.split(/\s+/).filter(Boolean));
+  }
+  for (const raw of parts) {
+    const p = normalizePhone(raw);
+    if (!isPhone(p)) { bad.push(raw); continue; }
+    if (seen.has(p)) { dup++; continue; }
+    seen.add(p); ok.push({ phone: p, network: detectNet(p) });
+  }
+  return { ok, bad, dup };
+}
+async function pageBulk(params, isStale) {
+  const st = { service: params.get('s') === 'airtime' ? 'airtime' : 'data', net: 'MTN', type: null, planId: null, jobId: params.get('job') || null };
+  if (st.jobId) return bulkProgress(st.jobId, isStale);
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Bulk buy</h1><p>Send data or airtime to up to 100 numbers at once, for your customers, staff or family.</p></div></div>
+    ${needPinBanner()}
+    <div class="two-col">
+      <form class="card pad" id="bulkForm" novalidate>
+        <div class="seg" id="bulkSvc"><button type="button" data-s="data">Data</button><button type="button" data-s="airtime">Airtime</button></div>
+        <div class="step-label" style="margin-top:1rem"><span>1</span>Phone numbers</div>
+        <div class="field"><textarea class="input mono" name="numbers" rows="6" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="One per line, or separated by commas&#10;08031234567&#10;08051234567"></textarea><div class="err"></div><div class="hint" id="bulkCount">0 numbers</div></div>
+        <div id="bulkWhat"></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="bulkBtn">Continue</button>
+      </form>
+      <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>Summary</h3></div><div id="bulkSum"></div></div>
+        <div class="card pad" id="bulkRecent" style="margin-top:1rem"></div></aside>
+    </div>`;
+  const form = $('#bulkForm');
+  const drawWhat = () => {
+    $$('#bulkSvc button').forEach(b => b.classList.toggle('active', b.dataset.s === st.service));
+    if (st.service === 'data') {
+      const plans = activePlans(st.net), types = CAT.planTypes.filter(t => plans.some(p => p.type === t));
+      if (!types.includes(st.type)) st.type = types[0] || null;
+      $('#bulkWhat').innerHTML = `<div class="step-label"><span>2</span>Network and plan</div><div class="net-row" id="bulkNet">${NET_KEYS.map(n => `<button type="button" class="opt ${st.net === n ? 'active' : ''}" data-net="${esc(n)}">${netLogo(n)}<span>${esc(n)}</span></button>`).join('')}</div>
+        <div class="field" style="margin-top:.8rem"><select class="select input" id="bulkPlan"><option value="">Choose a plan…</option>${plans.map(p => `<option value="${esc(p.id)}" ${st.planId === p.id ? 'selected' : ''}>${esc(`${p.size} ${p.type} · ${p.validity} · ${fmt(p.price)}`)}</option>`).join('')}</select><div class="err"></div></div>`;
+    } else {
+      $('#bulkWhat').innerHTML = `<div class="step-label"><span>2</span>Airtime amount for each number</div><div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="5" inputmode="numeric" placeholder="e.g. 200"></div><div class="err"></div><div class="hint">The network of each number is detected automatically.</div></div>`;
+    }
+    drawSum();
+  };
+  const drawSum = () => {
+    const { ok, bad, dup } = parseBulk(form.elements.numbers.value);
+    const byNet = ok.reduce((m, n) => (m[n.network || 'Unknown'] = (m[n.network || 'Unknown'] || 0) + 1, m), {});
+    $('#bulkCount').innerHTML = `${ok.length} number${ok.length === 1 ? '' : 's'}${dup ? ` · ${dup} duplicate${dup === 1 ? '' : 's'} removed` : ''}${bad.length ? ` · <span style="color:var(--danger)">${bad.length} invalid: ${esc(bad.slice(0, 3).join(', '))}</span>` : ''}`;
+    let each = 0, label = '';
+    if (st.service === 'data') { const p = CAT.plans.find(x => x.id === st.planId); if (p) { each = p.price; label = `${p.network} ${p.size} ${p.type}`; } }
+    else { const a = parseInt(form.elements.amount?.value || '0', 10); if (a) { each = round2(a * (1 - CFG.fees.airtimeDiscount)); label = `Airtime ${fmt(a)}`; } }
+    const total = round2(each * ok.length);
+    const mismatch = st.service === 'data' ? ok.filter(n => n.network && n.network !== st.net).length : 0;
+    $('#bulkSum').innerHTML = `<div class="kv"><div><span>What</span><strong>${esc(label || '—')}</strong></div><div><span>Numbers</span><strong>${ok.length}</strong></div>
+      ${Object.entries(byNet).map(([n, c]) => `<div><span>${esc(n)}</span><strong>${c}</strong></div>`).join('')}<div><span>Each</span><strong class="mono">${fmt2(each)}</strong></div></div>
+      <div class="total-row"><span>Total</span><strong>${fmt2(total)}</strong></div>
+      ${mismatch ? `<p class="faint" style="font-size:.8rem;margin-top:.6rem;color:var(--warn)"><i class="fa-solid fa-triangle-exclamation"></i> ${mismatch} number${mismatch === 1 ? ' looks' : 's look'} like another network. That only works if they were ported to ${esc(st.net)}.</p>` : ''}`;
+    $('#bulkBtn').innerHTML = total ? `Buy for ${ok.length} numbers · ${fmt2(total)}` : 'Continue';
+    st.total = total; st.count = ok.length;
+  };
+  $('#bulkSvc').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; st.service = b.dataset.s; drawWhat(); });
+  form.addEventListener('click', e => { const b = e.target.closest('[data-net]'); if (!b) return; st.net = b.dataset.net; st.planId = null; drawWhat(); });
+  form.addEventListener('change', e => { if (e.target.id === 'bulkPlan') { st.planId = e.target.value || null; drawSum(); } });
+  form.addEventListener('input', drawSum);
+  drawWhat();
+  api('/bulk').then(d => { const box = $('#bulkRecent'); if (!box) return; box.innerHTML = `<div class="card-head"><h3>Recent bulk orders</h3></div>${d.jobs.length ? d.jobs.map(j => `<button class="txn" data-go="app/bulk?job=${esc(j.id)}">${svcIcon(j.service, 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${esc(j.title)}</span><span class="txn-sub">${j.ok} done${j.failed ? ` · ${j.failed} failed` : ''} · ${esc(timeAgo(j.createdAt))}</span></span></button>`).join('') : '<p class="faint" style="font-size:.85rem">None yet.</p>'}`; }).catch(() => {});
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    if (st.count < 2) return fieldError(form, 'numbers', 'Add at least 2 numbers.');
+    if (st.count > 100) return fieldError(form, 'numbers', 'Up to 100 numbers per bulk order.');
+    if (!st.total) return toast(st.service === 'data' ? 'Choose a data plan.' : 'Enter the airtime amount.', 'error');
+    if (me.wallet < st.total) return insufficientModal(st.total);
+    if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
+    const body = { service: st.service, numbers: form.elements.numbers.value, ...(st.service === 'data' ? { planId: st.planId } : { amount: form.elements.amount.value }) };
+    const r = await askPin({ title: `Buy for ${st.count} numbers`, sub: `Total ${fmt2(st.total)}. Each number gets its own order; any that fail are refunded.`, icon: 'fa-layer-group', button: `Pay ${fmt2(st.total)}`,
+      onPin: async pin => {
+        try { return await api('/bulk', { method: 'POST', body: { ...body, pin } }); }
+        catch (err) { if (err.code === 'INSUFFICIENT') { closeModal(); insufficientModal(err.data?.total ?? st.total); return null; } if (err.field === 'numbers' || err.field === 'amount' || err.field === 'plan') { closeModal(); toast(err.message, 'error'); return null; } throw err; }
+      } });
+    if (!r) return;
+    go('app/bulk?job=' + r.job.id);
+  });
+}
+async function bulkProgress(id, isStale) {
+  const draw = j => {
+    const pct = Math.round(j.done / Math.max(1, j.total) * 100);
+    $('#appMain').innerHTML = `
+      <div class="page-head"><div><h1>Bulk order</h1><p>${esc(j.title)}</p></div><button class="btn btn-ghost" data-go="app/bulk"><i class="fa-solid fa-plus"></i> New bulk order</button></div>
+      <div class="card pad">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap"><strong>${j.status === 'done' ? 'Finished' : 'Working…'} ${j.done} of ${j.total}</strong><span><span class="pill success">${j.ok} done</span> ${j.failed ? `<span class="pill failed">${j.failed} failed · refunded</span>` : ''}</span></div>
+        <div class="hb-track" style="margin:.8rem 0 1rem"><div class="hb-fill" style="width:${pct}%;--c:var(--brand)"></div></div>
+        <div class="txn-list">${j.items.map(it => `<div class="txn" style="cursor:default">${it.network && NET_STYLE[it.network] ? netLogo(it.network, 'sm') : svcIcon(j.service, 'txn-ic xs')}<span class="txn-main"><span class="txn-title mono">${esc(it.phone)}</span><span class="txn-sub">${esc(it.message || (it.ref ? 'Ref ' + it.ref : ''))}</span></span><span class="pill ${it.status === 'delivered' ? 'success' : it.status === 'failed' ? 'failed' : 'pending'}">${it.status === 'queued' ? 'Waiting' : it.status === 'delivered' ? 'Delivered' : it.status === 'processing' ? 'Processing' : 'Failed'}</span></div>`).join('')}</div>
+      </div>`;
+  };
+  let j;
+  try { j = (await api('/bulk/' + encodeURIComponent(id))).job; } catch (err) { $('#appMain').innerHTML = errorView(err, 'app/bulk'); return; }
+  if (isStale()) return;
+  draw(j);
+  while (j.status !== 'done') {
+    await delay(2000);
+    if (isStale()) return;
+    try { j = (await api('/bulk/' + encodeURIComponent(id))).job; } catch { continue; }
+    if (isStale()) return;
+    draw(j);
+  }
+  me = (await api('/me')).user; refreshChrome();
+}
+
+/* =====================================================================
+   DEVELOPER (RESELLER) API
+   ===================================================================== */
+async function pageDeveloper(_params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const d = await api('/developer');
+  if (isStale()) return;
+  const base = d.baseUrl;
+  const code = t => `<pre class="code-block"><code>${esc(t)}</code></pre>`;
+  const ep = (m, p, what) => `<div class="kv-line"><span class="pill ${m === 'GET' ? 'neutral' : 'success'}">${m}</span> <code>${esc(p)}</code><small>${what}</small></div>`;
+  $('#appMain').innerHTML = `
+    <div id="devPage"><div class="page-head"><div><h1>Developer API</h1><p>Sell data and airtime from your own website, app or WhatsApp bot. Orders are paid from your wallet at your usual prices.</p></div></div>
+    ${!d.enabled ? '<div class="banner" style="margin-bottom:1rem"><span class="b-ic"><i class="fa-solid fa-pause"></i></span><div class="b-txt"><strong>The API is switched off right now.</strong>Please check back later.</div></div>' : ''}
+    <div class="two-col">
+      <div style="display:flex;flex-direction:column;gap:1.3rem">
+        <div class="card pad"><div class="card-head"><h3><i class="fa-solid fa-key" style="color:var(--brand);margin-right:.4rem"></i>Your API key</h3>${d.key ? '<span class="pill success">Active</span>' : '<span class="pill neutral">None</span>'}</div>
+          <div id="devKeyBox">${d.key ? `<p class="mono" style="font-size:.95rem">${esc(d.key.prefix)}</p><p class="faint" style="font-size:.8rem">Created ${esc(timeAgo(d.key.createdAt))}${d.key.lastUsedAt ? ` · last used ${esc(timeAgo(d.key.lastUsedAt))}` : ' · not used yet'}</p>` : '<p class="muted" style="font-size:.9rem">Create a key to start. Keep it secret, like a password: anyone with it can spend your wallet balance.</p>'}</div>
+          <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.8rem"><button class="btn btn-primary btn-sm" data-newkey ${d.enabled ? '' : 'disabled'}><i class="fa-solid fa-key"></i> ${d.key ? 'Make a new key' : 'Create API key'}</button>${d.key ? '<button class="btn btn-ghost btn-sm" data-revoke>Turn off key</button>' : ''}</div></div>
+        <div class="card pad dev-docs"><div class="card-head"><h3>How to use it</h3></div>
+          <p class="muted" style="font-size:.88rem">Send your key in the <code>Authorization</code> header. Every order needs your own unique <code>request_id</code>: if you send the same one twice (for example after a timeout), we return the first order instead of charging again.</p>
+          <div class="kv-lines">
+            ${ep('GET', '/v1/balance', 'Your wallet balance')}
+            ${ep('GET', '/v1/plans?network=MTN', 'Data plans with your prices, and airtime limits')}
+            ${ep('POST', '/v1/data', 'plan_id, phone, request_id')}
+            ${ep('POST', '/v1/airtime', 'network, phone, amount, request_id')}
+            ${ep('GET', '/v1/orders/{request_id}', 'Check an order')}
+          </div>
+          <h4 style="margin:1rem 0 .4rem">Example: buy data</h4>
+          ${code(`curl -X POST ${base}/data \\\n  -H "Authorization: Bearer YOUR_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"plan_id":"PLAN_ID","phone":"08031234567","request_id":"order-1001"}'`)}
+          <h4 style="margin:1rem 0 .4rem">Response</h4>
+          ${code(`{\n  "request_id": "order-1001",\n  "reference": "MT…",\n  "status": "success",        // success | pending | failed\n  "amount_charged": 560,\n  "balance": 4440,\n  "message": "Delivered."\n}`)}
+          <ul style="font-size:.84rem;color:var(--text-2);display:flex;flex-direction:column;gap:.35rem;padding-left:1rem;margin-top:.8rem">
+            <li><b>pending</b> means the network is slow: check <code>/v1/orders/{request_id}</code> again in a minute. It ends as success or failed.</li>
+            <li><b>failed</b> orders are refunded to your wallet automatically.</li>
+            <li>Errors come back as <code>{"error": "…", "code": "…", "field": "…"}</code> with an HTTP 4xx status. Nothing is charged.</li>
+            <li>Up to 120 requests a minute.</li></ul></div>
+      </div>
+      <aside class="sticky-side"><div class="card pad"><div class="card-head"><h3>Recent API orders</h3></div>
+        ${d.recent.length ? `<div class="txn-list">${d.recent.map(o => `<div class="txn" style="cursor:default">${svcIcon(/airtime/i.test(o.title || '') ? 'airtime' : 'data', 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${esc(o.title || 'Processing…')}</span><span class="txn-sub mono">${esc(o.requestId)} · ${esc(timeAgo(o.createdAt))}</span></span><span class="pill ${o.status === 'success' ? 'success' : o.status === 'failed' ? 'failed' : 'pending'}">${o.total != null ? fmt2(o.total) : '…'}</span></div>`).join('')}</div>` : '<p class="faint" style="font-size:.85rem">No API orders yet.</p>'}</div></aside>
+    </div></div>`;
+  $('#devPage').addEventListener('click', async e => {
+    if (e.target.closest('[data-revoke]')) {
+      if (!await confirmDialog({ title: 'Turn off this key?', message: 'Apps using it will stop working until you make a new key.', okText: 'Turn off', danger: true })) return;
+      await api('/developer/key', { method: 'DELETE' }); toast('Key turned off.'); render(); return;
+    }
+    if (!e.target.closest('[data-newkey]')) return;
+    if (d.key && !await confirmDialog({ title: 'Make a new key?', message: 'Your old key stops working straight away. Update your app with the new one.', okText: 'Make new key' })) return;
+    if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
+    const r = await askPin({ title: 'Create API key', sub: 'Confirm with your transaction PIN.', icon: 'fa-key', button: 'Create key', onPin: pin => api('/developer/key', { method: 'POST', body: { pin } }) });
+    if (!r) return;
+    const box = openModal(`<h3>Your new API key</h3><p class="muted" style="font-size:.88rem;margin:.3rem 0 1rem">Copy it now and keep it somewhere safe. <b>We’ll never show it again.</b></p>
+      <div class="secret-box"><div class="secret-row"><code style="word-break:break-all">${esc(r.apiKey)}</code><button class="icon-btn sm" data-copy="${esc(r.apiKey)}" aria-label="Copy key"><i class="fa-regular fa-copy"></i></button></div></div>
+      <button class="btn btn-primary btn-block" style="margin-top:1rem" data-done>I’ve saved it</button>`, { onClose: () => render() });
+    $('[data-done]', box).addEventListener('click', () => closeModal());
+  });
+}
+
+/* =====================================================================
+   WITHDRAW TO BANK
+   ===================================================================== */
+const wdPill = s => `<span class="pill ${s === 'paid' ? 'success' : s === 'rejected' ? 'failed' : 'pending'}">${s === 'paid' ? 'Paid' : s === 'rejected' ? 'Returned' : 'Waiting'}</span>`;
+async function pageWithdraw(_params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const d = await api('/withdraw/info');
+  if (isStale()) return;
+  const c = d.settings, st = { name: null, match: false, looking: 0 };
+  const saved = (() => { try { return JSON.parse(localStorage.getItem('mt_wd_bank') || 'null'); } catch { return null; } })();
+  $('#appMain').innerHTML = `
+    <div id="wdPage"><div class="page-head"><div><h1>Withdraw to bank</h1><p>Move money from your wallet to your own bank account.</p></div><div class="top-bal" style="display:flex"><i class="fa-solid fa-wallet"></i><span class="mono">${fmt2(me.wallet)}</span></div></div>
+    ${needPinBanner()}
+    ${!c.enabled ? `<div class="banner" style="margin-bottom:1rem"><span class="b-ic"><i class="fa-solid fa-pause"></i></span><div class="b-txt"><strong>Withdrawals are paused right now.</strong>Please check back later.</div></div>` : ''}
+    <div class="two-col">
+      <form class="card pad" id="wdForm" novalidate>
+        <div class="step-label"><span>1</span>Your bank account</div>
+        <div class="field"><label>Bank</label><select class="select input" name="bank"><option value="">Choose your bank…</option>${d.banks.map(b => `<option value="${esc(b.code || b.name)}" ${saved && (saved.bank === (b.code || b.name)) ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select><div class="err"></div></div>
+        <div class="field"><label>Account number</label><input class="input mono" name="accountNumber" data-digits maxlength="10" inputmode="numeric" placeholder="10 digits" value="${esc(saved?.accountNumber || '')}"><div class="err"></div></div>
+        ${d.lookup ? '<div id="wdName" class="hint" style="margin:-.4rem 0 1rem"></div>' : `<div class="field"><label>Account name</label><input class="input" name="accountName" maxlength="80" placeholder="Exactly as your bank shows it" value="${esc(saved?.accountName || '')}"><div class="err"></div></div>`}
+        <div class="step-label"><span>2</span>How much?</div>
+        <div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="7" inputmode="numeric" placeholder="${esc(`${fmt(c.min)} to ${fmt(c.max)}`)}"></div><div class="err"></div>
+          <div class="hint">You can withdraw <b>${fmt2(Math.max(0, d.available - c.fee))}</b> now.${d.available < me.wallet ? ` Money added in the last ${c.holdHours} hours becomes withdrawable after that.` : ''}</div></div>
+        <div class="kv" id="wdSum" style="margin-bottom:1rem"></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" ${c.enabled ? '' : 'disabled'}><i class="fa-solid fa-building-columns"></i> Withdraw</button>
+        <p class="faint" style="font-size:.76rem;margin-top:.7rem;text-align:center"><i class="fa-solid fa-shield-halved"></i> For your safety, withdraw only to an account in your own name. Payouts are usually made the same day.</p>
+      </form>
+      <aside class="sticky-side"><div class="card pad"><div class="card-head"><h3>Your withdrawals</h3></div>
+        ${d.history.length ? `<div class="txn-list">${d.history.map(w => `<div class="txn" style="cursor:default">${svcIcon('withdrawal', 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${fmt2(w.amount)} · ${esc(w.bankName)}</span><span class="txn-sub">${esc(w.accountNumber)} · ${esc(timeAgo(w.createdAt))}${w.status === 'paid' && w.paidRef ? ` · Ref ${esc(w.paidRef)}` : ''}${w.status === 'rejected' && w.note ? ` · ${esc(w.note)}` : ''}</span></span>${wdPill(w.status)}</div>`).join('')}</div>` : '<p class="faint" style="font-size:.85rem">None yet.</p>'}
+        <ul style="font-size:.83rem;color:var(--text-2);display:flex;flex-direction:column;gap:.4rem;padding-left:1rem;margin-top:1rem">
+          <li>Fee: ${fmt(c.fee)} per withdrawal.</li><li>${fmt(c.min)} to ${fmt(c.max)} at a time, up to ${fmt(c.daily)} a day.</li><li>If we can’t pay it, the full amount and fee come back to your wallet.</li></ul></div></aside>
+    </div></div>`;
+  const form = $('#wdForm');
+  const bankOf = () => d.banks.find(b => (b.code || b.name) === form.elements.bank.value) || null;
+  const drawSum = () => {
+    const a = parseInt(form.elements.amount.value || '0', 10) || 0;
+    $('#wdSum').innerHTML = a ? `<div><span>You receive</span><strong class="mono">${fmt2(a)}</strong></div><div><span>Fee</span><strong class="mono">${fmt2(c.fee)}</strong></div><div><span>Taken from wallet</span><strong class="mono">${fmt2(a + c.fee)}</strong></div>` : '';
+  };
+  const lookup = async () => {
+    if (!d.lookup) return;
+    const box = $('#wdName'), b = bankOf(), num = form.elements.accountNumber.value;
+    st.name = null;
+    if (!b || !/^\d{10}$/.test(num)) { box.innerHTML = ''; return; }
+    const n = ++st.looking;
+    box.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Checking the account…';
+    try {
+      const r = await api('/withdraw/resolve', { method: 'POST', body: { bankCode: b.code, accountNumber: num } });
+      if (n !== st.looking) return;
+      st.name = r.accountName; st.match = r.match;
+      box.innerHTML = `<strong style="color:var(--text)"><i class="fa-solid fa-circle-check" style="color:var(--success)"></i> ${esc(r.accountName)}</strong>${r.match ? '' : '<br><span style="color:var(--warn)">This name doesn’t look like yours. Withdrawals to other people’s accounts may be declined.</span>'}`;
+    } catch (err) { if (n === st.looking) box.innerHTML = `<span style="color:var(--danger)">${esc(err.message)}</span>`; }
+  };
+  form.addEventListener('input', e => { if (e.target.name === 'amount') drawSum(); if (e.target.name === 'accountNumber' && e.target.value.length === 10) lookup(); });
+  form.addEventListener('change', e => { if (e.target.name === 'bank') lookup(); });
+  if (saved) lookup();
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const b = bankOf(), num = form.elements.accountNumber.value, amount = parseInt(form.elements.amount.value || '0', 10) || 0;
+    if (!b) return fieldError(form, 'bank', 'Choose your bank.');
+    if (!/^\d{10}$/.test(num)) return fieldError(form, 'accountNumber', 'Account numbers are 10 digits.');
+    const accountName = d.lookup ? st.name : form.elements.accountName.value.trim();
+    if (d.lookup && !accountName) return fieldError(form, 'accountNumber', 'We couldn’t confirm this account yet. Check the number and bank.');
+    if (!d.lookup && accountName.length < 3) return fieldError(form, 'accountName', 'Enter the account name exactly as your bank shows it.');
+    if (amount < c.min || amount > c.max) return fieldError(form, 'amount', `Withdraw from ${fmt(c.min)} to ${fmt(c.max)} at a time.`);
+    if (amount + c.fee > d.available) return fieldError(form, 'amount', `You can withdraw up to ${fmt2(Math.max(0, d.available - c.fee))} right now.`);
+    if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
+    const body = { amount: String(amount), accountNumber: num, ...(b.code ? { bankCode: b.code } : { bankName: b.name, accountName }) };
+    const r = await askPin({ title: `Withdraw ${fmt2(amount)}`, sub: `To ${b.name} ${num} · ${accountName}. ${fmt2(amount + c.fee)} will be taken from your wallet (fee ${fmt(c.fee)}).`, icon: 'fa-building-columns', button: `Withdraw ${fmt2(amount)}`,
+      onPin: async pin => {
+        try { return await api('/withdraw', { method: 'POST', body: { ...body, pin } }); }
+        catch (err) { if (err.field && err.field !== 'pin') { closeModal(); const f = err.field === 'bank' || err.field === 'accountName' || err.field === 'amount' ? err.field : 'accountNumber'; if (form.elements[f]) fieldError(form, f, err.message); else toast(err.message, 'error'); return null; } throw err; }
+      } });
+    if (!r) return;
+    try { localStorage.setItem('mt_wd_bank', JSON.stringify({ bank: b.code || b.name, accountNumber: num, accountName: d.lookup ? '' : accountName })); } catch { /* private mode */ }
+    me = r.user; refreshChrome();
+    toast('Withdrawal requested. We’ll let you know once it’s paid.');
+    render();
+  });
+}
+
+async function adminWithdrawals(isStale) {
+  const status = new URLSearchParams(location.hash.split('?')[1] || '').get('status') || 'pending';
+  const d = await api('/admin/withdrawals?status=' + status);
+  if (isStale()) return;
+  $('#adminBody').innerHTML = `
+    <div class="seg" style="margin-bottom:1rem">${[['pending', `To pay (${d.counts.pending})`], ['paid', `Paid (${d.counts.paid})`], ['rejected', `Returned (${d.counts.rejected})`]].map(([k, l]) => `<button data-go="admin/withdrawals?status=${k}" class="${k === status ? 'active' : ''}">${esc(l)}</button>`).join('')}</div>
+    <div class="card pad">${d.withdrawals.length ? `<div class="ticket-list">${d.withdrawals.map(w => `<div class="ticket" data-wd="${esc(w.id)}">
+      <div class="ticket-top"><div><strong>${fmt2(w.amount)} to ${esc(w.accountName)}</strong><small>${esc(w.userName)} · ${esc(w.userPhone)} · ${esc(w.ref)} · ${esc(timeAgo(w.createdAt))}</small></div>${wdPill(w.status)}</div>
+      <div class="ticket-txn"><b>${esc(w.bankName)}</b> · <span class="mono">${esc(w.accountNumber)}</span> <button class="icon-btn sm" data-copy="${esc(w.accountNumber)}" aria-label="Copy account number"><i class="fa-regular fa-copy"></i></button>
+        ${w.nameMatch ? '<span class="pill success">Name matches</span>' : '<span class="pill failed">Name does not match the customer</span>'}</div>
+      ${w.status === 'paid' ? `<div class="ticket-txn">Bank ref: <span class="mono">${esc(w.paidRef)}</span></div>` : ''}${w.status === 'rejected' ? `<div class="ticket-txn">Reason: ${esc(w.note)}</div>` : ''}
+      ${w.status === 'pending' ? `<div class="ticket-actions"><button class="btn btn-primary btn-sm" data-paid><i class="fa-solid fa-check"></i> Mark as paid</button><button class="btn btn-ghost btn-sm" data-reject>Reject and refund</button></div>` : ''}</div>`).join('')}</div>`
+      : emptyState('fa-building-columns', 'Nothing here', status === 'pending' ? 'No withdrawal is waiting to be paid.' : 'No withdrawals in this list.')}
+      ${status === 'pending' && d.withdrawals.length ? '<p class="faint" style="font-size:.8rem;margin-top:1rem">Send the money from your bank app first, then tap <b>Mark as paid</b> and enter the transfer reference (session ID). Rejecting returns the amount and fee to the customer.</p>' : ''}</div>`;
+  $('#adminBody').addEventListener('click', e => {
+    const card = e.target.closest('[data-wd]'); if (!card) return;
+    const w = d.withdrawals.find(x => x.id === card.dataset.wd); if (!w) return;
+    const paid = !!e.target.closest('[data-paid]'), reject = !!e.target.closest('[data-reject]');
+    if (!paid && !reject) return;
+    const box = openModal(`<h3>${paid ? 'Mark as paid' : 'Reject and refund'}</h3><p class="faint" style="font-size:.85rem;margin:.3rem 0 1rem">${fmt2(w.amount)} to ${esc(w.bankName)} ${esc(w.accountNumber)} · ${esc(w.accountName)}</p>
+      <form id="wdAct" novalidate><div class="field"><label>${paid ? 'Bank transfer reference (session ID)' : 'Reason (shown to the customer)'}</label><input class="input" name="v" maxlength="${paid ? 80 : 200}" autocomplete="off"><div class="err"></div></div>
+      <button class="btn ${paid ? 'btn-primary' : 'btn-danger'} btn-block" type="submit">${paid ? 'Confirm paid' : `Reject and refund ${fmt2(w.amount + w.fee)}`}</button></form>`);
+    const f = $('#wdAct', box);
+    f.addEventListener('submit', async ev => {
+      ev.preventDefault(); clearErrors(f);
+      const v = f.elements.v.value.trim();
+      if ((paid && v.length < 4) || (!paid && v.length < 3)) return fieldError(f, 'v', paid ? 'Enter the transfer reference.' : 'Tell the customer why.');
+      try { await api(`/admin/withdrawals/${encodeURIComponent(w.id)}/${paid ? 'paid' : 'reject'}`, { method: 'POST', body: paid ? { reference: v } : { note: v } }); closeModal(); toast(paid ? 'Marked as paid. The customer has been told.' : 'Rejected. The money is back in their wallet.'); render(); }
+      catch (err) { toast(err.message, 'error'); }
+    });
+  });
+}
+
+/* =====================================================================
+   AUTO TOP-UPS (scheduled purchases)
+   ===================================================================== */
+async function pageAuto(_params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const d = await api('/schedules');
+  if (isStale()) return;
+  const day = v => new Date(v).toLocaleDateString('en-NG', { weekday: 'short', day: 'numeric', month: 'short' });
+  $('#appMain').innerHTML = `
+    <div id="autoPage"><div class="page-head"><div><h1>Auto top-ups</h1><p>Data, airtime, cable TV and electricity that renew themselves every week or month.</p></div></div>
+    <div class="two-col">
+      <div class="card pad"><div class="card-head"><h3>Your auto top-ups</h3><span class="pill neutral">${d.schedules.length}</span></div>
+        ${d.schedules.length ? `<div class="ticket-list">${d.schedules.map(x => `<div class="ticket">
+          <div class="ticket-top"><div style="display:flex;gap:.7rem;align-items:center">${svcIcon(x.service, 'txn-ic xs')}<div><strong>${esc(x.title)}</strong><small>${x.every === 'weekly' ? 'Every week' : 'Every month'} · about ${fmt(x.amount)} · ${x.runs} done</small></div></div><span class="pill ${x.status === 'active' ? 'success' : 'neutral'}">${x.status === 'active' ? 'On' : 'Paused'}</span></div>
+          <div class="ticket-txn">${x.status === 'active' ? `Next: <b>${esc(day(x.nextRunAt))}</b>` : 'Paused'}${x.lastResult ? ` · Last time: ${esc(x.lastResult)}` : ''}</div>
+          <div class="ticket-actions"><button class="btn btn-ghost btn-sm" data-sc="${esc(x.id)}" data-to="${x.status === 'active' ? 'paused' : 'active'}">${x.status === 'active' ? 'Pause' : 'Switch back on'}</button><button class="btn btn-ghost btn-sm" data-del="${esc(x.id)}">Delete</button></div></div>`).join('')}</div>`
+          : emptyState('fa-rotate', 'No auto top-ups yet', 'When you buy data, airtime, cable TV or electricity, choose “Repeat automatically” on the confirm screen.')}</div>
+      <aside class="sticky-side"><div class="card pad"><div class="card-head"><h3>How it works</h3></div>
+        <ul style="font-size:.86rem;color:var(--text-2);display:flex;flex-direction:column;gap:.5rem;padding-left:1rem">
+          <li>Buy as usual and pick <b>Every week</b> or <b>Every month</b> before entering your PIN.</li>
+          <li>On the date, we buy it from your wallet at that day’s price and send you a notification.</li>
+          <li>Keep money in your wallet. If it’s short, we skip that time and tell you.</li>
+          <li>Pause or delete any time.</li></ul>
+        <button class="btn btn-primary btn-block" data-go="app/data" style="margin-top:.8rem"><i class="fa-solid fa-wifi"></i> Buy data</button></div></aside>
+    </div></div>`;
+  $('#autoPage').addEventListener('click', async e => {
+    const b = e.target.closest('[data-sc]'), del = e.target.closest('[data-del]');
+    if (b) { await api('/schedules/' + encodeURIComponent(b.dataset.sc), { method: 'PATCH', body: { status: b.dataset.to } }); toast(b.dataset.to === 'active' ? 'Switched back on.' : 'Paused.'); render(); }
+    if (del && await confirmDialog({ title: 'Delete this auto top-up?', message: 'It won’t run again. Your past orders stay in Transactions.', okText: 'Delete', danger: true })) { await api('/schedules/' + encodeURIComponent(del.dataset.del), { method: 'DELETE' }); toast('Deleted.'); render(); }
   });
 }
 
@@ -2438,7 +2775,7 @@ async function pageSavings(params, isStale) {
     </div>`).join('');
   const list = past.length ? past.map(s2 => savingRow(s2, false)).join('') : emptyState('fa-clock-rotate-left', 'No finished plans yet', 'Plans that pay out or are withdrawn will show here.');
   $('#appMain').innerHTML = `
-    <div class="page-head"><div><h1>My investments</h1><p>Your Invest & Earn dashboard: what you’ve put in, what’s coming back, and when.</p></div>${cfg.enabled ? '<button class="btn btn-primary" id="newInvBtn"><i class="fa-solid fa-plus"></i> New investment</button>' : ''}</div>
+    <div id="invPage"><div class="page-head"><div><h1>My investments</h1><p>Your Invest & Earn dashboard: what you’ve put in, what’s coming back, and when.</p></div>${cfg.enabled ? '<button class="btn btn-primary" id="newInvBtn"><i class="fa-solid fa-plus"></i> New investment</button>' : ''}</div>
     <div class="inv-hero">
       <div><span>Invested now</span><strong class="mono">${fmt2(sum.saved)}</strong><small>${sum.active} running plan${sum.active === 1 ? '' : 's'}</small></div>
       <div><span>Profit coming</span><strong class="mono">+${fmt2(sum.pendingProfit)}</strong><small>when your plans end</small></div>
@@ -2461,10 +2798,10 @@ async function pageSavings(params, isStale) {
       </form>
       <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>Your plan</h3></div><div id="saveSum"></div></div></aside>
     </div>` : '<div class="banner" style="margin-top:1.3rem"><span class="b-ic"><i class="fa-solid fa-pause"></i></span><div class="b-txt"><strong>New investments are paused</strong>You can’t start new plans right now. Your running plans keep growing and pay out as normal.</div></div>'}
-    <div class="card pad-sm" style="margin-top:1.3rem"><div class="card-head" style="padding:.3rem .5rem 0"><h3>History</h3></div><div class="saving-list">${list}</div></div>`;
+    <div class="card pad-sm" style="margin-top:1.3rem"><div class="card-head" style="padding:.3rem .5rem 0"><h3>History</h3></div><div class="saving-list">${list}</div></div></div>`;
   $('#newInvBtn')?.addEventListener('click', () => $('#newInv')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   $('#seeTerms')?.addEventListener('click', e => { e.preventDefault(); openModal(`<h3>Invest & Earn terms</h3><p class="faint" style="font-size:.8rem;margin:.3rem 0 1rem">You accepted these terms.</p>${investTermsHTML(cfg)}<button class="btn btn-primary btn-block" data-close>Close</button>`); });
-  const withdrawHost = $('#appMain');
+  const withdrawHost = $('#invPage');
   withdrawHost.addEventListener('click', async e => {
     const b = e.target.closest('[data-withdraw]'); if (!b) return;
     const s = d.savings.find(x => x.id === b.dataset.withdraw); if (!s) return;
@@ -2579,7 +2916,7 @@ async function pageFund(params, isStale) {
   if (isStale()) return;
   const f = CFG.fees;
   $('#appMain').innerHTML = `
-    <div class="page-head"><div><h1>Wallet</h1><p>Add money to your wallet to start paying.</p></div><div class="top-bal" style="display:flex"><i class="fa-solid fa-wallet"></i><span class="mono">${fmt2(me.wallet)}</span></div></div>
+    <div class="page-head"><div><h1>Wallet</h1><p>Add money to your wallet to start paying.</p></div><div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap"><div class="top-bal" style="display:flex"><i class="fa-solid fa-wallet"></i><span class="mono">${fmt2(me.wallet)}</span></div><button class="btn btn-ghost btn-sm" data-go="app/withdraw"><i class="fa-solid fa-building-columns"></i> Withdraw</button></div></div>
     ${(w => w ? `<div class="banner" id="resumeBanner" style="margin-bottom:1.1rem"><span class="b-ic"><i class="fa-solid fa-cart-shopping"></i></span><div class="b-txt"><strong>Finishing an order: ${esc(w.title)} · ${fmt2(round2(w.amount + (w.fee || 0)))}</strong>After your payment is confirmed, we’ll take you straight back to confirm it with your PIN.</div><button class="btn btn-ghost btn-sm" id="resumeCancel">Cancel order</button></div>` : '')(resumeOrder.peek())}
     <div class="two-col">
       <div style="display:flex; flex-direction:column; gap:1.3rem">
@@ -2837,6 +3174,33 @@ async function adminPromos(isStale) {
 }
 
 /* ---------- Admin: support requests ---------- */
+const PAGE_NAMES = { '/': 'Home page', app: 'Dashboard', login: 'Log in', signup: 'Sign up', verify: 'Verify email', help: 'Help centre' };
+const pageName = p => PAGE_NAMES[p] || (p.startsWith('app/') ? (TITLES[p.slice(4)] || p.slice(4)) : p.startsWith('help/') ? 'Help: ' + p.slice(5).replace(/-/g, ' ') : p);
+async function adminAnalytics(isStale) {
+  const days = Number(new URLSearchParams(location.hash.split('?')[1] || '').get('days')) || 30;
+  const d = await api('/admin/analytics?days=' + days);
+  if (isStale()) return;
+  const t = d.totals, max = Math.max(1, ...d.series.map(x => x.visitors));
+  const every = Math.ceil(d.series.length / 8);
+  const list = (rows, label, val, total) => rows.length ? `<div class="kv">${rows.map(r => `<div><span>${esc(label(r))}</span><strong>${val(r).toLocaleString()}${total ? ` <small class="faint">${Math.round(val(r) / Math.max(1, total) * 100)}%</small>` : ''}</strong></div>`).join('')}</div>` : '<p class="faint" style="font-size:.85rem">No data yet.</p>';
+  const visitTotal = d.devices.reduce((s, x) => s + x.visitors, 0);
+  $('#adminBody').innerHTML = `
+    <div class="seg" style="margin-bottom:1rem">${[[7, '7 days'], [30, '30 days'], [90, '90 days']].map(([k, l]) => `<button data-go="admin/analytics?days=${k}" class="${k === d.days ? 'active' : ''}">${l}</button>`).join('')}</div>
+    <div class="stat-grid" style="margin-bottom:1.2rem">
+      ${[['Visitors', t.visitors, 'fa-users'], ['Page views', t.views, 'fa-eye'], ['Sign-ups', t.signups, 'fa-user-plus'], ['Became buyers', t.newBuyers, 'fa-cart-shopping']].map(([l, v, i]) => `<div class="card pad stat"><span class="faint" style="font-size:.8rem"><i class="fa-solid ${i}"></i> ${l}</span><strong style="font-size:1.5rem;display:block" class="mono">${Number(v).toLocaleString()}</strong></div>`).join('')}
+    </div>
+    <div class="card pad" style="margin-bottom:1.2rem"><div class="card-head"><h3>Visitors per day</h3><span class="pill neutral">${t.signupRate}% signed up</span></div>
+      <div class="chart an-chart">${d.series.map((c, i) => `<div class="col ${i === d.series.length - 1 ? 'today' : ''}"><div class="bar ${c.visitors ? '' : 'zero'}" style="height:${c.visitors ? Math.max(6, c.visitors / max * 100) : 3}%" data-v="${esc(`${c.visitors} visitors · ${c.signups} sign-ups · ${new Date(c.day).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' })}`)}" title="${esc(`${c.day}: ${c.visitors} visitors, ${c.views} views, ${c.signups} sign-ups`)}"></div><span class="lbl">${(d.series.length - 1 - i) % every === 0 ? new Date(c.day).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }) : ''}</span></div>`).join('')}</div></div>
+    <div class="two-col">
+      <div class="card pad"><div class="card-head"><h3>Top pages</h3></div>${list(d.pages, r => pageName(r.path), r => r.views)}</div>
+      <div style="display:flex;flex-direction:column;gap:1.2rem">
+        <div class="card pad"><div class="card-head"><h3>Where visitors came from</h3></div>${list([...(d.direct ? [{ referrer: 'Direct, apps and WhatsApp', visitors: d.direct }] : []), ...d.referrers].sort((a, b) => b.visitors - a.visitors), r => r.referrer, r => r.visitors)}</div>
+        <div class="card pad"><div class="card-head"><h3>Devices</h3></div>${list(d.devices, r => r.device[0].toUpperCase() + r.device.slice(1), r => r.visitors, visitTotal)}</div>
+      </div>
+    </div>
+    <p class="faint" style="font-size:.78rem;margin-top:1rem"><i class="fa-solid fa-shield-halved"></i> Counted on your own server without cookies. Visitors can’t be tracked from day to day, and admin pages and bots are not counted.</p>`;
+}
+
 async function adminSupport(isStale, params) {
   const status = new URLSearchParams(location.hash.split('?')[1] || '').get('status') || 'open';
   const d = await api('/admin/support' + (status === 'all' ? '' : `?status=${status}`));
@@ -3279,7 +3643,7 @@ function serviceStatusBanner(k) {
    ADMIN
    ===================================================================== */
 const ADMIN_TABS = [
-  ['overview', 'Overview', 'fa-chart-line'], ['money', 'Money', 'fa-sack-dollar'], ['users', 'Customers', 'fa-users'], ['transactions', 'Transactions', 'fa-receipt'], ['sales', 'Airtime to cash', 'fa-money-bill-transfer'], ['support', 'Support', 'fa-headset'], ['promos', 'Promos', 'fa-tag'],
+  ['overview', 'Overview', 'fa-chart-line'], ['money', 'Money', 'fa-sack-dollar'], ['users', 'Customers', 'fa-users'], ['transactions', 'Transactions', 'fa-receipt'], ['sales', 'Airtime to cash', 'fa-money-bill-transfer'], ['analytics', 'Analytics', 'fa-chart-column'], ['support', 'Support', 'fa-headset'], ['withdrawals', 'Withdrawals', 'fa-building-columns'], ['promos', 'Promos', 'fa-tag'],
   ['plans', 'Data plans', 'fa-wifi'], ['services', 'Services & prices', 'fa-sliders'], ['settings', 'Settings', 'fa-gear'], ['admins', 'Admins', 'fa-user-shield'], ['audit', 'Audit log', 'fa-clipboard-list'],
 ];
 let adminTick = null;
@@ -3306,7 +3670,7 @@ async function pageAdmin(tab, isStale) {
   };
   tick(); adminTick = setInterval(tick, 1000);
   $('.tabs .active')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // on phones the tab row scrolls
-  await ({ overview: adminOverview, money: adminMoney, users: adminUsers, transactions: adminTxns, sales: adminSales, support: adminSupport, promos: adminPromos, plans: adminPlans, services: adminServices, settings: adminSettings, admins: adminAdmins, audit: adminAudit })[tab](isStale);
+  await ({ overview: adminOverview, money: adminMoney, users: adminUsers, transactions: adminTxns, sales: adminSales, analytics: adminAnalytics, support: adminSupport, withdrawals: adminWithdrawals, promos: adminPromos, plans: adminPlans, services: adminServices, settings: adminSettings, admins: adminAdmins, audit: adminAudit })[tab](isStale);
 }
 
 function adminUnlock(st) {
@@ -3377,6 +3741,7 @@ async function adminOverview(isStale) {
     <div class="admin-alerts">
       ${d.pendingOrders ? `<button class="alert-chip warn" data-go="admin/transactions"><i class="fa-solid fa-hourglass-half"></i>${d.pendingOrders} pending order${d.pendingOrders === 1 ? '' : 's'}</button>` : ''}
       ${d.openTickets ? `<button class="alert-chip warn" data-go="admin/support"><i class="fa-solid fa-headset"></i>${d.openTickets} support request${d.openTickets === 1 ? '' : 's'} waiting</button>` : ''}
+      ${d.pendingWithdrawals ? `<button class="alert-chip warn" data-go="admin/withdrawals"><i class="fa-solid fa-building-columns"></i>${d.pendingWithdrawals} withdrawal${d.pendingWithdrawals === 1 ? '' : 's'} to pay</button>` : ''}
       ${d.pendingSales ? `<button class="alert-chip warn" data-go="admin/sales"><i class="fa-solid fa-money-bill-transfer"></i>${d.pendingSales} airtime sale${d.pendingSales === 1 ? '' : 's'} to handle</button>` : ''}
       ${d.failedOrders ? `<button class="alert-chip bad" data-go="admin/transactions"><i class="fa-solid fa-circle-xmark"></i>${d.failedOrders} failed order${d.failedOrders === 1 ? '' : 's'}</button>` : ''}
       ${d.unverified ? `<button class="alert-chip" data-go="admin/users"><i class="fa-solid fa-envelope"></i>${d.unverified} unverified account${d.unverified === 1 ? '' : 's'}</button>` : ''}

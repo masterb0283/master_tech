@@ -48,6 +48,21 @@ async function paystackApi(path, { method = 'GET', body } = {}) {
   return data.data;
 }
 
+/* ---------- Banks (for withdrawals): list and account-name lookup ---------- */
+let bankCache = null;
+export async function paystackBanks() {
+  if (bankCache && bankCache.until > Date.now()) return bankCache.list;
+  const list = (await paystackApi('/bank?country=nigeria&perPage=200&currency=NGN')).filter(b => b.active !== false && !b.is_deleted)
+    .map(b => ({ name: b.name, code: String(b.code) })).sort((a, b) => a.name.localeCompare(b.name));
+  bankCache = { list, until: Date.now() + 24 * 3600_000 };
+  return list;
+}
+/** The account holder's name as the bank has it, or null. */
+export async function resolveAccount(accountNumber, bankCode) {
+  const d = await paystackApi(`/bank/resolve?account_number=${encodeURIComponent(accountNumber)}&bank_code=${encodeURIComponent(bankCode)}`);
+  return d?.account_name || null;
+}
+
 /** Starts a payment and returns Paystack's checkout link. */
 export async function startFunding(user, amountNaira) {
   const { minFunding, maxFunding } = config.fees;

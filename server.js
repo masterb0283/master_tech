@@ -25,6 +25,13 @@ import supportRoutes from './src/routes/support.js';
 import passkeyRoutes from './src/routes/passkeys.js';
 import transferRoutes from './src/routes/transfer.js';
 import importDbRoutes from './src/routes/importDb.js';
+import { runDueSchedules } from './src/schedules.js';
+import { performPurchase } from './src/routes/services.js';
+import { processJobs } from './src/bulk.js';
+import withdrawRoutes from './src/routes/withdraw.js';
+import resellerApi, { keyRoutes } from './src/routes/reseller.js';
+import { helpIndexPage, helpArticlePage, helpSlugs } from './src/help.js';
+import { trackRoutes, recordView } from './src/analytics.js';
 
 export const app = express();
 app.disable('x-powered-by');
@@ -39,6 +46,7 @@ api.use(csrfGuard);
 api.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 api.use('/system/import-db', importDbRoutes); // one-time database move to a new server (off unless IMPORT_TOKEN is set)
 api.use('/', publicRoutes);
+api.use('/', trackRoutes);    // /t (page views for the admin Analytics tab)
 api.use('/auth', authRoutes);
 api.use('/', passkeyRoutes);  // /passkeys (signed in) and /auth/passkey (log in with fingerprint)
 api.use('/webhooks', webhookRoutes);
@@ -47,12 +55,15 @@ api.use('/admin', adminRoutes);
 api.use('/', assistantRoutes); // /assistant/chat              (visitors and customers)
 api.use('/', sellRoutes);      // /sell-airtime                  (auth required)
 api.use('/', extrasRoutes);    // /loan, /savings (Save & Earn)  (auth required)
+api.use('/', keyRoutes);       // /developer (reseller API keys)  (auth required)
+api.use('/', withdrawRoutes);  // /withdraw (to bank)           (auth required)
 api.use('/', transferRoutes);  // /transfer (send money)       (auth required)
 api.use('/', supportRoutes);   // /support (help requests)      (auth required)
 api.use('/', serviceRoutes);   // /verify/*, /purchase   (auth required)
 api.use('/', accountRoutes);   // /me, /dashboard, /transactions, /referrals, /wallet (auth required)
 api.use((_req, _res, next) => next(new HttpError(404, 'Not found.')));
 app.use('/api', api);
+app.use('/v1', resellerApi); // Reseller API: Bearer key, no cookies
 
 /* ---------------- Frontend ---------------- */
 const publicDir = path.join(config.root, 'public');
@@ -84,7 +95,13 @@ const sendPage = (_req, res) => res.set({ 'Content-Type': 'text/html; charset=ut
 app.get('/', sendPage);
 app.get('/index.html', sendPage);
 app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${config.publicUrl}/sitemap.xml\n`));
-app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${escAttr(config.publicUrl)}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url></urlset>\n`));
+app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${escAttr(config.publicUrl)}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`
+  + ['help', ...helpSlugs().map(s => `help/${s}`)].map(p => `<url><loc>${escAttr(config.publicUrl)}/${p}</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`).join('') + '</urlset>\n'));
+// Help centre: plain pages Google can read.
+const sendHelp = (res, html, status = 200) => res.status(status).set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=600' }).send(html);
+const helpView = (req, p) => { try { recordView(req, { path: p, ref: req.get('referer'), entry: true }); } catch { /* never break the page */ } };
+app.get('/help', (req, res) => { helpView(req, 'help'); sendHelp(res, helpIndexPage()); });
+app.get('/help/:slug', (req, res) => { const html = helpArticlePage(req.params.slug); if (html) helpView(req, `help/${req.params.slug}`); return html ? sendHelp(res, html) : sendHelp(res, helpIndexPage(), 404); });
 app.get('/favicon.ico', (_req, res) => res.set('Cache-Control', 'public, max-age=86400').sendFile(path.join(publicDir, 'icons', 'icon-192.png')));
 
 app.use(express.static(publicDir, {
@@ -125,6 +142,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(config.roo
   startPendingChecker(); // finishes orders the provider confirms late
   startPaymentReconciler(); // confirms Paystack payments whose customer never came back to the site
   startAlerts(); // low provider balance alert + daily summary email to the owner
+  processJobs(performPurchase).catch(err => console.error('[bulk]', err.message)); // finish bulk orders interrupted by a restart
+  setInterval(() => runDueSchedules(performPurchase).catch(err => console.error('[schedules]', err.message)), 5 * 60_000).unref(); // auto top-ups
   const server = app.listen(config.port, () => {
     console.log(`\n  ${config.brand} is running → ${config.publicUrl}`);
     console.log(`  Mode: ${config.isProd ? 'production' : 'development'} · Demo: ${config.demoMode ? 'on' : 'off'} · VTU provider: ${provider.name}`);

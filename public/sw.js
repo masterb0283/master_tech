@@ -1,7 +1,7 @@
 // MASTER_TECH service worker: makes the app installable and lets the shell open offline.
 // Network-first for everything, so users always get the latest version when online.
 // API calls (/api/*) are never cached: balances and orders must always be live.
-const CACHE = 'mt-shell-v2';
+const CACHE = 'mt-shell-v3';
 const SHELL = ['/', '/styles.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', e => {
@@ -17,7 +17,8 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const req = e.request;
   const url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  // Help pages and the reseller API are separate pages: never cache them as the app shell.
+  if (req.method !== 'GET' || url.origin !== self.location.origin || /^\/(api|v1|help)(\/|$)/.test(url.pathname)) return;
   e.respondWith(
     fetch(req)
       .then(res => {

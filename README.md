@@ -314,6 +314,25 @@ Emails need `MAIL_PROVIDER` set up (otherwise they are printed in the server log
 - **SEO and sharing**: link-preview tags (WhatsApp/Facebook/X) with `/images/og-image.jpg`, `robots.txt`,
   `sitemap.xml` and organisation data for Google, all using `PUBLIC_URL`.
 
+## Auto top-ups, bulk buying, withdrawals, reseller API, help centre, analytics
+
+- **Auto top-ups** (`app/auto`): on the confirm screen for data, airtime, cable TV or electricity, customers pick
+  *Every week* / *Every month*. Due orders run every 5 minutes at that day's price; a short wallet skips that time
+  (and says so); 3 failures in a row pause it. Up to 10 per customer.
+- **Bulk buy** (`app/bulk`): data or airtime to 2–100 numbers with one PIN. Runs in the background (survives
+  restarts), one order per number with normal refunds, one summary notification instead of 100 receipts.
+- **Withdraw to bank** (`app/withdraw`, Admin › Withdrawals): the wallet is debited (amount + `WITHDRAW_FEE`) at
+  once. With Paystack connected the account name is looked up and compared with the customer's name. You pay from
+  your bank, then **Mark as paid** with the transfer reference, or **Reject** (full refund, fee included). Money
+  added in the last `WITHDRAW_HOLD_HOURS` (24) can't be withdrawn yet. Fees show in Admin › Money as other income.
+- **Reseller API** (`app/developer`): customers create one key (PIN required, shown once, only a hash stored) and
+  call `/v1/balance`, `/v1/plans`, `/v1/data`, `/v1/airtime`, `/v1/orders/{request_id}` with
+  `Authorization: Bearer mt_live_…`. Every order needs a `request_id`; repeating it never charges twice. Turn off
+  with `RESELLER_API=false`.
+- **Help centre** (`/help`): server-rendered articles (in `src/help.js`) listed in `sitemap.xml` for Google.
+- **Analytics** (Admin › Analytics): visitors, page views, sign-ups, top pages, where visitors came from and devices.
+  Stored on your own server; no cookies; visitor IDs change daily; bots and admin pages aren't counted.
+
 ## Telegram alerts
 
 Instant alerts on the owner's phone (they never land in spam). Setup:

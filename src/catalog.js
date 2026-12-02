@@ -53,7 +53,7 @@ export const EXAMS = [
 ];
 
 export const SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'recharge', 'betting'];
-export const ALL_TXN_SERVICES = [...SERVICES, 'transfer', 'funding', 'bonus', 'referral', 'refund', 'admin', 'sellairtime', 'savings', 'rewards', 'agent', 'reserve'];
+export const ALL_TXN_SERVICES = [...SERVICES, 'transfer', 'withdrawal', 'funding', 'bonus', 'referral', 'refund', 'admin', 'sellairtime', 'savings', 'rewards', 'agent', 'reserve'];
 
 /* ---------------- Airtime to cash ----------------
    How a customer sends airtime to another number on each network. {number}, {amount} and {pin} are filled in

@@ -225,6 +225,95 @@ db.exec(`CREATE TABLE IF NOT EXISTS notifications (
   created_at TEXT NOT NULL
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at)');
+db.exec(`CREATE TABLE IF NOT EXISTS page_views (
+  id         INTEGER PRIMARY KEY,
+  day        TEXT NOT NULL,
+  path       TEXT NOT NULL,
+  visitor    TEXT NOT NULL,
+  referrer   TEXT,
+  device     TEXT,
+  signed_in  INTEGER NOT NULL DEFAULT 0,
+  entry      INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_page_views_day ON page_views(day)');
+db.exec(`CREATE TABLE IF NOT EXISTS api_keys (
+  key_hash     TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id),
+  prefix       TEXT NOT NULL,
+  created_at   TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at   TEXT
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id)');
+db.exec(`CREATE TABLE IF NOT EXISTS api_orders (
+  user_id    TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  txn_id     TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, request_id)
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS withdrawals (
+  id             TEXT PRIMARY KEY,
+  ref            TEXT NOT NULL UNIQUE,
+  user_id        TEXT NOT NULL REFERENCES users(id),
+  amount_kobo    INTEGER NOT NULL,
+  fee_kobo       INTEGER NOT NULL DEFAULT 0,
+  bank_code      TEXT,
+  bank_name      TEXT NOT NULL,
+  account_number TEXT NOT NULL,
+  account_name   TEXT NOT NULL,
+  name_match     INTEGER NOT NULL DEFAULT 0,
+  status         TEXT NOT NULL CHECK (status IN ('pending','paid','rejected')),
+  txn_id         TEXT NOT NULL,
+  note           TEXT,
+  paid_ref       TEXT,
+  reviewed_by    TEXT,
+  created_at     TEXT NOT NULL,
+  reviewed_at    TEXT
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_withdrawals_status ON withdrawals(status, created_at)');
+db.exec(`CREATE TABLE IF NOT EXISTS bulk_jobs (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  service      TEXT NOT NULL,
+  title        TEXT NOT NULL,
+  spec         TEXT NOT NULL,
+  status       TEXT NOT NULL CHECK (status IN ('queued','running','done')),
+  total        INTEGER NOT NULL,
+  done_count   INTEGER NOT NULL DEFAULT 0,
+  ok_count     INTEGER NOT NULL DEFAULT 0,
+  failed_count INTEGER NOT NULL DEFAULT 0,
+  created_at   TEXT NOT NULL,
+  finished_at  TEXT
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS bulk_items (
+  job_id  TEXT NOT NULL REFERENCES bulk_jobs(id) ON DELETE CASCADE,
+  idx     INTEGER NOT NULL,
+  phone   TEXT NOT NULL,
+  network TEXT,
+  status  TEXT NOT NULL,
+  ref     TEXT,
+  message TEXT,
+  PRIMARY KEY (job_id, idx)
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS schedules (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  service     TEXT NOT NULL,
+  payload     TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  amount_kobo INTEGER NOT NULL,
+  every       TEXT NOT NULL CHECK (every IN ('weekly','monthly')),
+  next_run_at TEXT NOT NULL,
+  status      TEXT NOT NULL CHECK (status IN ('active','paused','deleted')),
+  failures    INTEGER NOT NULL DEFAULT 0,
+  runs        INTEGER NOT NULL DEFAULT 0,
+  last_run_at TEXT,
+  last_result TEXT,
+  created_at  TEXT NOT NULL
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(status, next_run_at)');
 db.exec(`CREATE TABLE IF NOT EXISTS reviews (
   id         TEXT PRIMARY KEY,
   name       TEXT NOT NULL,

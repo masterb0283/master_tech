@@ -119,7 +119,11 @@ const config = {
     },
   },
   // AI customer assistant. Hidden until the chosen AI service has a key; admins can also switch it off.
+  // Withdraw to bank (₦): fee, per request and daily limits; money added in the last holdHours can't be withdrawn yet.
+  withdraw: { enabled: bool(env.WITHDRAW_ENABLED, true), fee: num(env.WITHDRAW_FEE, 50), min: num(env.WITHDRAW_MIN, 1000), max: num(env.WITHDRAW_MAX, 200_000), daily: num(env.WITHDRAW_DAILY, 300_000), holdHours: num(env.WITHDRAW_HOLD_HOURS, 24) },
   // Send money between customers (₦): per transfer and per day.
+  // Reseller API (/v1): customers create a key in the app and sell data/airtime from their own site or app.
+  resellerApi: bool(env.RESELLER_API, true),
   transfer: { enabled: bool(env.TRANSFER_ENABLED, true), min: num(env.TRANSFER_MIN, 50), max: num(env.TRANSFER_MAX, 50_000), daily: num(env.TRANSFER_DAILY, 100_000) },
   // Owner alerts and customer receipts (Admin › Settings › Alerts & emails).
   alerts: {

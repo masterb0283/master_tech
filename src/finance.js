@@ -47,12 +47,13 @@ function figures(fromISO, toISO) {
     pay, sales, rewards,
     bonuses: sum(`direction = 'credit' AND service IN ('bonus','referral')`),
     agentFees: sum(`direction = 'debit' AND service = 'agent'`),
+    withdrawalFees: get(`SELECT COALESCE(SUM(fee_kobo),0) AS s FROM withdrawals WHERE status = 'paid' AND reviewed_at >= ? AND reviewed_at < ?`, fromISO, toISO).s,
     adminCredits: sum(`direction = 'credit' AND service = 'admin'`),
     adminDebits: sum(`direction = 'debit' AND service = 'admin'`),
     savingsInterest: get(`SELECT COALESCE(SUM(interest_kobo),0) AS s FROM savings WHERE status = 'paid' AND closed_at >= ? AND closed_at < ?`, fromISO, toISO).s,
   };
 }
-const profitOf = f => (f.sales.revenueKnown - f.sales.cost) + (f.pay.charges - f.pay.gw) + f.agentFees - f.rewards - f.bonuses - f.savingsInterest;
+const profitOf = f => (f.sales.revenueKnown - f.sales.cost) + (f.pay.charges - f.pay.gw) + f.agentFees + f.withdrawalFees - f.rewards - f.bonuses - f.savingsInterest;
 
 /** The full report for a period. */
 export function moneyReport({ period, from, to } = {}) {
@@ -91,7 +92,7 @@ export function moneyReport({ period, from, to } = {}) {
       ordersWithoutCost: f.sales.unknown, bySvc,
     },
     givenAway: { rewards: toNaira(f.rewards), bonuses: toNaira(f.bonuses), savingsInterest: toNaira(f.savingsInterest) },
-    otherIncome: { agentFees: toNaira(f.agentFees), fundingMargin: toNaira(f.pay.charges - f.pay.gw) },
+    otherIncome: { agentFees: toNaira(f.agentFees), fundingMargin: toNaira(f.pay.charges - f.pay.gw), withdrawalFees: toNaira(f.withdrawalFees) },
     adjustments: { adminCredits: toNaira(f.adminCredits), adminDebits: toNaira(f.adminDebits) },
     airtimeToCash: { sales: sales.n, airtimeReceived: toNaira(sales.airtime), paidOut: toNaira(sales.paid) },
     profit: toNaira(profitOf(f)),

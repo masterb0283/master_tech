@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import config from '../config.js';
-import { get, run, tx } from '../db.js';
+import { all, get, run, tx } from '../db.js';
 import provider from '../providers/index.js';
 import { requireAuth, requireVerified, verifySecret, rateLimit } from '../security.js';
 import { debitWallet, getTxn, getUser, publicTxn, publicUser } from '../ledger.js';
@@ -13,6 +13,8 @@ import { HttpError, bad, isPhone, normalizePhone, maskPhone, newId, now, parseAm
 import { notify } from '../notify.js';
 import { tgAlert } from '../telegram.js';
 import { promoDiscount, recordPromoUse } from '../promos.js';
+import { REPEATABLE, createSchedule, listSchedules } from '../schedules.js';
+import { BULK_MAX, parseNumbers, createJob, processJobs, publicJob } from '../bulk.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -223,7 +225,7 @@ export async function checkPin(user, pin) {
  * Used by the app (POST /purchase) and by USSD emergency data. Returns { status, body } for the reply.
  * `pinChecked: true` when the caller has already verified the PIN.
  */
-export async function performPurchase(user, b, { pinChecked = false } = {}) {
+export async function performPurchase(user, b, { pinChecked = false, quiet = false } = {}) {
   b = b || {};
   const build = builders[b.service];
   if (!build) throw bad('Unknown service.', 'service');
@@ -310,9 +312,62 @@ export async function performPurchase(user, b, { pinChecked = false } = {}) {
         newId('b'), userId, x.kind, x.number, x.network ?? null, x.provider ?? null, x.extra ?? null, x.label, now());
     }
   });
-  sendReceipt(txnId);
+  if (!quiet) sendReceipt(txnId); // bulk orders send one summary instead of a receipt per number
   return { status: 200, body: { transaction: publicTxn(getTxn(txnId)), user: publicUser(getUser(userId)) } };
 }
+
+/* ---------------- Bulk buying ---------------- */
+/** { service: 'data'|'airtime', numbers: "text", planId? , amount?, pin } → starts a background job. */
+router.post('/bulk', buyLimit, requireVerified, async (req, res) => {
+  const b = req.body || {};
+  if (config.maintenance && req.user.role !== 'admin') throw new HttpError(503, 'We’re doing quick maintenance. Please try again shortly.', { code: 'MAINTENANCE' });
+  if (!['data', 'airtime'].includes(b.service)) throw bad('Choose data or airtime.', 'service');
+  if (config.services[b.service] === false) throw new HttpError(503, 'This service is temporarily unavailable.', { code: 'SERVICE_OFF' });
+  const { numbers, invalid } = parseNumbers(b.numbers);
+  if (invalid.length) throw bad(`These don’t look like valid numbers: ${invalid.slice(0, 5).join(', ')}${invalid.length > 5 ? '…' : ''}`, 'numbers');
+  if (numbers.length < 2) throw bad('Add at least 2 numbers (use the normal page for one).', 'numbers');
+  if (numbers.length > BULK_MAX) throw bad(`Up to ${BULK_MAX} numbers per bulk order.`, 'numbers');
+  let spec, title, each;
+  if (b.service === 'data') {
+    const plan = get('SELECT * FROM plans WHERE id = ? AND active = 1', String(b.planId || ''));
+    if (!plan) throw bad('Choose a data plan.', 'plan');
+    spec = { planId: plan.id }; title = `${plan.network} ${plan.size} ${plan.type} × ${numbers.length}`;
+    each = agentPrice(req.user, 'data', plan.price_kobo, plan.cost_kobo);
+  } else {
+    const amount = parseAmount(b.amount), min = provider.minAirtime || 50;
+    if (!(amount >= min && amount <= 50_000)) throw bad(`Enter an amount between ₦${min} and ₦50,000.`, 'amount');
+    if (numbers.some(n => !n.network)) throw bad('We couldn’t tell the network of some numbers. Remove them or buy them one by one.', 'numbers');
+    spec = { amount }; title = `Airtime ₦${amount.toLocaleString()} × ${numbers.length}`;
+    each = Math.round(toKobo(amount) * (1 - airtimeDiscount(req.user)));
+  }
+  const totalKobo = each * numbers.length;
+  if (getUser(req.user.id).wallet_kobo < totalKobo) throw new HttpError(402, 'Insufficient wallet balance for all the numbers.', { code: 'INSUFFICIENT', extra: { balance: toNaira(getUser(req.user.id).wallet_kobo), total: toNaira(totalKobo) } });
+  await checkPin(req.user, b.pin);
+  const id = createJob(req.user.id, { service: b.service, title, spec, numbers });
+  processJobs(performPurchase).catch(err => console.error('[bulk]', err.message));
+  res.status(201).json({ job: publicJob(get('SELECT * FROM bulk_jobs WHERE id = ?', id)) });
+});
+router.get('/bulk', (req, res) => res.json({ jobs: all('SELECT * FROM bulk_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 10', req.user.id).map(j => ({ ...publicJob(j), items: undefined })) }));
+router.get('/bulk/:id', (req, res) => {
+  const j = get('SELECT * FROM bulk_jobs WHERE id = ? AND user_id = ?', req.params.id, req.user.id);
+  if (!j) throw new HttpError(404, 'Bulk order not found.');
+  res.json({ job: publicJob(j) });
+});
+
+/* ---------------- Auto top-ups ---------------- */
+router.get('/schedules', (req, res) => res.json({ schedules: listSchedules(req.user.id) }));
+router.patch('/schedules/:id', (req, res) => {
+  const status = req.body?.status;
+  if (!['active', 'paused'].includes(status)) throw bad('Choose active or paused.', 'status');
+  run(`UPDATE schedules SET status = ?, failures = CASE WHEN ? = 'active' THEN 0 ELSE failures END,
+       next_run_at = CASE WHEN ? = 'active' AND next_run_at < ? THEN ? ELSE next_run_at END
+       WHERE id = ? AND user_id = ? AND status <> 'deleted'`, status, status, status, now(), new Date(Date.now() + 5 * 60_000).toISOString(), req.params.id, req.user.id);
+  res.json({ schedules: listSchedules(req.user.id) });
+});
+router.delete('/schedules/:id', (req, res) => {
+  run(`UPDATE schedules SET status = 'deleted' WHERE id = ? AND user_id = ?`, req.params.id, req.user.id);
+  res.json({ schedules: listSchedules(req.user.id) });
+});
 
 /** Preview a promo code at checkout: { code, service, amount (₦, before fees) }. */
 router.post('/promo/check', verifyLimit, (req, res) => {
@@ -325,7 +380,16 @@ router.post('/promo/check', verifyLimit, (req, res) => {
 });
 
 router.post('/purchase', buyLimit, requireVerified, async (req, res) => {
+  const repeat = req.body?.repeat;
+  if (repeat && (!['weekly', 'monthly'].includes(repeat) || !REPEATABLE.includes(req.body?.service))) throw bad('Only data, airtime, cable TV and electricity can repeat automatically.', 'repeat');
   const r = await performPurchase(req.user, req.body);
+  if (repeat && (r.status === 200 || r.status === 202) && r.body.transaction) {
+    try {
+      const t = get('SELECT * FROM transactions WHERE ref = ?', r.body.transaction.ref);
+      createSchedule(req.user.id, req.body, t, repeat);
+      r.body.schedule = { every: repeat };
+    } catch (err) { r.body.scheduleError = err.message; }
+  }
   res.status(r.status).json(r.body);
 });
 
