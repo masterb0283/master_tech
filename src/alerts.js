@@ -13,6 +13,7 @@ import { publicTxn } from './ledger.js';
 import { now } from './util.js';
 import { checkPrices } from './priceGuard.js';
 import { emailBackup } from './backupMail.js';
+import { tgAlert } from './telegram.js';
 
 const STATE_KEY = 'alertState';
 const getState = () => { try { return JSON.parse(get('SELECT value FROM settings WHERE key = ?', STATE_KEY)?.value || '{}'); } catch { return {}; } };
@@ -34,6 +35,7 @@ export async function checkProviderBalance({ force = false } = {}) {
   const recently = state.lowAlertAt && Date.now() - Date.parse(state.lowAlertAt) < 6 * 3600_000;
   if (recently && !force) return { checked: true, balance, low: true, alerted: false };
   await mailLowBalance(config.adminEmail, { balance, limit, provider: provider.name });
+  tgAlert('lowBalance', `⚠️ Low ${provider.name} balance: ₦${Number(balance).toLocaleString('en-NG')}`, [`Below your alert level of ₦${Number(limit).toLocaleString('en-NG')}. Top it up soon or orders will fail.`], 'admin/money');
   setState({ lowAlertAt: now(), lowSince: state.lowSince || now() });
   return { checked: true, balance, low: true, alerted: true };
 }
@@ -56,6 +58,7 @@ export async function sendDailyReport({ force = false } = {}) {
     providerBalance: state.lastBalance ?? null,
   };
   await mailDailyReport(config.adminEmail, r, extra);
+  tgAlert('dailySummary', `📊 ${r.period.label}: ₦${Number(r.profit).toLocaleString('en-NG')} profit`, [`${r.sales.orders} orders · ₦${Number(r.sales.revenue).toLocaleString('en-NG')} sales`, `${extra.newCustomers} new customers · ${extra.failedOrders} failed orders`, extra.pendingOrders ? `${extra.pendingOrders} orders still pending` : '', extra.openTickets ? `${extra.openTickets} help requests waiting` : '', extra.providerBalance != null ? `ClubKonnect balance: ₦${Number(extra.providerBalance).toLocaleString('en-NG')}` : ''], 'admin/money');
   setState({ reportDate: today });
   return { sent: true };
 }
@@ -82,7 +85,7 @@ export async function dailyJobs() {
   if (config.alerts.emailBackup && hour >= 1 && state.backupDate !== today) {
     setState({ backupDate: today });
     const r = await emailBackup().catch(err => ({ sent: false, reason: err.message }));
-    if (!r.sent) console.error('[backup-email] not sent:', r.reason);
+    if (!r.sent) { console.error('[backup-email] not sent:', r.reason); tgAlert('system', '⚠️ Nightly backup was not sent', [String(r.reason || 'Unknown reason')], 'admin/settings'); }
   }
 }
 

@@ -11,6 +11,7 @@ import { get, run, tx } from '../db.js';
 import { creditWallet } from '../ledger.js';
 import { HttpError, toKobo } from '../util.js';
 import { validWebhook, confirmPayment } from '../paystack.js';
+import { tgAlert } from '../telegram.js';
 
 const router = Router();
 
@@ -28,7 +29,10 @@ router.post('/paystack', async (req, res) => {
   const signed = !!(req.get('paystack-signature') || req.get('x-paystack-signature'));
   if (!validWebhook(req)) {
     // Signed by Paystack but not with our secret: the PAYSTACK_WEBHOOK_SECRET on the server doesn't match.
-    if (signed) { console.warn('[paystack] webhook rejected: signature does not match PAYSTACK_WEBHOOK_SECRET'); noteWebhook({ badAt: new Date().toISOString() }); }
+    if (signed) {
+      console.warn('[paystack] webhook rejected: signature does not match PAYSTACK_WEBHOOK_SECRET'); noteWebhook({ badAt: new Date().toISOString() });
+      tgAlert('system', '⚠️ Paystack webhook rejected', ['The signing secret doesn’t match PAYSTACK_WEBHOOK_SECRET. Payments still confirm every 5 minutes, but not instantly.'], 'admin/settings');
+    }
     throw new HttpError(401, 'Invalid signature.');
   }
   const { event, data } = req.body || {};

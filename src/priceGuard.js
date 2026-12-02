@@ -12,6 +12,7 @@ import { reloadSettings } from './settings.js';
 import { mailNotice } from './mailer.js';
 import { now } from './util.js';
 import { EXAMS } from './catalog.js';
+import { tgAlert } from './telegram.js';
 
 const NETWORK_KEYS = { MTN: 'MTN', Glo: 'Glo', m_9mobile: '9mobile', '9mobile': '9mobile', Airtel: 'Airtel' };
 const N = k => '₦' + (k / 100).toLocaleString('en-NG', { maximumFractionDigits: 2 });
@@ -104,6 +105,10 @@ export async function checkPrices({ mode = config.alerts.priceGuard, email = tru
   });
   reloadSettings();
 
+  if (email && (r.raised.length || r.losing.length || r.hidden.length)) {
+    tgAlert('prices', r.losing.length ? `⚠️ ${r.losing.length} price(s) below cost` : `🏷️ Prices updated: ${r.raised.length} raised, ${r.hidden.length} hidden`,
+      [...r.raised.slice(0, 8).map(x => `${x.name}: ₦${x.from / 100} → ₦${x.to / 100}`), ...r.losing.slice(0, 8).map(x => `${x.name}: price ₦${x.price / 100}, cost ₦${x.cost / 100}`), ...r.hidden.slice(0, 5).map(n => `Hidden: ${n}`)], 'admin/plans');
+  }
   if (email && config.adminEmail && (r.raised.length || r.losing.length || r.hidden.length)) {
     const rows = [
       ...r.raised.map(x => [`Raised: ${x.name}`, `${N(x.from)} → ${N(x.to)} (cost ${N(x.cost)})`]),

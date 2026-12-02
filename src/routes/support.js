@@ -6,6 +6,7 @@ import { all, get, run } from '../db.js';
 import { requireAuth, rateLimit } from '../security.js';
 import { mailNewTicket } from '../mailer.js';
 import { HttpError, bad, newId, now } from '../util.js';
+import { tgAlert } from '../telegram.js';
 
 export const TICKET_TOPICS = {
   order: 'An order (not delivered, wrong number…)',
@@ -62,6 +63,7 @@ router.post('/support', ticketLimit, (req, res) => {
     id, newTicketRef(), req.user.id, txnId, topic, message, ts, ts);
   const t = get('SELECT * FROM tickets WHERE id = ?', id);
   if (config.adminEmail) mailNewTicket(config.adminEmail, publicTicket(t, { withUser: true })).catch(() => {});
+  tgAlert('tickets', `🆘 New help request ${t.ref}`, [`${req.user.name} · ${req.user.phone}`, TICKET_TOPICS[topic], message.slice(0, 300)], 'admin/support');
   res.status(201).json({ ticket: publicTicket(t) });
 });
 

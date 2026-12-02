@@ -296,6 +296,18 @@ be changed in Admin › Settings; set friends to 0 to pay the gift straight away
 All of it is set in Admin › Settings › Alerts & emails, which also has buttons to check the balance and send the summary now.
 Emails need `MAIL_PROVIDER` set up (otherwise they are printed in the server log). Links in emails use `PUBLIC_URL`.
 
+## Telegram alerts
+
+Instant alerts on the owner's phone (they never land in spam). Setup:
+1. In Telegram open **@BotFather**, send `/newbot`, pick a name. Copy the bot **token** (`123456789:AA…`).
+2. Put it on the server as `TELEGRAM_BOT_TOKEN` (Railway › Variables).
+3. Admin › Settings › Telegram alerts › **Connect my Telegram**, tap the link, press **Start** in the bot, then
+   "I've pressed Start". Only the store owner can connect or change it.
+
+Alert types (each can be switched off): new help requests, low ClubKonnect balance, airtime-to-cash requests, deposits
+above an amount (default ₦5,000), failed or stuck orders, price changes, problems (backup not sent, Paystack webhook
+rejected), new customers (off by default) and a short daily summary.
+
 ## Price protection and nightly backups
 
 - **Price protection** (Admin › Settings › Alerts & emails): every morning from 6am the app compares your prices with

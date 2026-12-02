@@ -11,6 +11,7 @@ import { bettingCompany } from '../betting.js';
 import { RECHARGE_VALUES, RECHARGE_MAX_QTY, rechargeCostKobo, rechargePriceKobo, rechargeNetworkOn, rechargeSecret } from '../recharge.js';
 import { HttpError, bad, isPhone, normalizePhone, maskPhone, newId, now, parseAmount, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
+import { tgAlert } from '../telegram.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -254,6 +255,7 @@ export async function performPurchase(user, b, { pinChecked = false } = {}) {
       // 3a) Outcome UNKNOWN (timeout / network / provider 5xx). The provider may already have delivered, so we must
       //     NOT refund automatically. The order stays pending until an admin confirms it with the provider.
       console.error(`[purchase] ${ref} outcome unknown, left pending:`, err?.message);
+      tgAlert('failedOrders', `⏳ Order waiting for the provider: ${order.title}`, [`${user.name} · ₦${toNaira(total).toLocaleString('en-NG')} · Ref ${ref}`, 'It will finish or refund itself; check it if it stays pending.'], 'admin/transactions');
       tx(() => {
         const t = getTxn(txnId);
         run('UPDATE transactions SET fields = ? WHERE id = ?', JSON.stringify([...JSON.parse(t.fields), ['Note', 'Awaiting confirmation from the provider']]), txnId);
@@ -265,6 +267,7 @@ export async function performPurchase(user, b, { pinChecked = false } = {}) {
     }
     // 3b) The provider definitely rejected it → refund the wallet and mark the order failed.
     console.error(`[purchase] ${ref} failed:`, err.message);
+    tgAlert('failedOrders', `❌ Order failed (refunded): ${order.title}`, [`${user.name} · ₦${toNaira(total).toLocaleString('en-NG')} · Ref ${ref}`, String(err.message || '').slice(0, 200)], 'admin/transactions');
     tx(() => {
       const u = getUser(userId);
       run('UPDATE users SET wallet_kobo = ? WHERE id = ?', u.wallet_kobo + total, userId);

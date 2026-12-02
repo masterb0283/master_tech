@@ -9,6 +9,7 @@ import { checkPin } from './services.js';
 import { NETWORKS, SELL_CODES, BANKS } from '../catalog.js';
 import { mailNewSale } from '../mailer.js';
 import { HttpError, bad, isPhone, normalizePhone, newId, newRef, now, parseAmount, toKobo, toNaira } from '../util.js';
+import { tgAlert } from '../telegram.js';
 
 const router = Router();
 router.use('/sell-airtime', requireAuth);
@@ -125,6 +126,7 @@ router.post('/sell-airtime', sellLimit, requireVerified, async (req, res) => {
 
   // Tell the store owner there's airtime to check (never blocks the reply).
   if (config.adminEmail) mailNewSale(config.adminEmail, sale, req.user).catch(() => {});
+  tgAlert('airtimeSales', `💱 Airtime to cash: ${sale.network} ₦${(sale.amount_kobo / 100).toLocaleString('en-NG')}`, [`${req.user.name} · from ${sale.sender_phone}`, `Pay ₦${(sale.payout_kobo / 100).toLocaleString('en-NG')} to ${sale.method === 'bank' ? 'their bank' : 'their wallet'} after checking the SIM`, `Ref ${sale.ref}`], 'admin/sales');
   res.status(201).json({ sale: publicSale(sale), usedToday: toNaira(usedToday(req.user.id)) });
 });
 

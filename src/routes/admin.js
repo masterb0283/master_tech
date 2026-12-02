@@ -24,6 +24,7 @@ import { publicSale } from './sell.js';
 import { readinessChecks } from '../readiness.js';
 import { HttpError, bad, isEmail, isPhone, normalizePhone, cleanName, likeEscape, newId, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
+import { publicTelegram, startLink, finishLink, updateTelegram, unlinkTelegram, testTelegram } from '../telegram.js';
 
 const router = Router();
 const SVC_SQL = SERVICES.map(s => "'" + s + "'").join(','); // purchase services, for counting real orders
@@ -88,6 +89,27 @@ router.post('/support/:id/reply', (req, res) => {
   if (u?.email) mailTicketReply(u.email, u.name.split(' ')[0], fresh).catch(() => {});
   res.json({ ticket: fresh });
 });
+
+/* ---------------- Telegram alerts (owner only: the alerts go to whoever links their chat) ---------------- */
+router.get('/telegram', (_req, res) => res.json({ telegram: publicTelegram() }));
+router.post('/telegram/link', requireOwner, async (req, res) => {
+  try { res.json(await startLink()); } catch (err) { throw new HttpError(400, err.message); }
+});
+router.post('/telegram/check', requireOwner, async (req, res) => {
+  let r; try { r = await finishLink(); } catch (err) { throw new HttpError(400, err.message); }
+  if (r.linked) audit(req, 'telegram.link', r.chatName);
+  res.json({ ...r, telegram: publicTelegram() });
+});
+router.patch('/telegram', requireOwner, (req, res) => {
+  try { updateTelegram(req.body || {}); } catch (err) { throw bad(err.message, 'depositMin'); }
+  audit(req, 'telegram.settings', null, req.body || {});
+  res.json({ telegram: publicTelegram() });
+});
+router.post('/telegram/test', requireOwner, async (req, res) => {
+  try { await testTelegram(); } catch (err) { throw new HttpError(400, err.message); }
+  res.json({ ok: true });
+});
+router.delete('/telegram', requireOwner, (req, res) => { unlinkTelegram(); audit(req, 'telegram.unlink'); res.json({ telegram: publicTelegram() }); });
 
 /* ---------------- Alerts: test them from the admin panel ---------------- */
 router.post('/alerts/test', async (req, res) => {

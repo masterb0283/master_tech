@@ -12,6 +12,7 @@ import { all, get, run, tx } from './db.js';
 import { creditWallet } from './ledger.js';
 import { HttpError, now, randomDigits, toNaira } from './util.js';
 import { sendReceipt } from './alerts.js';
+import { tgAlert, telegramSettings } from './telegram.js';
 
 const API = 'https://api.paystack.co';
 export const paystackEnabled = () => !!config.paystack.secretKey;
@@ -92,7 +93,13 @@ export async function confirmPayment(reference) {
       creditedTxn = txnId;
       return true;
     });
-    if (creditedTxn) sendReceipt(creditedTxn);
+    if (creditedTxn) {
+      sendReceipt(creditedTxn);
+      if (p.amount_kobo >= (telegramSettings().depositMin || 0) * 100) {
+        const u = get('SELECT name FROM users WHERE id = ?', p.user_id);
+        tgAlert('deposits', `💰 Deposit ₦${toNaira(p.amount_kobo).toLocaleString('en-NG')}`, [`${u?.name || 'Customer'} funded their wallet via Paystack${d.channel ? ' (' + d.channel.replace(/_/g, ' ') + ')' : ''}`], 'admin/transactions');
+      }
+    }
     return { status: 'success', credited, payment: get('SELECT * FROM payments WHERE reference = ?', p.reference) };
   }
   if (d.status === 'success') {

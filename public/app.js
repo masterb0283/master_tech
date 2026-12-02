@@ -3241,6 +3241,69 @@ async function userDetail(id, onChange) {
     }
   });
 }
+/** Admin › Settings: connect the owner's Telegram and choose which alerts arrive there. */
+async function telegramCard() {
+  const box = $('#tgCard'); if (!box) return;
+  let t;
+  try { t = (await api('/admin/telegram')).telegram; } catch (err) { box.querySelector('p').textContent = err.message; return; }
+  const head = '<div class="card-head"><h3><i class="fa-brands fa-telegram" style="color:#229ED9"></i> Telegram alerts</h3></div>';
+  if (!t.configured) {
+    box.innerHTML = head + `<p class="muted" style="font-size:.86rem">Get instant alerts on your phone (new help requests, low ClubKonnect balance, big deposits, failed orders…). They arrive in seconds and never go to spam.</p>
+      <ol style="font-size:.85rem;color:var(--text-2);margin:.6rem 0 0 1.1rem;display:flex;flex-direction:column;gap:.35rem">
+        <li>In Telegram, open <b>@BotFather</b>, send <code>/newbot</code>, and choose a name (e.g. “MASTER_TECH Alerts”).</li>
+        <li>BotFather gives you a <b>token</b> like <code>123456789:AA…</code>.</li>
+        <li>Put it on the server as <code>TELEGRAM_BOT_TOKEN</code> (Railway › Variables), then come back here and press Connect.</li></ol>`;
+    return;
+  }
+  if (!t.linked) {
+    box.innerHTML = head + `<p class="muted" style="font-size:.86rem">Your bot is ready. Connect your Telegram to start receiving alerts.</p>
+      <button class="btn btn-primary btn-sm" id="tgConnect"><i class="fa-brands fa-telegram"></i> Connect my Telegram</button><div id="tgStep"></div>`;
+    $('#tgConnect', box).addEventListener('click', async e => {
+      const btn = e.currentTarget; setBusy(btn, true, 'Preparing…');
+      try {
+        const l = await api('/admin/telegram/link', { method: 'POST', body: {} });
+        $('#tgStep', box).innerHTML = `<ol style="font-size:.86rem;color:var(--text-2);margin:.8rem 0 .8rem 1.1rem;display:flex;flex-direction:column;gap:.35rem">
+            <li><a href="${esc(l.url)}" target="_blank" rel="noopener"><b>Tap here to open @${esc(l.bot)}</b></a> in Telegram.</li>
+            <li>Press <b>Start</b> (or send <code>${esc(l.code)}</code> to the bot).</li>
+            <li>Come back and press the button below.</li></ol>
+          <button class="btn btn-primary btn-sm" id="tgCheck">I’ve pressed Start</button>`;
+        btn.hidden = true;
+        $('#tgCheck', box).addEventListener('click', async ev => {
+          const cb = ev.currentTarget; setBusy(cb, true, 'Checking…');
+          try {
+            const c = await api('/admin/telegram/check', { method: 'POST', body: {} });
+            if (c.linked) { toast(`Telegram connected: ${c.chatName}. Check your phone!`); telegramCard(); }
+            else { setBusy(cb, false); toast('Not found yet. Make sure you pressed Start in the bot, then try again.', 'info'); }
+          } catch (err) { setBusy(cb, false); toast(err.message, 'error'); }
+        });
+      } catch (err) { setBusy(btn, false); toast(err.message, 'error'); }
+    });
+    return;
+  }
+  box.innerHTML = head + `<p style="font-size:.86rem;margin-bottom:.7rem"><span class="pill success"><i class="fa-solid fa-circle-check"></i> Connected</span> to <b>${esc(t.chatName || 'your Telegram')}</b>${t.bot ? ` via @${esc(t.bot)}` : ''}</p>
+    <form id="tgForm" novalidate>
+      ${Object.entries(t.labels).map(([k, l]) => `<label class="check" style="margin:.25rem 0"><input type="checkbox" name="ev_${k}" ${t.events[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}
+      <div class="field" style="margin-top:.6rem"><label>Alert me for deposits of at least (₦)</label><input class="input mono" name="depositMin" data-digits maxlength="8" inputmode="numeric" value="${t.depositMin}"><div class="err"></div></div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap"><button class="btn btn-primary btn-sm" type="submit">Save</button><button class="btn btn-ghost btn-sm" type="button" id="tgTest"><i class="fa-solid fa-paper-plane"></i> Send test alert</button><button class="btn btn-ghost btn-sm" type="button" id="tgOff">Disconnect</button></div>
+    </form>`;
+  const f = $('#tgForm', box);
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const events = Object.fromEntries(Object.keys(t.labels).map(k => [k, f.elements['ev_' + k].checked]));
+    try { await api('/admin/telegram', { method: 'PATCH', body: { events, depositMin: parseInt(f.elements.depositMin.value || '0', 10) } }); toast('Telegram alerts saved.'); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+  $('#tgTest', box).addEventListener('click', async e => {
+    const tb = e.currentTarget; setBusy(tb, true, 'Sending…');
+    try { await api('/admin/telegram/test', { method: 'POST', body: {} }); toast('Test alert sent. Check Telegram.'); } catch (err) { toast(err.message, 'error'); }
+    setBusy(tb, false);
+  });
+  $('#tgOff', box).addEventListener('click', async () => {
+    if (!(await confirmDialog({ title: 'Disconnect Telegram?', message: 'You’ll stop getting alerts on Telegram until you connect again.', okText: 'Disconnect', danger: true }))) return;
+    await api('/admin/telegram', { method: 'DELETE' }); toast('Telegram disconnected.', 'info'); telegramCard();
+  });
+}
+
 /** QR code image for a link on this site (path like "/" or "/#signup?ref=CODE"). */
 const qrSrc = path => `${location.origin}/api/qr.svg?path=${encodeURIComponent(path)}`;
 
@@ -3968,6 +4031,7 @@ async function adminSettings(isStale) {
               <div style="display:flex;gap:.5rem;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" id="qrPoster"><i class="fa-solid fa-print"></i> Print poster</button><a class="btn btn-ghost btn-sm" href="${qrSrc('/')}" download="mastertech-qr.svg"><i class="fa-solid fa-download"></i> Download QR</a></div></div>
           </div>
         </div>
+        <div class="card pad" id="tgCard"><div class="card-head"><h3><i class="fa-brands fa-telegram" style="color:#229ED9"></i> Telegram alerts</h3></div><p class="faint" style="font-size:.85rem">Loading…</p></div>
         <form class="card pad" id="alForm" novalidate>
           <div class="card-head"><h3><i class="fa-solid fa-bell" style="color:var(--brand)"></i> Alerts & emails</h3></div>
           <div class="field"><label>Warn me when the ${esc(info.provider)} balance is below (₦, 0 = off)</label><input class="input mono" name="lowBalance" data-digits maxlength="8" inputmode="numeric" value="${s.alerts.lowBalance}"><div class="hint">You get an email, at most every 6 hours while it stays low, so orders don’t start failing.</div><div class="err"></div></div>
@@ -4005,6 +4069,7 @@ async function adminSettings(isStale) {
       </div>
     </div>`;
   $('#qrPoster').addEventListener('click', printQrPoster);
+  telegramCard();
   const al = $('#alForm');
   al.addEventListener('submit', async e => {
     e.preventDefault(); clearErrors(al);

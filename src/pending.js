@@ -11,6 +11,7 @@ import { awardForPurchase } from './rewards.js';
 import { rechargeSecret } from './recharge.js';
 import { sendReceipt } from './alerts.js';
 import { notify } from './notify.js';
+import { tgAlert } from './telegram.js';
 
 const svcList = SERVICES.map(s => `'${s}'`).join(',');
 
@@ -54,6 +55,7 @@ export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_
         if (!run(`UPDATE transactions SET status = 'failed', fields = ? WHERE id = ? AND status = 'pending'`, JSON.stringify(fields), t.id).changes) return;
         run('UPDATE users SET wallet_kobo = wallet_kobo + ? WHERE id = ?', cur.total_kobo, cur.user_id);
         refunded++;
+        tgAlert('failedOrders', `❌ Pending order refunded: ${cur.title}`, [`₦${(cur.total_kobo / 100).toLocaleString('en-NG')} · Ref ${cur.ref}`, 'The provider didn’t deliver it, so the customer got their money back.'], 'admin/transactions');
         notify(cur.user_id, 'orderRefunded', { title: cur.title, amount: cur.total_kobo / 100, ref: cur.ref, balance: get('SELECT wallet_kobo FROM users WHERE id = ?', cur.user_id).wallet_kobo / 100 });
       });
     }

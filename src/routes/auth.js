@@ -11,6 +11,7 @@ import { mailVerifyCode, mailResetLink, mailIsLive } from '../mailer.js';
 import { creditWallet, getUser, publicUser } from '../ledger.js';
 import { HttpError, bad, cleanName, isEmail, isPhone, normalizePhone, newId, now, toKobo, firstName } from '../util.js';
 import { notify } from '../notify.js';
+import { tgAlert } from '../telegram.js';
 
 const router = Router();
 const authLimit = rateLimit({ name: 'auth', windowMs: 15 * 60_000, max: 25 });
@@ -47,6 +48,7 @@ function payBonuses(userId) {
     }
     // The referrer's bonus is paid later, once this friend has bought something (see src/gift.js).
     notify(userId, 'welcome', { referralCode: u.referral_code });
+    tgAlert('newCustomers', `👋 New customer: ${u.name}`, [`${u.phone}${u.referred_by ? ' · referred by a customer' : ''}`], 'admin/users');
   });
 }
 
