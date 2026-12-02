@@ -18,7 +18,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   const url = new URL(req.url);
   // Help pages and the reseller API are separate pages: never cache them as the app shell.
-  if (req.method !== 'GET' || url.origin !== self.location.origin || /^\/(api|v1|help)(\/|$)/.test(url.pathname)) return;
+  if (req.method !== 'GET' || url.origin !== self.location.origin || /^\/(api|v1|help|copy)(\/|$)/.test(url.pathname)) return;
   e.respondWith(
     fetch(req)
       .then(res => {

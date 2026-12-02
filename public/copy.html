@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Copy your code · MASTER_TECH</title>
+<style>
+  :root{ --bg:#F6F7FB; --surface:#fff; --text:#0B0D12; --text-2:#4A5261; --border:#E6E8EF; --brand:#4F2BD9; --brand-50:#F3F1FE; --code:#2E1A8A; --ok:#059669; }
+  @media (prefers-color-scheme:dark){ :root{ --bg:#0B0D12; --surface:#141821; --text:#EEF0F4; --text-2:#AEB5C2; --border:#262B36; --brand:#7C6BFF; --brand-50:#1A1833; --code:#C9C0FF; --ok:#34D399; } }
+  *{ box-sizing:border-box; }
+  body{ margin:0; min-height:100vh; display:grid; place-items:center; padding:16px; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; }
+  .card{ width:100%; max-width:380px; background:var(--surface); border:1px solid var(--border); border-radius:18px; padding:28px 22px; text-align:center; }
+  h1{ font-size:1.15rem; margin:0 0 .3rem; }
+  p{ color:var(--text-2); font-size:.92rem; margin:0; }
+  .code{ font-family:Consolas,'Courier New',monospace; font-size:2.2rem; font-weight:800; letter-spacing:.35em; padding:16px 0 16px .35em; margin:18px 0; background:var(--brand-50); color:var(--code); border-radius:12px; user-select:all; -webkit-user-select:all; }
+  button{ width:100%; height:50px; border:0; border-radius:12px; background:var(--brand); color:#fff; font-size:1rem; font-weight:700; cursor:pointer; }
+  button.done{ background:var(--ok); }
+  .back{ display:inline-block; margin-top:14px; color:var(--brand); font-size:.9rem; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>Your MASTER_TECH code</h1>
+    <p id="msg">Tap the button to copy it, then go back and paste it.</p>
+    <div class="code" id="code">------</div>
+    <button id="copyBtn" type="button">Copy code</button>
+    <a class="back" href="/#app">Open MASTER_TECH</a>
+  </main>
+  <script src="/copy.js"></script>
+</body>
+</html>
