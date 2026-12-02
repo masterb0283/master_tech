@@ -105,7 +105,8 @@ export async function moneyNow() {
   const owed = {
     wallets: toNaira(get('SELECT COALESCE(SUM(wallet_kobo),0) AS s FROM users').s),
     rewards: toNaira(get('SELECT COALESCE(SUM(rewards_kobo),0) AS s FROM users').s),
-    pendingOrders: toNaira(get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE status = 'pending' AND direction = 'debit'`).s),
+    pendingOrders: toNaira(get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE status = 'pending' AND direction = 'debit' AND service <> 'withdrawal'`).s),
+    pendingWithdrawals: toNaira(get(`SELECT COALESCE(SUM(amount_kobo),0) AS s FROM withdrawals WHERE status = 'pending'`).s),
     bankPayouts: toNaira(get(`SELECT COALESCE(SUM(payout_kobo),0) AS s FROM airtime_sales WHERE status = 'approved' AND method = 'bank'`).s),
     savings: toNaira(get(`SELECT COALESCE(SUM(amount_kobo + interest_kobo),0) AS s FROM savings WHERE status = 'active'`).s),
   };

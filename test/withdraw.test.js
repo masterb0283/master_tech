@@ -95,3 +95,18 @@ test('a rejected withdrawal returns the amount and the fee', async () => {
   assert.throws(() => handlers['/withdrawals/:id/paid']({ params: { id: get('SELECT id FROM withdrawals WHERE ref = ?', r.data.withdrawal.ref).id }, body: { reference: 'ABCD1234' }, user: { id: 'admin' } }, res), /already/);
   assert.equal((await ada('/withdraw/info')).data.history[0].status, 'rejected');
 });
+
+test('bonuses can be spent but not withdrawn', async () => {
+  const { withdrawable } = await import('../src/routes/withdraw.js');
+  const { creditWallet } = await import('../src/ledger.js');
+  const { tx } = await import('../src/db.js');
+  const before = withdrawable(adaId);
+  tx(() => creditWallet(adaId, 100_000, { service: 'bonus', title: 'Welcome gift' })); // ₦1,000
+  ageDeposits();
+  assert.equal(withdrawable(adaId), before, 'the ₦1,000 gift is not withdrawable');
+  const plan = (await ada('/catalog')).data.plans.find(p => p.network === 'MTN' && p.size === '1GB' && p.type === 'SME');
+  await ada('/purchase', { method: 'POST', body: { service: 'data', planId: plan.id, phone: '08031234567', pin: '2580' } });
+  await ada('/purchase', { method: 'POST', body: { service: 'data', planId: plan.id, phone: '08031234567', pin: '2580' } });
+  ageDeposits();
+  assert.equal(withdrawable(adaId), (await ada('/me')).data.user.wallet * 100, 'after spending more than the gift, all of the wallet is withdrawable');
+});

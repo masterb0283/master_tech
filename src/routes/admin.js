@@ -52,7 +52,7 @@ router.get('/overview', (_req, res) => {
     todaySales: toNaira(todays.s), todayOrders: todays.n,
     walletTotal: toNaira(get('SELECT COALESCE(SUM(wallet_kobo),0) AS s FROM users').s),
     failedOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status='failed'`).n,
-    pendingOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status='pending'`).n,
+    pendingOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status='pending' AND service <> 'withdrawal'`).n,
     pendingSales: get(`SELECT COUNT(*) AS n FROM airtime_sales WHERE status IN ('pending','approved')`).n,
     openTickets: get(`SELECT COUNT(*) AS n FROM tickets WHERE status = 'open'`).n,
     pendingWithdrawals: get(`SELECT COUNT(*) AS n FROM withdrawals WHERE status = 'pending'`).n,
@@ -211,7 +211,7 @@ router.get('/provider', async (_req, res) => {
   if (ck) { try { balance = await ck.balance(); } catch (err) { balanceError = err.message; } }
   res.json({
     active: provider.name, clubkonnectConfigured: ckConfigured(), balance, balanceError, lastSync: lastSync(),
-    pending: get(`SELECT COUNT(*) AS n FROM transactions WHERE status = 'pending' AND direction = 'debit'`).n,
+    pending: get(`SELECT COUNT(*) AS n FROM transactions WHERE status = 'pending' AND direction = 'debit' AND service <> 'withdrawal'`).n,
     belowCost: all('SELECT network, size, type, price_kobo, cost_kobo FROM plans WHERE active = 1 AND cost_kobo IS NOT NULL AND price_kobo <= cost_kobo').length,
   });
 });
@@ -576,7 +576,7 @@ router.post('/transactions/:id/complete', (req, res) => {
   const t = tx(() => {
     const t = getTxn(req.params.id);
     if (!t) throw new HttpError(404, 'Transaction not found.');
-    if (t.status !== 'pending' || t.direction !== 'debit') throw new HttpError(400, 'Only pending orders can be marked as delivered.');
+    if (t.status !== 'pending' || t.direction !== 'debit' || !SERVICES.includes(t.service)) throw new HttpError(400, t.service === 'withdrawal' ? 'Handle withdrawals in Admin › Withdrawals.' : 'Only pending orders can be marked as delivered.');
     const fields = JSON.parse(t.fields).filter(([k]) => k !== 'Note');
     fields.push(['Note', note ? `Confirmed delivered: ${note}` : 'Confirmed delivered']);
     run(`UPDATE transactions SET status = 'success', fields = ? WHERE id = ?`, JSON.stringify(fields), t.id);

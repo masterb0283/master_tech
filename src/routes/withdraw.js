@@ -9,7 +9,7 @@ import { requireAuth, requireVerified, rateLimit } from '../security.js';
 import { creditWallet, debitWallet, getTxn, getUser, publicUser } from '../ledger.js';
 import { checkPin } from './services.js';
 import { paystackEnabled, paystackBanks, resolveAccount } from '../paystack.js';
-import { BANKS } from '../catalog.js';
+import { BANKS, SERVICES } from '../catalog.js';
 import { inbox } from '../inbox.js';
 import { tgAlert } from '../telegram.js';
 import { mailNotice } from '../mailer.js';
@@ -28,7 +28,11 @@ export function withdrawable(userId) {
   const u = getUser(userId);
   const since = new Date(Date.now() - config.withdraw.holdHours * 3600_000).toISOString();
   const recent = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND direction = 'credit' AND service IN ('funding','transfer') AND status = 'success' AND created_at >= ?`, userId, since).s;
-  return Math.max(0, u.wallet_kobo - recent);
+  // Bonuses (welcome gift, referral bonus, cashback/commission) are for spending, not cashing out. They count as
+  // used once the customer has spent at least that much on purchases.
+  const bonus = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND direction = 'credit' AND service IN ('bonus','referral','rewards')`, userId).s;
+  const spent = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND direction = 'debit' AND status = 'success' AND service IN (${SERVICES.map(s => `'${s}'`).join(',')})`, userId).s;
+  return Math.max(0, u.wallet_kobo - recent - Math.max(0, bonus - spent));
 }
 
 export const publicWithdrawal = (w, admin = false) => w && ({
@@ -85,7 +89,7 @@ router.post('/withdraw', limit, requireVerified, async (req, res) => {
   if (today + kobo > toKobo(c.daily)) throw new HttpError(400, `You can withdraw up to ₦${c.daily.toLocaleString()} a day.`, { field: 'amount', code: 'DAILY_LIMIT' });
   if (kobo + fee > withdrawable(req.user.id)) {
     const avail = Math.max(0, withdrawable(req.user.id) - fee);
-    throw new HttpError(400, `You can withdraw up to ₦${toNaira(avail).toLocaleString()} right now${avail < getUser(req.user.id).wallet_kobo - fee ? ` (money added in the last ${c.holdHours} hours becomes withdrawable after that)` : ''}.`, { field: 'amount', code: 'TOO_MUCH' });
+    throw new HttpError(400, `You can withdraw up to ₦${toNaira(avail).toLocaleString()} right now${avail < getUser(req.user.id).wallet_kobo - fee ? ` (money added in the last ${c.holdHours} hours can be withdrawn after that, and bonuses can only be spent)` : ''}.`, { field: 'amount', code: 'TOO_MUCH' });
   }
   await checkPin(req.user, b.pin);
   const match = nameMatches(req.user.name, accountName);

@@ -52,14 +52,15 @@ export async function sendDailyReport({ force = false } = {}) {
   const extra = {
     newCustomers: get('SELECT COUNT(*) AS n FROM users WHERE created_at >= ? AND created_at < ?', day.from, day.to).n,
     failedOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status = 'failed' AND direction = 'debit' AND created_at >= ? AND created_at < ?`, day.from, day.to).n,
-    pendingOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status = 'pending' AND direction = 'debit'`).n,
+    pendingOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status = 'pending' AND direction = 'debit' AND service <> 'withdrawal'`).n,
+    pendingWithdrawals: get(`SELECT COUNT(*) AS n FROM withdrawals WHERE status = 'pending'`).n,
     openTickets: get(`SELECT COUNT(*) AS n FROM tickets WHERE status = 'open'`).n,
     airtimeQueue: get(`SELECT COUNT(*) AS n FROM airtime_sales WHERE status IN ('pending','approved')`).n,
     walletsOwed: get('SELECT COALESCE(SUM(wallet_kobo),0) AS s FROM users').s / 100,
     providerBalance: state.lastBalance ?? null,
   };
   await mailDailyReport(config.adminEmail, r, extra);
-  tgAlert('dailySummary', `📊 ${r.period.label}: ₦${Number(r.profit).toLocaleString('en-NG')} profit`, [`${r.sales.orders} orders · ₦${Number(r.sales.revenue).toLocaleString('en-NG')} sales`, `${extra.newCustomers} new customers · ${extra.failedOrders} failed orders`, extra.pendingOrders ? `${extra.pendingOrders} orders still pending` : '', extra.openTickets ? `${extra.openTickets} help requests waiting` : '', extra.providerBalance != null ? `ClubKonnect balance: ₦${Number(extra.providerBalance).toLocaleString('en-NG')}` : ''], 'admin/money');
+  tgAlert('dailySummary', `📊 ${r.period.label}: ₦${Number(r.profit).toLocaleString('en-NG')} profit`, [`${r.sales.orders} orders · ₦${Number(r.sales.revenue).toLocaleString('en-NG')} sales`, `${extra.newCustomers} new customers · ${extra.failedOrders} failed orders`, extra.pendingOrders ? `${extra.pendingOrders} orders still pending` : '', extra.pendingWithdrawals ? `${extra.pendingWithdrawals} withdrawals to pay` : '', extra.openTickets ? `${extra.openTickets} help requests waiting` : '', extra.providerBalance != null ? `ClubKonnect balance: ₦${Number(extra.providerBalance).toLocaleString('en-NG')}` : ''], 'admin/money');
   setState({ reportDate: today });
   return { sent: true };
 }
