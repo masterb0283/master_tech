@@ -4131,7 +4131,12 @@ const qrSrc = path => `${location.origin}/api/qr.svg?path=${encodeURIComponent(p
  * A printable A4 poster that sells the app: real prices, what you can do, how to start, offers, QR code.
  * Admin: QR to the website. Customers (Refer & earn): QR to their sign-up link with their referral code.
  */
-function printQrPoster({ refCode = null, back = 'admin/settings' } = {}) {
+const POSTER_THEMES = { purple: ['#1B1146', '#3B1FA8', '#5B34F0', '#4F2BD9'], blue: ['#0A1A3F', '#1D4ED8', '#3B82F6', '#1D4ED8'],
+  green: ['#052E1C', '#047857', '#10B981', '#047857'], orange: ['#3B1405', '#C2410C', '#F97316', '#C2410C'], dark: ['#07080C', '#1F2937', '#374151', '#111827'] };
+const POSTER_THEME_NAMES = { purple: 'Purple', blue: 'Blue', green: 'Green', orange: 'Orange', dark: 'Black' };
+function printQrPoster({ refCode = null, back = 'admin/settings', overrides = null } = {}) {
+  const P = { ...(CFG.poster || {}), ...(overrides || {}) };
+  const [c1, c2, c3, accent] = POSTER_THEMES[P.theme] || POSTER_THEMES.purple;
   const w = window.open('', '_blank');
   if (!w) return toast('Allow pop-ups for this site to print the poster.', 'error');
   const origin = location.origin, site = origin.replace(/^https?:\/\//, '');
@@ -4145,12 +4150,20 @@ function printQrPoster({ refCode = null, back = 'admin/settings' } = {}) {
   const cheapest = oneGb.length ? Math.min(...oneGb.map(x => x.price)) : null;
   const disc = Math.round((CFG.fees?.airtimeDiscount || 0) * 100);
   const gift = CFG.fees?.welcomeBonus > 0 ? CFG.fees.welcomeBonus : 0;
-  const services = [['📶', 'Data', 'All networks, SME & gifting'], ['📱', 'Airtime', disc ? `${disc}% off every top-up` : 'Instant top-up'], ['💡', 'Electricity', 'Prepaid tokens in seconds'],
+  const autoServices = [['📶', 'Data', 'All networks, SME & gifting'], ['📱', 'Airtime', disc ? `${disc}% off every top-up` : 'Instant top-up'], ['💡', 'Electricity', 'Prepaid tokens in seconds'],
     ['📺', 'DStv · GOtv · StarTimes', 'Renew without queues'], ['🎓', 'WAEC · NECO · JAMB', 'Exam PINs instantly'], ['⚽', 'Betting wallets', 'Fund in seconds'],
     ...(CFG.sellAirtime?.enabled ? [['💸', 'Airtime to cash', 'Sell spare airtime']] : []), ['🖨️', 'Recharge cards', 'Print & sell for profit']].slice(0, 8);
+  const services = P.services?.length ? P.services.map(([t, d]) => ['', esc(t), esc(d || '')]) : autoServices;
+  const benefits = P.benefits?.length ? P.benefits.map(esc) : ['Instant, automatic delivery', 'Failed order? Money back automatically', 'Wallet protected by your PIN',
+    ...(CFG.rewards?.enabled ? ['Cashback and referral rewards'] : []), ...(CFG.rewards?.agent?.enabled ? ['Agent prices for resellers'] : []), 'Real people on WhatsApp to help'];
+  const showPrices = P.showPrices !== false && oneGb.length;
+  // Admin's own headline; "{price}" is replaced by the cheapest 1GB price.
+  const headline = P.headline ? esc(P.headline).replace('{price}', cheapest ? `<span>${naira(cheapest)}</span>` : '')
+    : `${cheapest ? `Cheap data from <span>${naira(cheapest)}</span> per GB` : 'Cheap data, airtime & bills'}<br>delivered in seconds`;
+  const subheading = esc(P.subheading || 'Buy for yourself, your family or your customers, any time, day or night.');
   const offer = refCode
-    ? `<b>Use my code <span class="code">${esc(refCode)}</span> when you sign up</b>${gift ? ` and start your <b>${naira(gift)} welcome gift</b>.` : '.'}`
-    : gift ? `<b>New here? Sign up free and start your ${naira(gift)} welcome gift.</b>` : '<b>Sign up free. No monthly fees.</b>';
+    ? `<b>Use my code <span class="code">${esc(refCode)}</span> when you sign up</b>${P.offer ? `. ${esc(P.offer)}` : gift ? ` and start your <b>${naira(gift)} welcome gift</b>.` : '.'}`
+    : P.offer ? `<b>${esc(P.offer)}</b>` : gift ? `<b>New here? Sign up free and start your ${naira(gift)} welcome gift.</b>` : '<b>Sign up free. No monthly fees.</b>';
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${brand} poster</title>
 <style>
   *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -4160,7 +4173,7 @@ function printQrPoster({ refCode = null, back = 'admin/settings' } = {}) {
   .bar button.ghost{background:#fff;color:#2A2350;border:1.5px solid #D5D0EA}
   .wrap{overflow-x:auto;padding:0 0 20px}
   .poster{width:210mm;height:297mm;margin:0 auto;background:#fff;display:flex;flex-direction:column;overflow:hidden}
-  .top{background:linear-gradient(140deg,#1B1146 0%,#3B1FA8 55%,#5B34F0 100%);color:#fff;padding:11mm 14mm 9mm;text-align:center}
+  .top{background:linear-gradient(140deg,${c1} 0%,${c2} 55%,${c3} 100%);color:#fff;padding:11mm 14mm 9mm;text-align:center}
   .logo{display:inline-flex;align-items:center;gap:10px;font-weight:900;font-size:26px}
   .logo i{width:40px;height:40px;border-radius:11px;background:#fff;display:inline-flex;align-items:center;justify-content:center}
   .logo em{font-style:normal;color:#FF7A45}
@@ -4173,22 +4186,23 @@ function printQrPoster({ refCode = null, back = 'admin/settings' } = {}) {
   .price b{display:block;font-size:21px;margin-top:4px}
   .price small{font-size:11px;opacity:.85}
   .body{flex:1;display:grid;grid-template-columns:1fr 78mm;gap:8mm;padding:8mm 14mm 0}
-  h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:#4F2BD9;margin:0 0 4mm}
+  h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:${accent};margin:0 0 4mm}
   .svc{display:grid;grid-template-columns:1fr 1fr;gap:3mm}
   .svc div{border:1.5px solid #E4E0F5;border-radius:10px;padding:7px 9px;font-size:12px;color:#4A4466;line-height:1.3}
   .svc div b{display:block;font-size:14px;color:#0F0B1E}
   .steps{margin:7mm 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3mm}
   .steps li{display:flex;gap:10px;align-items:center;font-size:14px}
-  .steps li span{flex:0 0 26px;height:26px;border-radius:50%;background:#4F2BD9;color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .steps li span{flex:0 0 26px;height:26px;border-radius:50%;background:${accent};color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center}
   .side{display:flex;flex-direction:column;align-items:center;text-align:center}
-  .qr{width:74mm;height:74mm;padding:4mm;border-radius:6mm;background:#fff;box-shadow:0 0 0 2mm #4F2BD9,0 8px 24px rgba(40,20,120,.18)}
+  .qr{width:74mm;height:74mm;padding:4mm;border-radius:6mm;background:#fff;box-shadow:0 0 0 2mm ${accent},0 8px 24px rgba(40,20,120,.18)}
   .qr img{width:100%;height:100%;display:block}
   .scan{margin:6mm 0 1mm;font-size:20px;font-weight:900}
-  .url{font-size:14px;font-weight:700;color:#4F2BD9;word-break:break-all}
+  .url{font-size:14px;font-weight:700;color:${accent};word-break:break-all}
   .why{margin:6mm 0 0;padding:0;list-style:none;text-align:left;font-size:13px;display:flex;flex-direction:column;gap:2.2mm;width:100%}
   .why li::before{content:"✓";color:#16A34A;font-weight:900;margin-right:7px}
   .offer{margin:6mm 14mm 0;background:#FFF4E5;border:2px dashed #FF9A3D;border-radius:12px;padding:9px 14px;text-align:center;font-size:15px;color:#5A3200}
   .offer .code{background:#FF7A45;color:#fff;padding:1px 8px;border-radius:6px;letter-spacing:.06em}
+  .note{margin:3mm 14mm 0;text-align:center;font-size:14px;font-weight:700;color:#2A2350}
   .foot{margin-top:6mm;background:#F4F2FB;padding:5mm 14mm;display:flex;justify-content:space-between;gap:10px;font-size:13px;color:#3A3355;flex-wrap:wrap}
   .foot b{color:#0F0B1E}
   @media print{body{background:#fff}.bar{display:none}.wrap{padding:0;overflow:visible}.poster{margin:0}@page{size:A4;margin:0}}
@@ -4196,15 +4210,15 @@ function printQrPoster({ refCode = null, back = 'admin/settings' } = {}) {
 <div class="bar"><button class="ghost" id="goBack">← Back</button><button id="printNow">Print / Save as PDF</button></div>
 <div class="wrap"><div class="poster">
   <div class="top">
-    <div class="logo"><i><svg viewBox="0 0 24 24" width="24" height="24"><path fill="#4F2BD9" d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg></i><span>${logoTxt}</span></div>
-    <h1>${cheapest ? `Cheap data from <span>${naira(cheapest)}</span> per GB` : 'Cheap data, airtime & bills'}<br>delivered in seconds</h1>
-    <p>Buy for yourself, your family or your customers, any time, day or night.</p>
-    ${oneGb.length ? `<div class="prices">${oneGb.map(x => `<div class="price"><img src="${origin}/images/networks/${x.img}" alt="${x.n}"><b>${naira(x.price)}</b><small>1GB ${x.n}</small></div>`).join('')}</div>` : ''}
+    <div class="logo"><i><svg viewBox="0 0 24 24" width="24" height="24"><path fill="${accent}" d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg></i><span>${logoTxt}</span></div>
+    <h1>${headline}</h1>
+    <p>${subheading}</p>
+    ${showPrices ? `<div class="prices">${oneGb.map(x => `<div class="price"><img src="${origin}/images/networks/${x.img}" alt="${x.n}"><b>${naira(x.price)}</b><small>1GB ${x.n}</small></div>`).join('')}</div>` : ''}
   </div>
   <div class="body">
     <div>
       <h2>Everything in one app</h2>
-      <div class="svc">${services.map(([i, t, d]) => `<div><b>${i} ${t}</b>${d}</div>`).join('')}</div>
+      <div class="svc">${services.map(([i, t, d]) => `<div><b>${i ? i + ' ' : ''}${t}</b>${d}</div>`).join('')}</div>
       <h2 style="margin-top:7mm">Start in 1 minute</h2>
       <ol class="steps"><li><span>1</span>Scan the QR code with your phone camera</li><li><span>2</span>Sign up free with your phone number and email</li><li><span>3</span>Add money by card, transfer or USSD, then buy</li></ol>
     </div>
@@ -4212,10 +4226,10 @@ function printQrPoster({ refCode = null, back = 'admin/settings' } = {}) {
       <div class="qr"><img src="${qrSrc(target)}" alt="QR code"></div>
       <div class="scan">Scan to start</div>
       <div class="url">${esc(site)}</div>
-      <ul class="why"><li>Instant, automatic delivery</li><li>Failed order? Money back automatically</li><li>Wallet protected by your PIN</li>${CFG.rewards?.enabled ? '<li>Cashback and referral rewards</li>' : ''}${CFG.rewards?.agent?.enabled ? '<li>Agent prices for resellers</li>' : ''}<li>Real people on WhatsApp to help</li></ul>
+      <ul class="why">${benefits.map(b => `<li>${b}</li>`).join('')}</ul>
     </div>
   </div>
-  <div class="offer">${offer}</div>
+  <div class="offer">${offer}</div>${P.note ? `<div class="note">${esc(P.note)}</div>` : ''}
   <div class="foot"><span>Need help? <b>${esc(CFG.support?.phone || '')}</b></span>${CFG.support?.whatsapp ? `<span>WhatsApp: <b>+${esc(CFG.support.whatsapp)}</b></span>` : ''}<span><b>${esc(CFG.support?.email || '')}</b></span></div>
 </div></div></body></html>`);
   w.document.close();
@@ -4224,6 +4238,47 @@ function printQrPoster({ refCode = null, back = 'admin/settings' } = {}) {
   w.document.getElementById('goBack').addEventListener('click', () => {
     try { w.close(); } catch { /* ignore */ }
     setTimeout(() => { try { if (!w.closed) w.location.href = `${origin}/#${back}`; } catch { /* ignore */ } }, 250);
+  });
+}
+
+/** Admin: edit the poster's wording and colour, preview it, save it. Empty boxes are written automatically. */
+function posterEditor() {
+  const P = { ...(CFG.poster || {}) };
+  const svc = [...(P.services || []), ...Array(8).fill(['', ''])].slice(0, 8);
+  const ben = [...(P.benefits || []), ...Array(7).fill('')].slice(0, 7);
+  const box = openModal(`<h3>Customise poster</h3><p class="muted" style="font-size:.86rem;margin:.3rem 0 1rem">Leave a box empty to let us write it (with your live prices). Customers’ referral posters use the same wording, plus their own code.</p>
+    <form id="pstForm" novalidate>
+      <div class="field"><label>Headline</label><input class="input" name="headline" maxlength="80" value="${esc(P.headline || '')}" placeholder="Cheap data from {price} per GB delivered in seconds"><div class="hint">Type <b>{price}</b> to show your cheapest 1GB price.</div><div class="err"></div></div>
+      <div class="field"><label>Sub-heading</label><input class="input" name="subheading" maxlength="140" value="${esc(P.subheading || '')}" placeholder="Buy for yourself, your family or your customers, any time, day or night."><div class="err"></div></div>
+      <label class="check"><input type="checkbox" name="showPrices" ${P.showPrices !== false ? 'checked' : ''}> Show the 1GB price for each network</label>
+      <div class="field"><label>Colour</label><div class="seg" id="pstTheme">${Object.entries(POSTER_THEME_NAMES).map(([k, l]) => `<button type="button" data-theme-pick="${k}" class="${(P.theme || 'purple') === k ? 'active' : ''}"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${POSTER_THEMES[k][2]};margin-right:.35rem"></span>${l}</button>`).join('')}</div></div>
+      <div class="field"><label>Services (up to 8: name and a short line)</label>${svc.map(([t, d], i) => `<div class="row2" style="margin-bottom:.4rem"><input class="input" data-svc-t="${i}" maxlength="30" value="${esc(t)}" placeholder="${i === 0 ? 'e.g. 📶 Data' : ''}"><input class="input" data-svc-d="${i}" maxlength="40" value="${esc(d)}" placeholder="${i === 0 ? 'e.g. All networks, SME & gifting' : ''}"></div>`).join('')}<div class="hint">Leave all empty to list your services automatically.</div></div>
+      <div class="field"><label>Why choose us (up to 7)</label>${ben.map((b, i) => `<input class="input" data-ben="${i}" maxlength="50" value="${esc(b)}" style="margin-bottom:.4rem" placeholder="${i === 0 ? 'e.g. Instant, automatic delivery' : ''}">`).join('')}</div>
+      <div class="field"><label>Offer (the highlighted strip)</label><input class="input" name="offer" maxlength="160" value="${esc(P.offer || '')}" placeholder="New here? Sign up free and start your welcome gift."><div class="err"></div></div>
+      <div class="field"><label>Extra line (optional)</label><input class="input" name="note" maxlength="120" value="${esc(P.note || '')}" placeholder="e.g. Shop 12, Main Market, Onitsha · Open every day"><div class="err"></div></div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.6rem"><button type="button" class="btn btn-ghost" id="pstPreview"><i class="fa-solid fa-eye"></i> Preview</button><button type="button" class="btn btn-ghost" id="pstReset">Use automatic wording</button><button type="submit" class="btn btn-primary" style="margin-left:auto">Save poster</button></div>
+    </form>`, { wide: true });
+  const f = $('#pstForm', box);
+  let theme = P.theme || 'purple';
+  $('#pstTheme', box).addEventListener('click', e => { const b = e.target.closest('[data-theme-pick]'); if (!b) return; theme = b.dataset.themePick; $$('#pstTheme button', box).forEach(x => x.classList.toggle('active', x === b)); });
+  const values = () => ({
+    headline: f.elements.headline.value.trim(), subheading: f.elements.subheading.value.trim(), showPrices: f.elements.showPrices.checked, theme,
+    services: [...Array(8).keys()].map(i => [$(`[data-svc-t="${i}"]`, box).value.trim(), $(`[data-svc-d="${i}"]`, box).value.trim()]).filter(([t]) => t),
+    benefits: [...Array(7).keys()].map(i => $(`[data-ben="${i}"]`, box).value.trim()).filter(Boolean),
+    offer: f.elements.offer.value.trim(), note: f.elements.note.value.trim(),
+  });
+  $('#pstPreview', box).addEventListener('click', () => printQrPoster({ overrides: values() }));
+  $('#pstReset', box).addEventListener('click', async () => {
+    if (!await confirmDialog({ title: 'Use automatic wording?', message: 'Your custom poster text and colour will be removed.', okText: 'Reset' })) return;
+    try { await api('/admin/settings/reset', { method: 'POST', body: { keys: ['poster'] } }); await refreshConfig(); toast('Poster reset to automatic wording.'); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(f);
+    const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+    try { await api('/admin/settings', { method: 'PATCH', body: { poster: values() } }); await refreshConfig(); closeModal(); toast('Poster saved. Print it any time.'); }
+    catch (err) { const k = String(err.field || '').replace('poster.', ''); if (f.elements[k]) fieldError(f, k, err.message); else toast(err.message, 'error'); }
+    finally { setBusy(btn, false); }
   });
 }
 
@@ -4901,7 +4956,7 @@ async function adminSettings(isStale) {
           <div style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
             <img src="${qrSrc('/')}" alt="QR code to your website" width="120" height="120" style="border-radius:10px;border:1px solid var(--border);background:#fff;padding:6px">
             <div style="flex:1;min-width:180px"><p class="muted" style="font-size:.86rem;margin:0 0 .7rem">People scan it with their phone camera to open <b>${esc(location.host)}</b>. Print the poster for your shop, or download the code for flyers and WhatsApp.</p>
-              <div style="display:flex;gap:.5rem;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" id="qrPoster"><i class="fa-solid fa-print"></i> Print poster</button><a class="btn btn-ghost btn-sm" href="${qrSrc('/')}" download="mastertech-qr.svg"><i class="fa-solid fa-download"></i> Download QR</a></div></div>
+              <div style="display:flex;gap:.5rem;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" id="qrPoster"><i class="fa-solid fa-print"></i> Print poster</button><button type="button" class="btn btn-soft btn-sm" id="qrPosterEdit"><i class="fa-solid fa-pen"></i> Customise poster</button><a class="btn btn-ghost btn-sm" href="${qrSrc('/')}" download="mastertech-qr.svg"><i class="fa-solid fa-download"></i> Download QR</a></div></div>
           </div>
         </div>
         <div class="card pad" id="reviewsCard"><div class="card-head"><h3><i class="fa-solid fa-star" style="color:#F59E0B"></i> Customer reviews</h3></div><p class="faint" style="font-size:.85rem">Loading…</p></div>
@@ -4943,6 +4998,7 @@ async function adminSettings(isStale) {
       </div>
     </div>`;
   $('#qrPoster').addEventListener('click', () => printQrPoster());
+  $('#qrPosterEdit').addEventListener('click', posterEditor);
   telegramCard();
   reviewsCard();
   const al = $('#alForm');

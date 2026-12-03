@@ -26,6 +26,7 @@ const DEFAULTS = {
   maintenance: config.maintenance,
   signupsOpen: config.signupsOpen,
   announcement: config.announcement,
+  poster: clone(config.poster),
   sellAirtime: clone(config.sellAirtime),
   assistantEnabled: config.assistantEnabled,
   savings: clone(config.savings),
@@ -107,6 +108,7 @@ function validate(patch) {
     if (a.length > 240) throw bad('Keep the announcement under 240 characters.', 'announcement');
     out.announcement = a;
   }
+  if (patch.poster) out.poster = validatePoster(patch.poster);
   if (patch.sellAirtime) out.sellAirtime = validateSell(patch.sellAirtime);
   if (patch.cablePrices) {
     out.cablePrices = {};
@@ -132,6 +134,30 @@ function validate(patch) {
 /** Rewards & agents: merges the change onto the current values and returns the full, checked object.
  *  Rates are fractions: cashback 0–10%, referral commission 0–5%, agent discounts 0–20%. */
 const REWARD_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam'];
+export const POSTER_THEMES = ['purple', 'blue', 'green', 'orange', 'dark'];
+/** Poster wording. Every field is optional; empty text means "write it automatically". */
+function validatePoster(p) {
+  const out = {};
+  const text = (k, max, label) => {
+    if (!(k in p)) return;
+    const v = String(p[k] ?? '').replace(/\s+/g, ' ').trim();
+    if (v.length > max) throw bad(`Keep the ${label} under ${max} characters.`, `poster.${k}`);
+    out[k] = v;
+  };
+  text('headline', 80, 'headline'); text('subheading', 140, 'sub-heading'); text('offer', 160, 'offer'); text('note', 120, 'extra line');
+  if ('showPrices' in p) out.showPrices = p.showPrices !== false;
+  if ('theme' in p) { if (!POSTER_THEMES.includes(p.theme)) throw bad('Choose a colour.', 'poster.theme'); out.theme = p.theme; }
+  if ('services' in p) {
+    if (!Array.isArray(p.services) || p.services.length > 8) throw bad('Up to 8 services.', 'poster.services');
+    out.services = p.services.map(x => [String(x?.[0] ?? '').trim().slice(0, 30), String(x?.[1] ?? '').trim().slice(0, 40)]).filter(([t]) => t);
+  }
+  if ('benefits' in p) {
+    if (!Array.isArray(p.benefits) || p.benefits.length > 7) throw bad('Up to 7 reasons.', 'poster.benefits');
+    out.benefits = p.benefits.map(x => String(x ?? '').trim().slice(0, 50)).filter(Boolean);
+  }
+  return out;
+}
+
 function validateRewards(p) {
   const cur = clone(config.rewards);
   const rate = (v, max, field) => Math.round(numberIn(v, [0, max], field) * 10000) / 10000;
@@ -234,6 +260,7 @@ function apply(s) {
   };
   config.alerts = { ...clone(DEFAULTS.alerts), ...(s.alerts || {}) };
   config.announcement = s.announcement ?? DEFAULTS.announcement;
+  config.poster = { ...clone(DEFAULTS.poster), ...(s.poster || {}) };
   const sell = s.sellAirtime || {};
   config.sellAirtime = { ...clone(DEFAULTS.sellAirtime), ...sell, networks: Object.fromEntries(Object.entries(DEFAULTS.sellAirtime.networks).map(([k, v]) => [k, { ...v, ...(sell.networks?.[k] || {}) }])) };
   for (const [prov, list] of Object.entries(cableBase())) {
@@ -251,7 +278,7 @@ function load() {
 export function currentSettings() {
   return {
     fees: clone(config.fees), support: clone(config.support), services: clone(config.services),
-    maintenance: config.maintenance, signupsOpen: config.signupsOpen, announcement: config.announcement,
+    maintenance: config.maintenance, signupsOpen: config.signupsOpen, announcement: config.announcement, poster: clone(config.poster),
     sellAirtime: clone(config.sellAirtime), assistantEnabled: config.assistantEnabled, savings: clone(config.savings), rewards: clone(config.rewards),
     recharge: { profit: config.recharge.profit, networks: { ...config.recharge.networks } }, alerts: clone(config.alerts),
     cablePrices: Object.fromEntries(Object.entries(CABLE).map(([prov, pkgs]) => [prov, Object.fromEntries(pkgs.map(([n, p]) => [n, p]))])),
