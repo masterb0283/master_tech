@@ -1123,3 +1123,6 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .an-chart .bar{ border-radius:4px 4px 2px 2px; }
 .an-chart .bar:hover::after{ font-family:var(--font); }
 .an-chart .lbl{ white-space:nowrap; font-size:.62rem; }
+
+/* Phones: History is already in the bottom bar */
+@media(max-width:720px){ .wallet .w-btns .w-hist{ display:none; } }

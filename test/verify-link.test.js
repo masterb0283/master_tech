@@ -56,7 +56,11 @@ test('the email has a one-tap "Verify my email" button and no copy link', async 
   assert.equal(r.data.user.email, 'ada@vl.test');
   assert.equal((await emailApp('/me')).data.user.emailVerified, true);
   // The original tab learns it's done
-  assert.equal((await signupTab('/auth/signup/pending')).data.completed, true);
+  const st = (await signupTab('/auth/signup/pending')).data;
+  assert.equal(st.completed, true);
+  assert.equal(st.signedIn, true, 'the tab that started the sign-up is signed in too');
+  assert.equal((await signupTab('/me')).data.user.email, 'ada@vl.test');
+  assert.equal((await signupTab('/auth/signup/pending')).data.completed, undefined, 'only once');
   // The link can't be used again
   assert.equal((await client()('/auth/verify/link', { method: 'POST', body: link })).data.code, 'ALREADY');
 });

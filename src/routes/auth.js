@@ -170,8 +170,16 @@ const signupExpired = () => new HttpError(401, 'Your sign-up has expired. Please
 router.get('/signup/pending', (req, res) => {
   const p = loadPending(req);
   const token = !p && getCookie(req, PENDING_COOKIE);
-  const done = token && get('SELECT 1 FROM pending_signups WHERE token_hash = ? AND completed_at IS NOT NULL', sha256(token)); // finished from the email link
-  res.json({ pending: p ? { email: p.email, name: p.name } : null, ...(done ? { completed: true } : {}) });
+  const done = token && get('SELECT * FROM pending_signups WHERE token_hash = ? AND completed_at IS NOT NULL', sha256(token)); // finished from the email link
+  // This browser started the sign-up (it holds the sign-up cookie and set the password), so it is signed in too,
+  // once, within 30 minutes of the link being used.
+  let signedIn = false;
+  if (done?.completed_user_id && Date.now() - Date.parse(done.completed_at) < 30 * 60_000 && getUser(done.completed_user_id)?.status === 'active') {
+    createSession(res, done.completed_user_id, req);
+    signedIn = true;
+  }
+  if (done) setNamedCookie(res, PENDING_COOKIE, '', 0);
+  res.json({ pending: p ? { email: p.email, name: p.name } : null, ...(done ? { completed: true, signedIn } : {}) });
 });
 /** "Start again": forget the waiting sign-up. */
 router.post('/signup/cancel', (req, res) => {
@@ -223,7 +231,7 @@ router.post('/verify/link', codeLimit, optionalAuth, (req, res) => {
     if (p.completed_at) throw new HttpError(400, 'Your email is already verified. Log in to continue.', { code: 'ALREADY' });
     try { checkPendingCode(p, code); } catch (err) { throw staleLink(err); }
     const uid = createAccount(p);
-    run('UPDATE pending_signups SET completed_at = ? WHERE id = ?', now(), p.id);
+    run('UPDATE pending_signups SET completed_at = ?, completed_user_id = ? WHERE id = ?', now(), uid, p.id);
     createSession(res, uid, req);
     if (getCookie(req, PENDING_COOKIE)) setNamedCookie(res, PENDING_COOKIE, '', 0);
     payBonuses(uid);

@@ -1440,7 +1440,7 @@ async function pageDashboard(_params, isStale) {
           ${me.gift?.locked ? `<button class="w-gift" data-go="app/referrals" title="Not part of your spendable balance yet. Invite friends to unlock it."><i class="fa-solid fa-gift"></i><span>Welcome bonus <strong class="mono">${hidden ? '₦ ••••' : fmt2(me.gift.amount || CFG.fees.welcomeBonus)}</strong></span><span class="w-gift-tag"><i class="fa-solid fa-lock"></i> Locked · ${me.gift.friends}/${me.gift.needed} friends</span></button>` : ''}
           <div class="w-foot">
             <div class="w-acct" title="Your MASTER_TECH customer ID, for support. It is not a bank account: never transfer money to it.">Customer ID<strong>${esc(me.accountNumber)}</strong></div>
-            <div class="w-btns"><button class="btn btn-white btn-sm" data-go="app/fund"><i class="fa-solid fa-plus"></i> Fund wallet</button><button class="btn btn-glass btn-sm" data-loan><i class="fa-solid fa-hand-holding-dollar"></i> Borrow</button><button class="btn btn-glass btn-sm" data-go="app/history"><i class="fa-solid fa-receipt"></i> History</button></div>
+            <div class="w-btns"><button class="btn btn-white btn-sm" data-go="app/fund"><i class="fa-solid fa-plus"></i> Fund wallet</button><button class="btn btn-glass btn-sm" data-go="app/send"><i class="fa-solid fa-paper-plane"></i> Send</button><button class="btn btn-glass btn-sm" data-go="app/withdraw"><i class="fa-solid fa-building-columns"></i> Withdraw</button><button class="btn btn-glass btn-sm" data-loan><i class="fa-solid fa-hand-holding-dollar"></i> Borrow</button><button class="btn btn-glass btn-sm w-hist" data-go="app/history"><i class="fa-solid fa-receipt"></i> History</button></div>
           </div>
         </div>
         <div class="quick">${quick}</div>
@@ -2489,8 +2489,29 @@ const pct = r => `${Math.round(r * 1000) / 10}%`;
 /** The USSD transfer code with the receiving number and amount filled in; the customer types their own PIN. */
 function dialCode(net, number, amount) { return String(net.code || '').replace('{number}', number).replace('{amount}', amount || 'AMOUNT').replace('{pin}', 'PIN'); }
 
+/** Receipt for an airtime-to-cash sale (any status). */
+function saleReceipt(s) {
+  const st = { pending: ['pending', 'fa-hourglass-half', 'Checking your airtime'], approved: ['pending', 'fa-building-columns', 'Paying out'], paid: ['', 'fa-check', 'Paid'],
+    rejected: ['failed', 'fa-xmark', 'Declined'], cancelled: ['failed', 'fa-ban', 'Cancelled'] }[s.status] || ['pending', 'fa-hourglass-half', s.status];
+  const when = v => v ? new Date(v).toLocaleString('en-NG', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : null;
+  const rows = [
+    ['Network', s.network], ['Airtime sent', fmt2(s.amount)], ...(s.received != null && s.received !== s.amount ? [['Airtime received', fmt2(s.received)]] : []),
+    ['Rate', `${Math.round(s.rate * 1000) / 10}%`], ['You get', fmt2(s.payout)], ['Sent from', s.senderPhone], ['Paid to', payoutLabel(s)],
+    ...(s.method === 'bank' && s.accountName ? [['Account name', s.accountName]] : []), ...(s.payoutRef ? [['Payout ref', s.payoutRef]] : []),
+    ['Requested', when(s.createdAt)], ...(s.paidAt ? [['Paid', when(s.paidAt)]] : []), ['Reference', s.ref],
+  ].filter(([, v]) => v != null && v !== '');
+  const box = openModal(`<div class="receipt"><div class="rc-check ${st[0]}"><i class="fa-solid ${st[1]}"></i></div><div class="rc-status">${esc(st[2])}</div>
+    <div class="rc-amount mono">${fmt2(s.payout)}</div><div class="rc-title">${esc(s.network)} airtime to cash</div>
+    ${s.status === 'pending' ? `<div class="notice" style="text-align:left;word-break:normal">We’re checking that the airtime arrived. Once it’s confirmed, ${s.method === 'bank' ? 'we send the money to your bank account' : 'the money goes straight into your wallet'}.</div>` : ''}
+    ${s.status === 'rejected' && s.note ? `<div class="notice" style="text-align:left;word-break:normal"><i class="fa-solid fa-circle-info"></i> ${esc(s.note)}</div>` : ''}
+    <div class="kv">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><strong class="${k === 'Reference' || k === 'Payout ref' ? 'mono' : ''}">${esc(v)}</strong></div>`).join('')}</div></div>
+    <div style="display:flex;gap:.5rem;margin-top:1rem"><button class="btn btn-ghost btn-block" data-copy="${esc(s.ref)}"><i class="fa-regular fa-copy"></i> Copy reference</button>${s.status === 'pending' || s.status === 'approved' ? '' : '<button class="btn btn-ghost btn-block" data-sale-help><i class="fa-solid fa-headset"></i> Get help</button>'}</div>
+    <button class="btn btn-primary btn-lg btn-block" style="margin-top:.6rem" data-close>Done</button>`);
+  $('[data-sale-help]', box)?.addEventListener('click', () => { closeModal(); go('app/support'); });
+}
+
 function saleRow(s) {
-  return `<div class="txn sale-row">${svcIcon('sellairtime')}
+  return `<div class="txn sale-row" data-sale="${esc(s.id)}" role="button" tabindex="0" style="cursor:pointer">${svcIcon('sellairtime')}
     <span class="txn-main"><span class="txn-title">${esc(s.network)} ${fmt(s.received ?? s.amount)} → ${fmt(s.payout)}</span>
       <span class="txn-sub">${esc(timeAgo(s.createdAt))} · ${esc(payoutLabel(s))} · <span class="mono">${esc(s.ref)}</span></span>
       ${s.status === 'rejected' && s.note ? `<span class="sale-note"><i class="fa-solid fa-circle-info"></i> ${esc(s.note)}</span>` : ''}
@@ -2508,7 +2529,8 @@ async function pageSell(params, isStale) {
   const history = `<div class="card pad-sm" style="margin-top:1.3rem"><div class="card-head" style="padding:.3rem .5rem 0"><h3>My airtime sales</h3></div>
     <div class="txn-list" id="saleList">${d.requests.length ? d.requests.map(saleRow).join('') : emptyState('fa-money-bill-transfer', 'No sales yet', 'Requests you submit appear here with their status.')}</div></div>`;
   const bindList = () => $('#saleList').addEventListener('click', async e => {
-    const b = e.target.closest('[data-cancel-sale]'); if (!b) return;
+    const b = e.target.closest('[data-cancel-sale]');
+    if (!b) { const row = e.target.closest('[data-sale]'); const s = row && d.requests.find(x => x.id === row.dataset.sale); if (s) saleReceipt(s); return; }
     if (!(await confirmDialog({ title: 'Cancel this request?', message: 'Only cancel if you did NOT send the airtime. If you already sent it, keep the request so we can pay you.', okText: 'Cancel request', danger: true }))) return;
     try { await api(`/sell-airtime/${encodeURIComponent(b.dataset.cancelSale)}/cancel`, { method: 'POST', body: {} }); toast('Request cancelled.', 'info'); render(); }
     catch (err) { toast(err.message, 'error'); }
@@ -2940,7 +2962,7 @@ async function pageFund(params, isStale) {
   if (isStale()) return;
   const f = CFG.fees;
   $('#appMain').innerHTML = `
-    <div class="page-head"><div><h1>Wallet</h1><p>Add money to your wallet to start paying.</p></div><div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap"><div class="top-bal" style="display:flex"><i class="fa-solid fa-wallet"></i><span class="mono">${fmt2(me.wallet)}</span></div><button class="btn btn-ghost btn-sm" data-go="app/withdraw"><i class="fa-solid fa-building-columns"></i> Withdraw</button></div></div>
+    <div class="page-head"><div><h1>Wallet</h1><p>Add money to your wallet to start paying.</p></div><div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap"><div class="top-bal" style="display:flex"><i class="fa-solid fa-wallet"></i><span class="mono">${fmt2(me.wallet)}</span></div><button class="btn btn-ghost btn-sm" data-go="app/send"><i class="fa-solid fa-paper-plane"></i> Send</button><button class="btn btn-ghost btn-sm" data-go="app/withdraw"><i class="fa-solid fa-building-columns"></i> Withdraw</button></div></div>
     ${(w => w ? `<div class="banner" id="resumeBanner" style="margin-bottom:1.1rem"><span class="b-ic"><i class="fa-solid fa-cart-shopping"></i></span><div class="b-txt"><strong>Finishing an order: ${esc(w.title)} · ${fmt2(round2(w.amount + (w.fee || 0)))}</strong>After your payment is confirmed, we’ll take you straight back to confirm it with your PIN.</div><button class="btn btn-ghost btn-sm" id="resumeCancel">Cancel order</button></div>` : '')(resumeOrder.peek())}
     <div class="two-col">
       <div style="display:flex; flex-direction:column; gap:1.3rem">
@@ -3064,7 +3086,7 @@ async function pageReferrals(_params, isStale) {
         <div class="card pad" style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
           <img src="${qrSrc('/#signup?ref=' + r.code)}" alt="QR code of your referral link" width="128" height="128" style="border-radius:10px;border:1px solid var(--border);background:#fff;padding:6px">
           <div style="flex:1;min-width:170px"><h3 style="margin:0 0 .3rem">Your QR code</h3><p class="muted" style="font-size:.86rem;margin:0 0 .7rem">Friends scan it with their phone camera to sign up with your code. Show it on your phone, or download and share it.</p>
-            <a class="btn btn-soft btn-sm" href="${qrSrc('/#signup?ref=' + r.code)}" download="my-mastertech-qr.svg"><i class="fa-solid fa-download"></i> Download QR</a></div>
+            <div style="display:flex;gap:.5rem;flex-wrap:wrap"><a class="btn btn-soft btn-sm" href="${qrSrc('/#signup?ref=' + r.code)}" download="my-mastertech-qr.svg"><i class="fa-solid fa-download"></i> Download QR</a><button class="btn btn-primary btn-sm" type="button" id="refPoster"><i class="fa-solid fa-print"></i> Print poster</button></div></div>
         </div>
         <div class="card pad"><div class="card-head"><h3>Your referrals</h3><span class="pill neutral">${r.referred.length}</span></div>
           ${r.referred.length ? `<div class="txn-list">${r.referred.map(u => `<div class="txn"><span class="avatar" style="width:40px;height:40px">${esc(initials(u.name))}</span><span class="txn-main"><span class="txn-title">${esc(u.name)}</span><span class="txn-sub">Joined ${esc(timeAgo(u.createdAt))}</span></span>${u.bonusPaid ? `<span class="txn-amt mono pos">+${fmt(r.bonus)}</span>` : '<span class="pill pending">Waiting for first purchase</span>'}</div>`).join('')}</div>`
@@ -3080,6 +3102,7 @@ async function pageReferrals(_params, isStale) {
       </aside>
     </div>`;
   $('#refLink').addEventListener('focus', e => e.target.select());
+  $('#refPoster')?.addEventListener('click', () => printQrPoster({ refCode: r.code, back: 'app/referrals' }));
 }
 
 /* =====================================================================
@@ -3451,7 +3474,7 @@ function pageVerify() {
         const st = await api('/auth/signup/pending');
         if (!st.completed) return;
         clearInterval(watch); pendingVerification = null;
-        try { me = (await api('/me')).user; } catch { me = null; }
+        try { me = (await api('/me')).user; } catch { me = null; } // st.signedIn: this tab has just been signed in
         if (me) { toast('Email verified. Welcome to MASTER_TECH!'); go(nextRoute || 'app'); }
         else { toast('Your email is verified. Log in to continue.', 'info'); go('login'); }
       } catch { /* offline: try again */ }
@@ -4095,53 +4118,104 @@ async function telegramCard() {
 /** QR code image for a link on this site (path like "/" or "/#signup?ref=CODE"). */
 const qrSrc = path => `${location.origin}/api/qr.svg?path=${encodeURIComponent(path)}`;
 
-/** Admin: a printable A4 poster with a QR code to the website. */
-function printQrPoster() {
+/**
+ * A printable A4 poster that sells the app: real prices, what you can do, how to start, offers, QR code.
+ * Admin: QR to the website. Customers (Refer & earn): QR to their sign-up link with their referral code.
+ */
+function printQrPoster({ refCode = null, back = 'admin/settings' } = {}) {
   const w = window.open('', '_blank');
   if (!w) return toast('Allow pop-ups for this site to print the poster.', 'error');
-  const site = location.origin.replace(/^https?:\/\//, '');
+  const origin = location.origin, site = origin.replace(/^https?:\/\//, '');
   const brand = esc(CFG.brand || 'MASTER_TECH');
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${brand} QR poster</title>
+  const logoTxt = brand.includes('_') ? brand.replace('_', '_<em>') + '</em>' : brand;
+  const target = refCode ? `/#signup?ref=${refCode}` : '/';
+  const naira = n => '₦' + Number(n).toLocaleString('en-NG');
+  // Cheapest 1GB per network, and the cheapest data overall, from the live price list.
+  const nets = [['MTN', 'mtn.svg'], ['Airtel', 'airtel.png'], ['Glo', 'glo.png'], ['9mobile', '9mobile.svg']];
+  const oneGb = nets.map(([n, img]) => { const p = (CAT.plans || []).filter(x => x.network === n && x.size === '1GB').map(x => ({ ...x, price: x.normalPrice ?? x.price })).sort((a, b) => a.price - b.price)[0]; return p ? { n, img, price: p.price } : null; }).filter(Boolean); // customer prices, even when an agent prints it
+  const cheapest = oneGb.length ? Math.min(...oneGb.map(x => x.price)) : null;
+  const disc = Math.round((CFG.fees?.airtimeDiscount || 0) * 100);
+  const gift = CFG.fees?.welcomeBonus > 0 ? CFG.fees.welcomeBonus : 0;
+  const services = [['📶', 'Data', 'All networks, SME & gifting'], ['📱', 'Airtime', disc ? `${disc}% off every top-up` : 'Instant top-up'], ['💡', 'Electricity', 'Prepaid tokens in seconds'],
+    ['📺', 'DStv · GOtv · StarTimes', 'Renew without queues'], ['🎓', 'WAEC · NECO · JAMB', 'Exam PINs instantly'], ['⚽', 'Betting wallets', 'Fund in seconds'],
+    ...(CFG.sellAirtime?.enabled ? [['💸', 'Airtime to cash', 'Sell spare airtime']] : []), ['🖨️', 'Recharge cards', 'Print & sell for profit']].slice(0, 8);
+  const offer = refCode
+    ? `<b>Use my code <span class="code">${esc(refCode)}</span> when you sign up</b>${gift ? ` and start your <b>${naira(gift)} welcome gift</b>.` : '.'}`
+    : gift ? `<b>New here? Sign up free and start your ${naira(gift)} welcome gift.</b>` : '<b>Sign up free. No monthly fees.</b>';
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${brand} poster</title>
 <style>
   *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:#E9E7F0;color:#0F0B1E}
-  .bar{max-width:210mm;margin:14px auto;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:0 10px}
+  .bar{position:sticky;top:0;z-index:2;background:#E9E7F0;max-width:210mm;margin:0 auto;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 10px}
   .bar button{font:inherit;font-weight:700;padding:11px 18px;border-radius:10px;border:0;background:#4F2BD9;color:#fff;cursor:pointer}
-  .poster{width:210mm;min-height:297mm;margin:0 auto 20px;background:#fff;display:flex;flex-direction:column;overflow:hidden}
-  .top{background:linear-gradient(140deg,#1B1146 0%,#3B1FA8 55%,#5B34F0 100%);color:#fff;padding:20mm 16mm 14mm;text-align:center;position:relative}
-  .logo{display:inline-flex;align-items:center;gap:10px;font-weight:900;font-size:30px;letter-spacing:.01em}
-  .logo i{width:44px;height:44px;border-radius:12px;background:#fff;display:inline-flex;align-items:center;justify-content:center}
+  .bar button.ghost{background:#fff;color:#2A2350;border:1.5px solid #D5D0EA}
+  .wrap{overflow-x:auto;padding:0 0 20px}
+  .poster{width:210mm;height:297mm;margin:0 auto;background:#fff;display:flex;flex-direction:column;overflow:hidden}
+  .top{background:linear-gradient(140deg,#1B1146 0%,#3B1FA8 55%,#5B34F0 100%);color:#fff;padding:11mm 14mm 9mm;text-align:center}
+  .logo{display:inline-flex;align-items:center;gap:10px;font-weight:900;font-size:26px}
+  .logo i{width:40px;height:40px;border-radius:11px;background:#fff;display:inline-flex;align-items:center;justify-content:center}
   .logo em{font-style:normal;color:#FF7A45}
-  .top h1{font-size:34px;line-height:1.15;margin:14px 0 8px;font-weight:900}
-  .top p{margin:0;font-size:17px;opacity:.9}
-  .mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12mm 16mm 6mm;text-align:center}
-  .qr{width:105mm;height:105mm;padding:6mm;border-radius:8mm;background:#fff;box-shadow:0 0 0 2.5mm #4F2BD9, 0 8px 30px rgba(40,20,120,.18)}
+  .top h1{font-size:33px;line-height:1.12;margin:9px 0 6px;font-weight:900}
+  .top h1 span{color:#FFD24A}
+  .top p{margin:0;font-size:15px;opacity:.92}
+  .prices{display:grid;grid-template-columns:repeat(${Math.max(1, oneGb.length)},1fr);gap:8px;margin:7mm 0 0}
+  .price{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);border-radius:12px;padding:8px 6px}
+  .price img{height:26px;max-width:70px;object-fit:contain;background:#fff;border-radius:6px;padding:2px 5px}
+  .price b{display:block;font-size:21px;margin-top:4px}
+  .price small{font-size:11px;opacity:.85}
+  .body{flex:1;display:grid;grid-template-columns:1fr 78mm;gap:8mm;padding:8mm 14mm 0}
+  h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:#4F2BD9;margin:0 0 4mm}
+  .svc{display:grid;grid-template-columns:1fr 1fr;gap:3mm}
+  .svc div{border:1.5px solid #E4E0F5;border-radius:10px;padding:7px 9px;font-size:12px;color:#4A4466;line-height:1.3}
+  .svc div b{display:block;font-size:14px;color:#0F0B1E}
+  .steps{margin:7mm 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3mm}
+  .steps li{display:flex;gap:10px;align-items:center;font-size:14px}
+  .steps li span{flex:0 0 26px;height:26px;border-radius:50%;background:#4F2BD9;color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center}
+  .side{display:flex;flex-direction:column;align-items:center;text-align:center}
+  .qr{width:74mm;height:74mm;padding:4mm;border-radius:6mm;background:#fff;box-shadow:0 0 0 2mm #4F2BD9,0 8px 24px rgba(40,20,120,.18)}
   .qr img{width:100%;height:100%;display:block}
-  .scan{margin:9mm 0 2mm;font-size:24px;font-weight:900}
-  .url{font-size:18px;font-weight:700;color:#4F2BD9;word-break:break-all}
-  .svc{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:9mm 0 0}
-  .svc span{border:1.5px solid #DCD6F5;border-radius:999px;padding:7px 14px;font-weight:700;font-size:14px;color:#2A2350}
-  .foot{background:#F4F2FB;padding:7mm 16mm;display:flex;justify-content:space-between;gap:10px;font-size:14px;color:#3A3355;flex-wrap:wrap}
+  .scan{margin:6mm 0 1mm;font-size:20px;font-weight:900}
+  .url{font-size:14px;font-weight:700;color:#4F2BD9;word-break:break-all}
+  .why{margin:6mm 0 0;padding:0;list-style:none;text-align:left;font-size:13px;display:flex;flex-direction:column;gap:2.2mm;width:100%}
+  .why li::before{content:"✓";color:#16A34A;font-weight:900;margin-right:7px}
+  .offer{margin:6mm 14mm 0;background:#FFF4E5;border:2px dashed #FF9A3D;border-radius:12px;padding:9px 14px;text-align:center;font-size:15px;color:#5A3200}
+  .offer .code{background:#FF7A45;color:#fff;padding:1px 8px;border-radius:6px;letter-spacing:.06em}
+  .foot{margin-top:6mm;background:#F4F2FB;padding:5mm 14mm;display:flex;justify-content:space-between;gap:10px;font-size:13px;color:#3A3355;flex-wrap:wrap}
   .foot b{color:#0F0B1E}
-  @media print{body{background:#fff}.bar{display:none}.poster{margin:0}@page{size:A4;margin:0}}
+  @media print{body{background:#fff}.bar{display:none}.wrap{padding:0;overflow:visible}.poster{margin:0}@page{size:A4;margin:0}}
 </style></head><body>
-<div class="bar"><strong>Print on A4, in colour.</strong><button id="printNow">Print / Save as PDF</button></div>
-<div class="poster">
+<div class="bar"><button class="ghost" id="goBack">← Back</button><button id="printNow">Print / Save as PDF</button></div>
+<div class="wrap"><div class="poster">
   <div class="top">
-    <div class="logo"><i><svg viewBox="0 0 24 24" width="26" height="26"><path fill="#4F2BD9" d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg></i><span>${brand.includes('_') ? brand.replace('_', '_<em>') + '</em>' : brand}</span></div>
-    <h1>Cheap data, airtime & bills<br>in seconds</h1>
-    <p>MTN · Airtel · Glo · 9mobile · Electricity · DStv · GOtv · Exam PINs</p>
+    <div class="logo"><i><svg viewBox="0 0 24 24" width="24" height="24"><path fill="#4F2BD9" d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg></i><span>${logoTxt}</span></div>
+    <h1>${cheapest ? `Cheap data from <span>${naira(cheapest)}</span> per GB` : 'Cheap data, airtime & bills'}<br>delivered in seconds</h1>
+    <p>Buy for yourself, your family or your customers, any time, day or night.</p>
+    ${oneGb.length ? `<div class="prices">${oneGb.map(x => `<div class="price"><img src="${origin}/images/networks/${x.img}" alt="${x.n}"><b>${naira(x.price)}</b><small>1GB ${x.n}</small></div>`).join('')}</div>` : ''}
   </div>
-  <div class="mid">
-    <div class="qr"><img id="qrImg" src="${qrSrc('/')}" alt="QR code to ${esc(site)}"></div>
-    <div class="scan">Scan with your phone camera</div>
-    <div class="url">${esc(site)}</div>
-    <div class="svc"><span>⚡ Instant delivery</span><span>🔒 PIN-protected wallet</span><span>↩ Automatic refunds</span><span>🎁 Rewards for referrals</span></div>
+  <div class="body">
+    <div>
+      <h2>Everything in one app</h2>
+      <div class="svc">${services.map(([i, t, d]) => `<div><b>${i} ${t}</b>${d}</div>`).join('')}</div>
+      <h2 style="margin-top:7mm">Start in 1 minute</h2>
+      <ol class="steps"><li><span>1</span>Scan the QR code with your phone camera</li><li><span>2</span>Sign up free with your phone number and email</li><li><span>3</span>Add money by card, transfer or USSD, then buy</li></ol>
+    </div>
+    <div class="side">
+      <div class="qr"><img src="${qrSrc(target)}" alt="QR code"></div>
+      <div class="scan">Scan to start</div>
+      <div class="url">${esc(site)}</div>
+      <ul class="why"><li>Instant, automatic delivery</li><li>Failed order? Money back automatically</li><li>Wallet protected by your PIN</li>${CFG.rewards?.enabled ? '<li>Cashback and referral rewards</li>' : ''}${CFG.rewards?.agent?.enabled ? '<li>Agent prices for resellers</li>' : ''}<li>Real people on WhatsApp to help</li></ul>
+    </div>
   </div>
+  <div class="offer">${offer}</div>
   <div class="foot"><span>Need help? <b>${esc(CFG.support?.phone || '')}</b></span>${CFG.support?.whatsapp ? `<span>WhatsApp: <b>+${esc(CFG.support.whatsapp)}</b></span>` : ''}<span><b>${esc(CFG.support?.email || '')}</b></span></div>
-</div></body></html>`);
+</div></div></body></html>`);
   w.document.close();
   w.document.getElementById('printNow').addEventListener('click', () => w.print());
+  // Back: close the poster tab. Where that isn't allowed (some phones and installed apps), go back to the app instead.
+  w.document.getElementById('goBack').addEventListener('click', () => {
+    try { w.close(); } catch { /* ignore */ }
+    setTimeout(() => { try { if (!w.closed) w.location.href = `${origin}/#${back}`; } catch { /* ignore */ } }, 250);
+  });
 }
 
 /** Admin: delete (close) a customer account, after a clear warning. */
@@ -4859,7 +4933,7 @@ async function adminSettings(isStale) {
         </div>
       </div>
     </div>`;
-  $('#qrPoster').addEventListener('click', printQrPoster);
+  $('#qrPoster').addEventListener('click', () => printQrPoster());
   telegramCard();
   reviewsCard();
   const al = $('#alForm');
