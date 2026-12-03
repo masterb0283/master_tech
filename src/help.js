@@ -117,7 +117,7 @@ function shell({ title, desc, path, body, ld }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><meta name="description" content="${esc(desc)}"><link rel="canonical" href="${esc(url)}">
 <meta property="og:type" content="article"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:url" content="${esc(url)}"><meta property="og:image" content="${esc(config.publicUrl)}/images/og-image.jpg">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/vendor/fonts/fonts.css">
 <style>${CSS}</style>${ld ? `<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>` : ''}</head>
 <body><header><div class="wrap"><a class="logo" href="/"><i>⚡</i>${esc(config.brand)}</a><a href="/#app">Open the app</a></div></header>
 <main><div class="wrap">${body}</div></main><footer>© ${new Date().getFullYear()} ${esc(config.brand)} · <a href="/help">Help centre</a> · Need a person? <a href="/#app/support">Contact support</a></footer></body></html>`;

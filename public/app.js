@@ -299,7 +299,16 @@ async function render() {
     }
   } else if (r === 'verify') {
     if (!pendingVerification?.signup) {   // a sign-up waiting for its code in this browser (e.g. after a page reload)?
-      try { const p = (await api('/auth/signup/pending')).pending; if (p) pendingVerification = { email: p.email, signup: true, resumed: true }; } catch { /* offline */ }
+      try {
+        const st = await api('/auth/signup/pending');
+        if (st.pending) pendingVerification = { email: st.pending.email, signup: true, resumed: true };
+        else if (st.completed) {   // verified from the email link meanwhile
+          try { me = (await api('/me')).user; } catch { me = null; }
+          if (seq !== renderSeq) return;
+          toast(me ? 'Email verified. Welcome to MASTER_TECH!' : 'Your email is verified. Log in to continue.', me ? 'success' : 'info');
+          location.replace(me ? '#' + (nextRoute || 'app') : '#login'); return;
+        }
+      } catch { /* offline */ }
       if (seq !== renderSeq) return;
     }
     if (!pendingVerification?.signup) {

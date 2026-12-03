@@ -41,8 +41,11 @@ export async function runDueSchedules(performPurchase) {
   const due = all(`SELECT * FROM schedules WHERE status = 'active' AND next_run_at <= ? ORDER BY next_run_at LIMIT 50`, now());
   let done = 0;
   for (const s of due) {
-    // Claim it first, so two runners can never buy twice.
-    if (!run(`UPDATE schedules SET next_run_at = ?, last_run_at = ? WHERE id = ? AND next_run_at = ? AND status = 'active'`, nextRun(s.next_run_at, s.every), now(), s.id, s.next_run_at).changes) continue;
+    // Claim it first, so two runners can never buy twice. The next date is always in the future: after downtime,
+    // missed dates are skipped (one purchase now), never bought one after another.
+    let next = nextRun(s.next_run_at, s.every);
+    while (Date.parse(next) <= Date.now()) next = nextRun(next, s.every);
+    if (!run(`UPDATE schedules SET next_run_at = ?, last_run_at = ? WHERE id = ? AND next_run_at = ? AND status = 'active'`, next, now(), s.id, s.next_run_at).changes) continue;
     const user = getUser(s.user_id);
     if (!user || user.status !== 'active') { run(`UPDATE schedules SET status = 'paused', last_result = 'Account not active' WHERE id = ?`, s.id); continue; }
     let result, ok = false;

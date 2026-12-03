@@ -77,3 +77,17 @@ test('customers pause, switch on and delete their auto top-ups', async () => {
   assert.equal((await ada(`/schedules/${id}`, { method: 'PATCH', body: { status: 'paused' } })).data.schedules[0].status, 'paused');
   assert.equal((await ada(`/schedules/${id}`, { method: 'DELETE' })).data.schedules.length, 0);
 });
+
+test('after the server was offline for weeks, a weekly top-up buys once, not once per missed week', async () => {
+  await ada('/wallet/fund', { method: 'POST', body: { amount: '5000' } });
+  const r = await ada('/purchase', { method: 'POST', body: { service: 'airtime', network: 'MTN', phone: '08031234567', amount: '100', pin: '2580', repeat: 'weekly' } });
+  assert.deepEqual(r.data.schedule, { every: 'weekly' }, JSON.stringify(r.data.scheduleError));
+  const id = (await ada('/schedules')).data.schedules[0].id; // newest first
+  run(`UPDATE schedules SET next_run_at = ? WHERE id = ?`, new Date(Date.now() - 22 * 86400_000).toISOString(), id); // 3 weeks missed
+  const w = (await ada('/me')).data.user.wallet;
+  await runDueSchedules(performPurchase);
+  await runDueSchedules(performPurchase);
+  assert.equal((await ada('/me')).data.user.wallet, w - 98, 'bought once');
+  const s = (await ada('/schedules')).data.schedules.find(x => x.id === id);
+  assert.ok(Date.parse(s.nextRunAt) > Date.now(), 'next date is in the future');
+});

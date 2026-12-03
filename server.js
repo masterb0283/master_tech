@@ -108,7 +108,8 @@ app.use(express.static(publicDir, {
   index: false,
   // Pages, scripts and styles are always revalidated (cheap 304s) so a new release is picked up at once;
   // icons can be cached for a day.
-  setHeaders: (res, file) => res.set('Cache-Control', /\.(png|svg|ico|jpe?g|webp)$/.test(file) ? 'public, max-age=86400' : 'no-cache'),
+  // Fonts and icon files in /vendor never change, so phones keep them for 30 days.
+  setHeaders: (res, file) => res.set('Cache-Control', /[\\/]vendor[\\/]|\.woff2$/.test(file) ? 'public, max-age=2592000' : /\.(png|svg|ico|jpe?g|webp)$/.test(file) ? 'public, max-age=86400' : 'no-cache'),
 }));
 app.use((req, res, next) => (req.method === 'GET' && !req.path.startsWith('/api/') ? sendPage(req, res) : next()));
 
