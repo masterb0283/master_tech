@@ -47,6 +47,9 @@ router.post('/transfer', limit, requireVerified, async (req, res) => {
 
   const fromName = shortName(req.user.name), toName = shortName(to.name);
   const ids = tx(() => {
+    // Checked again inside the transaction, so transfers sent at the same moment can't pass the daily limit together.
+    const nowSent = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND service = 'transfer' AND direction = 'debit' AND created_at >= ?`, req.user.id, dayStart.toISOString()).s;
+    if (nowSent + toKobo(amount) > toKobo(t.daily)) throw new HttpError(400, `You can send up to ₦${t.daily.toLocaleString()} a day.`, { field: 'amount', code: 'DAILY_LIMIT' });
     const out = debitWallet(req.user.id, { amountKobo: toKobo(amount), service: 'transfer', title: `Sent to ${toName}`,
       fields: [['To', `${toName} · ${to.account_number}`], ...(note ? [['Note', note]] : [])] });
     if (!out) return null;

@@ -95,6 +95,10 @@ router.post('/withdraw', limit, requireVerified, async (req, res) => {
   const match = nameMatches(req.user.name, accountName);
   const ref = newRef();
   const id = tx(() => {
+    // Checked again inside the transaction: two requests sent at the same moment can't both pass the checks above.
+    const todayNow = get(`SELECT COALESCE(SUM(amount_kobo),0) AS s FROM withdrawals WHERE user_id = ? AND status <> 'rejected' AND created_at >= ?`, req.user.id, dayStart.toISOString()).s;
+    if (todayNow + kobo > toKobo(c.daily)) throw new HttpError(400, `You can withdraw up to ₦${c.daily.toLocaleString()} a day.`, { field: 'amount', code: 'DAILY_LIMIT' });
+    if (kobo + fee > withdrawable(req.user.id)) throw new HttpError(400, 'You can’t withdraw that much right now.', { field: 'amount', code: 'TOO_MUCH' });
     const t = debitWallet(req.user.id, { amountKobo: kobo, feeKobo: fee, service: 'withdrawal', title: `Withdrawal to ${bankName}`, status: 'pending',
       fields: [['Bank', bankName], ['Account', `${accountNumber} · ${accountName}`], ['Note', 'Waiting for payout']] });
     if (!t) return null;

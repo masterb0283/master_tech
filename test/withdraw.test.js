@@ -110,3 +110,13 @@ test('bonuses can be spent but not withdrawn', async () => {
   ageDeposits();
   assert.equal(withdrawable(adaId), (await ada('/me')).data.user.wallet * 100, 'after spending more than the gift, all of the wallet is withdrawable');
 });
+
+test('requests sent at the same moment can’t withdraw more than allowed', async () => {
+  ageDeposits();
+  const { withdrawable } = await import('../src/routes/withdraw.js');
+  const avail = withdrawable(adaId) / 100;
+  const each = Math.floor((avail - 50) / 100) * 100 > 1000 ? Math.floor((avail - 50) / 100) * 100 : 1000; // one request can take (almost) all of it
+  const rs = await Promise.all([1, 2, 3].map(() => ada('/withdraw', { method: 'POST', body: { ...good, amount: String(Math.min(each, 200000)) } })));
+  assert.equal(rs.filter(r => r.status === 201).length, 1, rs.map(r => r.status + ' ' + (r.data.code || '')).join(', '));
+  assert.ok(withdrawable(adaId) >= 0);
+});
