@@ -1,0 +1,112 @@
+// "Haven't bought in a while" reminders: who gets one, only once per quiet spell, opt-out and the unsubscribe link.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-wb-'));
+Object.assign(process.env, {
+  VTU_PROVIDER: 'mock', CLUBKONNECT_USER_ID: '', CLUBKONNECT_API_KEY: '', PAYSTACK_SECRET_KEY: '', // tests never use real providers
+  DB_FILE: path.join(tmp, 'w.db'), DEMO_MODE: 'true', ADMIN_EMAIL: 'owner@wb.test', BACKUP_KEEP: '0',
+  REQUIRE_EMAIL_VERIFICATION: 'true', MAIL_PROVIDER: 'console', BREVO_API_KEY: '', RESEND_API_KEY: '', TELEGRAM_BOT_TOKEN: '', VAPID_PUBLIC_KEY: '', VAPID_PRIVATE_KEY: '',
+  GEMINI_API_KEY: '', GROQ_API_KEY: '', ANTHROPIC_API_KEY: '',
+});
+const mails = [];
+const realLog = console.log;
+console.log = (...a) => { const s = String(a[0]); if (s.includes('[mail]')) mails.push(s); else realLog(...a); };
+const { app } = await import('../server.js');
+const { run, get } = await import('../src/db.js');
+const { sendWinbacks } = await import('../src/winback.js');
+let server, base, root;
+after(() => { server.close(); console.log = realLog; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows */ } });
+function client() {
+  let cookie = '';
+  return async (p, { method = 'GET', body } = {}) => {
+    const res = await fetch(base + p, { method, headers: { 'X-MT-Client': 'web', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const set = res.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    let data = null; try { data = await res.json(); } catch { /* empty */ }
+    return { status: res.status, data };
+  };
+}
+async function verifiedUser(c, name, email, phone, fund = 0) {
+  const s = await c('/auth/signup', { method: 'POST', body: { name, email, phone, password: 'Secret123!', agree: true } });
+  await c('/auth/verify', { method: 'POST', body: { code: s.data.verification.devCode } });
+  await c('/me/pin', { method: 'POST', body: { pin: '2580' } });
+  if (fund) await c('/wallet/fund', { method: 'POST', body: { amount: String(fund) } });
+  return get('SELECT * FROM users WHERE email = ?', email);
+}
+const daysAgo = d => new Date(Date.now() - d * 86_400_000).toISOString();
+const mailsTo = email => mails.filter(m => m.includes(`To: ${email}`));
+const owner = client(), ada = client(), bola = client(), chidi = client();
+let plan, adaU, bolaU, chidiU;
+before(async () => {
+  await new Promise(r => { server = app.listen(0, () => { const p = server.address().port; base = `http://127.0.0.1:${p}/api`; root = `http://127.0.0.1:${p}`; r(); }); });
+  await verifiedUser(owner, 'Shop Owner', 'owner@wb.test', '08011111111');
+  adaU = await verifiedUser(ada, 'Ada Okafor', 'ada@wb.test', '08031234567', 5000);
+  bolaU = await verifiedUser(bola, 'Bola Ade', 'bola@wb.test', '08051234567');
+  chidiU = await verifiedUser(chidi, 'Chidi Eze', 'chidi@wb.test', '08061234567');
+  await client()('/auth/signup', { method: 'POST', body: { name: 'Not Verified', email: 'nv@wb.test', phone: '08071234567', password: 'Secret123!', agree: true } });
+  plan = (await ada('/bootstrap')).data.catalog?.data?.MTN?.[0] || get(`SELECT id FROM plans WHERE active = 1 AND network = 'MTN' LIMIT 1`);
+});
+
+test('a quiet customer gets one reminder with their balance; recent buyers, the owner and unverified people don’t', async () => {
+  assert.equal((await ada('/purchase', { method: 'POST', body: { service: 'data', planId: plan.id, phone: '08031234567', pin: '2580' } })).status, 200);
+  run('UPDATE users SET created_at = ?', daysAgo(10)); // everyone signed up 10 days ago
+  run(`UPDATE transactions SET created_at = ? WHERE user_id = ? AND direction = 'debit'`, daysAgo(4), adaU.id); // Ada last bought 4 days ago
+  run(`UPDATE transactions SET created_at = ? WHERE user_id = ?`, daysAgo(1), chidiU.id);
+  run(`UPDATE users SET created_at = ? WHERE id = ?`, daysAgo(1), chidiU.id); // Chidi joined yesterday: not yet
+  mails.length = 0;
+  const r = await sendWinbacks({ force: true });
+  assert.equal(r.sent, 2, 'Ada and Bola');
+  const toAda = mailsTo('ada@wb.test').join('\n');
+  assert.match(toAda, /Subject: Ada, your ₦[\d,.]+ is waiting/);
+  assert.match(toAda, /unsubscribe\?t=[\w-]{20,}/);
+  assert.match(mailsTo('bola@wb.test').join('\n'), /Subject: Bola, need data or airtime today\?/);
+  assert.equal(mailsTo('owner@wb.test').length + mailsTo('chidi@wb.test').length + mailsTo('nv@wb.test').length, 0);
+  // Running again sends nothing: one reminder per quiet spell
+  mails.length = 0;
+  assert.equal((await sendWinbacks({ force: true })).sent, 0);
+});
+
+test('after buying again and going quiet again, another reminder comes', async () => {
+  run('UPDATE users SET winback_at = ? WHERE id = ?', daysAgo(6), adaU.id); // reminded 6 days ago…
+  assert.equal((await ada('/purchase', { method: 'POST', body: { service: 'data', planId: plan.id, phone: '08031234567', pin: '2580' } })).status, 200);
+  assert.equal((await sendWinbacks({ force: true })).sent, 0, 'just bought');
+  run(`UPDATE transactions SET created_at = ? WHERE user_id = ? AND direction = 'debit' AND created_at > ?`, daysAgo(3.5), adaU.id, daysAgo(1)); // …bought 3.5 days ago
+  mails.length = 0;
+  assert.equal((await sendWinbacks({ force: true })).sent, 1);
+  assert.equal(mailsTo('ada@wb.test').length > 0, true);
+});
+
+test('customers can turn reminders off in Settings, or with the unsubscribe link', async () => {
+  assert.equal((await chidi('/me/preferences', { method: 'PATCH', body: { emailReminders: false } })).data.user.emailReminders, false);
+  run('UPDATE users SET created_at = ? WHERE id = ?', daysAgo(10), chidiU.id);
+  run('DELETE FROM transactions WHERE user_id = ?', chidiU.id);
+  assert.equal((await sendWinbacks({ force: true })).sent, 0, 'Chidi opted out');
+  assert.equal((await chidi('/me/preferences', { method: 'PATCH', body: {} })).status, 400);
+
+  const token = get('SELECT unsub_token FROM users WHERE id = ?', bolaU.id).unsub_token;
+  const page = await fetch(`${root}/unsubscribe?t=${token}`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Yes, unsubscribe/);
+  assert.equal(get('SELECT email_reminders FROM users WHERE id = ?', bolaU.id).email_reminders, 1, 'opening the link alone changes nothing');
+  const done = await fetch(`${root}/unsubscribe?t=${token}`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click' });
+  assert.equal(done.status, 200);
+  assert.equal(get('SELECT email_reminders FROM users WHERE id = ?', bolaU.id).email_reminders, 0);
+  assert.equal((await bola('/me')).data.user.emailReminders, false);
+  assert.equal((await fetch(`${root}/unsubscribe?t=not-a-real-token-1234567`)).status, 404);
+});
+
+test('the owner can turn reminders off or change the days', async () => {
+  assert.equal((await ada('/admin/settings', { method: 'PATCH', body: { alerts: { winback: false } } })).status, 403, 'customers can’t');
+  const s = await owner('/admin-auth/start', { method: 'POST', body: { password: 'Secret123!' } });
+  await owner('/admin-auth/confirm', { method: 'POST', body: { code: s.data.devCode } });
+  assert.equal((await owner('/admin/settings', { method: 'PATCH', body: { alerts: { winbackDays: 0 } } })).data.field, 'alerts.winbackDays');
+  assert.equal((await owner('/admin/settings', { method: 'PATCH', body: { alerts: { winback: false, winbackDays: 7 } } })).status, 200);
+  run('UPDATE users SET winback_at = NULL');
+  assert.equal((await sendWinbacks({ force: true })).off, true);
+  const info = (await owner('/admin/settings')).data;
+  assert.deepEqual([info.settings.alerts.winback, info.settings.alerts.winbackDays], [false, 7]);
+  assert.equal(typeof info.info.winback.due, 'number');
+});

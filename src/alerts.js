@@ -4,6 +4,7 @@
 //   - Daily summary: each morning (from 7am) yesterday's sales, profit, money in, new customers and problems.
 //   - Customer receipts: after a successful purchase or wallet top-up (customers can switch them off in Settings).
 // Settings: Admin › Settings › Alerts & emails (config.alerts).
+import { sendWinbacks } from './winback.js';
 import config from './config.js';
 import { get, run } from './db.js';
 import provider from './providers/index.js';
@@ -103,6 +104,7 @@ export function startAlerts() {
     checkProviderBalance().catch(() => {});
     sendDailyReport().catch(err => console.error('[alerts]', err.message));
     dailyJobs().catch(err => console.error('[daily]', err.message));
+    sendWinbacks().catch(err => console.error('[winback]', err.message));
   };
   setTimeout(tick, 30_000).unref();
   timer = setInterval(tick, 10 * 60_000);

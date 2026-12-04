@@ -794,6 +794,7 @@ function openLegal(type) {
       ${CFG.demoMode ? '<p><strong>Demo mode.</strong> This deployment simulates payments and deliveries.</p>' : ''}`
     : `
       <p><strong>What we store.</strong> Your name, email, phone number, saved beneficiaries and transaction history. If you sell airtime or withdraw, also the bank account you choose for payouts (and, for airtime sales, the SIM’s registered name). To help us improve the site we count page visits on our own server, without cookies and without third-party trackers; visitor counts can’t be used to follow you from day to day.</p>
+      <p><strong>Emails we send.</strong> Security emails (codes, sign-in alerts) always. Receipts and account updates, and an occasional reminder if you haven’t bought anything for a few days; you can turn either off under Settings, and every reminder has an unsubscribe link. We never sell or share your email.</p>
       <p><strong>Payments.</strong> Card and bank payments are handled by Paystack. We never see or store your card details.</p>
       <p><strong>Chat assistant.</strong> Messages you send to the chat assistant, with your balance and recent orders so it can help you, are processed by our AI service provider. Don’t share passwords or PINs in the chat.</p>
       <p><strong>Security.</strong> Passwords and transaction PINs are stored as salted one-way hashes, never in plain text.</p>
@@ -3328,6 +3329,7 @@ function pageProfile() {
           <div class="settings-row"><div class="sr-txt"><strong>Fingerprint / Face ID login</strong><small id="pkSummary">Log in without typing your password</small></div><button class="btn btn-sm btn-soft" id="pkManage">Set up</button></div>
           <div class="settings-row"><div class="sr-txt"><strong>Phone notifications</strong><small>Alerts on this device for deliveries, top-ups and replies</small></div><label class="switch"><input type="checkbox" id="pushSwitch"><span></span></label></div>
           <div class="settings-row"><div class="sr-txt"><strong>Email receipts & updates</strong><small>Receipts, refunds, bonuses and investment updates. Security alerts are always sent.</small></div><label class="switch"><input type="checkbox" id="receiptSwitch" ${me.emailReceipts !== false ? 'checked' : ''}><span></span></label></div>
+          <div class="settings-row"><div class="sr-txt"><strong>Reminder emails</strong><small>An occasional reminder if you haven’t bought anything for a few days.</small></div><label class="switch"><input type="checkbox" id="reminderSwitch" ${me.emailReminders !== false ? 'checked' : ''}><span></span></label></div>
           <div class="settings-row"><div class="sr-txt"><strong>Member since</strong><small>${esc(new Date(me.createdAt).toLocaleDateString('en-NG', { dateStyle: 'long' }))}</small></div></div>
         </div>
         <div class="card pad">
@@ -3385,6 +3387,11 @@ function pageProfile() {
   $('#receiptSwitch')?.addEventListener('change', async e => {
     const on = e.target.checked;
     try { const r = await api('/me/preferences', { method: 'PATCH', body: { emailReceipts: on } }); me = r.user; toast(on ? 'Email receipts on.' : 'Email receipts off.'); }
+    catch (err) { e.target.checked = !on; toast(err.message, 'error'); }
+  });
+  $('#reminderSwitch')?.addEventListener('change', async e => {
+    const on = e.target.checked;
+    try { const r = await api('/me/preferences', { method: 'PATCH', body: { emailReminders: on } }); me = r.user; toast(on ? 'Reminder emails on.' : 'Reminder emails off.'); }
     catch (err) { e.target.checked = !on; toast(err.message, 'error'); }
   });
   $('#themeSwitch').addEventListener('change', toggleTheme);
@@ -4972,10 +4979,12 @@ async function adminSettings(isStale) {
             <div class="field"><input class="input mono" name="priceMinProfit" data-digits maxlength="4" inputmode="numeric" value="${s.alerts.priceMinProfit}" title="Minimum profit per data plan / exam PIN (₦)"><div class="hint">Minimum profit per order (₦)</div><div class="err"></div></div>
           </div>
           <p class="faint" style="font-size:.78rem;margin:-.4rem 0 .6rem">${info.priceCheck ? `Last check ${esc(timeAgo(info.priceCheck.at))}: ${info.priceCheck.checked} plans checked, ${info.priceCheck.raised} raised, ${info.priceCheck.hidden} hidden${info.priceCheck.losing ? `, <b style="color:var(--danger)">${info.priceCheck.losing} below cost</b>` : ''}.` : 'Not run yet. It runs every morning from 6am.'}</p>
+          <label class="check"><input type="checkbox" name="winback" ${s.alerts.winback ? 'checked' : ''}> Remind customers who haven’t bought anything for a while</label>
+          <div class="field" style="margin:-.2rem 0 .3rem 1.7rem"><div style="display:flex;align-items:center;gap:.5rem"><span class="faint" style="font-size:.85rem">after</span><input class="input mono" name="winbackDays" data-digits maxlength="2" inputmode="numeric" value="${s.alerts.winbackDays}" style="width:4.5rem"><span class="faint" style="font-size:.85rem">days</span></div><div class="hint">One friendly email per quiet spell (daytime only), with their wallet balance and your cheapest 1GB price. Customers can unsubscribe in one tap.${info.winback ? ` ${info.winback.sent30} sent in the last 30 days · ${info.winback.due} due now · ${info.winback.off} unsubscribed.` : ''}</div><div class="err"></div></div>
           <label class="check"><input type="checkbox" name="emailBackup" ${s.alerts.emailBackup ? 'checked' : ''}> Email me an encrypted backup of the whole database every night</label>
           ${info.backupPasswordSet ? '' : '<p class="faint" style="font-size:.78rem;margin:-.3rem 0 .6rem;color:var(--danger)">BACKUP_PASSWORD isn’t set on the server yet, so backups can’t be sent.</p>'}
           <button class="btn btn-primary btn-block" type="submit">Save alert settings</button>
-          <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.7rem"><button type="button" class="btn btn-ghost btn-sm" data-test="balance"><i class="fa-solid fa-wallet"></i> Check balance now</button><button type="button" class="btn btn-ghost btn-sm" data-test="report"><i class="fa-solid fa-envelope"></i> Email me yesterday’s summary now</button><button type="button" class="btn btn-ghost btn-sm" data-test="prices"><i class="fa-solid fa-scale-balanced"></i> Check prices now</button><button type="button" class="btn btn-ghost btn-sm" data-test="backup"><i class="fa-solid fa-box-archive"></i> Email me a backup now</button></div>
+          <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.7rem"><button type="button" class="btn btn-ghost btn-sm" data-test="balance"><i class="fa-solid fa-wallet"></i> Check balance now</button><button type="button" class="btn btn-ghost btn-sm" data-test="report"><i class="fa-solid fa-envelope"></i> Email me yesterday’s summary now</button><button type="button" class="btn btn-ghost btn-sm" data-test="prices"><i class="fa-solid fa-scale-balanced"></i> Check prices now</button><button type="button" class="btn btn-ghost btn-sm" data-test="backup"><i class="fa-solid fa-box-archive"></i> Email me a backup now</button><button type="button" class="btn btn-ghost btn-sm" data-test="winback"><i class="fa-solid fa-hand-holding-heart"></i> Send due reminders now</button></div>
           ${info.mailLive ? '' : '<p class="faint" style="font-size:.78rem;margin-top:.6rem">Email is not set up, so these are only printed in the server log.</p>'}
         </form>
         ${goLiveCard(info.readiness)}
@@ -5007,7 +5016,7 @@ async function adminSettings(isStale) {
     const lowBalance = parseInt(al.elements.lowBalance.value || '0', 10);
     const priceMinProfit = parseInt(al.elements.priceMinProfit.value || '0', 10);
     if (!(priceMinProfit >= 1)) return fieldError(al, 'priceMinProfit', 'At least ₦1.');
-    try { await api('/admin/settings', { method: 'PATCH', body: { alerts: { lowBalance, dailyReport: al.elements.dailyReport.checked, receipts: al.elements.receipts.checked, priceGuard: al.elements.priceGuard.value, priceMinProfit, emailBackup: al.elements.emailBackup.checked } } }); toast('Alert settings saved.'); }
+    try { await api('/admin/settings', { method: 'PATCH', body: { alerts: { lowBalance, dailyReport: al.elements.dailyReport.checked, receipts: al.elements.receipts.checked, winback: al.elements.winback.checked, winbackDays: Number(al.elements.winbackDays.value) || 3, priceGuard: al.elements.priceGuard.value, priceMinProfit, emailBackup: al.elements.emailBackup.checked } } }); toast('Alert settings saved.'); }
     catch (err) { if (String(err.field || '').includes('lowBalance')) fieldError(al, 'lowBalance', err.message); else toast(err.message, 'error'); }
   });
   al.addEventListener('click', async e => {
@@ -5022,6 +5031,10 @@ async function adminSettings(isStale) {
         const x = r.result;
         toast(x.error || x.skipped || `Checked ${x.checked} plans: ${x.raised.length} raised, ${x.hidden.length} hidden${x.losing.length ? `, ${x.losing.length} below cost (email sent)` : ''}${x.costChanged ? `, ${x.costChanged} costs updated` : ''}.`, x.error || x.losing?.length ? 'error' : 'success');
         if (!x.error && !x.skipped) render();
+      } else if (b.dataset.test === 'winback') {
+        const x = r.result;
+        toast(x.off ? 'Reminders are turned off. Tick the box and save first.' : x.sent ? `${x.sent} reminder${x.sent === 1 ? '' : 's'} ${r.mailLive ? 'sent' : 'printed in the server log'}.` : 'No customers are due a reminder right now.', x.off ? 'error' : 'success');
+        if (x.sent) render();
       } else if (b.dataset.test === 'backup') {
         toast(r.result.sent ? `Encrypted backup ${r.mailLive ? 'emailed to ' + r.to : 'printed in the server log'}.` : `Backup not sent: ${r.result.reason}`, r.result.sent ? 'success' : 'error');
       } else toast(r.result.sent ? `Summary ${r.mailLive ? 'emailed to ' + r.to : 'printed in the server log'}.` : 'No owner email set (ADMIN_EMAIL).', r.result.sent ? 'success' : 'error');

@@ -135,6 +135,8 @@ const config = {
     priceGuard: str(env.PRICE_GUARD, 'raise'),     // daily price check vs ClubKonnect: raise | alert | off
     priceMinProfit: num(env.PRICE_MIN_PROFIT, 10), // ₦ every data plan / exam PIN must earn at least
     emailBackup: bool(env.EMAIL_BACKUP, true),     // email the owner an encrypted database backup every night
+    winback: bool(env.WINBACK_EMAILS, true),        // remind customers who haven't bought anything for a while
+    winbackDays: num(env.WINBACK_DAYS, 3),          // ...after this many days
   },
   assistantEnabled: true,
   ai: {

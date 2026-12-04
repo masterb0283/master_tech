@@ -18,6 +18,7 @@ import { moneyReport, moneyNow } from '../finance.js';
 import { mailIsLive, mailSaleUpdate, mailTicketReply } from '../mailer.js';
 import { publicTicket } from './support.js';
 import { checkProviderBalance, sendDailyReport } from '../alerts.js';
+import { dueForReminder, sendWinbacks } from '../winback.js';
 import { checkPrices, lastPriceCheck } from '../priceGuard.js';
 import { emailBackup, backupPassword } from '../backupMail.js';
 import { publicSale } from './sell.js';
@@ -158,6 +159,7 @@ router.post('/alerts/test', async (req, res) => {
   if (what === 'balance') return res.json({ result: await checkProviderBalance({ force: true }), to: config.adminEmail, mailLive: mailIsLive() });
   if (what === 'report') return res.json({ result: await sendDailyReport({ force: true }), to: config.adminEmail, mailLive: mailIsLive() });
   if (what === 'prices') { const result = await checkPrices({ mode: config.alerts.priceGuard === 'off' ? 'alert' : config.alerts.priceGuard }); audit(req, 'prices.check', null, { raised: result.raised?.length, hidden: result.hidden?.length }); return res.json({ result }); }
+  if (what === 'winback') { const result = await sendWinbacks({ force: true }); audit(req, 'winback.send', null, { sent: result.sent }); return res.json({ result, mailLive: mailIsLive() }); }
   if (what === 'backup') { const result = await emailBackup(); audit(req, 'backup.email', null, { sent: result.sent }); return res.json({ result, to: config.adminEmail, mailLive: mailIsLive() }); }
   throw bad('Choose what to test.', 'what');
 });
@@ -171,6 +173,8 @@ router.get('/settings', (_req, res) => res.json({
     adminIps: config.adminIps, secureCookies: config.secureCookies, sessionDays: config.sessionDays, backupKeep: config.backupKeep,
     readiness: readinessChecks(),
     priceCheck: lastPriceCheck(), backupPasswordSet: backupPassword().length >= 12,
+    winback: { due: dueForReminder(config.alerts.winbackDays || 3, 100000).length, sent30: get(`SELECT COUNT(*) AS n FROM users WHERE winback_at >= ?`, new Date(Date.now() - 30 * 86_400_000).toISOString()).n,
+      off: get(`SELECT COUNT(*) AS n FROM users WHERE email_reminders = 0 AND status = 'active'`).n },
     paystackWebhook: (() => { try { return JSON.parse(get(`SELECT value FROM settings WHERE key = 'paystackWebhook'`)?.value || 'null'); } catch { return null; } })(),
   },
 }));
@@ -489,7 +493,7 @@ router.post('/users/:id/delete', (req, res) => {
     if (u.wallet_kobo > 0) debitWallet(u.id, { amountKobo: u.wallet_kobo, service: 'admin', title: 'Balance removed: account deleted', fields: [['Reason', note || 'Account deleted by admin'], ['By', req.user.name]] });
     const short = u.id.replace(/[^a-z0-9]/gi, '').slice(-10);
     run(`UPDATE users SET name = 'Deleted customer', email = ?, phone = ?, pass_hash = ?, pin_hash = NULL, status = 'deleted',
-           referral_code = ?, avatar_at = NULL, rewards_kobo = 0, gift_locked_kobo = 0, email_receipts = 0, invest_terms_at = NULL, email_verified_at = NULL WHERE id = ?`,
+           referral_code = ?, avatar_at = NULL, rewards_kobo = 0, gift_locked_kobo = 0, email_receipts = 0, email_reminders = 0, unsub_token = NULL, invest_terms_at = NULL, email_verified_at = NULL WHERE id = ?`,
       `deleted-${u.id}@deleted.invalid`, `deleted-${short}`, 'deleted:' + newId('x'), `DEL${short.toUpperCase()}`, u.id);
     run('DELETE FROM beneficiaries WHERE user_id = ?', u.id);
     run('DELETE FROM avatars WHERE user_id = ?', u.id);

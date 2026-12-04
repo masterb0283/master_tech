@@ -39,7 +39,7 @@ function layout(title, bodyHtml, opts = {}) {
     <tr><td style="background:#F7F8FA;border:1px solid #E2E5EA;border-top:0;border-radius:0 0 16px 16px;padding:18px 28px;font-size:12.5px;line-height:1.6;color:#5B6372;">
       <div style="font-weight:700;color:#0B0D12;margin-bottom:2px;">Need help? We’re here.</div>
       <div>${contact}</div>
-      <div style="margin-top:10px;color:#8A92A1;">${esc(reason)}<br>${esc(config.brand)}${s.address ? ' · ' + esc(s.address) : ''} · <a href="${esc(config.publicUrl)}" style="color:#8A92A1;">${esc(site)}</a></div>
+      <div style="margin-top:10px;color:#8A92A1;">${esc(reason)}${opts.unsubscribe ? ` <a href="${esc(opts.unsubscribe)}" style="color:#8A92A1;">Unsubscribe</a>` : ''}<br>${esc(config.brand)}${s.address ? ' · ' + esc(s.address) : ''} · <a href="${esc(config.publicUrl)}" style="color:#8A92A1;">${esc(site)}</a></div>
     </td></tr>
   </table>
 </td></tr></table></body></html>`;
@@ -51,14 +51,14 @@ const codeBlock = (code, link = null) => `<div style="background:#F3F1FE;border:
   ${link ? `<a href="${esc(link)}" style="display:inline-block;margin-top:14px;padding:12px 26px;background:#4F2BD9;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;border-radius:10px;font-family:Arial,sans-serif">Verify my email &rarr;</a>` : ''}</div>`;
 
 /** Sends an email. Resolves to { delivered: boolean, via }. Never throws. */
-export async function sendMail({ to, subject, text, html, attachments = [] }) {
+export async function sendMail({ to, subject, text, html, attachments = [], headers = null }) {
   const p = config.mail.provider;
   try {
     if (p === 'resend' && config.mail.resendKey) {
       const r = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: `Bearer ${config.mail.resendKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: config.mail.from, to: [to], reply_to: config.support.email, subject, text, html, ...(attachments.length ? { attachments: attachments.map(a => ({ filename: a.name, content: a.content })) } : {}) }),
+        body: JSON.stringify({ from: config.mail.from, to: [to], reply_to: config.support.email, subject, text, html, ...(headers ? { headers } : {}), ...(attachments.length ? { attachments: attachments.map(a => ({ filename: a.name, content: a.content })) } : {}) }),
         signal: AbortSignal.timeout(attachments.length ? 30_000 : 10_000),
       });
       if (!r.ok) throw new Error(`Resend ${r.status}: ${(await r.text()).slice(0, 200)}`);
@@ -68,7 +68,7 @@ export async function sendMail({ to, subject, text, html, attachments = [] }) {
       const r = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
         headers: { 'api-key': config.mail.brevoKey, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ sender: parseFrom(config.mail.from), replyTo: { email: config.support.email, name: config.brand }, to: [{ email: to }], subject, textContent: text, htmlContent: html, ...(attachments.length ? { attachment: attachments.map(a => ({ name: a.name, content: a.content })) } : {}) }),
+        body: JSON.stringify({ sender: parseFrom(config.mail.from), replyTo: { email: config.support.email, name: config.brand }, to: [{ email: to }], subject, textContent: text, htmlContent: html, ...(headers ? { headers } : {}), ...(attachments.length ? { attachment: attachments.map(a => ({ name: a.name, content: a.content })) } : {}) }),
         signal: AbortSignal.timeout(attachments.length ? 30_000 : 10_000),
       });
       if (!r.ok) throw new Error(`Brevo ${r.status}: ${(await r.text()).slice(0, 200)}`);
@@ -193,5 +193,27 @@ export function mailNotice(to, { subject, title, intro, rows: list = [], note = 
   return sendMail({
     to, subject, text,
     html: layout(title, `<p>${esc(intro)}</p>${list.length ? rows(list) : ''}${note ? `<p style="color:#4A5261;font-size:14px">${esc(note)}</p>` : ''}${btn ? button(btn[0], btn[1]) : ''}`),
+  });
+}
+
+/* ---------------- Reminder for customers who haven't bought in a while (src/winback.js) ---------------- */
+/** { name, days, balance (₦), dataFrom (₦ or null), unsubscribe (link) } */
+export function mailWinback(to, { name, days, balance, dataFrom, unsubscribe }) {
+  const naira = n => '₦' + Number(n).toLocaleString('en-NG', { maximumFractionDigits: 2 });
+  const lines = [
+    balance > 0 ? `You still have ${naira(balance)} in your wallet, ready to use.` : null,
+    dataFrom ? `1GB data from ${naira(dataFrom)} on all networks.` : null,
+    'Airtime, electricity tokens, cable TV and exam PINs in seconds, any time of day.',
+  ].filter(Boolean);
+  const link = `${config.publicUrl}/#app`;
+  return sendMail({
+    to,
+    subject: balance > 0 ? `${name}, your ${naira(balance)} is waiting` : `${name}, need data or airtime today?`,
+    text: [`Hi ${name},`, '', `It’s been ${days} days since your last purchase on ${config.brand}. Whenever you need data, airtime or bills, we’re here.`, '',
+      ...lines.map(l => '• ' + l), '', `Buy now: ${link}`, '', `Don’t want these reminders? ${unsubscribe}`].join('\n'),
+    html: layout(`We’re here when you need data, ${name}`, `<p>Hi ${esc(name)}, it’s been ${days} days since your last purchase. Whenever you need data, airtime or bills, it takes just a few seconds.</p>
+      <ul style="padding-left:20px;margin:14px 0">${lines.map(l => `<li style="margin:6px 0">${esc(l)}</li>`).join('')}</ul>${button(link, 'Buy now')}`,
+      { preheader: lines[0], reason: 'You’re receiving this occasional reminder because you have an account with us.', unsubscribe }),
+    headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
   });
 }

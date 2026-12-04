@@ -32,6 +32,7 @@ import withdrawRoutes from './src/routes/withdraw.js';
 import resellerApi, { keyRoutes } from './src/routes/reseller.js';
 import { helpIndexPage, helpArticlePage, helpSlugs } from './src/help.js';
 import { trackRoutes, recordView } from './src/analytics.js';
+import { unsubscribeRoutes } from './src/winback.js';
 
 export const app = express();
 app.disable('x-powered-by');
@@ -100,6 +101,7 @@ app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send(`<?xml v
 // Help centre: plain pages Google can read.
 const sendHelp = (res, html, status = 200) => res.status(status).set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=600' }).send(html);
 const helpView = (req, p) => { try { recordView(req, { path: p, ref: req.get('referer'), entry: true }); } catch { /* never break the page */ } };
+app.use(unsubscribeRoutes); // /unsubscribe?t=… from reminder emails
 app.get('/help', (req, res) => { helpView(req, 'help'); sendHelp(res, helpIndexPage()); });
 app.get('/help/:slug', (req, res) => { const html = helpArticlePage(req.params.slug); if (html) helpView(req, `help/${req.params.slug}`); return html ? sendHelp(res, html) : sendHelp(res, helpIndexPage(), 404); });
 app.get('/favicon.ico', (_req, res) => res.set('Cache-Control', 'public, max-age=86400').sendFile(path.join(publicDir, 'icons', 'icon-192.png')));

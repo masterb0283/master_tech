@@ -28,10 +28,12 @@ router.patch('/me', (req, res) => {
   res.json({ user: publicUser(getUser(req.user.id)) });
 });
 
-/** Notification preferences: { emailReceipts: boolean } */
+/** Notification preferences: { emailReceipts?: boolean, emailReminders?: boolean } */
 router.patch('/me/preferences', (req, res) => {
-  if (typeof req.body?.emailReceipts !== 'boolean') throw bad('Choose on or off.', 'emailReceipts');
-  run('UPDATE users SET email_receipts = ? WHERE id = ?', req.body.emailReceipts ? 1 : 0, req.user.id);
+  const b = req.body || {};
+  if (typeof b.emailReceipts !== 'boolean' && typeof b.emailReminders !== 'boolean') throw bad('Choose on or off.', 'emailReceipts');
+  if (typeof b.emailReceipts === 'boolean') run('UPDATE users SET email_receipts = ? WHERE id = ?', b.emailReceipts ? 1 : 0, req.user.id);
+  if (typeof b.emailReminders === 'boolean') run('UPDATE users SET email_reminders = ? WHERE id = ?', b.emailReminders ? 1 : 0, req.user.id);
   res.json({ user: publicUser(getUser(req.user.id)) });
 });
 
