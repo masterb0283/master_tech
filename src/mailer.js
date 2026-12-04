@@ -202,8 +202,8 @@ export function mailWinback(to, { name, days, balance, dataFrom, unsubscribe }) 
   const naira = n => '₦' + Number(n).toLocaleString('en-NG', { maximumFractionDigits: 2 });
   const lines = [
     balance > 0 ? `You still have ${naira(balance)} in your wallet, ready to use.` : null,
-    dataFrom ? `1GB data from ${naira(dataFrom)} on all networks.` : null,
-    'Airtime, electricity tokens, cable TV and exam PINs in seconds, any time of day.',
+    dataFrom ? `1GB data from just ${naira(dataFrom)}.` : null,
+    'Data and airtime for MTN, Airtel, Glo and 9mobile, plus electricity tokens, cable TV and exam PINs, in seconds, any time of day.',
   ].filter(Boolean);
   const link = `${config.publicUrl}/#app`;
   return sendMail({

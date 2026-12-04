@@ -794,7 +794,7 @@ function openLegal(type) {
       ${CFG.demoMode ? '<p><strong>Demo mode.</strong> This deployment simulates payments and deliveries.</p>' : ''}`
     : `
       <p><strong>What we store.</strong> Your name, email, phone number, saved beneficiaries and transaction history. If you sell airtime or withdraw, also the bank account you choose for payouts (and, for airtime sales, the SIM’s registered name). To help us improve the site we count page visits on our own server, without cookies and without third-party trackers; visitor counts can’t be used to follow you from day to day.</p>
-      <p><strong>Emails we send.</strong> Security emails (codes, sign-in alerts) always. Receipts and account updates, and an occasional reminder if you haven’t bought anything for a few days; you can turn either off under Settings, and every reminder has an unsubscribe link. We never sell or share your email.</p>
+      <p><strong>Emails we send.</strong> Security emails (codes, sign-in alerts) always. Receipts and account updates, and an occasional reminder if you haven’t bought anything for a few days; you can turn either off under Profile &amp; settings, and every reminder has an unsubscribe link. We never sell or share your email.</p>
       <p><strong>Payments.</strong> Card and bank payments are handled by Paystack. We never see or store your card details.</p>
       <p><strong>Chat assistant.</strong> Messages you send to the chat assistant, with your balance and recent orders so it can help you, are processed by our AI service provider. Don’t share passwords or PINs in the chat.</p>
       <p><strong>Security.</strong> Passwords and transaction PINs are stored as salted one-way hashes, never in plain text.</p>

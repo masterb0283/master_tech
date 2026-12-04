@@ -110,3 +110,20 @@ test('the owner can turn reminders off or change the days', async () => {
   assert.deepEqual([info.settings.alerts.winback, info.settings.alerts.winbackDays], [false, 7]);
   assert.equal(typeof info.info.winback.due, 'number');
 });
+
+test('if the mail service refuses (e.g. daily limit), nobody is marked as reminded, so they get it later', async () => {
+  const config = (await import('../src/config.js')).default;
+  const realFetch = globalThis.fetch, saved = { ...config.mail };
+  config.alerts.winback = true; config.alerts.winbackDays = 3;
+  run('UPDATE users SET winback_at = NULL, email_reminders = 1');
+  Object.assign(config.mail, { provider: 'brevo', brevoKey: 'test-key' });
+  let calls = 0;
+  globalThis.fetch = async (url, opts) => String(url).includes('api.brevo.com') ? (calls++, new Response('{"message":"daily limit"}', { status: 429 })) : realFetch(url, opts);
+  const realErr = console.error; console.error = () => {};
+  try {
+    assert.equal((await sendWinbacks({ force: true })).sent, 0);
+    assert.equal(calls, 1, 'stops after the first refusal');
+    assert.equal(get('SELECT COUNT(*) AS n FROM users WHERE winback_at IS NOT NULL').n, 0);
+  } finally { globalThis.fetch = realFetch; Object.assign(config.mail, saved); console.error = realErr; }
+  assert.ok((await sendWinbacks({ force: true })).sent > 0, 'sent once the mail service works again');
+});
