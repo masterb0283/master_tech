@@ -27,8 +27,10 @@ const FAILED = new Set(['ORDER_ERROR', 'ORDER_CANCELLED', 'ORDER_REFUNDED']);
 // Error codes ClubKonnect itself retries (money held, may still go through): treat as "unknown", not failed.
 const RETRIED = new Set(['INSUFFICIENT_APIAMOUNT']);
 
+/** ClubKonnect writes money with thousands commas ("4,869.36"); Number() alone would give NaN. */
+export const ckNumber = v => { const n = Number(String(v ?? '').replace(/[,\s₦]/g, '')); return String(v ?? '').trim() !== '' && Number.isFinite(n) ? n : NaN; };
 /** What ClubKonnect charged for an order (₦), when its reply says. */
-const chargedOf = d => { const n = Number(d.amountcharged); return Number.isFinite(n) && n > 0 ? n : undefined; };
+const chargedOf = d => { const n = ckNumber(d.amountcharged); return Number.isFinite(n) && n > 0 ? n : undefined; };
 const lower = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k.toLowerCase(), v]));
 
 /** One API call. Network problems and 5xx are "unknown"; anything else returns the parsed JSON (keys lower-cased). */
@@ -176,7 +178,7 @@ export default {
   async payElectricity({ disco, type, meter, amount, phone, ref }) {
     const d = await placeAndWait('APIElectricityV1.asp', { ElectricCompany: DISCO_CODES[disco], MeterType: type === 'postpaid' ? '02' : '01', MeterNo: meter, Amount: amount, PhoneNo: phone }, ref);
     const token = String(d.metertoken || d.token || '').trim();
-    return { providerRef: d.orderid, cost: chargedOf(d), ...(type === 'prepaid' && token ? { token, units: d.units ? Number(d.units) : undefined } : {}) };
+    return { providerRef: d.orderid, cost: chargedOf(d), ...(type === 'prepaid' && token ? { token, units: d.units ? (Number.isFinite(ckNumber(d.units)) ? ckNumber(d.units) : undefined) : undefined } : {}) };
   },
 
   async payCable({ provider, iuc, packageName, packageCode, phone, ref }) {
@@ -250,7 +252,8 @@ export default {
   /** Wallet balance on ClubKonnect (₦), for the admin panel. */
   async balance() {
     const d = await ckCall('APIWalletBalanceV1.asp', {}, { timeoutMs: 15_000 });
-    if (d.balance === undefined) throw new Error(String(d.status || 'Could not read the ClubKonnect balance'));
-    return Number(d.balance);
+    const n = ckNumber(d.balance);
+    if (!Number.isFinite(n)) throw new Error(String(d.status || 'Could not read the ClubKonnect balance'));
+    return n;
   },
 };

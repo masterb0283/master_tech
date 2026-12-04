@@ -48,7 +48,7 @@ globalThis.fetch = async (url, opts) => {
   if (ep === 'APIWAECPackagesV2.asp') return json({ EXAM_TYPE: [{ PRODUCT_CODE: 'waecdirect', PRODUCT_DESCRIPTION: 'WAEC Result Checker PIN', PRODUCT_AMOUNT: '5350.00' }] });
   if (ep === 'APIJAMBPackagesV2.asp') return json({ EXAM_TYPE: [] });
   if (ep === 'APIEPINDiscountV2.asp') return json({ MOBILE_NETWORK: { MTN: [{ ID: '01', PRODUCT_DISCOUNT_AMOUNT: '0.97', PRODUCT_DISCOUNT: '3%' }], Glo: [{ ID: '02', PRODUCT_DISCOUNT_AMOUNT: '0.98', PRODUCT_DISCOUNT: '2%' }] } });
-  if (ep === 'APIWalletBalanceV1.asp') return json({ date: 'x', id: 'CKTEST1', balance: '12345.50' });
+  if (ep === 'APIWalletBalanceV1.asp') return json({ date: 'x', id: 'CKTEST1', balance: '12,345.50' }); // real replies use thousands commas
   if (ep === 'APIVerifyElectricityV1.asp') return json({ customer_name: p.MeterNo.startsWith('000') ? 'INVALID_METERNO' : 'ADEBAYO OGUNLEYE' });
   if (ep === 'APIVerifyCableTVV1.asp') return json({ customer_name: 'CHIOMA EZE' });
   if (ep === 'APIVerifyBettingV1.asp') return json({ customer_name: p.CustomerID === '999' ? 'Error, Invalid Customer ID' : 'BALOGUN SUNDAY (BKwise)' });
@@ -62,7 +62,7 @@ globalThis.fetch = async (url, opts) => {
 const { app } = await import('../server.js');
 const { checkPendingOrders } = await import('../src/pending.js');
 const { parsePlanName, sellingPrice } = await import('../src/providers/clubkonnectSync.js');
-const { parseCards } = await import('../src/providers/clubkonnect.js');
+const { parseCards, ckNumber } = await import('../src/providers/clubkonnect.js');
 
 let server, base;
 after(() => { server.close(); globalThis.fetch = realFetch; console.log = realLog; console.error = realErr; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows */ } });
@@ -306,4 +306,11 @@ test('price protection: raised costs never leave a plan selling at a loss; dropp
   run(`UPDATE plans SET active = 1 WHERE provider_code = '4'`);
   const again = await checkPrices({ mode: 'raise', email: false });
   assert.equal(again.raised.length + again.losing.length, 0, 'nothing left to fix');
+});
+
+test('the ClubKonnect balance is read even with thousands commas', async () => {
+  assert.equal(ckNumber('4,869.36'), 4869.36);
+  assert.ok(Number.isNaN(ckNumber('')));
+  const ck = (await import('../src/providers/clubkonnect.js')).default;
+  assert.equal(await ck.balance(), 12345.5);
 });

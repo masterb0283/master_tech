@@ -2771,7 +2771,7 @@ function investTermsHTML(cfg) {
   return `<ol class="terms-list">
     <li><strong>What this is.</strong> You move money from your ${brandHTML()} wallet into a plan for a fixed period. At the end, the money and a fixed profit (up to ${pctTxt(best)}, shown before you confirm) are paid back into your wallet automatically.</li>
     <li><strong>The profit is fixed when you start.</strong> It does not go up or down during the plan. Rates for new plans may change; plans already running keep their rate.</li>
-    <li><strong>Not a bank deposit, not shares.</strong> Plans are not bank deposits and are not insured by the NDIC. They do not give you shares in, or ownership of, ${brandHTML()}. The profit is paid by ${brandHTML()} from its business.</li>
+    <li><strong>Not a bank deposit, not shares.</strong> Plans are not bank deposits. They do not give you shares in, or ownership of, ${brandHTML()}. The profit is paid by ${brandHTML()} from its business.</li>
     <li><strong>Risk.</strong> Like any business, ${brandHTML()} could face problems that delay or prevent payment. Only put in money you can afford to set aside for the whole period.</li>
     <li><strong>Getting your money early.</strong> ${cfg.allowEarlyWithdrawal ? 'You can withdraw before the end of the period, but you get back only the amount you put in, without the profit.' : 'Your money is locked until the end of the period and cannot be withdrawn early.'}</li>
     <li><strong>Limits.</strong> Each plan is from ${fmt(cfg.minAmount)} to ${fmt(cfg.maxAmount)}. Payouts go to your ${brandHTML()} wallet only.</li>
