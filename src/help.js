@@ -112,7 +112,7 @@ table{width:100%;border-collapse:collapse;margin:1rem 0}th,td{text-align:left;pa
 .list a{display:block;padding:.65rem 0;border-bottom:1px solid var(--border);text-decoration:none;color:var(--text);font-weight:600}.list a small{display:block;color:var(--text-2);font-weight:400;font-size:.86rem}
 .more{margin-top:1.6rem}.more a{display:block;margin:.3rem 0}footer{color:var(--text-3);font-size:.85rem;text-align:center;padding:2rem 16px}`;
 
-function shell({ title, desc, path, body, ld }) {
+export function shell({ title, desc, path, body, ld }) {
   const url = config.publicUrl + path;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><meta name="description" content="${esc(desc)}"><link rel="canonical" href="${esc(url)}">

@@ -1,7 +1,7 @@
 // Master VTU service worker: makes the app installable and lets the shell open offline.
 // Network-first for everything, so users always get the latest version when online.
 // API calls (/api/*) are never cached: balances and orders must always be live.
-const CACHE = 'mt-shell-v5';
+const CACHE = 'mt-shell-v6';
 const SHELL = ['/', '/styles.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png', '/vendor/fontawesome/css/all.min.css', '/vendor/fonts/fonts.css'];
 
 self.addEventListener('install', e => {
@@ -19,6 +19,8 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   // Help pages and the reseller API are separate pages: never cache them as the app shell.
   if (req.method !== 'GET' || url.origin !== self.location.origin || /^\/(api|v1|help)(\/|$)/.test(url.pathname)) return;
+  // Only the app itself (/) is kept as the offline page; price pages, unsubscribe etc. are separate pages.
+  if (req.mode === 'navigate' && url.pathname !== '/' && url.pathname !== '/index.html') return;
   e.respondWith(
     fetch(req)
       .then(res => {

@@ -31,6 +31,7 @@ import { processJobs } from './src/bulk.js';
 import withdrawRoutes from './src/routes/withdraw.js';
 import resellerApi, { keyRoutes } from './src/routes/reseller.js';
 import { helpIndexPage, helpArticlePage, helpSlugs } from './src/help.js';
+import { seoPage, seoSlugs, seoLinksHTML } from './src/seoPages.js';
 import { trackRoutes, recordView } from './src/analytics.js';
 import { unsubscribeRoutes } from './src/winback.js';
 
@@ -84,7 +85,7 @@ let pageCache = null;
 function renderPage() {
   if (pageCache && config.isProd) return pageCache;
   const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
-  const url = config.publicUrl, title = `${config.brand} — Cheap Data, Airtime, Electricity & Cable TV`;
+  const url = config.publicUrl, title = `${config.brand} — Cheap Data, Airtime, Electricity & Cable TV in Nigeria`;
   const desc = 'Buy cheap data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity and DStv/GOtv bills, get exam PINs and fund betting in seconds. Instant delivery, automatic refunds.';
   const org = { '@context': 'https://schema.org', '@type': 'Organization', name: config.brand, url, logo: `${url}/icons/icon-512.png`,
     contactPoint: { '@type': 'ContactPoint', telephone: config.support.phone, email: config.support.email, contactType: 'customer support', areaServed: 'NG' } };
@@ -97,8 +98,15 @@ function renderPage() {
     '<meta name="twitter:card" content="summary_large_image">', `<meta name="twitter:title" content="${escAttr(title)}">`,
     `<meta name="twitter:description" content="${escAttr(desc)}">`, `<meta name="twitter:image" content="${escAttr(url)}/images/og-image.jpg">`,
     `<script type="application/ld+json">${JSON.stringify(org).replace(/</g, '\\u003c')}</script>`,
+    `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'WebSite', name: config.brand, url: url + '/' }).replace(/</g, '\\u003c')}</script>`,
   ].join('\n');
-  pageCache = html.replace('</head>', `${tags}\n</head>`);
+  // The real <title> and description (index.html has short placeholders), plus plain links in the page body so
+  // search engines can reach the price pages; the app replaces them with the full home page as soon as it loads.
+  pageCache = html
+    .replace(/<title>[^<]*<\/title>/, `<title>${escAttr(title)}</title>`)
+    .replace(/<meta name="description" content="[^"]*">/, `<meta name="description" content="${escAttr(desc)}">`)
+    .replace('<main id="siteMain"></main>', `<main id="siteMain">${seoLinksHTML()}</main>`)
+    .replace('</head>', `${tags}\n</head>`);
   return pageCache;
 }
 const sendPage = (_req, res) => res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }).send(renderPage());
@@ -106,6 +114,7 @@ app.get('/', sendPage);
 app.get('/index.html', sendPage);
 app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${config.publicUrl}/sitemap.xml\n`));
 app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${escAttr(config.publicUrl)}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`
+  + seoSlugs().map(p => `<url><loc>${escAttr(config.publicUrl)}/${p}</loc><lastmod>${new Date().toISOString().slice(0, 10)}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`).join('')
   + ['help', ...helpSlugs().map(s => `help/${s}`)].map(p => `<url><loc>${escAttr(config.publicUrl)}/${p}</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`).join('') + '</urlset>\n'));
 // Help centre: plain pages Google can read.
 const sendHelp = (res, html, status = 200) => res.status(status).set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=600' }).send(html);
@@ -113,6 +122,13 @@ const helpView = (req, p) => { try { recordView(req, { path: p, ref: req.get('re
 app.use(unsubscribeRoutes); // /unsubscribe?t=… from reminder emails
 app.get('/help', (req, res) => { helpView(req, 'help'); sendHelp(res, helpIndexPage()); });
 app.get('/help/:slug', (req, res) => { const html = helpArticlePage(req.params.slug); if (html) helpView(req, `help/${req.params.slug}`); return html ? sendHelp(res, html) : sendHelp(res, helpIndexPage(), 404); });
+// Price pages (src/seoPages.js): /mtn-data-plans, /buy-airtime, … with today's live prices.
+app.get('/:slug', (req, res, next) => {
+  const html = seoPage(req.params.slug);
+  if (!html) return next();
+  helpView(req, req.params.slug);
+  res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=600' }).send(html);
+});
 app.get('/favicon.ico', (_req, res) => res.set('Cache-Control', 'public, max-age=86400').sendFile(path.join(publicDir, 'icons', 'icon-192.png')));
 
 app.use(express.static(publicDir, {
