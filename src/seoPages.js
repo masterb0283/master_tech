@@ -98,7 +98,7 @@ function dataHub() {
     desc: `Compare today's data prices for MTN, Airtel, Glo and 9mobile, buy airtime at a discount, and pay electricity, DStv, GOtv and exam PINs on ${config.brand}.`,
     lead: `Live prices on ${esc(config.brand)}, updated ${esc(today())}. Tap a network for its full list.`,
     body: `<table><thead><tr><th>Network</th><th>1GB from</th><th>Plans</th></tr></thead><tbody>${rows}</tbody></table>
-      <p>Also on ${esc(config.brand)}: <a href="/buy-airtime">airtime at ${airtimeDiscount(null) * 100}% off</a>, <a href="/pay-electricity-bill">electricity tokens</a>, <a href="/cable-tv-subscription">DStv, GOtv &amp; StarTimes</a> and <a href="/exam-pins">exam PINs</a>.</p>`
+      <p>Also on ${esc(config.brand)}: <a href="/buy-airtime">${airtimeDiscount(null) > 0 ? `airtime at ${Math.round(airtimeDiscount(null) * 1000) / 10}% off` : 'cheap airtime'}</a>, <a href="/pay-electricity-bill">electricity tokens</a>, <a href="/cable-tv-subscription">DStv, GOtv &amp; StarTimes</a> and <a href="/exam-pins">exam PINs</a>.</p>`
       + btn('/#signup', 'Create a free account'),
     faqs: COMMON_FAQS,
   });
