@@ -32,6 +32,7 @@ import withdrawRoutes from './src/routes/withdraw.js';
 import resellerApi, { keyRoutes } from './src/routes/reseller.js';
 import { helpIndexPage, helpArticlePage, helpSlugs } from './src/help.js';
 import { seoPage, seoSlugs, seoLinksHTML } from './src/seoPages.js';
+import { indexNowKey, submitIndexNow } from './src/indexNow.js';
 import { trackRoutes, recordView } from './src/analytics.js';
 import { unsubscribeRoutes } from './src/winback.js';
 
@@ -124,6 +125,7 @@ app.get('/help', (req, res) => { helpView(req, 'help'); sendHelp(res, helpIndexP
 app.get('/help/:slug', (req, res) => { const html = helpArticlePage(req.params.slug); if (html) helpView(req, `help/${req.params.slug}`); return html ? sendHelp(res, html) : sendHelp(res, helpIndexPage(), 404); });
 // Price pages (src/seoPages.js): /mtn-data-plans, /buy-airtime, … with today's live prices.
 app.get('/:slug', (req, res, next) => {
+  if (req.params.slug === `${indexNowKey()}.txt`) return res.type('text/plain').send(indexNowKey()); // proves to Bing we own the site
   const html = seoPage(req.params.slug);
   if (!html) return next();
   helpView(req, req.params.slug);
@@ -170,6 +172,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(config.roo
   startPendingChecker(); // finishes orders the provider confirms late
   startPaymentReconciler(); // confirms Paystack payments whose customer never came back to the site
   startAlerts(); // low provider balance alert + daily summary email to the owner
+  setTimeout(() => submitIndexNow(), 60_000).unref(); // tell Bing about the pages (at most once a day)
+  setInterval(() => submitIndexNow(), 6 * 3600_000).unref();
   processJobs(performPurchase).catch(err => console.error('[bulk]', err.message)); // finish bulk orders interrupted by a restart
   setInterval(() => runDueSchedules(performPurchase).catch(err => console.error('[schedules]', err.message)), 5 * 60_000).unref(); // auto top-ups
   const server = app.listen(config.port, () => {

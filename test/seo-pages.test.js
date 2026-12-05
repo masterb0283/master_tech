@@ -57,3 +57,14 @@ test('unknown addresses still open the app, not an error', async () => {
   assert.match(html, /id="siteMain"/);
   assert.equal((await page('/styles.css')).status, 200, 'files are not mistaken for price pages');
 });
+
+test('IndexNow: the key file proves ownership; nothing is sent from tests', async () => {
+  const { indexNowKey, submitIndexNow, siteUrls } = await import('../src/indexNow.js');
+  const key = indexNowKey();
+  assert.match(key, /^[0-9a-f]{32}$/);
+  const r = await fetch(`${base}/${key}.txt`);
+  assert.equal(await r.text(), key);
+  assert.equal((await fetch(`${base}/wrongkey.txt`)).headers.get('content-type')?.includes('text/plain'), false);
+  assert.ok(siteUrls().includes('https://shop.example/mtn-data-plans'));
+  assert.equal((await submitIndexNow({ force: true })).sent, false, 'never from tests or non-live addresses');
+});
