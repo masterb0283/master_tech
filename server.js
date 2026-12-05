@@ -38,6 +38,15 @@ export const app = express();
 app.disable('x-powered-by');
 if (config.trustProxy) app.set('trust proxy', 1);
 
+// Moved to your own domain (PUBLIC_URL)? Pages opened on the old Railway address are sent there. The API (/api, /v1)
+// is never redirected, so Paystack webhooks and reseller calls to the old address keep working.
+const ownHost = (() => { try { return new URL(config.publicUrl).hostname; } catch { return ''; } })();
+app.use((req, res, next) => {
+  if ((req.method === 'GET' || req.method === 'HEAD') && ownHost && !ownHost.endsWith('.up.railway.app') && req.hostname?.endsWith('.up.railway.app')
+    && !req.path.startsWith('/api/') && !req.path.startsWith('/v1')) return res.redirect(302, config.publicUrl + req.originalUrl);
+  next();
+});
+
 app.use(securityHeaders);
 app.use(express.json({ limit: '100kb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
 
