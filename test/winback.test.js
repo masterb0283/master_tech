@@ -127,3 +127,41 @@ test('if the mail service refuses (e.g. daily limit), nobody is marked as remind
   } finally { globalThis.fetch = realFetch; Object.assign(config.mail, saved); console.error = realErr; }
   assert.ok((await sendWinbacks({ force: true })).sent > 0, 'sent once the mail service works again');
 });
+
+test('with approval on, nothing goes out by itself; the owner previews, sends or skips', async () => {
+  const config = (await import('../src/config.js')).default;
+  assert.equal(config.alerts.winbackApproval, true, 'approval is on by default');
+  config.alerts.winback = true; config.alerts.winbackDays = 3;
+  run('UPDATE users SET winback_at = NULL, email_reminders = 1');
+  run('UPDATE users SET created_at = ?', daysAgo(10));
+  run(`UPDATE transactions SET created_at = ?`, daysAgo(5));
+  mails.length = 0;
+  assert.deepEqual(await sendWinbacks(), { sent: 0, waiting: true }, 'the 10-minute timer waits for approval');
+  assert.equal(mails.length, 0);
+
+  assert.equal((await ada('/admin/reminders')).status, 403, 'customers can’t see the list');
+  const list = (await owner('/admin/reminders')).data;
+  const names = list.waiting.map(w => w.name).sort();
+  assert.deepEqual(names, ['Ada Okafor', 'Bola Ade', 'Chidi Eze']);
+  assert.ok((await owner('/admin/overview')).data.remindersWaiting >= 3);
+
+  const ada1 = list.waiting.find(w => w.name === 'Ada Okafor');
+  const pv = (await owner(`/admin/reminders/${ada1.id}/preview`)).data;
+  assert.equal(pv.to, 'ada@wb.test');
+  assert.match(pv.subject, /^Ada, /);
+  assert.match(pv.html, /Buy now/);
+  assert.equal(mails.length, 0, 'previewing sends nothing');
+  assert.equal(get('SELECT winback_at FROM users WHERE id = ?', ada1.id).winback_at, null, 'previewing doesn’t mark them');
+
+  const bola1 = list.waiting.find(w => w.name === 'Bola Ade'), chidi1 = list.waiting.find(w => w.name === 'Chidi Eze');
+  assert.equal((await owner('/admin/reminders/send', { method: 'POST', body: { ids: [] } })).data.field, 'ids');
+  const sent = (await owner('/admin/reminders/send', { method: 'POST', body: { ids: [ada1.id, bola1.id] } })).data;
+  assert.equal(sent.sent, 2);
+  assert.equal(mailsTo('ada@wb.test').length > 0 && mailsTo('bola@wb.test').length > 0, true);
+  assert.equal(mailsTo('chidi@wb.test').length, 0, 'only the ones approved');
+  assert.equal((await owner('/admin/reminders/send', { method: 'POST', body: { ids: [ada1.id] } })).data.sent, 0, 'never twice');
+
+  assert.equal((await owner('/admin/reminders/skip', { method: 'POST', body: { ids: [chidi1.id] } })).data.skipped, 1);
+  assert.equal(mailsTo('chidi@wb.test').length, 0, 'skipping sends nothing');
+  assert.equal((await owner('/admin/reminders')).data.waiting.length, 0);
+});

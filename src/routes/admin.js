@@ -18,7 +18,7 @@ import { moneyReport, moneyNow } from '../finance.js';
 import { mailIsLive, mailSaleUpdate, mailTicketReply } from '../mailer.js';
 import { publicTicket } from './support.js';
 import { checkProviderBalance, sendDailyReport } from '../alerts.js';
-import { dueForReminder, sendWinbacks } from '../winback.js';
+import { dueForReminder, sendWinbacks, remindersWaiting, reminderPreview, skipReminders } from '../winback.js';
 import { checkPrices, lastPriceCheck } from '../priceGuard.js';
 import { emailBackup, backupPassword } from '../backupMail.js';
 import { publicSale } from './sell.js';
@@ -57,6 +57,7 @@ router.get('/overview', (_req, res) => {
     pendingSales: get(`SELECT COUNT(*) AS n FROM airtime_sales WHERE status IN ('pending','approved')`).n,
     openTickets: get(`SELECT COUNT(*) AS n FROM tickets WHERE status = 'open'`).n,
     pendingWithdrawals: get(`SELECT COUNT(*) AS n FROM withdrawals WHERE status = 'pending'`).n,
+    remindersWaiting: config.alerts.winback && config.alerts.winbackApproval ? dueForReminder(config.alerts.winbackDays || 3, 100_000).length : 0,
     savings: savingsTotals(),
     rewards: rewardsTotals(),
     bySvc,
@@ -153,13 +154,37 @@ router.post('/telegram/test', requireOwner, async (req, res) => {
 });
 router.delete('/telegram', requireOwner, (req, res) => { unlinkTelegram(); audit(req, 'telegram.unlink'); res.json({ telegram: publicTelegram() }); });
 
+/* ---------------- Reminder emails waiting for approval (src/winback.js) ---------------- */
+router.get('/reminders', (_req, res) => res.json({
+  enabled: config.alerts.winback, approval: config.alerts.winbackApproval, days: config.alerts.winbackDays, mailLive: mailIsLive(),
+  waiting: remindersWaiting(),
+  recent: all(`SELECT name, email, winback_at AS at FROM users WHERE winback_at IS NOT NULL ORDER BY winback_at DESC LIMIT 15`),
+}));
+router.get('/reminders/:id/preview', (req, res) => {
+  const p = reminderPreview(req.params.id);
+  if (!p) throw new HttpError(404, 'Customer not found.');
+  res.json(p);
+});
+const reminderIds = b => { const ids = b?.ids; if (!Array.isArray(ids) || !ids.length || ids.length > 1000 || ids.some(x => typeof x !== 'string')) throw bad('Choose at least one customer.', 'ids'); return ids; };
+router.post('/reminders/send', async (req, res) => {
+  const ids = reminderIds(req.body);
+  if (!config.alerts.winback) throw new HttpError(400, 'Reminder emails are turned off in Settings › Alerts & emails.');
+  const r = await sendWinbacks({ ids });
+  audit(req, 'reminders.send', null, { asked: ids.length, sent: r.sent });
+  res.json({ ...r, mailLive: mailIsLive() });
+});
+router.post('/reminders/skip', (req, res) => {
+  const r = skipReminders(reminderIds(req.body));
+  audit(req, 'reminders.skip', null, { skipped: r.skipped });
+  res.json(r);
+});
+
 /* ---------------- Alerts: test them from the admin panel ---------------- */
 router.post('/alerts/test', async (req, res) => {
   const what = req.body?.what;
   if (what === 'balance') return res.json({ result: await checkProviderBalance({ force: true }), to: config.adminEmail, mailLive: mailIsLive() });
   if (what === 'report') return res.json({ result: await sendDailyReport({ force: true }), to: config.adminEmail, mailLive: mailIsLive() });
   if (what === 'prices') { const result = await checkPrices({ mode: config.alerts.priceGuard === 'off' ? 'alert' : config.alerts.priceGuard }); audit(req, 'prices.check', null, { raised: result.raised?.length, hidden: result.hidden?.length }); return res.json({ result }); }
-  if (what === 'winback') { const result = await sendWinbacks({ force: true }); audit(req, 'winback.send', null, { sent: result.sent }); return res.json({ result, mailLive: mailIsLive() }); }
   if (what === 'backup') { const result = await emailBackup(); audit(req, 'backup.email', null, { sent: result.sent }); return res.json({ result, to: config.adminEmail, mailLive: mailIsLive() }); }
   throw bad('Choose what to test.', 'what');
 });

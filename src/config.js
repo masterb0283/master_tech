@@ -137,6 +137,7 @@ const config = {
     emailBackup: bool(env.EMAIL_BACKUP, true),     // email the owner an encrypted database backup every night
     winback: bool(env.WINBACK_EMAILS, true),        // remind customers who haven't bought anything for a while
     winbackDays: num(env.WINBACK_DAYS, 3),          // ...after this many days
+    winbackApproval: bool(env.WINBACK_APPROVAL, true), // they wait in Admin › Reminders until the owner approves them
   },
   assistantEnabled: true,
   ai: {

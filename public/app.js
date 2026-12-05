@@ -2162,6 +2162,65 @@ async function adminWithdrawals(isStale) {
   });
 }
 
+async function adminReminders(isStale) {
+  const d = await api('/admin/reminders');
+  if (isStale()) return;
+  const ago = v => { const n = Math.floor((Date.now() - Date.parse(v)) / 86_400_000); return n <= 0 ? 'today' : n === 1 ? '1 day ago' : `${n} days ago`; };
+  const status = !d.enabled ? '<div class="notice"><i class="fa-solid fa-circle-info"></i> Reminder emails are turned <b>off</b>. Turn them on in <a href="#admin/settings">Settings › Alerts & emails</a>.</div>'
+    : d.approval ? `<p class="faint" style="font-size:.85rem;margin:0 0 1rem">Customers who haven’t bought anything for <b>${d.days} days</b> wait here. Nothing is sent until you approve it. Tap <b>See email</b> to read exactly what they’ll get.</p>`
+    : `<div class="notice"><i class="fa-solid fa-circle-info"></i> Approval is off, so reminders are sent automatically in the daytime. To approve each one first, tick it in <a href="#admin/settings">Settings › Alerts & emails</a>.</div>`;
+  $('#adminBody').innerHTML = `${status}
+    <div class="card pad"><div class="card-head"><h3>Waiting for approval</h3><span class="pill neutral">${d.waiting.length}</span></div>
+    ${d.waiting.length ? `<label class="check" style="margin:.2rem 0 .6rem"><input type="checkbox" id="rmAll"> <b>Select all</b></label>
+      <div class="ticket-list" id="rmList">${d.waiting.map(w => `<div class="ticket" style="display:flex;gap:.7rem;align-items:flex-start">
+        <input type="checkbox" data-rm="${esc(w.id)}" aria-label="Select ${esc(w.name)}" style="margin-top:.3rem;width:1.1rem;height:1.1rem;flex:none">
+        <div style="flex:1;min-width:0"><div class="ticket-top"><div><strong>${esc(w.name)}</strong>${w.tier === 'agent' ? ' <span class="pill neutral">Agent</span>' : ''}<small>${esc(w.email)} · ${esc(w.phone)}</small></div><span class="pill ${w.balance > 0 ? 'success' : 'neutral'}" style="margin-left:auto;flex:none" title="Wallet balance">${fmt2(w.balance)}</span></div>
+        <div class="ticket-txn">${w.neverBought ? `Signed up ${esc(ago(w.lastBuy))}, never bought` : `Last bought ${esc(ago(w.lastBuy))}`} · <button class="btn btn-ghost btn-sm" data-pv="${esc(w.id)}" style="padding:.2rem .6rem"><i class="fa-regular fa-eye"></i> See email</button></div></div></div>`).join('')}</div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem"><button class="btn btn-primary" id="rmSend" disabled><i class="fa-solid fa-paper-plane"></i> Send to selected</button><button class="btn btn-ghost" id="rmSkip" disabled>Skip selected</button></div>
+      <p class="faint" style="font-size:.78rem;margin-top:.6rem">Skip = no email this time; they come back here if they buy again and go quiet again.${d.mailLive ? '' : ' Email isn’t set up, so sent emails are only printed in the server log.'}</p>`
+      : emptyState('fa-envelope-open-text', 'No one is waiting', `Customers appear here after ${d.days} days without buying.`)}
+    </div>
+    ${d.recent.length ? `<div class="card pad" style="margin-top:1rem"><div class="card-head"><h3>Recently reminded or skipped</h3></div><div class="ticket-list">${d.recent.map(r => `<div class="ticket"><div class="ticket-top"><div><strong>${esc(r.name)}</strong><small>${esc(r.email)}</small></div><span class="faint" style="font-size:.8rem">${esc(timeAgo(r.at))}</span></div></div>`).join('')}</div></div>` : ''}`;
+  const body = $('#adminBody');
+  const boxes = () => [...body.querySelectorAll('[data-rm]')];
+  const picked = () => boxes().filter(c => c.checked).map(c => c.dataset.rm);
+  const sync = () => {
+    const n = picked().length, send = $('#rmSend'), skip = $('#rmSkip'), all = $('#rmAll');
+    if (!send) return;
+    send.disabled = skip.disabled = !n;
+    send.innerHTML = `<i class="fa-solid fa-paper-plane"></i> Send to ${n ? n + ' selected' : 'selected'}`;
+    if (all) all.checked = n > 0 && n === boxes().length;
+  };
+  async function act(kind, ids) {
+    try {
+      const r = await api('/admin/reminders/' + kind, { method: 'POST', body: { ids } });
+      if (kind === 'skip') toast(`Skipped ${r.skipped}.`);
+      else if (r.error) toast(`Sent ${r.sent}, then the email service refused: ${r.error}`, 'error');
+      else toast(`${r.sent} reminder${r.sent === 1 ? '' : 's'} ${r.mailLive ? 'sent' : 'printed in the server log'}.`);
+      render();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+  body.addEventListener('change', e => { if (e.target.id === 'rmAll') boxes().forEach(c => { c.checked = e.target.checked; }); sync(); });
+  body.addEventListener('click', async e => {
+    const pv = e.target.closest('[data-pv]');
+    if (pv) {
+      setBusy(pv, true, '…');
+      try {
+        const p = await api(`/admin/reminders/${encodeURIComponent(pv.dataset.pv)}/preview`);
+        const box = openModal(`<h3>Email preview</h3><p class="faint" style="font-size:.82rem;margin:.3rem 0 .2rem">To: ${esc(p.to)}</p><p style="font-weight:700;margin:0 0 .7rem">${esc(p.subject)}</p>
+          <iframe sandbox title="Email preview" style="width:100%;height:62vh;border:1px solid var(--border);border-radius:12px;background:#EEF0F4"></iframe>
+          <div style="display:flex;gap:.5rem;margin-top:.8rem"><button class="btn btn-primary" id="pvSend" style="flex:1"><i class="fa-solid fa-paper-plane"></i> Send this one</button><button class="btn btn-ghost" data-close>Close</button></div>`);
+        box.querySelector('iframe').srcdoc = p.html;
+        box.querySelector('#pvSend').addEventListener('click', async ev => { setBusy(ev.currentTarget, true, 'Sending…'); closeModal(); await act('send', [pv.dataset.pv]); });
+      } catch (err) { toast(err.message, 'error'); }
+      setBusy(pv, false);
+      return;
+    }
+    if (e.target.closest('#rmSend')) { const ids = picked(); if (ids.length && await confirmDialog({ title: `Send ${ids.length} reminder email${ids.length === 1 ? '' : 's'}?`, message: 'They go out now.', okText: 'Send' })) await act('send', ids); }
+    if (e.target.closest('#rmSkip')) { const ids = picked(); if (ids.length) await act('skip', ids); }
+  });
+}
+
 /* =====================================================================
    AUTO TOP-UPS (scheduled purchases)
    ===================================================================== */
@@ -3720,7 +3779,7 @@ function serviceStatusBanner(k) {
    ADMIN
    ===================================================================== */
 const ADMIN_TABS = [
-  ['overview', 'Overview', 'fa-chart-line'], ['money', 'Money', 'fa-sack-dollar'], ['users', 'Customers', 'fa-users'], ['transactions', 'Transactions', 'fa-receipt'], ['sales', 'Airtime to cash', 'fa-money-bill-transfer'], ['analytics', 'Analytics', 'fa-chart-column'], ['support', 'Support', 'fa-headset'], ['withdrawals', 'Withdrawals', 'fa-building-columns'], ['promos', 'Promos', 'fa-tag'],
+  ['overview', 'Overview', 'fa-chart-line'], ['money', 'Money', 'fa-sack-dollar'], ['users', 'Customers', 'fa-users'], ['transactions', 'Transactions', 'fa-receipt'], ['sales', 'Airtime to cash', 'fa-money-bill-transfer'], ['analytics', 'Analytics', 'fa-chart-column'], ['support', 'Support', 'fa-headset'], ['withdrawals', 'Withdrawals', 'fa-building-columns'], ['reminders', 'Reminders', 'fa-envelope-open-text'], ['promos', 'Promos', 'fa-tag'],
   ['plans', 'Data plans', 'fa-wifi'], ['services', 'Services & prices', 'fa-sliders'], ['settings', 'Settings', 'fa-gear'], ['admins', 'Admins', 'fa-user-shield'], ['audit', 'Audit log', 'fa-clipboard-list'],
 ];
 let adminTick = null;
@@ -3747,7 +3806,7 @@ async function pageAdmin(tab, isStale) {
   };
   tick(); adminTick = setInterval(tick, 1000);
   $('.tabs .active')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // on phones the tab row scrolls
-  await ({ overview: adminOverview, money: adminMoney, users: adminUsers, transactions: adminTxns, sales: adminSales, analytics: adminAnalytics, support: adminSupport, withdrawals: adminWithdrawals, promos: adminPromos, plans: adminPlans, services: adminServices, settings: adminSettings, admins: adminAdmins, audit: adminAudit })[tab](isStale);
+  await ({ overview: adminOverview, money: adminMoney, users: adminUsers, transactions: adminTxns, sales: adminSales, analytics: adminAnalytics, support: adminSupport, withdrawals: adminWithdrawals, reminders: adminReminders, promos: adminPromos, plans: adminPlans, services: adminServices, settings: adminSettings, admins: adminAdmins, audit: adminAudit })[tab](isStale);
 }
 
 function adminUnlock(st) {
@@ -3818,6 +3877,7 @@ async function adminOverview(isStale) {
     <div class="admin-alerts">
       ${d.pendingOrders ? `<button class="alert-chip warn" data-go="admin/transactions"><i class="fa-solid fa-hourglass-half"></i>${d.pendingOrders} pending order${d.pendingOrders === 1 ? '' : 's'}</button>` : ''}
       ${d.openTickets ? `<button class="alert-chip warn" data-go="admin/support"><i class="fa-solid fa-headset"></i>${d.openTickets} support request${d.openTickets === 1 ? '' : 's'} waiting</button>` : ''}
+      ${d.remindersWaiting ? `<button class="alert-chip" data-go="admin/reminders"><i class="fa-solid fa-envelope-open-text"></i>${d.remindersWaiting} reminder email${d.remindersWaiting === 1 ? '' : 's'} to approve</button>` : ''}
       ${d.pendingWithdrawals ? `<button class="alert-chip warn" data-go="admin/withdrawals"><i class="fa-solid fa-building-columns"></i>${d.pendingWithdrawals} withdrawal${d.pendingWithdrawals === 1 ? '' : 's'} to pay</button>` : ''}
       ${d.pendingSales ? `<button class="alert-chip warn" data-go="admin/sales"><i class="fa-solid fa-money-bill-transfer"></i>${d.pendingSales} airtime sale${d.pendingSales === 1 ? '' : 's'} to handle</button>` : ''}
       ${d.failedOrders ? `<button class="alert-chip bad" data-go="admin/transactions"><i class="fa-solid fa-circle-xmark"></i>${d.failedOrders} failed order${d.failedOrders === 1 ? '' : 's'}</button>` : ''}
@@ -4980,11 +5040,12 @@ async function adminSettings(isStale) {
           </div>
           <p class="faint" style="font-size:.78rem;margin:-.4rem 0 .6rem">${info.priceCheck ? `Last check ${esc(timeAgo(info.priceCheck.at))}: ${info.priceCheck.checked} plans checked, ${info.priceCheck.raised} raised, ${info.priceCheck.hidden} hidden${info.priceCheck.losing ? `, <b style="color:var(--danger)">${info.priceCheck.losing} below cost</b>` : ''}.` : 'Not run yet. It runs every morning from 6am.'}</p>
           <label class="check"><input type="checkbox" name="winback" ${s.alerts.winback ? 'checked' : ''}> Remind customers who haven’t bought anything for a while</label>
+          <label class="check" style="margin-left:1.7rem"><input type="checkbox" name="winbackApproval" ${s.alerts.winbackApproval ? 'checked' : ''}> Let me see and approve each reminder before it’s sent (in the <a href="#admin/reminders">Reminders</a> tab)</label>
           <div class="field" style="margin:-.2rem 0 .3rem 1.7rem"><div style="display:flex;align-items:center;gap:.5rem"><span class="faint" style="font-size:.85rem">after</span><input class="input mono" name="winbackDays" data-digits maxlength="2" inputmode="numeric" value="${s.alerts.winbackDays}" style="width:4.5rem"><span class="faint" style="font-size:.85rem">days</span></div><div class="hint">One friendly email per quiet spell (daytime only), with their wallet balance and your cheapest 1GB price. Customers can unsubscribe in one tap.${info.winback ? ` ${info.winback.sent30} sent in the last 30 days · ${info.winback.due} due now · ${info.winback.off} unsubscribed.` : ''}</div><div class="err"></div></div>
           <label class="check"><input type="checkbox" name="emailBackup" ${s.alerts.emailBackup ? 'checked' : ''}> Email me an encrypted backup of the whole database every night</label>
           ${info.backupPasswordSet ? '' : '<p class="faint" style="font-size:.78rem;margin:-.3rem 0 .6rem;color:var(--danger)">BACKUP_PASSWORD isn’t set on the server yet, so backups can’t be sent.</p>'}
           <button class="btn btn-primary btn-block" type="submit">Save alert settings</button>
-          <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.7rem"><button type="button" class="btn btn-ghost btn-sm" data-test="balance"><i class="fa-solid fa-wallet"></i> Check balance now</button><button type="button" class="btn btn-ghost btn-sm" data-test="report"><i class="fa-solid fa-envelope"></i> Email me yesterday’s summary now</button><button type="button" class="btn btn-ghost btn-sm" data-test="prices"><i class="fa-solid fa-scale-balanced"></i> Check prices now</button><button type="button" class="btn btn-ghost btn-sm" data-test="backup"><i class="fa-solid fa-box-archive"></i> Email me a backup now</button><button type="button" class="btn btn-ghost btn-sm" data-test="winback"><i class="fa-solid fa-hand-holding-heart"></i> Send due reminders now</button></div>
+          <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.7rem"><button type="button" class="btn btn-ghost btn-sm" data-test="balance"><i class="fa-solid fa-wallet"></i> Check balance now</button><button type="button" class="btn btn-ghost btn-sm" data-test="report"><i class="fa-solid fa-envelope"></i> Email me yesterday’s summary now</button><button type="button" class="btn btn-ghost btn-sm" data-test="prices"><i class="fa-solid fa-scale-balanced"></i> Check prices now</button><button type="button" class="btn btn-ghost btn-sm" data-test="backup"><i class="fa-solid fa-box-archive"></i> Email me a backup now</button><button type="button" class="btn btn-ghost btn-sm" data-go="admin/reminders"><i class="fa-solid fa-envelope-open-text"></i> Open reminders</button></div>
           ${info.mailLive ? '' : '<p class="faint" style="font-size:.78rem;margin-top:.6rem">Email is not set up, so these are only printed in the server log.</p>'}
         </form>
         ${goLiveCard(info.readiness)}
@@ -5016,7 +5077,7 @@ async function adminSettings(isStale) {
     const lowBalance = parseInt(al.elements.lowBalance.value || '0', 10);
     const priceMinProfit = parseInt(al.elements.priceMinProfit.value || '0', 10);
     if (!(priceMinProfit >= 1)) return fieldError(al, 'priceMinProfit', 'At least ₦1.');
-    try { await api('/admin/settings', { method: 'PATCH', body: { alerts: { lowBalance, dailyReport: al.elements.dailyReport.checked, receipts: al.elements.receipts.checked, winback: al.elements.winback.checked, winbackDays: Number(al.elements.winbackDays.value) || 3, priceGuard: al.elements.priceGuard.value, priceMinProfit, emailBackup: al.elements.emailBackup.checked } } }); toast('Alert settings saved.'); }
+    try { await api('/admin/settings', { method: 'PATCH', body: { alerts: { lowBalance, dailyReport: al.elements.dailyReport.checked, receipts: al.elements.receipts.checked, winback: al.elements.winback.checked, winbackApproval: al.elements.winbackApproval.checked, winbackDays: Number(al.elements.winbackDays.value) || 3, priceGuard: al.elements.priceGuard.value, priceMinProfit, emailBackup: al.elements.emailBackup.checked } } }); toast('Alert settings saved.'); }
     catch (err) { if (String(err.field || '').includes('lowBalance')) fieldError(al, 'lowBalance', err.message); else toast(err.message, 'error'); }
   });
   al.addEventListener('click', async e => {
@@ -5031,10 +5092,6 @@ async function adminSettings(isStale) {
         const x = r.result;
         toast(x.error || x.skipped || `Checked ${x.checked} plans: ${x.raised.length} raised, ${x.hidden.length} hidden${x.losing.length ? `, ${x.losing.length} below cost (email sent)` : ''}${x.costChanged ? `, ${x.costChanged} costs updated` : ''}.`, x.error || x.losing?.length ? 'error' : 'success');
         if (!x.error && !x.skipped) render();
-      } else if (b.dataset.test === 'winback') {
-        const x = r.result;
-        toast(x.off ? 'Reminders are turned off. Tick the box and save first.' : x.sent ? `${x.sent} reminder${x.sent === 1 ? '' : 's'} ${r.mailLive ? 'sent' : 'printed in the server log'}.` : 'No customers are due a reminder right now.', x.off ? 'error' : 'success');
-        if (x.sent) render();
       } else if (b.dataset.test === 'backup') {
         toast(r.result.sent ? `Encrypted backup ${r.mailLive ? 'emailed to ' + r.to : 'printed in the server log'}.` : `Backup not sent: ${r.result.reason}`, r.result.sent ? 'success' : 'error');
       } else toast(r.result.sent ? `Summary ${r.mailLive ? 'emailed to ' + r.to : 'printed in the server log'}.` : 'No owner email set (ADMIN_EMAIL).', r.result.sent ? 'success' : 'error');

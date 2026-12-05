@@ -198,7 +198,9 @@ export function mailNotice(to, { subject, title, intro, rows: list = [], note = 
 
 /* ---------------- Reminder for customers who haven't bought in a while (src/winback.js) ---------------- */
 /** { name, days, balance (₦), dataFrom (₦ or null), unsubscribe (link) } */
-export function mailWinback(to, { name, days, balance, dataFrom, unsubscribe }) {
+export const mailWinback = (to, d) => sendMail({ to, ...buildWinback(d) });
+/** The reminder email itself ({ subject, text, html, headers }), also used for the admin's preview. */
+export function buildWinback({ name, days, balance, dataFrom, unsubscribe }) {
   const naira = n => '₦' + Number(n).toLocaleString('en-NG', { maximumFractionDigits: 2 });
   const lines = [
     balance > 0 ? `You still have ${naira(balance)} in your wallet, ready to use.` : null,
@@ -206,8 +208,7 @@ export function mailWinback(to, { name, days, balance, dataFrom, unsubscribe }) 
     'Data and airtime for MTN, Airtel, Glo and 9mobile, plus electricity tokens, cable TV and exam PINs, in seconds, any time of day.',
   ].filter(Boolean);
   const link = `${config.publicUrl}/#app`;
-  return sendMail({
-    to,
+  return {
     subject: balance > 0 ? `${name}, your ${naira(balance)} is waiting` : `${name}, need data or airtime today?`,
     text: [`Hi ${name},`, '', `It’s been ${days} days since your last purchase on ${config.brand}. Whenever you need data, airtime or bills, we’re here.`, '',
       ...lines.map(l => '• ' + l), '', `Buy now: ${link}`, '', `Don’t want these reminders? ${unsubscribe}`].join('\n'),
@@ -215,5 +216,5 @@ export function mailWinback(to, { name, days, balance, dataFrom, unsubscribe }) 
       <ul style="padding-left:20px;margin:14px 0">${lines.map(l => `<li style="margin:6px 0">${esc(l)}</li>`).join('')}</ul>${button(link, 'Buy now')}`,
       { preheader: lines[0], reason: 'You’re receiving this occasional reminder because you have an account with us.', unsubscribe }),
     headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
-  });
+  };
 }
