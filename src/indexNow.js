@@ -37,6 +37,7 @@ export async function submitIndexNow({ force = false } = {}) {
     });
     run(`INSERT INTO settings (key, value, updated_at) VALUES ('indexNowLast', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, JSON.stringify(`${host}|${today}`), now());
     if (!r.ok && r.status !== 202) console.error('[indexnow]', r.status, (await r.text()).slice(0, 200));
+    else console.log(`[indexnow] sent ${siteUrls().length} pages (${r.status}); key file /${key}.txt`);
     return { sent: r.ok || r.status === 202, status: r.status };
   } catch (err) { console.error('[indexnow]', err.message); return { sent: false, reason: err.message }; }
 }
