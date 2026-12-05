@@ -1,4 +1,4 @@
-// Loads ClubKonnect's real products into MASTER_TECH and sets selling prices = cost + your markup.
+// Loads ClubKonnect's real products into Master VTU and sets selling prices = cost + your markup.
 //   - Data plans: every MTN / Glo / 9mobile / Airtel plan, with its PRODUCT_CODE (what ClubKonnect's DataPlan needs).
 //   - Cable TV: DStv, GOtv and StarTimes packages with their PACKAGE_ID codes. Cable prices are fixed by the TV
 //     companies, so customers pay the package price (plus your cable service fee); your profit is the discount.
@@ -89,7 +89,7 @@ export async function syncFromClubKonnect({ markupPercent = 5, minProfit = 10, u
     const providersSynced = new Set();
     for (const [key, groups] of Object.entries(cableData.TV_ID || {})) {
       const tv = TV_KEYS[key];
-      if (!tv) continue; // e.g. Showmax: not offered in MASTER_TECH
+      if (!tv) continue; // e.g. Showmax: not offered in Master VTU
       const pkgs = groups.flatMap(g => g.PRODUCT || []).filter(x => Number(x.PACKAGE_AMOUNT) > 0 && Number(x.PACKAGE_AMOUNT) <= 200_000);
       if (!pkgs.length) continue;
       if (!providersSynced.has(tv)) { run('DELETE FROM cable_packages WHERE provider = ?', tv); providersSynced.add(tv); }

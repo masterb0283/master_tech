@@ -1,4 +1,4 @@
-# MASTER_TECH — VTU platform
+# Master VTU — VTU platform
 
 A Node.js VTU (virtual top-up) platform for Nigerian customers. It sells data bundles and airtime on MTN, Airtel, Glo and 9mobile, electricity tokens and bill payments for 10 distribution companies (DisCos), DStv/GOtv/StarTimes subscriptions, and WAEC/NECO/NABTEB/JAMB PINs. Everything is paid from one wallet protected by a transaction PIN.
 
@@ -105,7 +105,7 @@ The email also has a **Verify my email** button (`#verify-link?k=…&c=…`): on
 
 **Sending real emails.** By default (`MAIL_PROVIDER=console`), emails are printed in the server terminal and, in demo mode, the code is also shown on screen. To send real emails:
 1. Create a free account at [resend.com](https://resend.com) (or [brevo.com](https://brevo.com)) and verify your domain or sender address.
-2. In `.env`, set `MAIL_PROVIDER=resend`, `RESEND_API_KEY=…` and `MAIL_FROM=MASTER_TECH <no-reply@yourdomain.com>`. For Brevo, set `MAIL_PROVIDER=brevo` and `BREVO_API_KEY=…` instead.
+2. In `.env`, set `MAIL_PROVIDER=resend`, `RESEND_API_KEY=…` and `MAIL_FROM=Master VTU <no-reply@yourdomain.com>`. For Brevo, set `MAIL_PROVIDER=brevo` and `BREVO_API_KEY=…` instead.
 3. Restart the server. Codes then stop appearing on screen, and the same service sends admin codes and password-reset links.
 
 ## Admin panel
@@ -251,7 +251,7 @@ Webhook signatures are checked, accepting both the `whsec_` format (`paystack-si
 
 ## ClubKonnect (real deliveries)
 
-`src/providers/clubkonnect.js` connects MASTER_TECH to ClubKonnect (Nellobyte Systems) for data, airtime, electricity, cable TV and WAEC PINs. Set `CLUBKONNECT_USER_ID` and `CLUBKONNECT_API_KEY` in `.env`.
+`src/providers/clubkonnect.js` connects Master VTU to ClubKonnect (Nellobyte Systems) for data, airtime, electricity, cable TV and WAEC PINs. Set `CLUBKONNECT_USER_ID` and `CLUBKONNECT_API_KEY` in `.env`.
 
 **Products and prices.** **Admin › Data plans › Sync from ClubKonnect** loads:
 - ClubKonnect's data plans, with their costs and product codes;

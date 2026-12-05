@@ -469,7 +469,7 @@ details.faq p{ padding:0 0 1.1rem; color:var(--text-2); font-size:.92rem; }
   .no-print, .modal-x{ display:none !important; }
 }
 
-/* ===================== MASTER_TECH additions ===================== */
+/* ===================== Master VTU additions ===================== */
 .brand-name b{ color:var(--accent); }
 .link-btn{ color:var(--brand); font-weight:700; }
 .link-btn:hover{ text-decoration:underline; }

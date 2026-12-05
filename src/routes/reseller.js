@@ -1,5 +1,5 @@
 // Reseller API: lets agents and developers sell data and airtime from their own website, app or bot,
-// paid from their MASTER_TECH wallet at their usual (agent) prices.
+// paid from their Master VTU wallet at their usual (agent) prices.
 //   • Customers create one secret key in the app (Developer API page), confirmed with their PIN. Only a hash is stored.
 //   • Requests go to /v1/... with "Authorization: Bearer mt_live_…". No cookies, so no CSRF.
 //   • Every order needs a request_id. Sending the same request_id again never charges twice: it returns the first order.

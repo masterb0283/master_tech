@@ -1,4 +1,4 @@
-// Send money: instant wallet-to-wallet transfers between MASTER_TECH customers (no fee).
+// Send money: instant wallet-to-wallet transfers between Master VTU customers (no fee).
 //   POST /transfer/lookup { to }  → the recipient's name (so the sender can check it), by phone, email or Customer ID
 //   POST /transfer { to, amount, note, pin }
 // Limits (TRANSFER_MIN / TRANSFER_MAX / TRANSFER_DAILY in ₦): per transfer and per day. Verified accounts only.
@@ -22,7 +22,7 @@ function findRecipient(raw, sender) {
   if (!v) throw bad('Enter their phone number, email or Customer ID.', 'to');
   const phone = normalizePhone(v);
   const u = get(`SELECT * FROM users WHERE status = 'active' AND (lower(email) = lower(?) OR phone = ? OR account_number = ?)`, v, phone, v.replace(/\s/g, ''));
-  if (!u) throw new HttpError(404, 'No MASTER_TECH customer found with that phone, email or Customer ID.', { field: 'to' });
+  if (!u) throw new HttpError(404, 'No Master VTU customer found with that phone, email or Customer ID.', { field: 'to' });
   if (u.id === sender.id) throw bad('You can’t send money to yourself.', 'to');
   if (!u.email_verified_at) throw new HttpError(400, 'That customer hasn’t verified their account yet, so they can’t receive money.', { field: 'to' });
   return u;

@@ -4,7 +4,7 @@
 // Safety:
 //   - Switched off unless IMPORT_TOKEN (at least 32 characters) is set on the server. Remove it after the move.
 //   - Only works while the server's database has no accounts, so it can never overwrite live customer data.
-//   - The upload must be a healthy MASTER_TECH database (integrity check + the expected tables) before it is used.
+//   - The upload must be a healthy Master VTU database (integrity check + the expected tables) before it is used.
 // After a successful upload the server restarts itself on the uploaded database (the host starts it again).
 import express, { Router } from 'express';
 import crypto from 'node:crypto';
@@ -41,7 +41,7 @@ router.post('/', rateLimit({ name: 'import-db', windowMs: 60 * 60_000, max: 10 }
     } finally { check.close(); }
   } catch (err) {
     fs.rmSync(tmp, { force: true });
-    throw new HttpError(400, `Not a usable MASTER_TECH database: ${err.message}.`);
+    throw new HttpError(400, `Not a usable Master VTU database: ${err.message}.`);
   }
 
   res.json({ ok: true, users, restarting: true });

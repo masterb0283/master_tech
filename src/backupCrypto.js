@@ -13,7 +13,7 @@ export function encryptBackup(plain, password) {
   return Buffer.concat([MAGIC, salt, iv, c.getAuthTag(), body]);
 }
 export function decryptBackup(blob, password) {
-  if (!blob.subarray(0, 5).equals(MAGIC)) throw new Error('This is not a MASTER_TECH backup file.');
+  if (!blob.subarray(0, 5).equals(MAGIC)) throw new Error('This is not a Master VTU backup file.');
   const salt = blob.subarray(5, 21), iv = blob.subarray(21, 33), tag = blob.subarray(33, 49), body = blob.subarray(49);
   const d = crypto.createDecipheriv('aes-256-gcm', crypto.scryptSync(password, salt, 32), iv);
   d.setAuthTag(tag);

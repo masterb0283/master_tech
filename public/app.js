@@ -1,6 +1,6 @@
 'use strict';
 /* =====================================================================
-   MASTER_TECH — frontend (talks to the Node.js API under /api)
+   Master VTU — frontend (talks to the Node.js API under /api)
    ===================================================================== */
 
 let CFG = null;        // public config from the server
@@ -101,7 +101,7 @@ function normalizePhone(v) {
   if (/^234[789][01]\d{8}$/.test(d)) d = '0' + d.slice(3);
   return d;
 }
-const brandHTML = () => 'MASTER<b>_TECH</b>';
+const brandHTML = () => 'Master <b>VTU</b>';
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 function timeAgo(iso) {
   const s = Math.floor((Date.now() - new Date(iso)) / 1000);
@@ -286,7 +286,7 @@ async function render() {
       if (seq !== renderSeq) return;
       if (res.signedIn) {
         me = (await api('/me')).user; pendingVerification = null;
-        toast(res.already ? 'Your email is already verified.' : 'Email verified. Welcome to MASTER_TECH!');
+        toast(res.already ? 'Your email is already verified.' : 'Email verified. Welcome to Master VTU!');
         location.replace('#' + (nextRoute || 'app')); return;
       }
       toast(res.already ? 'Your email is already verified. Log in to continue.' : 'Email verified. Log in to continue.');
@@ -305,7 +305,7 @@ async function render() {
         else if (st.completed) {   // verified from the email link meanwhile
           try { me = (await api('/me')).user; } catch { me = null; }
           if (seq !== renderSeq) return;
-          toast(me ? 'Email verified. Welcome to MASTER_TECH!' : 'Your email is verified. Log in to continue.', me ? 'success' : 'info');
+          toast(me ? 'Email verified. Welcome to Master VTU!' : 'Your email is verified. Log in to continue.', me ? 'success' : 'info');
           location.replace(me ? '#' + (nextRoute || 'app') : '#login'); return;
         }
       } catch { /* offline */ }
@@ -327,7 +327,7 @@ async function render() {
     show('site');
     renderSiteActions();
     if (r === 'pricing') pagePricing(); else pageHome();
-    document.title = 'MASTER_TECH — Data, Airtime & Bills';
+    document.title = 'Master VTU — Data, Airtime & Bills';
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 }
@@ -532,7 +532,7 @@ function faqs() {
     ['What if an order fails?', 'If the network can’t complete your order, the full amount goes back to your wallet automatically and the order shows as failed in your history. If an order is still processing, we confirm it with the network and either complete it or refund you automatically within minutes. You don’t need to contact anyone.'],
     ['Can I buy for another number, meter or decoder?', 'Yes. Enter any Nigerian number, meter or smartcard. Tick “Save as beneficiary” to repeat the order with one tap next time.'],
     ['How does the referral programme work?', `Share your referral code. When a friend joins with it and buys at least ${fmt(CFG.fees.referralMinSpend)} on the app, ${fmt(CFG.fees.referralBonus)} lands in your wallet${CFG.rewards?.enabled && CFG.rewards.referralCommission > 0 ? `, and you earn ${Math.round(CFG.rewards.referralCommission * 1000) / 10}% of every purchase they make after that` : ''}.`],
-    ...(CFG.rewards?.enabled && CFG.rewards.agent?.enabled ? [['Can I make money with MASTER_TECH?', 'Yes. Become an agent from the Earn & rewards page to buy data, airtime, cable TV and exam PINs at lower prices, then resell to your friends and customers and keep the difference. Everyone also earns cashback on purchases.']] : []),
+    ...(CFG.rewards?.enabled && CFG.rewards.agent?.enabled ? [['Can I make money with Master VTU?', 'Yes. Become an agent from the Earn & rewards page to buy data, airtime, cable TV and exam PINs at lower prices, then resell to your friends and customers and keep the difference. Everyone also earns cashback on purchases.']] : []),
   ];
 }
 
@@ -765,7 +765,7 @@ function pagePricing() {
 /* ---------- install as an app (PWA) ---------- */
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
-window.addEventListener('appinstalled', () => { installEvt = null; toast('MASTER_TECH installed. Find it on your home screen.'); });
+window.addEventListener('appinstalled', () => { installEvt = null; toast('Master VTU installed. Find it on your home screen.'); });
 async function installApp() {
   if (installEvt) {
     const evt = installEvt; installEvt = null;
@@ -783,7 +783,7 @@ function openLegal(type) {
   const terms = type === 'terms';
   openModal(`<h3>${terms ? 'Terms of use' : 'Privacy policy'}</h3><div class="muted" style="font-size:.9rem; display:flex; flex-direction:column; gap:.8rem; margin-top:1rem;">
     ${terms ? `
-      <p><strong>Wallet.</strong> Wallet funds are used to pay for services on MASTER_TECH. You can send wallet money to another MASTER_TECH customer, and withdraw it to a bank account in your own name for the fee shown before you confirm. Money added in the last ${CFG.withdraw?.holdHours ?? 24} hours, and bonuses, cashback and referral rewards that haven’t been used up on purchases, can’t be withdrawn. We may hold or decline a withdrawal to an account that isn’t in your name, or that we suspect is linked to fraud; a declined withdrawal is returned to your wallet in full, fee included.</p>
+      <p><strong>Wallet.</strong> Wallet funds are used to pay for services on Master VTU. You can send wallet money to another Master VTU customer, and withdraw it to a bank account in your own name for the fee shown before you confirm. Money added in the last ${CFG.withdraw?.holdHours ?? 24} hours, and bonuses, cashback and referral rewards that haven’t been used up on purchases, can’t be withdrawn. We may hold or decline a withdrawal to an account that isn’t in your name, or that we suspect is linked to fraud; a declined withdrawal is returned to your wallet in full, fee included.</p>
       <p><strong>Auto top-ups and bulk orders.</strong> Auto top-ups are bought from your wallet on the scheduled date at that day’s price, and are skipped if your wallet is short. Bulk orders are bought one number at a time; numbers that fail are refunded. Check numbers carefully: delivered airtime and data can’t be reversed.</p>
       <p><strong>Developer API.</strong> Your API key works like your password and PIN: anyone with it can spend your wallet balance. Keep it secret and turn it off at once if it leaks. You are responsible for orders placed with your key.</p>
       <p><strong>Delivery.</strong> Orders are delivered to the phone, meter or smartcard number you enter. Please double-check details — completed deliveries to a wrong number can’t be reversed.</p>
@@ -811,12 +811,12 @@ function pageAuth(mode, params) {
     <button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name">${brandHTML()}</span></button>
     <div style="position:relative"><h2>One wallet for data, airtime and every bill.</h2>
       <ul><li><i class="fa-solid fa-bolt-lightning"></i>Instant delivery, day or night</li><li><i class="fa-solid fa-fingerprint"></i>PIN-protected transactions</li><li><i class="fa-solid fa-rotate-left"></i>Automatic refunds on failed orders</li>${bonus > 0 ? '<li><i class="fa-solid fa-gift"></i>A welcome gift for new members</li>' : ''}</ul></div>
-    <small style="opacity:.6; position:relative">© ${new Date().getFullYear()} MASTER_TECH</small></div>`;
+    <small style="opacity:.6; position:relative">© ${new Date().getFullYear()} Master VTU</small></div>`;
   const top = `<div class="auth-top"><button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name">${brandHTML()}</span></button><button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button></div>`;
   const pw = (name, ph, ac) => `<div class="input-wrap"><i class="fa-solid fa-lock lead"></i><input class="input" type="password" name="${name}" placeholder="${ph}" autocomplete="${ac}"><span class="trail"><button type="button" class="pw-toggle" data-pw aria-label="Show password"><i class="fa-solid fa-eye"></i></button></span></div>`;
   let body = '';
   if (mode === 'login') body = `
-    <h1>Welcome back</h1><p class="muted">Log in to your MASTER_TECH wallet.</p>
+    <h1>Welcome back</h1><p class="muted">Log in to your Master VTU wallet.</p>
     <form id="authForm" novalidate>
       <div class="field"><label>Email or phone number</label><div class="input-wrap"><i class="fa-solid fa-user lead"></i><input class="input" name="id" placeholder="you@example.com or 080…" autocomplete="username"></div><div class="err"></div></div>
       <div class="field"><label style="display:flex;justify-content:space-between;">Password <a href="#forgot" style="font-weight:700">Forgot?</a></label>${pw('password', 'Your password', 'current-password')}<div class="err"></div></div>
@@ -857,7 +857,7 @@ function pageAuth(mode, params) {
     <p class="auth-alt"><a href="#login"><i class="fa-solid fa-arrow-left"></i> Back to log in</a></p>`;
 
   $('#authView').innerHTML = `<div class="auth">${art}<div class="auth-form-side">${top}<div class="auth-box fade-in">${body}</div></div></div>`;
-  document.title = { login: 'Log in', signup: 'Sign up', forgot: 'Reset password', reset: 'New password' }[mode] + ' · MASTER_TECH';
+  document.title = { login: 'Log in', signup: 'Sign up', forgot: 'Reset password', reset: 'New password' }[mode] + ' · Master VTU';
   applyTheme(document.documentElement.dataset.theme);
   const form = $('#authForm');
   form.elements[0]?.focus();
@@ -920,7 +920,7 @@ function pageAuth(mode, params) {
           go('verify');
         } else {
           me = r.user;
-          toast(me.role === 'admin' ? 'Account created. You’re the admin of this store.' : `Welcome to MASTER_TECH, ${firstName(me.name)}!`);
+          toast(me.role === 'admin' ? 'Account created. You’re the admin of this store.' : `Welcome to Master VTU, ${firstName(me.name)}!`);
           const dest = nextRoute || 'app'; nextRoute = null; go(dest);
         }
       } else if (mode === 'forgot') {
@@ -962,7 +962,7 @@ function renderShell(parts) {
   const key = parts[0] === 'admin' ? 'admin' : (parts[1] || 'app');
   const title = parts[0] === 'admin' ? 'Admin' : (TITLES[key] || 'Dashboard');
   $('#topTitle').textContent = title;
-  document.title = `${title} · MASTER_TECH`;
+  document.title = `${title} · Master VTU`;
   const link = (r, icon, label) => `<button class="side-link ${route === r || (r === 'admin' && parts[0] === 'admin') ? 'active' : ''}" data-go="${r}"><i class="fa-solid ${icon}"></i>${label}</button>`;
   $('#sideNav').innerHTML = `
     ${link('app', 'fa-house', 'Dashboard')}
@@ -1321,7 +1321,7 @@ function showReceipt(t, fresh = false) {
   const box = openModal(`
     <div class="receipt rc2" id="receipt">
       <div class="rc2-head">
-        <div class="rc2-brand"><span class="rc2-mark"><i class="fa-solid fa-bolt"></i></span><span>MASTER<em>_TECH</em></span></div>
+        <div class="rc2-brand"><span class="rc2-mark"><i class="fa-solid fa-bolt"></i></span><span>Master <em>VTU</em></span></div>
         <div class="rc2-doc">Transaction receipt</div>
       </div>
       <div class="rc2-body">
@@ -1341,7 +1341,7 @@ function showReceipt(t, fresh = false) {
           <div><dt>Reference</dt><dd class="mono rc2-ref">${esc(t.ref)}<button class="no-print" data-copy="${esc(t.ref)}" aria-label="Copy reference"><i class="fa-regular fa-copy"></i></button></dd></div>
         </dl>
         <div class="rc2-foot">
-          <strong>Thank you for choosing ${esc(CFG.brand || 'MASTER_TECH')}</strong>
+          <strong>Thank you for choosing ${esc(CFG.brand || 'Master VTU')}</strong>
           <span>Need help? ${esc(CFG.support.phone || '')}${CFG.support.whatsapp ? ' · WhatsApp +' + esc(CFG.support.whatsapp) : ''} · ${esc(CFG.support.email)}</span>
           <span class="faint">This is an electronic receipt and is valid without a signature.</span>
         </div>
@@ -1359,8 +1359,8 @@ function showReceipt(t, fresh = false) {
   $('#rcCards', box)?.addEventListener('click', () => printRechargeCards(t));
   $('#rcHelp', box)?.addEventListener('click', () => reportProblem({ txn: t }));
   $('#rcShare', box).addEventListener('click', async () => {
-    const text = `MASTER_TECH receipt\n${t.title}\n${credit ? '+' : '-'}${fmt2(t.total)} · ${statusLabel(t.status)}\n` + (t.fields || []).map(([k, v]) => `${k}: ${v}`).join('\n') + (t.secret ? `\n${t.secret.label}: ${t.secret.values.join(', ')}` : '') + `\nRef: ${t.ref}\n${fmtDate(t.createdAt)}`;
-    if (navigator.share) { try { await navigator.share({ title: 'MASTER_TECH receipt', text }); } catch { /* cancelled */ } }
+    const text = `Master VTU receipt\n${t.title}\n${credit ? '+' : '-'}${fmt2(t.total)} · ${statusLabel(t.status)}\n` + (t.fields || []).map(([k, v]) => `${k}: ${v}`).join('\n') + (t.secret ? `\n${t.secret.label}: ${t.secret.values.join(', ')}` : '') + `\nRef: ${t.ref}\n${fmtDate(t.createdAt)}`;
+    if (navigator.share) { try { await navigator.share({ title: 'Master VTU receipt', text }); } catch { /* cancelled */ } }
     else copyText(text, 'Receipt copied — paste it anywhere to share.');
   });
 }
@@ -1449,7 +1449,7 @@ async function pageDashboard(_params, isStale) {
           <div class="w-amt"${me.gift?.locked ? ' style="margin-bottom:.7rem"' : ''}>${hidden ? '₦ ••••••' : fmt2(me.wallet)}</div>
           ${me.gift?.locked ? `<button class="w-gift" data-go="app/referrals" title="Not part of your spendable balance yet. Invite friends to unlock it."><i class="fa-solid fa-gift"></i><span>Welcome bonus <strong class="mono">${hidden ? '₦ ••••' : fmt2(me.gift.amount || CFG.fees.welcomeBonus)}</strong></span><span class="w-gift-tag"><i class="fa-solid fa-lock"></i> Locked · ${me.gift.friends}/${me.gift.needed} friends</span></button>` : ''}
           <div class="w-foot">
-            <div class="w-acct" title="Your MASTER_TECH customer ID, for support. It is not a bank account: never transfer money to it.">Customer ID<strong>${esc(me.accountNumber)}</strong></div>
+            <div class="w-acct" title="Your Master VTU customer ID, for support. It is not a bank account: never transfer money to it.">Customer ID<strong>${esc(me.accountNumber)}</strong></div>
             <div class="w-btns"><button class="btn btn-white btn-sm" data-go="app/fund"><i class="fa-solid fa-plus"></i> Fund wallet</button><button class="btn btn-glass btn-sm" data-go="app/send"><i class="fa-solid fa-paper-plane"></i> Send</button><button class="btn btn-glass btn-sm" data-loan><i class="fa-solid fa-hand-holding-dollar"></i> Borrow</button><button class="btn btn-glass btn-sm w-hist" data-go="app/history"><i class="fa-solid fa-receipt"></i> History</button></div>
           </div>
         </div>
@@ -1503,8 +1503,8 @@ async function loanModal() {
       <span class="loan-ic"><i class="fa-solid fa-hand-holding-dollar"></i></span>
       <h3>${l.eligible ? 'Good news!' : 'Data & airtime loans'}</h3>
       ${l.eligible
-        ? '<p>Your account is in good standing for a data or airtime loan. <strong>Loan requests are opening soon.</strong></p><p class="muted">Keep using MASTER_TECH and check back later.</p>'
-        : '<p>Loans are given to <strong>trusted and verified customers</strong>. You can become eligible after <strong>3 months of consistent use</strong>, buying on MASTER_TECH every month.</p><p class="muted">Keep using the app and check back later.</p>'}
+        ? '<p>Your account is in good standing for a data or airtime loan. <strong>Loan requests are opening soon.</strong></p><p class="muted">Keep using Master VTU and check back later.</p>'
+        : '<p>Loans are given to <strong>trusted and verified customers</strong>. You can become eligible after <strong>3 months of consistent use</strong>, buying on Master VTU every month.</p><p class="muted">Keep using the app and check back later.</p>'}
       <button class="btn btn-primary btn-lg btn-block" data-close style="margin-top:1rem">Got it, I’ll check back later</button>
     </div>`);
 }
@@ -2259,7 +2259,7 @@ async function pageAuto(_params, isStale) {
 function pageSend(params) {
   const st = { found: null, looking: 0 };
   $('#appMain').innerHTML = `
-    <div class="page-head"><div><h1>Send money</h1><p>Send to any MASTER_TECH customer instantly. No fees.</p></div></div>
+    <div class="page-head"><div><h1>Send money</h1><p>Send to any Master VTU customer instantly. No fees.</p></div></div>
     ${needPinBanner()}
     <div class="two-col">
       <form class="card pad" id="sendForm" novalidate>
@@ -2482,7 +2482,7 @@ function printRechargeCards(t) {
     '9mobile': ['linear-gradient(135deg,#1F8A4C 0%,#00502A 100%)', '#fff', '#0B6B3A'],
   };
   const pin = p => String(p).replace(/(\d{4})(?=\d)/g, '$1 ');
-  const brand = esc(CFG.brand || 'MASTER_TECH');
+  const brand = esc(CFG.brand || 'Master VTU');
   const phone = esc(CFG.support?.phone || '');
   const total = cards.reduce((sum, c) => sum + Number(c.value || 0), 0);
   const bolt = color => `<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="${color}" d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>`;
@@ -2553,7 +2553,7 @@ function printRechargeCards(t) {
    ===================================================================== */
 const SALE_STATUS = { pending: ['Checking', 'pending'], approved: ['Paying out', 'brand'], paid: ['Paid', 'success'], rejected: ['Declined', 'failed'], cancelled: ['Cancelled', 'neutral'] };
 function salePill(status) { const [label, cls] = SALE_STATUS[status] || [status, 'neutral']; return `<span class="pill ${cls}">${esc(label)}</span>`; }
-const payoutLabel = s => s.method === 'bank' ? `${s.bankName} ••${String(s.accountNumber || '').slice(-4)}` : 'MASTER_TECH wallet';
+const payoutLabel = s => s.method === 'bank' ? `${s.bankName} ••${String(s.accountNumber || '').slice(-4)}` : 'Master VTU wallet';
 const pct = r => `${Math.round(r * 1000) / 10}%`;
 /** The USSD transfer code with the receiving number and amount filled in; the customer types their own PIN. */
 function dialCode(net, number, amount) { return String(net.code || '').replace('{number}', number).replace('{amount}', amount || 'AMOUNT').replace('{pin}', 'PIN'); }
@@ -2694,7 +2694,7 @@ function sellConfirm(form, body, { net, a, pay }) {
   const box = openModal(`
     <div class="sheet-head">${svcIcon('sellairtime')}<div><h3>Confirm airtime sale</h3><p>${esc(body.network)} ${fmt(a)} sent from ${esc(body.phone)}</p></div></div>
     <div class="kv"><div><span>Sent to</span><strong class="mono">${esc(net.number)}</strong></div><div><span>SIM registered to</span><strong>${esc(body.simName)}</strong></div><div><span>Rate</span><strong class="mono">${pct(net.rate)}</strong></div>
-      <div><span>Paid to</span><strong>${body.method === 'bank' ? esc(`${body.bankName} · ${body.accountNumber}`) : 'MASTER_TECH wallet'}</strong></div>
+      <div><span>Paid to</span><strong>${body.method === 'bank' ? esc(`${body.bankName} · ${body.accountNumber}`) : 'Master VTU wallet'}</strong></div>
       ${body.method === 'bank' ? `<div><span>Account name</span><strong>${esc(body.accountName)}</strong></div>` : ''}</div>
     <div class="total-row"><span>You receive</span><strong>${fmt2(pay)}</strong></div>
     <form id="sellPin" novalidate>
@@ -3135,7 +3135,7 @@ async function pageReferrals(_params, isStale) {
   const r = await api('/referrals');
   if (isStale()) return;
   const link = location.origin + '/#signup?ref=' + r.code;
-  const msg = `Buy cheap data, airtime and pay bills on MASTER_TECH. Sign up with my code ${r.code}: ${link}`;
+  const msg = `Buy cheap data, airtime and pay bills on Master VTU. Sign up with my code ${r.code}: ${link}`;
   $('#appMain').innerHTML = `
     <div class="page-head"><div><h1>Refer & earn</h1><p>Earn ${fmt(r.bonus)} for every friend who signs up with your code and buys at least ${fmt(r.minSpend)} on ${brandHTML()}.</p></div></div>
     <div class="two-col">
@@ -3148,14 +3148,14 @@ async function pageReferrals(_params, isStale) {
           <div class="chips" style="margin-top:1rem">
             <a class="chip" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}"><i class="fa-brands fa-whatsapp" style="color:#25D366"></i>WhatsApp</a>
             <a class="chip" target="_blank" rel="noopener" href="https://twitter.com/intent/tweet?text=${encodeURIComponent(msg)}"><i class="fa-brands fa-x-twitter"></i>Post on X</a>
-            <a class="chip" href="mailto:?subject=${encodeURIComponent('Join me on MASTER_TECH')}&body=${encodeURIComponent(msg)}"><i class="fa-solid fa-envelope"></i>Email</a>
+            <a class="chip" href="mailto:?subject=${encodeURIComponent('Join me on Master VTU')}&body=${encodeURIComponent(msg)}"><i class="fa-solid fa-envelope"></i>Email</a>
           </div>
         </div>
         ${giftCard()}
         <div class="card pad" style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
           <img src="${qrSrc('/#signup?ref=' + r.code)}" alt="QR code of your referral link" width="128" height="128" style="border-radius:10px;border:1px solid var(--border);background:#fff;padding:6px">
           <div style="flex:1;min-width:170px"><h3 style="margin:0 0 .3rem">Your QR code</h3><p class="muted" style="font-size:.86rem;margin:0 0 .7rem">Friends scan it with their phone camera to sign up with your code. Show it on your phone, or download and share it.</p>
-            <div style="display:flex;gap:.5rem;flex-wrap:wrap"><a class="btn btn-soft btn-sm" href="${qrSrc('/#signup?ref=' + r.code)}" download="my-mastertech-qr.svg"><i class="fa-solid fa-download"></i> Download QR</a><button class="btn btn-primary btn-sm" type="button" id="refPoster"><i class="fa-solid fa-print"></i> Print poster</button></div></div>
+            <div style="display:flex;gap:.5rem;flex-wrap:wrap"><a class="btn btn-soft btn-sm" href="${qrSrc('/#signup?ref=' + r.code)}" download="my-mastervtu-qr.svg"><i class="fa-solid fa-download"></i> Download QR</a><button class="btn btn-primary btn-sm" type="button" id="refPoster"><i class="fa-solid fa-print"></i> Print poster</button></div></div>
         </div>
         <div class="card pad"><div class="card-head"><h3>Your referrals</h3><span class="pill neutral">${r.referred.length}</span></div>
           ${r.referred.length ? `<div class="txn-list">${r.referred.map(u => `<div class="txn"><span class="avatar" style="width:40px;height:40px">${esc(initials(u.name))}</span><span class="txn-main"><span class="txn-title">${esc(u.name)}</span><span class="txn-sub">Joined ${esc(timeAgo(u.createdAt))}</span></span>${u.bonusPaid ? `<span class="txn-amt mono pos">+${fmt(r.bonus)}</span>` : '<span class="pill pending">Waiting for first purchase</span>'}</div>`).join('')}</div>`
@@ -3474,7 +3474,7 @@ function pageVerify() {
       <button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name">${brandHTML()}</span></button>
       <div style="position:relative"><h2>One last step to activate your wallet.</h2>
         <ul><li><i class="fa-solid fa-envelope-circle-check"></i>Confirms the email is really yours</li><li><i class="fa-solid fa-shield-halved"></i>Protects your account and money</li>${CFG.fees.welcomeBonus > 0 ? `<li><i class="fa-solid fa-gift"></i>${CFG.fees.welcomeReferrals > 0 ? 'Starts your welcome gift' : 'Unlocks your welcome gift'}</li>` : ''}</ul></div>
-      <small style="opacity:.6; position:relative">© ${new Date().getFullYear()} MASTER_TECH</small></div>
+      <small style="opacity:.6; position:relative">© ${new Date().getFullYear()} Master VTU</small></div>
     <div class="auth-form-side"><div class="auth-top"><button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name">${brandHTML()}</span></button><button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button></div>
     <div class="auth-box fade-in">
       <div class="verify-ic"><i class="fa-solid fa-envelope-open-text"></i></div>
@@ -3495,7 +3495,7 @@ function pageVerify() {
         ? `<p class="auth-alt" style="margin-top:.4rem"><span class="faint">Your account is created once the code is entered.</span> <button class="link-btn" id="startOver">Start again</button></p>`
         : `<p class="auth-alt" style="margin-top:.4rem"><span class="faint">Signed in as ${esc(me.email)} ·</span> <button class="link-btn" data-logout>Log out</button></p>`}
     </div></div></div>`;
-  document.title = 'Verify email · MASTER_TECH';
+  document.title = 'Verify email · Master VTU';
   applyTheme(document.documentElement.dataset.theme);
   const form = $('#authForm'), input = form.elements.code, resend = $('#resendBtn');
   const emailForm = $('#emailForm'), changeBtn = $('#changeEmailBtn');
@@ -3550,7 +3550,7 @@ function pageVerify() {
         if (!st.completed) return;
         clearInterval(watch); pendingVerification = null;
         try { me = (await api('/me')).user; } catch { me = null; } // st.signedIn: this tab has just been signed in
-        if (me) { toast('Email verified. Welcome to MASTER_TECH!'); go(nextRoute || 'app'); }
+        if (me) { toast('Email verified. Welcome to Master VTU!'); go(nextRoute || 'app'); }
         else { toast('Your email is verified. Log in to continue.', 'info'); go('login'); }
       } catch { /* offline: try again */ }
     }, 4000);
@@ -3670,7 +3670,7 @@ function aiBuild() {
   const panel = $('#aiPanel');
   panel.innerHTML = `
     <div class="ai-head"><span class="ai-avatar"><i class="fa-solid fa-comment-dots"></i></span>
-      <div class="ai-title"><strong>MASTER_TECH Assistant</strong><small><span class="ai-dot"></span>AI · replies in seconds</small></div>
+      <div class="ai-title"><strong>Master VTU Assistant</strong><small><span class="ai-dot"></span>AI · replies in seconds</small></div>
       <button class="icon-btn sm" id="aiNew" title="Start a new chat" aria-label="Start a new chat"><i class="fa-solid fa-rotate-right"></i></button>
       <button class="icon-btn sm" id="aiClose" aria-label="Close assistant"><i class="fa-solid fa-xmark"></i></button></div>
     <div class="ai-msgs" id="aiMsgs" aria-live="polite"></div>
@@ -3696,7 +3696,7 @@ function aiBuild() {
 function aiRender() {
   const box = $('#aiMsgs'); if (!box) return;
   $('#aiHuman').href = `https://wa.me/${encodeURIComponent(CFG.support.whatsapp)}`;
-  const hello = `<div class="ai-msg bot"><p>Hi${me ? ' ' + esc(firstName(me.name)) : ''}! 👋 I’m the MASTER_TECH assistant. I can explain prices, guide you through buying data, airtime, bills and exam PINs, selling airtime${me ? ', and check your balance and recent orders' : ''}.</p><p>What do you need help with?</p></div>`;
+  const hello = `<div class="ai-msg bot"><p>Hi${me ? ' ' + esc(firstName(me.name)) : ''}! 👋 I’m the Master VTU assistant. I can explain prices, guide you through buying data, airtime, bills and exam PINs, selling airtime${me ? ', and check your balance and recent orders' : ''}.</p><p>What do you need help with?</p></div>`;
   box.innerHTML = hello + (AI.msgs.length
     ? AI.msgs.map(m => `<div class="ai-msg ${m.role === 'user' ? 'me' : 'bot'}${m.error ? ' err' : ''}">${m.role === 'user' ? `<p>${esc(m.content)}</p>` : aiFormat(m.content)}</div>`).join('')
     : `<div class="ai-chips">${aiSuggestions().map(q => `<button type="button" class="chip" data-ai-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`);
@@ -4137,7 +4137,7 @@ async function telegramCard() {
   if (!t.configured) {
     box.innerHTML = head + `<p class="muted" style="font-size:.86rem">Get instant alerts on your phone (new help requests, low ClubKonnect balance, big deposits, failed orders…). They arrive in seconds and never go to spam.</p>
       <ol style="font-size:.85rem;color:var(--text-2);margin:.6rem 0 0 1.1rem;display:flex;flex-direction:column;gap:.35rem">
-        <li>In Telegram, open <b>@BotFather</b>, send <code>/newbot</code>, and choose a name (e.g. “MASTER_TECH Alerts”).</li>
+        <li>In Telegram, open <b>@BotFather</b>, send <code>/newbot</code>, and choose a name (e.g. “Master VTU Alerts”).</li>
         <li>BotFather gives you a <b>token</b> like <code>123456789:AA…</code>.</li>
         <li>Put it on the server as <code>TELEGRAM_BOT_TOKEN</code> (Railway › Variables), then come back here and press Connect.</li></ol>`;
     return;
@@ -4207,7 +4207,7 @@ function printQrPoster({ refCode = null, back = 'admin/settings', overrides = nu
   const w = window.open('', '_blank');
   if (!w) return toast('Allow pop-ups for this site to print the poster.', 'error');
   const origin = location.origin, site = origin.replace(/^https?:\/\//, '');
-  const brand = esc(CFG.brand || 'MASTER_TECH');
+  const brand = esc(CFG.brand || 'Master VTU');
   const logoTxt = brand.includes('_') ? brand.replace('_', '_<em>') + '</em>' : brand;
   const target = refCode ? `/#signup?ref=${refCode}` : '/';
   const naira = n => '₦' + Number(n).toLocaleString('en-NG');
@@ -5023,7 +5023,7 @@ async function adminSettings(isStale) {
           <div style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
             <img src="${qrSrc('/')}" alt="QR code to your website" width="120" height="120" style="border-radius:10px;border:1px solid var(--border);background:#fff;padding:6px">
             <div style="flex:1;min-width:180px"><p class="muted" style="font-size:.86rem;margin:0 0 .7rem">People scan it with their phone camera to open <b>${esc(location.host)}</b>. Print the poster for your shop, or download the code for flyers and WhatsApp.</p>
-              <div style="display:flex;gap:.5rem;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" id="qrPoster"><i class="fa-solid fa-print"></i> Print poster</button><button type="button" class="btn btn-soft btn-sm" id="qrPosterEdit"><i class="fa-solid fa-pen"></i> Customise poster</button><a class="btn btn-ghost btn-sm" href="${qrSrc('/')}" download="mastertech-qr.svg"><i class="fa-solid fa-download"></i> Download QR</a></div></div>
+              <div style="display:flex;gap:.5rem;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" id="qrPoster"><i class="fa-solid fa-print"></i> Print poster</button><button type="button" class="btn btn-soft btn-sm" id="qrPosterEdit"><i class="fa-solid fa-pen"></i> Customise poster</button><a class="btn btn-ghost btn-sm" href="${qrSrc('/')}" download="mastervtu-qr.svg"><i class="fa-solid fa-download"></i> Download QR</a></div></div>
           </div>
         </div>
         <div class="card pad" id="reviewsCard"><div class="card-head"><h3><i class="fa-solid fa-star" style="color:#F59E0B"></i> Customer reviews</h3></div><p class="faint" style="font-size:.85rem">Loading…</p></div>
@@ -5290,7 +5290,7 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
     const b = await api('/bootstrap');
     CFG = b.config; CAT = b.catalog; me = b.user; CFG._for = pricingKey();
   } catch (err) {
-    $('#boot').innerHTML = `<div class="empty"><div class="em-ic"><i class="fa-solid fa-plug-circle-exclamation"></i></div><h4>Can’t connect to MASTER_TECH</h4><p>${esc(err.message)}</p><button class="btn btn-primary btn-sm" id="retryBoot">Retry</button></div>`;
+    $('#boot').innerHTML = `<div class="empty"><div class="em-ic"><i class="fa-solid fa-plug-circle-exclamation"></i></div><h4>Can’t connect to Master VTU</h4><p>${esc(err.message)}</p><button class="btn btn-primary btn-sm" id="retryBoot">Retry</button></div>`;
     $('#retryBoot').addEventListener('click', () => location.reload());
     return;
   }

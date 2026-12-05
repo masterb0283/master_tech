@@ -1,7 +1,7 @@
-// MASTER_TECH service worker: makes the app installable and lets the shell open offline.
+// Master VTU service worker: makes the app installable and lets the shell open offline.
 // Network-first for everything, so users always get the latest version when online.
 // API calls (/api/*) are never cached: balances and orders must always be live.
-const CACHE = 'mt-shell-v4';
+const CACHE = 'mt-shell-v5';
 const SHELL = ['/', '/styles.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png', '/vendor/fontawesome/css/all.min.css', '/vendor/fonts/fonts.css'];
 
 self.addEventListener('install', e => {
@@ -32,8 +32,8 @@ self.addEventListener('fetch', e => {
 // Push notifications: show them even when the site is closed, and open the right page when tapped.
 self.addEventListener('push', e => {
   let d = {};
-  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'MASTER_TECH', body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'MASTER_TECH', {
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'Master VTU', body: e.data && e.data.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'Master VTU', {
     body: d.body || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', tag: d.tag, data: { url: d.url || '/#app' },
   }));
 });

@@ -17,7 +17,7 @@ if (!env.TZ) process.env.TZ = 'Africa/Lagos';
 const config = {
   root,
   isProd,
-  brand: 'MASTER_TECH',
+  brand: 'Master VTU',
   port: num(env.PORT, 3000),
   publicUrl: str(env.PUBLIC_URL, `http://localhost:${num(env.PORT, 3000)}`).replace(/\/$/, ''),
   dbFile: path.resolve(root, str(env.DB_FILE, './data/master-tech.db')),
@@ -65,7 +65,7 @@ const config = {
   requireEmailVerification: bool(env.REQUIRE_EMAIL_VERIFICATION, true),
   mail: {
     provider: str(env.MAIL_PROVIDER, 'console'), // console | resend | brevo
-    from: str(env.MAIL_FROM, 'MASTER_TECH <no-reply@example.com>'),
+    from: str(env.MAIL_FROM, 'Master VTU <no-reply@example.com>'),
     resendKey: str(env.RESEND_API_KEY, ''),
     brevoKey: str(env.BREVO_API_KEY, ''),
   },

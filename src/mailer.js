@@ -28,7 +28,7 @@ function layout(title, bodyHtml, opts = {}) {
     <tr><td style="background:#1B1146;background-image:linear-gradient(135deg,#1B1146 0%,#3B1FA8 60%,#4F2BD9 100%);border-radius:16px 16px 0 0;padding:20px 28px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
         <td style="vertical-align:middle;white-space:nowrap;"><span style="display:inline-block;width:30px;height:30px;line-height:30px;text-align:center;background:#ffffff;border-radius:8px;font-size:17px;vertical-align:middle;">&#9889;</span>
-          <span style="font-weight:800;font-size:19px;color:#ffffff;vertical-align:middle;letter-spacing:.3px;margin-left:8px;">MASTER<span style="color:#FF8A5B;">_TECH</span></span></td>
+          <span style="font-weight:800;font-size:19px;color:#ffffff;vertical-align:middle;letter-spacing:.3px;margin-left:8px;">Master <span style="color:#FF8A5B;">VTU</span></span></td>
         <td align="right" style="vertical-align:middle;font-size:10px;color:#C9C2FF;letter-spacing:1.2px;padding-left:10px;text-transform:uppercase;font-weight:700;">${esc(opts.label || 'Data · Airtime · Bills')}</td>
       </tr></table>
     </td></tr>
@@ -87,17 +87,17 @@ export const mailIsLive = () =>
   (config.mail.provider === 'resend' && !!config.mail.resendKey) || (config.mail.provider === 'brevo' && !!config.mail.brevoKey);
 
 export const mailVerifyCode = (to, name, code, link = null) => sendMail({
-  to, subject: `${code} is your MASTER_TECH verification code`,
-  text: `Hi ${name},\n\nYour MASTER_TECH verification code is: ${code}\n${link ? `\nOr verify with one tap: ${link}\n` : ''}\nIt expires in 15 minutes.`,
+  to, subject: `${code} is your Master VTU verification code`,
+  text: `Hi ${name},\n\nYour Master VTU verification code is: ${code}\n${link ? `\nOr verify with one tap: ${link}\n` : ''}\nIt expires in 15 minutes.`,
   html: layout('Verify your email', `<p>Hi ${esc(name)}, ${link ? 'tap the button to verify your email and activate your wallet, or enter this code in the app' : 'enter this code to verify your email and activate your wallet'}:</p>${codeBlock(code, link)}<p style="color:#4A5261;font-size:14px">The code expires in 15 minutes.</p>`, { reason: 'If you didn’t request this, you can safely ignore this email.', preheader: `Your code is ${code}` }),
 });
 export const mailAdminCode = (to, name, code, ip) => sendMail({
-  to, subject: `${code} is your MASTER_TECH admin sign-in code`,
-  text: `Hi ${name},\n\nSomeone (hopefully you) is unlocking the MASTER_TECH admin panel from IP ${ip}.\nYour admin code is: ${code}\n\nIt expires in 10 minutes. If this wasn't you, change your password now.`,
+  to, subject: `${code} is your Master VTU admin sign-in code`,
+  text: `Hi ${name},\n\nSomeone (hopefully you) is unlocking the Master VTU admin panel from IP ${ip}.\nYour admin code is: ${code}\n\nIt expires in 10 minutes. If this wasn't you, change your password now.`,
   html: layout('Admin sign-in code', `<p>Hi ${esc(name)}, use this code to unlock the admin panel. Request from IP <strong>${esc(ip)}</strong>.</p>${codeBlock(code)}<p style="color:#4A5261;font-size:14px">Expires in 10 minutes. If this wasn’t you, change your password immediately.</p>`, { reason: 'If you didn’t request this, you can safely ignore this email.', preheader: `Your admin code is ${code}` }),
 });
 export const mailResetLink = (to, name, link) => sendMail({
-  to, subject: 'Reset your MASTER_TECH password',
+  to, subject: 'Reset your Master VTU password',
   text: `Hi ${name},\n\nReset your password with this link (valid for 30 minutes):\n${link}`,
   html: layout('Reset your password', `<p>Hi ${esc(name)}, click the button below to choose a new password. The link is valid for 30 minutes.</p><p style="margin:22px 0"><a href="${esc(link)}" style="background:#4F2BD9;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;display:inline-block">Reset password</a></p>`, { reason: 'If you didn’t request this, you can safely ignore this email.', preheader: 'Reset your password with the link inside' }),
 });
@@ -112,7 +112,7 @@ export const mailNewSale = (to, s, customer) => sendMail({
 export function mailSaleUpdate(to, name, s) {
   const amount = naira(s.payout_kobo);
   const msg = {
-    paid: s.method === 'bank' ? `We’ve sent ${amount} to your ${s.bank_name} account ${s.account_number}.` : `${amount} has been added to your MASTER_TECH wallet.`,
+    paid: s.method === 'bank' ? `We’ve sent ${amount} to your ${s.bank_name} account ${s.account_number}.` : `${amount} has been added to your Master VTU wallet.`,
     approved: `We received your airtime. ${amount} is on its way to your ${s.bank_name} account ${s.account_number}.`,
     rejected: `We couldn’t confirm your airtime, so this request was declined.${s.note ? ' Reason: ' + s.note : ''} If you did send it, reply to this email with a screenshot of the transfer message.`,
   }[s.status];
