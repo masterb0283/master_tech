@@ -172,7 +172,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(config.roo
   startPendingChecker(); // finishes orders the provider confirms late
   startPaymentReconciler(); // confirms Paystack payments whose customer never came back to the site
   startAlerts(); // low provider balance alert + daily summary email to the owner
-  setTimeout(() => submitIndexNow(), 60_000).unref(); // tell Bing about the pages (at most once a day)
+  setTimeout(async () => console.log('[indexnow] startup', JSON.stringify(await submitIndexNow()), `key file /${indexNowKey()}.txt`), 60_000).unref(); // tell Bing about the pages (at most once a day)
   setInterval(() => submitIndexNow(), 6 * 3600_000).unref();
   processJobs(performPurchase).catch(err => console.error('[bulk]', err.message)); // finish bulk orders interrupted by a restart
   setInterval(() => runDueSchedules(performPurchase).catch(err => console.error('[schedules]', err.message)), 5 * 60_000).unref(); // auto top-ups
