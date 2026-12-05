@@ -38,7 +38,7 @@ export function seoPage(slug) {
 /* ---------------- shared bits ---------------- */
 const otherPages = current => `<div class="more"><h2>More prices</h2>${[
   ['mtn-data-plans', 'MTN data plans'], ['airtel-data-plans', 'Airtel data plans'], ['glo-data-plans', 'Glo data plans'], ['9mobile-data-plans', '9mobile data plans'],
-  ['buy-airtime', 'Buy airtime at a discount'], ['pay-electricity-bill', 'Pay electricity bills (prepaid & postpaid)'], ['cable-tv-subscription', 'DStv, GOtv & StarTimes prices'], ['exam-pins', 'WAEC & JAMB PINs'],
+  ['buy-airtime', 'Buy airtime at a discount'], ['pay-electricity-bill', 'Pay electricity bills (prepaid & postpaid)'], ['cable-tv-subscription', 'DStv, GOtv & StarTimes prices'], ['exam-pins', 'Exam PINs'],
 ].filter(([s]) => s !== current).map(([s, l]) => `<a href="/${s}">${esc(l)}</a>`).join('')}<a href="/help">Help centre</a></div>`;
 const faqBlock = faqs => `<h2>Questions</h2>${faqs.map(([q, a]) => `<h3 style="font-size:1rem;margin:1rem 0 .2rem">${esc(q)}</h3><p style="margin:0">${esc(a)}</p>`).join('')}`;
 const ld = (path, name, faqs) => ({
@@ -98,7 +98,7 @@ function dataHub() {
     desc: `Compare today's data prices for MTN, Airtel, Glo and 9mobile, buy airtime at a discount, and pay electricity, DStv, GOtv and exam PINs on ${config.brand}.`,
     lead: `Live prices on ${esc(config.brand)}, updated ${esc(today())}. Tap a network for its full list.`,
     body: `<table><thead><tr><th>Network</th><th>1GB from</th><th>Plans</th></tr></thead><tbody>${rows}</tbody></table>
-      <p>Also on ${esc(config.brand)}: <a href="/buy-airtime">airtime at ${airtimeDiscount(null) * 100}% off</a>, <a href="/pay-electricity-bill">electricity tokens</a>, <a href="/cable-tv-subscription">DStv, GOtv &amp; StarTimes</a> and <a href="/exam-pins">WAEC &amp; JAMB PINs</a>.</p>`
+      <p>Also on ${esc(config.brand)}: <a href="/buy-airtime">airtime at ${airtimeDiscount(null) * 100}% off</a>, <a href="/pay-electricity-bill">electricity tokens</a>, <a href="/cable-tv-subscription">DStv, GOtv &amp; StarTimes</a> and <a href="/exam-pins">exam PINs</a>.</p>`
       + btn('/#signup', 'Create a free account'),
     faqs: COMMON_FAQS,
   });
@@ -151,7 +151,7 @@ function examPage() {
   const exams = publicCatalog(null).exams || [];
   if (!exams.length) return null;
   return page({
-    slug: 'exam-pins', h1: 'Buy WAEC and JAMB PINs online',
+    slug: 'exam-pins', h1: `Buy ${exams.map(e => e.short).join(' and ')} PINs online`,
     title: `Buy ${exams.map(e => e.short).join(' & ')} PINs Online · ${config.brand}`,
     desc: `${exams.map(e => `${e.name} ${naira(e.price)}`).join(', ')}. The PIN arrives instantly by email and in the app.`,
     lead: `Get your result-checker or registration PIN instantly. It’s shown on screen, emailed to you and kept in your history.`,
@@ -161,6 +161,6 @@ function examPage() {
 }
 
 /** Plain links for the home page, so search engines can find these pages from the front door. */
-export const seoLinksHTML = () => `<nav aria-label="Prices" class="seo-links"><h2>${esc(config.brand)}: cheap data, airtime and bills in Nigeria</h2><p>Buy cheap data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity and DStv/GOtv bills, and get WAEC and JAMB PINs in seconds.</p><ul>`
-  + [['data-prices', 'Data prices today'], ['mtn-data-plans', 'MTN data plans'], ['airtel-data-plans', 'Airtel data plans'], ['glo-data-plans', 'Glo data plans'], ['9mobile-data-plans', '9mobile data plans'], ['buy-airtime', 'Buy airtime'], ['pay-electricity-bill', 'Pay electricity bills'], ['cable-tv-subscription', 'DStv, GOtv & StarTimes'], ['exam-pins', 'WAEC & JAMB PINs'], ['help', 'Help centre']]
+export const seoLinksHTML = () => `<nav aria-label="Prices" class="seo-links"><h2>${esc(config.brand)}: cheap data, airtime and bills in Nigeria</h2><p>Buy cheap data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity and DStv/GOtv bills, and get exam PINs in seconds.</p><ul>`
+  + [['data-prices', 'Data prices today'], ['mtn-data-plans', 'MTN data plans'], ['airtel-data-plans', 'Airtel data plans'], ['glo-data-plans', 'Glo data plans'], ['9mobile-data-plans', '9mobile data plans'], ['buy-airtime', 'Buy airtime'], ['pay-electricity-bill', 'Pay electricity bills'], ['cable-tv-subscription', 'DStv, GOtv & StarTimes'], ['exam-pins', 'Exam PINs'], ['help', 'Help centre']]
     .map(([s, l]) => `<li><a href="/${s}">${esc(l)}</a></li>`).join('') + '</ul></nav>';
