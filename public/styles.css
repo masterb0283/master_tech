@@ -1340,10 +1340,6 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .pf-txt small{ display:block; color:var(--text-2); font-size:.8rem; margin-top:.1rem; }
 .pf-go{ color:var(--text-2); font-size:.8rem; }
 .pf-chip{ background:var(--surface-2); color:var(--brand); border-radius:999px; padding:.3rem .75rem; font-size:.78rem; font-weight:700; }
-.pf-danger{ margin-top:1rem; border-top:1px solid var(--border); }
-.pf-danger .pf-ic{ background:rgba(229,62,62,.1); color:var(--danger, #e53e3e); }
-.pf-danger .pf-row:hover .pf-ic{ background:var(--danger, #e53e3e); color:#fff; }
-.pf-danger .pf-txt strong{ color:var(--danger, #e53e3e); }
 .pf-logout{ margin-top:1rem; }
 .modal .pf-list .pf-row{ padding:.75rem 0; }
 
