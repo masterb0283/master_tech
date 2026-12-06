@@ -85,6 +85,149 @@ const ARTICLES = () => {
         <li><b>Developer API</b>: create a key and sell from your own website, app or bot, paid from your wallet.</li>
         <li><b>Referrals</b>: share your link and earn when friends buy.</li></ul>
         ${app('app/earn', 'See agent prices')} ${app('app/developer', 'Developer API')}` },
+    /* ---- Articles written for common Google searches (December 2026). `faq` becomes FAQ rich results. ---- */
+    { slug: 'what-is-vtu', cat: 'Getting started', updated: '2026-12-06',
+      title: 'What is VTU? How buying data and airtime online works in Nigeria',
+      desc: 'VTU means Virtual Top-Up: recharging airtime and data online, without scratch cards. Here’s how it works and why it’s cheaper.',
+      body: `<p><b>VTU</b> stands for <b>Virtual Top-Up</b>. Instead of buying and scratching a recharge card, the airtime or data is sent straight to the phone number from a website or app, in seconds.</p>
+        <h2>How it works</h2>
+        <ol><li>You add money to a wallet once (by bank transfer, card or USSD).</li>
+        <li>You choose what to buy: data, airtime, electricity, cable TV or exam PINs.</li>
+        <li>The VTU platform sends it to the number, meter or decoder at once, day or night.</li></ol>
+        <h2>Why VTU data is cheaper</h2>
+        <p>VTU platforms buy in bulk from the networks and their partners, so they can sell <a href="/help/sme-vs-corporate-vs-gifting-data">SME and corporate data</a> below the price you pay when you buy directly with a USSD code. On ${esc(config.brand)} you can compare today’s prices on our <a href="/data-prices">data prices page</a>.</p>
+        <h2>Is VTU safe?</h2>
+        <p>Use a platform that shows a receipt for every order, refunds failed orders automatically and protects your wallet with a PIN. ${esc(config.brand)} does all three, and card and bank payments are handled by Paystack, so we never see your card details.</p>
+        <h2>Can I make money with VTU?</h2><p>Yes. Many people resell data and airtime to friends, students and customers. See <a href="/help/make-money-selling-data">how to make money selling data</a>.</p>
+        ${app('signup', 'Create a free account')}`,
+      faq: [['What does VTU mean?', 'VTU means Virtual Top-Up: airtime or data sent directly to a phone number online, without a scratch card.'],
+        ['Why is VTU data cheaper than buying from the network?', 'VTU platforms buy in bulk and sell SME and corporate data, which costs less than the standard bundles bought with USSD codes.'],
+        ['How fast is VTU?', 'Most data and airtime orders arrive within seconds, 24 hours a day.']] },
+
+    { slug: 'how-to-transfer-airtime', cat: 'Networks', updated: '2026-12-06',
+      title: 'How to transfer airtime on MTN, Airtel, Glo and 9mobile',
+      desc: 'Codes to share airtime with another number on MTN, Airtel, Glo and 9mobile, how to set your transfer PIN, and a cheaper option.',
+      body: `<p>Each network lets you send part of your airtime to someone on the same network. You first set a transfer PIN, then dial the code.</p>
+        <table><thead><tr><th>Network</th><th>Send airtime</th><th>Change the default PIN</th></tr></thead><tbody>
+        <tr><td>MTN (Share ’n Sell)</td><td><code>*600*number*amount*PIN#</code></td><td><code>*600*0000*newPIN*newPIN#</code> (default 0000)</td></tr>
+        <tr><td>Airtel (Me2U)</td><td><code>*432#</code> and follow the menu</td><td>Set in the <code>*432#</code> menu (default 1234)</td></tr>
+        <tr><td>Glo (Easy Share)</td><td><code>*131*number*amount*PIN#</code></td><td><code>*132*00000*newPIN*newPIN#</code> (default 00000)</td></tr>
+        <tr><td>9mobile (Transfer)</td><td><code>*223*PIN*amount*number#</code></td><td><code>*247*0000*newPIN#</code> (default 0000)</td></tr></tbody></table>
+        <p>Networks charge a small fee for each transfer and sometimes change these codes. If a code doesn’t work, call your network’s customer care.</p>
+        <h2>The cheaper way: buy it for them</h2>
+        <p>You don’t need airtime on your own line to top up someone else. On ${esc(config.brand)} you can send airtime to <b>any</b> number on any network straight from your wallet${config.fees.airtimeDiscount > 0 ? `, and you pay <b>${Math.round(config.fees.airtimeDiscount * 1000) / 10}% less</b> than the face value` : ''}. No transfer PIN and no transfer fee.</p>
+        ${app('app/airtime', 'Send airtime now')}`,
+      faq: [['How do I transfer airtime on MTN?', 'Set a PIN with *600*0000*newPIN*newPIN#, then dial *600*recipient number*amount*PIN#.'],
+        ['How do I transfer airtime on Glo?', 'Change the default PIN with *132*00000*newPIN*newPIN#, then dial *131*recipient number*amount*PIN#.'],
+        ['Can I send airtime to another network?', 'Not with the network codes. With a VTU app like ' + config.brand + ' you can buy airtime for any number on any network from your wallet.']] },
+
+    { slug: 'borrow-airtime-and-data', cat: 'Networks', updated: '2026-12-06',
+      title: 'How to borrow airtime and data on MTN, Airtel, Glo and 9mobile',
+      desc: 'USSD codes to borrow airtime or data when you’re out of credit, how much it costs, and how to avoid paying the borrowing fee.',
+      body: `<p>When you run out of credit, every network will lend you airtime or data. The loan plus a service fee (usually 10–15%) is taken from your next recharge.</p>
+        <table><thead><tr><th>Network</th><th>Dial</th></tr></thead><tbody>
+        <tr><td>MTN (XtraTime)</td><td><code>*303#</code></td></tr>
+        <tr><td>Airtel (Borrow)</td><td><code>*500#</code></td></tr>
+        <tr><td>Glo (Borrow Me Credit)</td><td><code>*321#</code></td></tr>
+        <tr><td>9mobile (Get Credit)</td><td><code>*665#</code></td></tr></tbody></table>
+        <p>How much you can borrow depends on how long you’ve used the line and how much you usually recharge. If a code doesn’t work, check with your network: codes sometimes change.</p>
+        <h2>Avoid the borrowing fee</h2>
+        <p>Keep a little money in your ${esc(config.brand)} wallet. When you run out, buy data or airtime in seconds from the app at a discount, instead of paying the network’s fee on a loan. You can also set an <b>auto top-up</b> that renews your data every week or month.</p>
+        ${app('app/data', 'Buy data')} ${app('app/auto', 'Set an auto top-up')}`,
+      faq: [['How do I borrow airtime on MTN?', 'Dial *303# for MTN XtraTime and choose airtime or data.'],
+        ['How do I borrow airtime on Airtel?', 'Dial *500# and follow the menu.'],
+        ['How do I pay back borrowed airtime?', 'It is deducted automatically, with a service fee, from your next recharge.']] },
+
+    { slug: 'stop-data-finishing-fast', cat: 'Networks', updated: '2026-12-06',
+      title: 'Why does my data finish so fast? 9 ways to make it last',
+      desc: 'Simple phone settings that stop background apps, auto-updates and videos from eating your data on Android and iPhone.',
+      body: `<p>Most data doesn’t go on what you’re doing: it goes on apps working in the background. These settings make the same bundle last much longer.</p>
+        <ol>
+        <li><b>Stop auto-updates on data.</b> Play Store: Settings › Network preferences › Auto-update apps › <i>Over Wi-Fi only</i>. iPhone: Settings › App Store › turn off <i>Automatic Downloads</i> under Mobile Data.</li>
+        <li><b>Turn on Data Saver.</b> Android: Settings › Network › Data Saver. iPhone: Settings › Mobile Data › Mobile Data Options › <i>Low Data Mode</i>.</li>
+        <li><b>WhatsApp:</b> Settings › Storage and data › Media auto-download › set mobile data to <i>No media</i>, and turn on <i>Use less data for calls</i>.</li>
+        <li><b>Videos:</b> watch YouTube, TikTok and Instagram at 360p or 480p. Video is the biggest data user.</li>
+        <li><b>Stop auto-play</b> in Facebook, Instagram and X settings.</li>
+        <li><b>Turn off backups on data</b> (Google Photos, iCloud, WhatsApp backup): back up on Wi-Fi only.</li>
+        <li><b>Check what’s using it:</b> Android: Settings › Network › Data usage. iPhone: Settings › Mobile Data. Restrict background data for the worst apps.</li>
+        <li><b>Turn off your hotspot</b> when you’re not using it, and set a password on it.</li>
+        <li><b>Check your balance</b> with <code>*323#</code> so you’re not surprised.</li></ol>
+        <h2>Pay less for the data you use</h2>
+        <p>SME data on ${esc(config.brand)} costs far less per GB than standard bundles. See <a href="/data-prices">today’s data prices</a>.</p>
+        ${app('app/data', 'Buy cheap data')}`,
+      faq: [['Why is my data finishing fast?', 'Background app updates, auto-playing videos, WhatsApp media downloads and cloud backups use most data. Turn them to Wi-Fi only.'],
+        ['How do I check my data balance?', 'Dial *323# on MTN, Airtel, Glo or 9mobile.']] },
+
+    { slug: 'buy-electricity-token-online', cat: 'Bills', updated: '2026-12-06',
+      title: 'How to buy an electricity token online (prepaid and postpaid)',
+      desc: 'Buy IKEDC, EKEDC, AEDC, PHED, IBEDC and other prepaid meter tokens online with your meter number, and how to load the token.',
+      body: `<p>You only need your <b>meter number</b> (11–13 digits, written on the meter or on an old receipt) and your electricity company (DisCo).</p>
+        <h2>Buying the token</h2>
+        <ol><li>Open <b>Electricity</b> in the app and choose your DisCo, such as Ikeja Electric (IKEDC), Eko (EKEDC), Abuja (AEDC), Ibadan (IBEDC), Port Harcourt (PHED), Enugu (EEDC) or Kano (KEDCO).</li>
+        <li>Choose <b>Prepaid</b> or <b>Postpaid</b> and enter the meter number. We show the name and address on the meter so you know it’s the right one.</li>
+        <li>Enter the amount and pay from your wallet. The <b>20-digit token</b> appears on your receipt in seconds, and we email it to you too.</li></ol>
+        <h2>Loading the token on your meter</h2>
+        <ol><li>Type the 20 digits on the meter keypad, slowly, without spaces.</li>
+        <li>Press <b>Enter</b> (or <b>#</b> on some meters). The meter shows “Accept” or “Success” and the new units.</li></ol>
+        <p>If the meter says “Reject”, see <a href="/help/electricity-token-not-working">electricity token not loading</a>.</p>
+        <h2>Postpaid meters</h2>
+        <p>For postpaid accounts there’s no token: the payment goes straight to your account with the DisCo and the receipt is your proof of payment.</p>
+        ${app('app/electricity', 'Buy electricity token')}`,
+      faq: [['What do I need to buy an electricity token online?', 'Your meter number and the name of your electricity company (DisCo).'],
+        ['How do I load an electricity token?', 'Type the 20-digit token on the meter keypad and press Enter or #.'],
+        ['How long does it take to get the token?', 'Usually a few seconds. It appears on your receipt and is sent to your email.']] },
+
+    { slug: 'how-to-check-waec-result', cat: 'Exams', updated: '2026-12-06',
+      title: 'How to check your WAEC result online with a result checker PIN',
+      desc: 'Step-by-step guide to checking your WAEC result on waecdirect.org with a scratch card PIN and serial number.',
+      body: `<p>To check your WAEC result you need a <b>WAEC Result Checker</b> (a PIN and serial number) and your exam number.</p>
+        <ol><li>Buy a WAEC Result Checker on ${esc(config.brand)}. The PIN and serial number appear on your receipt immediately and are emailed to you.</li>
+        <li>Go to <b>www.waecdirect.org</b>.</li>
+        <li>Enter your <b>10-digit WAEC examination number</b> (your centre number followed by your candidate number).</li>
+        <li>Choose the <b>exam year</b> and the <b>exam type</b> (School Candidate or Private Candidate).</li>
+        <li>Enter the card <b>serial number</b> and <b>PIN</b>, then tap <b>Submit</b>.</li></ol>
+        <p>Each result checker can be used up to <b>5 times</b>, for one candidate’s result. Keep the PIN private.</p>
+        <h2>Common problems</h2>
+        <ul><li><b>“Result not available”</b>: results may not be released yet, or your school hasn’t been cleared. Try again later.</li>
+        <li><b>“Invalid PIN”</b>: check for typing mistakes, and make sure you chose the right exam year and type.</li>
+        <li><b>“Card used by another candidate”</b>: a PIN works for one candidate only.</li></ul>
+        ${app('app/exam', 'Buy WAEC result checker')}`,
+      faq: [['How do I check my WAEC result?', 'Go to www.waecdirect.org, enter your exam number, year, exam type, and the card serial number and PIN, then submit.'],
+        ['How many times can I use a WAEC result checker?', 'Up to 5 times, for one candidate.']] },
+
+    { slug: 'data-not-received', cat: 'Buying', updated: '2026-12-06',
+      title: 'Bought data but didn’t receive it? Here’s what to do',
+      desc: 'Why SME or corporate data sometimes doesn’t show at once, how to check it, and how to get a refund or redelivery.',
+      body: `<ol>
+        <li><b>Check the right way.</b> Dial <code>*323#</code>. SME and corporate data may not show in the network’s app or in the normal balance message.</li>
+        <li><b>Wait 5 minutes.</b> Networks are sometimes slow, especially at night and at month-end. An order showing <b>Processing</b> is still being confirmed: it either completes or is refunded automatically.</li>
+        <li><b>Check the number</b> on your receipt. Data sent to a wrong number can’t be moved, so we always ask you to confirm the number before paying.</li>
+        <li><b>Is the line eligible?</b> Some plans don’t work on lines that owe the network borrowed airtime, or on certain tariff plans. Dial the network’s code to check your tariff.</li>
+        <li><b>Restart the phone</b> or turn Airplane mode on and off, so the phone picks up the new bundle.</li></ol>
+        <h2>Still not there?</h2>
+        <p>If the order says <b>Successful</b> but there’s no data after 30 minutes, open it in <b>Transactions</b> and tap <b>Report a problem</b>. We trace it with the provider and either deliver it or refund you. Failed orders are refunded to your wallet automatically, so you never lose money.</p>
+        ${app('app/history', 'Open my transactions')}`,
+      faq: [['Why did my data not reflect?', 'SME data can take a few minutes. Check with *323#, wait 5 minutes and restart your phone.'],
+        ['Will I get a refund if my data fails?', 'Yes. Failed orders are refunded to your wallet automatically.']] },
+
+    { slug: 'make-money-selling-data', cat: 'Business', updated: '2026-12-06',
+      title: 'How to make money selling data and airtime in Nigeria',
+      desc: 'A simple guide to starting a data and airtime reselling business from your phone, with no shop and little money.',
+      body: `<p>Everybody needs data and airtime every week, so there are always customers: classmates, colleagues, neighbours, family and church or mosque members. You can start with as little as a few thousand naira.</p>
+        <h2>Step by step</h2>
+        <ol><li><b>Open a free ${esc(config.brand)} account</b> and fund your wallet.</li>
+        <li><b>Become an agent</b> in <b>Earn</b> to buy at agent prices, below what normal customers pay.</li>
+        <li><b>Set your prices.</b> Add a small profit on each plan. Many resellers add ₦20–₦100 per GB and still sell below the network’s own price.</li>
+        <li><b>Tell people.</b> Post your price list on your WhatsApp Status every morning. Print our <b>QR poster</b> for your shop, school or office.</li>
+        <li><b>Deliver in seconds.</b> When a customer pays you, buy for their number in the app. Use <b>Bulk buy</b> to send to many numbers at once.</li>
+        <li><b>Grow.</b> Earn referral bonuses when friends join with your link, print and sell <a href="/help/print-recharge-cards">recharge cards</a>, or sell from your own website with our <b>Developer API</b>.</li></ol>
+        <h2>Tips that keep customers coming back</h2>
+        <ul><li>Reply fast and send every customer their receipt picture.</li>
+        <li>Offer electricity tokens and DStv/GOtv renewals too: people pay for them every month.</li>
+        <li>Keep enough money in your wallet so you never keep a customer waiting.</li></ul>
+        ${app('signup', 'Start free')} ${app('app/earn', 'See agent prices')}`,
+      faq: [['Can I make money selling data in Nigeria?', 'Yes. Buy at agent prices on a VTU platform and resell to friends and customers with a small profit on each sale.'],
+        ['How much do I need to start a data business?', 'You can start with a few thousand naira in your wallet and grow from there.']] },
     { slug: 'keep-your-account-safe', cat: 'Account', title: 'Keeping your account safe',
       desc: 'Your PIN, fingerprint login, new device alerts and what we will never ask you for.',
       body: `<ul><li>We will <b>never</b> ask for your password, PIN or the codes we email you. Not on WhatsApp, not by phone.</li>
@@ -106,7 +249,7 @@ main{padding:2rem 0 3rem}h1{font-size:1.7rem;line-height:1.25;margin:.3rem 0 .6r
 .lead{color:var(--text-2);margin:0 0 1.4rem}.crumbs{font-size:.85rem;color:var(--text-3)}.crumbs a{color:var(--text-3)}
 article,.list{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:1.4rem 1.4rem}
 li{margin:.35rem 0}code{background:var(--brand-50);padding:.1rem .4rem;border-radius:6px;font-size:.92em}
-table{width:100%;border-collapse:collapse;margin:1rem 0}th,td{text-align:left;padding:.6rem .5rem;border-bottom:1px solid var(--border)}th{font-size:.85rem;color:var(--text-3)}
+table{width:100%;border-collapse:collapse;margin:1rem 0}th,td{text-align:left;padding:.6rem .5rem;border-bottom:1px solid var(--border);vertical-align:top}td code{overflow-wrap:anywhere}@media (max-width:480px){th,td{padding:.55rem .3rem;font-size:.92rem}}th{font-size:.85rem;color:var(--text-3)}
 .btn{display:inline-block;margin:1rem .4rem 0 0;background:var(--brand);color:#fff;text-decoration:none;font-weight:700;padding:.7rem 1.1rem;border-radius:11px}
 .cat{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3);margin:1.4rem 0 .4rem}.cat:first-child{margin-top:0}
 .list a{display:block;padding:.65rem 0;border-bottom:1px solid var(--border);text-decoration:none;color:var(--text);font-weight:600}.list a small{display:block;color:var(--text-2);font-weight:400;font-size:.86rem}
@@ -124,7 +267,7 @@ export function shell({ title, desc, path, body, ld }) {
 }
 
 export function helpIndexPage() {
-  const list = ARTICLES(), cats = [...new Set(list.map(a => a.cat))];
+  const list = ARTICLES(), cats = [...new Set(['Getting started', ...list.map(a => a.cat)])].filter(c => list.some(a => a.cat === c));
   return shell({ title: `Help centre · ${config.brand}`, desc: `Answers about buying data, airtime, electricity and cable TV, funding your wallet and refunds on ${config.brand}.`, path: '/help',
     body: `<h1>Help centre</h1><p class="lead">Quick answers about buying, your wallet and your account.</p><div class="list">${cats.map(c => `<div class="cat">${esc(c)}</div>${list.filter(a => a.cat === c).map(a => `<a href="/help/${a.slug}">${esc(a.title)}<small>${esc(a.desc)}</small></a>`).join('')}`).join('')}</div>` });
 }
@@ -134,7 +277,12 @@ export function helpArticlePage(slug) {
   if (!a) return null;
   const more = list.filter(x => x.cat === a.cat && x.slug !== a.slug).concat(list.filter(x => x.cat !== a.cat)).slice(0, 4);
   return shell({ title: `${a.title} · ${config.brand}`, desc: a.desc, path: `/help/${a.slug}`,
-    ld: { '@context': 'https://schema.org', '@type': 'Article', headline: a.title, description: a.desc, publisher: { '@type': 'Organization', name: config.brand, url: config.publicUrl } },
-    body: `<div class="crumbs"><a href="/help">Help centre</a> › ${esc(a.cat)}</div><h1>${esc(a.title)}</h1><p class="lead">${esc(a.desc)}</p><article>${a.body}</article>
+    ld: { '@context': 'https://schema.org', '@graph': [
+      { '@type': 'Article', headline: a.title, description: a.desc, mainEntityOfPage: `${config.publicUrl}/help/${a.slug}`, image: `${config.publicUrl}/images/og-image.jpg`,
+        ...(a.updated ? { datePublished: a.updated, dateModified: a.updated } : {}),
+        author: { '@type': 'Organization', name: config.brand, url: config.publicUrl }, publisher: { '@type': 'Organization', name: config.brand, url: config.publicUrl } },
+      ...(a.faq?.length ? [{ '@type': 'FAQPage', mainEntity: a.faq.map(([q, ans]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: ans } })) }] : []),
+    ] },
+    body: `<div class="crumbs"><a href="/help">Help centre</a> › ${esc(a.cat)}</div><h1>${esc(a.title)}</h1><p class="lead">${esc(a.desc)}</p><article>${a.body}${a.faq?.length ? `<h2>Quick answers</h2>${a.faq.map(([q, ans]) => `<p><b>${esc(q)}</b><br>${esc(ans)}</p>`).join('')}` : ''}</article>
       <div class="more"><strong>More help</strong>${more.map(x => `<a href="/help/${x.slug}">${esc(x.title)}</a>`).join('')}</div>` });
 }
