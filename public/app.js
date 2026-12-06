@@ -1627,10 +1627,9 @@ async function pageDashboard(_params, isStale) {
   const quick = BUY_SERVICES.flatMap(k => k === 'airtime' ? [k, 'bulk'] : [k]).map(k => k === 'bulk' ? `<button class="q-tile" data-go="app/bulk" style="--c:#7C3AED"><i class="fa-solid fa-layer-group"></i>Bulk buy</button>` : tileOf(k)).join('')
     + (CFG.sellAirtime?.enabled ? `<button class="q-tile" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><i class="fa-solid fa-money-bill-transfer"></i>Sell airtime</button>` : '')
     + (CFG.savings?.enabled ? `<button class="q-tile" data-go="app/savings" style="--c:${SVC.savings.color}"><i class="fa-solid fa-chart-line"></i>Invest</button>` : '')
-    + `<button class="q-tile" data-go="app/send" style="--c:${SVC.transfer.color}"><i class="fa-solid fa-paper-plane"></i>Send</button>`
     + (me.tier === 'agent' || me.role === 'admin' ? '<button class="q-tile" data-go="app/business" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i>My Business</button>' : '')
     + '<button class="q-tile" data-go="app/referrals" style="--c:#FF6A3D"><i class="fa-solid fa-gift"></i>Refer</button>'
-    + '<button class="q-tile" data-loan style="--c:#0EA5E9"><i class="fa-solid fa-hand-holding-dollar"></i>Loan</button>';
+    + '';
   const again = [], seenAgain = new Set();
   for (const t of d.recent) {
     if (t.again && t.status === 'success' && t.direction !== 'credit' && !seenAgain.has(t.again) && again.length < 4) { seenAgain.add(t.again); again.push(t); }
@@ -1639,17 +1638,32 @@ async function pageDashboard(_params, isStale) {
     ${needPinBanner()}
     <div class="dash">
       <div class="dash-left">
-        <div class="greet">${avatarHTML(me, 'greet-av')}<div class="greet-txt"><h1 title="${esc(me.name)}">Hi, <span>${esc(firstName(me.name))}</span> 👋</h1><p>What would you like to pay for today?</p></div></div>
-        <div class="wallet">
-          <div class="w-top"><div class="w-lbl">Wallet balance <button id="eyeBtn" aria-label="${hidden ? 'Show' : 'Hide'} balance"><i class="fa-solid ${hidden ? 'fa-eye-slash' : 'fa-eye'}"></i></button></div><span class="pill" style="background:rgba(255,255,255,.15);color:#fff">${me.role === 'admin' ? 'Admin' : me.tier === 'agent' ? 'Agent' : 'Personal'}</span></div>
-          <div class="w-amt"${me.gift?.locked ? ' style="margin-bottom:.7rem"' : ''}>${hidden ? '₦ ••••••' : fmt2(me.wallet)}</div>
-          ${me.gift?.locked ? `<button class="w-gift" data-go="app/referrals" title="Not part of your spendable balance yet. Invite friends to unlock it."><i class="fa-solid fa-gift"></i><span>Welcome bonus <strong class="mono">${hidden ? '₦ ••••' : fmt2(me.gift.amount || CFG.fees.welcomeBonus)}</strong></span><span class="w-gift-tag"><i class="fa-solid fa-lock"></i> Locked · ${me.gift.friends}/${me.gift.needed} friends</span></button>` : ''}
-          <div class="w-foot">
-            <div class="w-acct" title="Your Master VTU customer ID, for support. It is not a bank account: never transfer money to it.">Customer ID<strong>${esc(me.accountNumber)}</strong></div>
-            <div class="w-btns"><button class="btn btn-white btn-sm" data-go="app/fund"><i class="fa-solid fa-plus"></i> Fund wallet</button><button class="btn btn-glass btn-sm" data-go="app/send"><i class="fa-solid fa-paper-plane"></i> Send</button><button class="btn btn-glass btn-sm" data-loan><i class="fa-solid fa-hand-holding-dollar"></i> Borrow</button><button class="btn btn-glass btn-sm w-hist" data-go="app/history"><i class="fa-solid fa-receipt"></i> History</button></div>
+        <div class="hello"><h1 title="${esc(me.name)}">Hello <span>${esc(firstName(me.name))}</span>!</h1><p>What would you like to pay for today?</p></div>
+        <div class="wstack">
+          <button class="wback" data-go="app/earn" title="Rewards and points">
+            <span class="wb-ic"><i class="fa-solid fa-coins"></i></span>
+            <span class="wb-txt">${me.role === 'admin' ? 'Admin' : me.tier === 'agent' ? 'Agent' : 'Personal'} · ${hidden ? '••' : `${(me.points || 0).toLocaleString()} pts`}${me.rewards ? ` · ${hidden ? '₦ ••' : fmt2(me.rewards)} rewards` : ''}</span>
+            <span class="wb-id mono">•••• ${esc(String(me.accountNumber || '').slice(-4))}</span>
+          </button>
+          <div class="wallet wcard">
+            <div class="w-top"><span class="wc-logo"><i class="fa-solid fa-bolt"></i></span><span class="wc-num mono">•••• •••• ${esc(String(me.accountNumber || '').slice(-4))}</span></div>
+            <div class="w-lbl">Balance <button id="eyeBtn" aria-label="${hidden ? 'Show' : 'Hide'} balance"><i class="fa-solid ${hidden ? 'fa-eye-slash' : 'fa-eye'}"></i></button></div>
+            <div class="w-amt">${hidden ? '₦ ••••••' : fmt2(me.wallet)}</div>
+            ${me.gift?.locked ? `<button class="w-gift" data-go="app/referrals" title="Not part of your spendable balance yet. Invite friends to unlock it."><i class="fa-solid fa-gift"></i><span>Welcome bonus <strong class="mono">${hidden ? '₦ ••••' : fmt2(me.gift.amount || CFG.fees.welcomeBonus)}</strong></span><span class="w-gift-tag"><i class="fa-solid fa-lock"></i> ${me.gift.friends}/${me.gift.needed} friends</span></button>` : ''}
+            <div class="w-foot">
+              <div class="w-acct">Name<strong>${esc(me.name)}</strong></div>
+              <div class="w-acct" title="Your Master VTU customer ID, for support. It is not a bank account: never transfer money to it.">Customer ID<strong>${esc(me.accountNumber)}</strong></div>
+            </div>
           </div>
+          <button class="wfund" data-go="app/fund"><span><i class="fa-solid fa-plus"></i></span>Fund wallet</button>
         </div>
-        <div class="quick">${quick}</div>
+        <div class="card acts4">
+          <button class="act" data-go="app/send"><span class="act-ic"><i class="fa-solid fa-arrow-up" style="transform:rotate(45deg)"></i></span>Send</button>
+          <button class="act" data-loan><span class="act-ic"><i class="fa-solid fa-arrow-down" style="transform:rotate(45deg)"></i></span>Borrow</button>
+          <button class="act" data-go="${CFG.withdraw?.enabled ? 'app/withdraw' : 'app/history'}"><span class="act-ic"><i class="fa-solid ${CFG.withdraw?.enabled ? 'fa-building-columns' : 'fa-receipt'}"></i></span>${CFG.withdraw?.enabled ? 'Withdraw' : 'History'}</button>
+          <button class="act" data-go="app/services"><span class="act-ic"><i class="fa-solid fa-ellipsis"></i></span>More</button>
+        </div>
+        <div class="card quick-card"><div class="card-head"><h3>Services</h3><button class="btn btn-ghost btn-sm" data-go="app/services">View all</button></div><div class="quick">${quick}</div></div>
         ${checkinCard(d.checkin)}
         ${giftCard()}
         ${again.length ? `<div class="card pad-sm"><div class="card-head" style="padding:.3rem .5rem 0;margin-bottom:.6rem"><h3>Buy again</h3><span class="faint" style="font-size:.8rem">One tap to repeat</span></div>
@@ -1669,7 +1683,7 @@ async function pageDashboard(_params, isStale) {
           ${d.monthByService.map(s => { const top = d.monthByService[0].total || 1; return `<div class="sp-row">${svcIcon(s.service, 'txn-ic xs')}<span class="sp-name">${esc(SVC[s.service]?.label || s.service)}<small>${s.orders} order${s.orders === 1 ? '' : 's'}</small></span><span class="sp-bar"><i style="width:${Math.max(4, s.total / top * 100)}%;background:${SVC[s.service]?.color || 'var(--brand)'}"></i></span><b class="mono">${fmt(s.total)}</b></div>`; }).join('')}
           ${d.monthSaved > 0 ? `<div class="sp-saved"><i class="fa-solid fa-piggy-bank"></i><span>You saved <b>${fmt2(d.monthSaved)}</b> with ${esc(CFG.brand || 'Master VTU')} this month</span></div>` : ''}</div>` : ''}
         <div class="card pad-sm">
-          <div class="card-head" style="padding:.3rem .5rem 0"><h3>Recent activity</h3>${d.recent.length ? '<button class="btn btn-ghost btn-sm" data-go="app/history">See all <i class="fa-solid fa-chevron-right"></i></button>' : ''}</div>
+          <div class="card-head" style="padding:.3rem .5rem 0"><h3>Recent activity</h3>${d.recent.length ? '<button class="btn btn-ghost btn-sm" data-go="app/history">View all</button>' : ''}</div>
           <div class="txn-list">${d.recent.length ? d.recent.map(t => txnRow(t)).join('') : emptyState('fa-receipt', 'No transactions yet', 'Your purchases and top-ups will show up here.', '<button class="btn btn-primary btn-sm" data-go="app/data">Buy data</button>')}</div>
         </div>
         ${CFG.sellAirtime?.enabled ? `<button class="card pad dash-sell" data-go="app/sell">
@@ -4379,8 +4393,8 @@ setInterval(() => {
 async function fillDashDeals(isStale) {
   await loadDeals(true);
   const list = DEALS.list.filter(d => !d.usedUp);
-  if (isStale() || !list.length || !$('.dash-left .quick')) return;
-  $('.dash-left .quick').insertAdjacentHTML('afterend', `<div class="card pad-sm deals-card">
+  if (isStale() || !list.length || !$('.dash-left .quick-card')) return;
+  $('.dash-left .quick-card').insertAdjacentHTML('afterend', `<div class="card pad-sm deals-card">
     <div class="card-head" style="padding:.3rem .5rem 0;margin-bottom:.6rem"><h3><i class="fa-solid fa-fire" style="color:#F97316"></i> Today’s deals</h3><button class="btn btn-ghost btn-sm" data-go="app/deals">See all <i class="fa-solid fa-chevron-right"></i></button></div>
     <div class="deal-row">${list.slice(0, 6).map(d => dealCard(d)).join('')}</div></div>`);
 }
