@@ -1346,3 +1346,7 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .pf-danger .pf-txt strong{ color:var(--danger, #e53e3e); }
 .pf-logout{ margin-top:1rem; }
 .modal .pf-list .pf-row{ padding:.75rem 0; }
+
+/* Back button in the top bar (hidden on the dashboard) */
+.back-btn[hidden]{ display:none; }
+@media (max-width:560px){ .topbar.has-back #menuBtn{ display:none; } }

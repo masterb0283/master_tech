@@ -961,11 +961,26 @@ async function logout() {
 /* =====================================================================
    APP SHELL
    ===================================================================== */
+/* In-app back button: steps back through pages visited in the app, or to the dashboard when there is nothing to go back to. */
+const navStack = [];
+function noteRoute() {
+  const h = location.hash.slice(1).split('?')[0];
+  if (navStack.length > 1 && navStack[navStack.length - 2] === h) navStack.pop();
+  else if (navStack[navStack.length - 1] !== h) navStack.push(h);
+}
+function goBack() {
+  if (navStack.length > 1) history.back();
+  else location.hash = location.hash.startsWith('#admin/') ? '#admin' : '#app';
+}
 function renderShell(parts) {
+  noteRoute();
   const route = parts.slice(0, 2).join('/');
   const key = parts[0] === 'admin' ? 'admin' : (parts[1] || 'app');
   const title = parts[0] === 'admin' ? 'Admin' : (TITLES[key] || 'Dashboard');
   $('#topTitle').textContent = title;
+  const onHome = parts[0] === 'app' && !parts[1];
+  $('#backBtn').hidden = onHome;
+  document.querySelector('.topbar').classList.toggle('has-back', !onHome);
   document.title = `${title} · Master VTU`;
   const link = (r, icon, label) => `<button class="side-link ${route === r || (r === 'admin' && parts[0] === 'admin') ? 'active' : ''}" data-go="${r}"><i class="fa-solid ${icon}"></i>${label}</button>`;
   $('#sideNav').innerHTML = `
@@ -3803,12 +3818,8 @@ function pageProfile() {
           ${row('fa-regular fa-circle-question', 'Help centre', 'Answers to common questions', null, 'data-go="app/support"')}
           ${row('fa-regular fa-comment-dots', 'Contact us', 'WhatsApp, email or call', null, 'id="pfContact"')}
           ${row('fa-solid fa-user-shield', 'Privacy notice', '', null, 'href="#privacy" data-legal="privacy"')}
-          ${row('fa-regular fa-file-lines', 'User agreement', '', null, 'href="#terms" data-legal="terms"')}
         </div>
 
-        <div class="pf-list pf-danger">
-          ${row('fa-regular fa-trash-can', 'Close my account', 'Ask our team to close your account', null, 'id="pfClose"')}
-        </div>
         <button class="btn btn-danger-soft btn-block pf-logout" data-logout><i class="fa-solid fa-right-from-bracket"></i> Log out</button>
       </section>
     </div>`;
@@ -3884,12 +3895,6 @@ function pageProfile() {
         ${row('fa-solid fa-phone', 'Call', esc(CFG.support.phone), null, `href="tel:${tel(CFG.support.phone)}"`)}
         ${CFG.support.phone2 ? row('fa-solid fa-phone', 'Call', esc(CFG.support.phone2), null, `href="tel:${tel(CFG.support.phone2)}"`) : ''}
       </div>`);
-  });
-
-  $('#pfClose').addEventListener('click', async () => {
-    if (!(await confirmDialog({ title: 'Close your account?', message: 'Our team will confirm it’s you, help you with any money left in your wallet, then close the account. You’ll continue on WhatsApp.', okText: 'Continue' }))) return;
-    const msg = `Hello, I want to close my ${CFG.brand || 'Master VTU'} account. My email is ${me.email}.`;
-    window.open(`https://wa.me/${CFG.support.whatsapp}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
   });
 
   $('#pinBtn').addEventListener('click', async () => { if (await (me.hasPin ? changePinFlow() : createPinFlow())) pageProfile(); });
@@ -6017,6 +6022,7 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
 (async function init() {
   applyTheme(pref.get('theme', null) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   $('#menuBtn').addEventListener('click', openDrawer);
+  $('#backBtn').addEventListener('click', goBack);
   $('#scrim').addEventListener('click', closeDrawer);
   $('#siteMenuBtn').addEventListener('click', () => {
     const open = $('.site-nav').classList.toggle('menu-open');
