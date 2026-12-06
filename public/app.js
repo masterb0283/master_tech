@@ -1378,22 +1378,150 @@ function showReceipt(t, fresh = false) {
       </div>
     </div>
     <div class="rc3-actions no-print">
-      <button class="rc3-act" id="rcPrint"><span><i class="fa-solid fa-file-arrow-down"></i></span>Download</button>
+      <button class="rc3-act" id="rcPrint"><span><i class="fa-solid fa-image"></i></span>Save picture</button>
       ${t.again && owner ? `<button class="rc3-act" data-go="${esc(t.again)}"><span><i class="fa-solid fa-rotate-right"></i></span>${t.status === 'failed' ? 'Try again' : 'Buy again'}</button>` : ''}
       ${owner && !credit ? `<button class="rc3-act" id="rcHelp"><span><i class="fa-solid fa-headset"></i></span>Report</button>` : `<button class="rc3-act" data-close><span><i class="fa-solid fa-xmark"></i></span>Close</button>`}
     </div>
     <button class="btn btn-primary btn-lg btn-block rc3-share no-print" id="rcShare"><i class="fa-solid fa-share-nodes"></i> Share receipt</button>
     ${fresh ? '<button class="btn btn-ghost btn-block no-print" style="margin-top:.5rem" data-close>Done</button>' : ''}`,
   { onClose: fresh ? () => render() : null });
-  $('#rcPrint', box).addEventListener('click', () => window.print());
+  const fileName = `MasterVTU-receipt-${String(t.ref || 'receipt').replace(/[^\w-]/g, '')}.png`;
+  $('#rcPrint', box).addEventListener('click', async ev => {
+    const b = ev.currentTarget; b.disabled = true;
+    try {
+      const blob = await receiptImage(t, { fresh, owner, rows, note, head });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fileName;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
+      toast('Receipt saved as a picture.');
+    } catch (err) { toast('Couldn’t save the picture: ' + err.message, 'error'); }
+    b.disabled = false;
+  });
   $('#rcCards', box)?.addEventListener('click', () => printRechargeCards(t));
   $('#rcHelp', box)?.addEventListener('click', () => reportProblem({ txn: t }));
   $('#rcShare', box).addEventListener('click', async () => {
     const text = `Master VTU receipt\n${t.title}\n${credit ? '+' : '-'}${fmt2(t.total)} · ${statusLabel(t.status)}\n` + (t.fields || []).map(([k, v]) => `${k}: ${v}`).join('\n') + (t.secret ? `\n${t.secret.label}: ${t.secret.values.join(', ')}` : '') + `\nRef: ${t.ref}\n${fmtDate(t.createdAt)}`;
+    // Share the receipt picture where the phone allows it (WhatsApp, Telegram…), otherwise the text.
+    try {
+      const blob = await receiptImage(t, { fresh, owner, rows, note, head });
+      const file = new File([blob], fileName, { type: 'image/png' });
+      if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Master VTU receipt' }); return; }
+    } catch (err) { if (err?.name === 'AbortError') return; }
     if (navigator.share) { try { await navigator.share({ title: 'Master VTU receipt', text }); } catch { /* cancelled */ } }
     else copyText(text, 'Receipt copied — paste it anywhere to share.');
   });
 }
+/**
+ * The receipt as a picture (PNG), drawn on a canvas so it looks the same on every phone: coloured header, the
+ * details, PINs or tokens, and "mastervtu.com" faintly across the background. Returns a Blob.
+ */
+async function receiptImage(t, { owner = true, rows = [], note = '', head = ['', ''] } = {}) {
+  const S = 2, W = 540, PAD = 20, TX = 38, TW = W - TX * 2; // logical size; drawn at 2x for sharp text
+  const credit = t.direction === 'credit';
+  const COL = { success: ['#0B8A5A', '#12B76A'], pending: ['#B45309', '#F59E0B'], failed: ['#B42318', '#F04438'], refunded: ['#3B1FA8', '#5B34F0'] }[t.status] || ['#3B1FA8', '#5B34F0'];
+  try { await document.fonts?.ready; } catch { /* fine */ }
+  const FONT = getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif';
+  const font = (w, px, mono = false) => `${w} ${px}px ${mono ? 'ui-monospace, "SF Mono", Menlo, Consolas, monospace' : FONT}`;
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  const net = (t.fields || []).find(([k]) => k === 'Network')?.[1];
+  const loadImg = src => new Promise(res => { const i = new Image(); const done = ok => res(ok ? i : null); i.onload = () => done(true); i.onerror = () => done(false); setTimeout(() => done(false), 2500); i.src = src; });
+  const logo = net && NET_STYLE[net] ? await loadImg(NET_STYLE[net].logo) : null;
+  // text helpers
+  const wrap = (text, maxW, f) => { g.font = f; const out = []; let line = ''; for (const word of String(text).split(/\s+/)) { const tryL = line ? line + ' ' + word : word; if (g.measureText(tryL).width > maxW && line) { out.push(line); line = word; } else line = tryL; } if (line) out.push(line); return out; };
+  const fit = (text, maxW, w, px, mono) => { let size = px; g.font = font(w, size, mono); while (g.measureText(text).width > maxW && size > 10) { size -= 0.5; g.font = font(w, size, mono); } let s2 = String(text); while (g.measureText(s2).width > maxW && s2.length > 4) s2 = s2.slice(0, -2); return s2 === String(text) ? s2 : s2.slice(0, -1) + '…'; };
+  const rr = (x, y, w, h, r) => { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); };
+  // ---- measure the ticket height
+  const noteLines = note && t.status !== 'pending' ? wrap(note, TW - 48, font(500, 13)) : [];
+  const pendingText = t.status === 'pending' ? (t.service === 'withdrawal' ? 'We’ll notify you with the bank reference. If we can’t pay it, the amount and fee come back to your wallet.' : 'This usually takes a few minutes. If it doesn’t go through, the full amount goes back to your wallet.') : '';
+  const pendLines = pendingText ? wrap(pendingText, TW - 48, font(500, 13)) : [];
+  const secretVals = t.secret ? t.secret.values.slice(0, 5) : [];
+  const allRows = [...rows, ['Reference', t.ref]];
+  const HEAD_H = 250, OVER = 34;
+  let h = 24 + 56 + 8;
+  if (noteLines.length) h += 14 + noteLines.length * 18 + 16;
+  if (pendLines.length) h += 14 + pendLines.length * 18 + 16;
+  if (secretVals.length) h += 14 + 26 + secretVals.length * 30 + (t.secret.values.length > 5 ? 22 : 0) + 10;
+  h += 30 + allRows.length * 38 + 16 + 74;
+  const TY = PAD + HEAD_H - OVER, H = TY + h + PAD + 12;
+  c.width = W * S; c.height = H * S; g.scale(S, S);
+  // ---- page background
+  g.fillStyle = '#EEF0F4'; g.fillRect(0, 0, W, H);
+  // ---- header
+  const grd = g.createRadialGradient(W / 2, PAD, 10, W / 2, PAD, 420); grd.addColorStop(0, COL[1]); grd.addColorStop(0.75, COL[0]); grd.addColorStop(1, COL[0]);
+  rr(PAD, PAD, W - PAD * 2, HEAD_H, 24); g.fillStyle = grd; g.fill();
+  g.save(); rr(PAD, PAD, W - PAD * 2, HEAD_H, 24); g.clip(); g.fillStyle = 'rgba(255,255,255,.10)';
+  for (let y = PAD + 8; y < PAD + HEAD_H; y += 24) for (let x = PAD + 8 + ((y / 24) % 2) * 12; x < W - PAD; x += 24) { g.beginPath(); g.arc(x, y, 1.6, 0, 7); g.fill(); }
+  g.restore();
+  // brand + RECEIPT pill
+  rr(PAD + 18, PAD + 16, 26, 26, 7); g.fillStyle = '#fff'; g.fill();
+  g.fillStyle = COL[0]; g.beginPath(); const bx = PAD + 31, by = PAD + 29; g.moveTo(bx + 2, by - 9); g.lineTo(bx - 6, by + 2); g.lineTo(bx - 0.5, by + 2); g.lineTo(bx - 2, by + 9); g.lineTo(bx + 6, by - 2); g.lineTo(bx + 0.5, by - 2); g.closePath(); g.fill();
+  g.textBaseline = 'middle'; g.textAlign = 'left'; g.font = font(800, 16); g.fillStyle = '#fff'; g.fillText('Master', PAD + 52, PAD + 30);
+  const mw = g.measureText('Master ').width; g.fillStyle = '#FFD7C4'; g.fillText('VTU', PAD + 52 + mw, PAD + 30);
+  g.font = font(800, 10); const pw = g.measureText('RECEIPT').width + 22; rr(W - PAD - 18 - pw, PAD + 18, pw, 22, 11); g.fillStyle = 'rgba(255,255,255,.2)'; g.fill();
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText('RECEIPT', W - PAD - 18 - pw / 2, PAD + 29.5);
+  // status circle
+  const cx = W / 2, cy = PAD + 92;
+  g.fillStyle = 'rgba(255,255,255,.12)'; g.beginPath(); g.arc(cx, cy, 46, 0, 7); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.22)'; g.beginPath(); g.arc(cx, cy, 38, 0, 7); g.fill();
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(cx, cy, 30, 0, 7); g.fill();
+  g.strokeStyle = COL[0]; g.lineWidth = 5; g.lineCap = 'round'; g.lineJoin = 'round'; g.beginPath();
+  if (t.status === 'success') { g.moveTo(cx - 11, cy + 1); g.lineTo(cx - 3, cy + 9); g.lineTo(cx + 12, cy - 8); g.stroke(); }
+  else if (t.status === 'failed') { g.moveTo(cx - 9, cy - 9); g.lineTo(cx + 9, cy + 9); g.moveTo(cx + 9, cy - 9); g.lineTo(cx - 9, cy + 9); g.stroke(); }
+  else if (t.status === 'pending') { g.lineWidth = 4; g.arc(cx, cy, 12, 0, 7); g.moveTo(cx, cy - 7); g.lineTo(cx, cy); g.lineTo(cx + 6, cy + 4); g.stroke(); }
+  else { g.lineWidth = 4; g.arc(cx, cy, 11, -0.4, 4.4); g.stroke(); g.beginPath(); g.moveTo(cx + 13, cy - 11); g.lineTo(cx + 10, cy - 3); g.lineTo(cx + 3, cy - 7); g.stroke(); }
+  g.fillStyle = '#fff'; g.textAlign = 'center';
+  g.font = font(900, 30); g.fillText(head[0], cx, PAD + 160);
+  g.font = font(600, 14.5); g.fillText(fit(head[1], W - PAD * 2 - 40, 600, 14.5), cx, PAD + 188);
+  g.globalAlpha = 0.85; g.font = font(500, 11.5, true); g.fillText('Ref: ' + t.ref, cx, PAD + 208); g.globalAlpha = 1;
+  // ---- ticket card with the watermark
+  g.save(); g.shadowColor = 'rgba(16,24,40,.16)'; g.shadowBlur = 24; g.shadowOffsetY = 10; rr(TX, TY, TW, h, 18); g.fillStyle = '#fff'; g.fill(); g.restore();
+  g.save(); rr(TX, TY, TW, h, 18); g.clip();
+  g.translate(TX + TW / 2, TY + h / 2); g.rotate(-0.42); g.font = font(900, 22); g.fillStyle = 'rgba(79,43,217,.045)'; g.textAlign = 'center';
+  for (let y = -h; y < h; y += 58) for (let x = -TW - 120 + (Math.round(y / 58) % 2) * 95; x < TW + 120; x += 190) g.fillText('mastervtu.com', x, y);
+  g.restore();
+  // icon + title + amount
+  let y = TY + 24; const ix = TX + 22;
+  if (logo) { g.save(); rr(ix, y, 56, 56, 14); g.clip(); g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(NET_STYLE[net].color.replace(/var\((--[\w-]+)\)/, '$1')).trim() || '#eee'; g.fillRect(ix, y, 56, 56); g.drawImage(logo, ix, y, 56, 56); g.restore(); }
+  else { const sc = (SVC[t.service] || SVC.admin || {}).color || '#4F2BD9'; rr(ix, y, 56, 56, 14); g.fillStyle = sc; g.fill(); const emo = { electricity: '💡', cable: '📺', exam: '🎓', airtime: '📱', data: '📶', betting: '⚽', recharge: '🖨️', funding: '💳', withdrawal: '🏦', transfer: '💸', referral: '🎁', cashback: '🎁' }[t.service]; g.textAlign = 'center'; if (emo) { g.font = `28px ${FONT}`; g.fillText(emo, ix + 28, y + 30); } else { g.fillStyle = '#fff'; g.font = font(900, 22); g.fillText((t.title || '?').trim()[0].toUpperCase(), ix + 28, y + 29); } }
+  g.textAlign = 'left'; g.fillStyle = '#4A5261'; g.fillText(fit(t.title, TW - 110, 700, 14), ix + 70, y + 16);
+  g.fillStyle = t.status === 'failed' ? '#98A2B3' : credit ? '#079455' : '#0B0D12'; g.font = font(900, 27, true);
+  const amt = `${credit ? '+' : '−'}${fmt2(t.total)}`; g.fillText(fit(amt, TW - 110, 900, 27, true), ix + 70, y + 42);
+  if (t.status === 'failed') { const aw = g.measureText(amt).width; g.fillRect(ix + 70, y + 42, aw, 2); }
+  y += 56 + 8;
+  const box = (lines) => { y += 14; const bh = lines.length * 18 + 16; rr(TX + 18, y, TW - 36, bh, 10); g.fillStyle = '#F2F4F7'; g.fill(); g.fillStyle = '#4A5261'; g.font = font(500, 13); g.textAlign = 'left'; lines.forEach((l, i) => g.fillText(l, TX + 30, y + 17 + i * 18)); y += bh; };
+  if (pendLines.length) box(pendLines);
+  if (noteLines.length) box(noteLines);
+  if (secretVals.length) {
+    y += 14; const bh = 26 + secretVals.length * 30 + (t.secret.values.length > 5 ? 22 : 0);
+    rr(TX + 18, y, TW - 36, bh, 12); g.fillStyle = '#F5F3FF'; g.fill(); g.strokeStyle = '#D9D0FF'; g.lineWidth = 1; g.stroke();
+    g.fillStyle = '#5B34F0'; g.font = font(800, 11); g.textAlign = 'left'; g.fillText(String(t.secret.label).toUpperCase(), TX + 32, y + 16);
+    secretVals.forEach((v, i) => { g.fillStyle = '#0B0D12'; g.fillText(fit(v, TW - 70, 800, 17, true), TX + 32, y + 42 + i * 30); });
+    if (t.secret.values.length > 5) { g.fillStyle = '#667085'; g.font = font(600, 12); g.fillText(`+${t.secret.values.length - 5} more in the app`, TX + 32, y + 42 + secretVals.length * 30); }
+    y += bh + 10;
+  }
+  // cut line
+  y += 15; g.setLineDash([6, 5]); g.strokeStyle = '#D0D5DD'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(TX + 14, y); g.lineTo(TX + TW - 14, y); g.stroke(); g.setLineDash([]);
+  g.fillStyle = '#EEF0F4'; g.beginPath(); g.arc(TX, y, 10, 0, 7); g.fill(); g.beginPath(); g.arc(TX + TW, y, 10, 0, 7); g.fill();
+  y += 15;
+  // rows
+  allRows.forEach(([k, v], i) => {
+    const ry = y + i * 38 + 19;
+    g.textAlign = 'left'; g.fillStyle = '#667085'; g.font = font(600, 13.5); g.fillText(k, TX + 22, ry);
+    const kw = g.measureText(k).width; const mono = k === 'Reference';
+    g.textAlign = 'right'; g.fillStyle = '#0B0D12'; g.fillText(fit(String(v ?? ''), TW - 44 - kw - 20, 800, 13.5, mono), TX + TW - 22, ry);
+    if (i < allRows.length - 1) { g.fillStyle = '#EAECF0'; g.fillRect(TX + 22, y + (i + 1) * 38, TW - 44, 1); }
+  });
+  y += allRows.length * 38 + 16;
+  // footer
+  g.fillStyle = '#EAECF0'; g.fillRect(TX + 22, y, TW - 44, 1);
+  g.textAlign = 'center'; g.fillStyle = '#0B0D12'; g.font = font(800, 13.5); g.fillText(`Thank you for choosing ${CFG.brand || 'Master VTU'}`, W / 2, y + 22);
+  g.fillStyle = '#5B34F0'; g.font = font(800, 13); g.fillText('mastervtu.com', W / 2, y + 42);
+  const help = [CFG.support?.phone, CFG.support?.whatsapp ? 'WhatsApp +' + CFG.support.whatsapp : ''].filter(Boolean).join(' · ');
+  g.fillStyle = '#667085'; g.font = font(500, 11.5); if (help) g.fillText(fit('Help: ' + help, TW - 40, 500, 11.5), W / 2, y + 60);
+  // tiny line under the card
+  g.fillStyle = '#98A2B3'; g.font = font(500, 10.5); g.fillText(`Generated ${fmtDate(new Date().toISOString())} · ${owner ? 'Electronic receipt' : 'Admin copy'}`, W / 2, H - PAD + 2);
+  return new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('your browser couldn’t make the picture'))), 'image/png'));
+}
+
 function txnRow(t, showUser = false) {
   TXN_CACHE.set(t.id, t);
   const credit = t.direction === 'credit';
