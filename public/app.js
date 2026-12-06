@@ -1677,7 +1677,6 @@ async function pageDashboard(_params, isStale) {
           <button class="act" id="payAct"><span class="act-ic"><i class="fa-solid fa-credit-card"></i></span>Pay</button>
           <button class="act" data-go="app/services"><span class="act-ic"><i class="fa-solid fa-ellipsis"></i></span>More</button>
         </div>
-        <button class="card hist-link" data-go="app/history"><span class="hl-ic"><i class="fa-solid fa-receipt"></i></span><span class="hl-txt"><strong>Transaction history</strong><small>All your orders, top-ups and receipts</small></span><i class="fa-solid fa-chevron-right hl-go"></i></button>
         <div class="card quick-card"><div class="card-head"><h3>Services</h3><button class="btn btn-ghost btn-sm" data-go="app/services">View all</button></div><div class="quick">${quick}</div></div>
         ${checkinCard(d.checkin)}
         ${giftCard()}
@@ -1719,7 +1718,7 @@ async function pageDashboard(_params, isStale) {
         </div>
       </div>
     </div>`;
-  $('#payAct').addEventListener('click', () => openModal(`<h3 style="margin-top:0">What do you want to pay for?</h3><div class="quick pay-quick">${BUY_SERVICES.map(tileOf).join('')}</div><button class="btn btn-ghost btn-block" data-go="app/services" style="margin-top:.6rem">See all services</button>`));
+  $('#payAct').addEventListener('click', () => openModal(`<h3 style="margin-top:0">What do you want to pay for?</h3><div class="quick pay-quick">${quick}</div><button class="btn btn-ghost btn-block" data-go="app/services" style="margin-top:.6rem">See all services</button>`));
   $('#eyeBtn').addEventListener('click', () => { pref.set('hideBal', !pref.get('hideBal', false)); refreshChrome(); render(); });
   $$('[data-loan]').forEach(b => b.addEventListener('click', loanModal));
 }

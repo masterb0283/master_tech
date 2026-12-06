@@ -1347,14 +1347,6 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .back-btn[hidden]{ display:none; }
 @media (max-width:560px){ .topbar.has-back #menuBtn{ display:none; } }
 
-/* Dashboard: transaction history link and the Pay picker */
-.hist-link{ display:flex; align-items:center; gap:.9rem; width:100%; padding:.9rem 1.1rem; border-radius:24px; font:inherit; color:var(--text); text-align:left; cursor:pointer; }
-.hist-link:hover .hl-ic{ background:var(--brand); color:#fff; }
-.hl-ic{ width:44px; height:44px; flex-shrink:0; border-radius:50%; background:var(--surface-2); color:var(--brand); display:grid; place-items:center; font-size:1.05rem; transition:.15s; }
-.hl-txt{ flex:1; min-width:0; }
-.hl-txt strong{ display:block; font-size:.95rem; }
-.hl-txt small{ display:block; color:var(--text-2); font-size:.8rem; margin-top:.1rem; }
-.hl-go{ color:var(--text-2); font-size:.8rem; }
 .pay-quick{ grid-template-columns:repeat(3, minmax(0, 1fr)); gap:.3rem; }
 .pay-quick .q-tile{ background:none; border:0; box-shadow:none; padding:.6rem .2rem; font-size:.8rem; font-weight:600; color:var(--text-2); }
 .pay-quick .q-tile i{ width:52px; height:52px; border-radius:50%; font-size:1.1rem; }
