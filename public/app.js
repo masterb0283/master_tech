@@ -582,7 +582,7 @@ function pageHome() {
 
   <section class="section family"><div class="container family-grid">
     <figure class="family-photo reveal">
-      <img src="/images/happy-nigerian-family.jpg" width="1400" height="1050" loading="lazy" decoding="async" alt="A happy Nigerian family in matching orange agbada and fila, laughing together">
+      <img src="/poster-picture?v=${encodeURIComponent(CFG.poster?.picture || 'family')}" width="1000" height="1000" loading="lazy" decoding="async" alt="A happy Nigerian family in traditional attire using ${esc(CFG.brand || 'Master VTU')} on a phone">
     </figure>
     <div class="family-copy reveal">
       <span class="eyebrow">Made for Nigerian families</span>
@@ -1373,7 +1373,7 @@ function showReceipt(t, fresh = false) {
         <div class="rc3-foot">
           <strong>Thank you for choosing ${esc(CFG.brand || 'Master VTU')}</strong>
           <span>Cheap data, airtime &amp; bills, any time · mastervtu.com</span>
-          <span>Help: ${esc(CFG.support.phone || '')}${CFG.support.whatsapp ? ' · WhatsApp +' + esc(CFG.support.whatsapp) : ''}</span>
+          <span>Help: ${esc(contactLine())}</span>
         </div>
       </div>
     </div>
@@ -1524,11 +1524,18 @@ async function receiptImage(t, { owner = true, rows = [], note = '', head = ['',
   g.fillStyle = '#EAECF0'; g.fillRect(TX + 22, y, TW - 44, 1);
   g.textAlign = 'center'; g.fillStyle = '#0B0D12'; g.font = font(800, 13.5); g.fillText(`Thank you for choosing ${CFG.brand || 'Master VTU'}`, W / 2, y + 22);
   g.fillStyle = '#5B34F0'; g.font = font(800, 13); g.fillText('mastervtu.com', W / 2, y + 42);
-  const help = [CFG.support?.phone, CFG.support?.whatsapp ? 'WhatsApp +' + CFG.support.whatsapp : ''].filter(Boolean).join(' · ');
+  const help = contactLine();
   g.fillStyle = '#667085'; g.font = font(500, 11.5); if (help) g.fillText(fit('Help: ' + help, TW - 40, 500, 11.5), W / 2, y + 60);
   // tiny line under the card
   g.fillStyle = '#98A2B3'; g.font = font(500, 10.5); g.fillText(`Generated ${fmtDate(new Date().toISOString())} · ${owner ? 'Electronic receipt' : 'Admin copy'}`, W / 2, H - PAD + 2);
   return new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('your browser couldn’t make the picture'))), 'image/png'));
+}
+
+/** "Call/WhatsApp 0906… · Calls: 0901…" — merges phone and WhatsApp when they're the same number. */
+function contactLine() {
+  const s = CFG.support || {}, digits = v => String(v || '').replace(/\D/g, '').replace(/^0/, '234');
+  const same = s.phone && s.whatsapp && digits(s.phone) === digits(s.whatsapp);
+  return [same ? `Call/WhatsApp ${s.phone}` : s.phone, !same && s.whatsapp ? `WhatsApp +${s.whatsapp}` : '', s.phone2 ? `Calls: ${s.phone2}` : ''].filter(Boolean).join(' · ');
 }
 
 function txnRow(t, showUser = false) {
@@ -3636,6 +3643,7 @@ function pageProfile() {
             <a class="chip" target="_blank" rel="noopener" href="https://wa.me/${esc(CFG.support.whatsapp)}"><i class="fa-brands fa-whatsapp" style="color:#25D366"></i>WhatsApp</a>
             <a class="chip" href="mailto:${esc(CFG.support.email)}"><i class="fa-solid fa-envelope"></i>Email</a>
             <a class="chip" href="tel:${esc(CFG.support.phone.replace(/\s/g, ''))}"><i class="fa-solid fa-phone"></i>Call</a>
+            ${CFG.support.phone2 ? `<a class="chip" href="tel:${esc(CFG.support.phone2.replace(/\s/g, ''))}"><i class="fa-solid fa-phone"></i>Call ${esc(CFG.support.phone2)}</a>` : ''}
           </div>
         </div>
         <button class="btn btn-danger-soft btn-block" data-logout><i class="fa-solid fa-right-from-bracket"></i> Log out</button>
@@ -4538,7 +4546,7 @@ function printQrPoster({ refCode = null, back = 'admin/settings', overrides = nu
     </div>
   </div>
   <div class="offer">${offer}</div>${P.note ? `<div class="note">${esc(P.note)}</div>` : ''}
-  <div class="foot"><span>Help: <b>${esc(CFG.support?.phone || '')}</b></span>${CFG.support?.whatsapp ? `<span>WhatsApp: <b>+${esc(CFG.support.whatsapp)}</b></span>` : ''}<span><b>${esc(CFG.support?.email || '')}</b></span></div>
+  <div class="foot"><span>Help: <b>${esc(contactLine())}</b></span><span><b>${esc(CFG.support?.email || '')}</b></span></div>
 </div></div></body></html>`);
   w.document.close();
   const fam = w.document.getElementById('fam');
@@ -4571,7 +4579,7 @@ function posterEditor() {
             <label class="check" style="margin:0"><input type="checkbox" name="showPicture" ${P.showPicture !== false ? 'checked' : ''}> Show a picture on the poster</label>
           </div>
         </div>
-        <div class="hint">A square picture works best. A PNG with a see-through background looks great on the coloured top.</div><div class="err" id="pstPicErr"></div></div>
+        <div class="hint">Also shown on your home page. A square picture works best; a PNG with a see-through background looks great on the coloured top.</div><div class="err" id="pstPicErr"></div></div>
       <div class="field"><label>Colour</label><div class="seg" id="pstTheme">${Object.entries(POSTER_THEME_NAMES).map(([k, l]) => `<button type="button" data-theme-pick="${k}" class="${(P.theme || 'purple') === k ? 'active' : ''}"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${POSTER_THEMES[k][2]};margin-right:.35rem"></span>${l}</button>`).join('')}</div></div>
       <div class="field"><label>Services (up to 6, short names)</label><div class="row2">${svc.map(([t], i) => `<input class="input" data-svc-t="${i}" maxlength="22" value="${esc(t)}" placeholder="${i === 0 ? 'e.g. 📶 Data' : ''}" style="margin-bottom:.4rem">`).join('')}</div><div class="hint">Leave all empty to list your services automatically.</div></div>
       <div class="field"><label>Why choose us (up to 3, short)</label>${ben.map((b, i) => `<input class="input" data-ben="${i}" maxlength="34" value="${esc(b)}" style="margin-bottom:.4rem" placeholder="${i === 0 ? 'e.g. Instant, automatic delivery' : ''}">`).join('')}</div>
@@ -5281,7 +5289,8 @@ async function adminSettings(isStale) {
       <div style="display:flex;flex-direction:column;gap:1.3rem">
         <form class="card pad" id="supForm" novalidate>
           <div class="card-head"><h3>Support contacts</h3><button type="button" class="btn btn-ghost btn-sm" data-reset="support"><i class="fa-solid fa-rotate-left"></i> Defaults</button></div>
-          <div class="field"><label>Phone</label><input class="input" name="phone" value="${esc(s.support.phone)}"><div class="err"></div></div>
+          <div class="field"><label>Phone (calls)</label><input class="input" name="phone" value="${esc(s.support.phone)}"><div class="err"></div></div>
+          <div class="field"><label>Second phone, calls only (optional)</label><input class="input" name="phone2" value="${esc(s.support.phone2 || '')}" placeholder="Leave empty to hide"><div class="err"></div></div>
           <div class="field"><label>Email</label><input class="input" name="email" value="${esc(s.support.email)}"><div class="err"></div></div>
           <div class="field"><label>WhatsApp number (digits with country code)</label><input class="input mono" name="whatsapp" value="${esc(s.support.whatsapp)}" placeholder="2348012345678"><div class="err"></div></div>
           <div class="field"><label>Address</label><input class="input" name="address" value="${esc(s.support.address)}"><div class="err"></div></div>
@@ -5386,7 +5395,7 @@ async function adminSettings(isStale) {
   const sup = $('#supForm');
   sup.addEventListener('submit', async e => {
     e.preventDefault(); clearErrors(sup);
-    const support = Object.fromEntries(['phone', 'email', 'whatsapp', 'address', 'cac', 'instagram', 'facebook', 'twitter', 'tiktok'].map(k => [k, sup.elements[k].value.trim()]));
+    const support = Object.fromEntries(['phone', 'phone2', 'email', 'whatsapp', 'address', 'cac', 'instagram', 'facebook', 'twitter', 'tiktok'].map(k => [k, sup.elements[k].value.trim()]));
     const btn = sup.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
     try { await api('/admin/settings', { method: 'PATCH', body: { support } }); await refreshConfig(); $('#waFab').href = `https://wa.me/${encodeURIComponent(CFG.support.whatsapp)}`; toast('Contacts saved.'); }
     catch (err) { const k = String(err.field || '').replace('support.', ''); if (sup.elements[k]) fieldError(sup, k, err.message); else toast(err.message, 'error'); }
@@ -5569,6 +5578,7 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
   applyStoreStatus();
   $('#footDemo').textContent = CFG.demoMode ? 'Demo mode · payments are simulated' : '';
   $('#footContact').innerHTML = `<a href="tel:${esc(CFG.support.phone.replace(/\s/g, ''))}"><i class="fa-solid fa-phone"></i>${esc(CFG.support.phone)}</a>
+    ${CFG.support.phone2 ? `<a href="tel:${esc(CFG.support.phone2.replace(/\s/g, ''))}"><i class="fa-solid fa-phone"></i>${esc(CFG.support.phone2)} <small>(calls only)</small></a>` : ''}
     <a href="mailto:${esc(CFG.support.email)}"><i class="fa-solid fa-envelope"></i>${esc(CFG.support.email)}</a>
     <a href="https://wa.me/${esc(CFG.support.whatsapp)}" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i>WhatsApp support</a>
     <div class="fi"><i class="fa-solid fa-location-dot"></i>${esc(CFG.support.address)}</div>

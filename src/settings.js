@@ -43,8 +43,8 @@ const FEE_RULES = {
   electricityFee: [0, 10_000], cableFee: [0, 10_000], bettingFee: [0, 1_000], minFunding: [50, 1_000_000], maxFunding: [100, 50_000_000], tariffPerKwh: [1, 10_000],
   fundingFeePercent: [0, 10], fundingFeeFlat: [0, 1_000], fundingFeeWaiveBelow: [0, 1_000_000], fundingFeeCap: [0, 100_000],
 };
-const SUPPORT_RULES = { phone: 40, email: 120, whatsapp: 20, address: 120, cac: 30, instagram: 200, facebook: 200, twitter: 200, tiktok: 200 };
-const OPTIONAL_SUPPORT = ['cac', 'instagram', 'facebook', 'twitter', 'tiktok'];
+const SUPPORT_RULES = { phone: 40, phone2: 40, email: 120, whatsapp: 20, address: 120, cac: 30, instagram: 200, facebook: 200, twitter: 200, tiktok: 200 };
+const OPTIONAL_SUPPORT = ['phone2', 'cac', 'instagram', 'facebook', 'twitter', 'tiktok'];
 
 function numberIn(v, [min, max], field) {
   const n = Number(v);
@@ -71,7 +71,8 @@ function validate(patch) {
       const s = String(v ?? '').trim();
       if (OPTIONAL_SUPPORT.includes(k)) {
         if (s.length > SUPPORT_RULES[k]) throw bad('That’s too long.', `support.${k}`);
-        if (s && k !== 'cac' && !/^https:\/\/[^\s<>"]+$/.test(s)) throw bad('Paste the full link, starting with https://', `support.${k}`);
+        if (s && k === 'phone2' && !/^\+?[\d\s()-]{7,20}$/.test(s)) throw bad('Enter a phone number, e.g. 0901 666 0294.', 'support.phone2');
+        if (s && k !== 'cac' && k !== 'phone2' && !/^https:\/\/[^\s<>"]+$/.test(s)) throw bad('Paste the full link, starting with https://', `support.${k}`);
         out.support[k] = s; continue;
       }
       if (!s || s.length > SUPPORT_RULES[k]) throw bad('Enter a value.', `support.${k}`);

@@ -89,7 +89,7 @@ function renderPage() {
   const url = config.publicUrl, title = `${config.brand} — Cheap Data, Airtime, Electricity & Cable TV in Nigeria`;
   const desc = 'Buy cheap data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity and DStv/GOtv bills, get exam PINs and fund betting in seconds. Instant delivery, automatic refunds.';
   const org = { '@context': 'https://schema.org', '@type': 'Organization', name: config.brand, url, logo: `${url}/icons/icon-512.png`,
-    contactPoint: { '@type': 'ContactPoint', telephone: config.support.phone, email: config.support.email, contactType: 'customer support', areaServed: 'NG' } };
+    contactPoint: [config.support.phone, config.support.phone2].filter(Boolean).map(telephone => ({ '@type': 'ContactPoint', telephone, email: config.support.email, contactType: 'customer support', areaServed: 'NG' })) };
   const tags = [
     `<link rel="canonical" href="${escAttr(url)}/">`,
     '<meta property="og:type" content="website">', `<meta property="og:site_name" content="${escAttr(config.brand)}">`,

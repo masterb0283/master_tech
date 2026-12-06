@@ -32,6 +32,7 @@ const config = {
   backupKeep: Math.max(0, Math.floor(num(env.BACKUP_KEEP, 7))),
   support: {
     phone: str(env.SUPPORT_PHONE, '+234 800 000 0000'),
+    phone2: str(env.SUPPORT_PHONE2, ''), // optional second line for calls only (empty = hidden)
     email: str(env.SUPPORT_EMAIL, 'support@example.com'),
     whatsapp: str(env.SUPPORT_WHATSAPP, '2348000000000'),
     address: str(env.SUPPORT_ADDRESS, 'Lagos, Nigeria'),

@@ -956,7 +956,7 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .family-grid{ display:grid; grid-template-columns:1.1fr 1fr; gap:3rem; align-items:center; }
 @media(max-width:900px){ .family-grid{ grid-template-columns:1fr; gap:1.6rem; } }
 .family-photo{ margin:0; position:relative; }
-.family-photo img{ width:100%; height:auto; display:block; border-radius:28px; box-shadow:0 30px 60px -25px rgba(30,20,60,.45); aspect-ratio:4/3; object-fit:cover; }
+.family-photo img{ width:100%; height:auto; display:block; border-radius:28px; box-shadow:0 30px 60px -25px rgba(30,20,60,.45); aspect-ratio:1/1; object-fit:contain; object-position:bottom; padding:6% 6% 0; background:radial-gradient(120% 90% at 50% 0%, #5B34F0 0%, #3B1FA8 55%, #1B1146 100%); }
 .family-photo::before{ content:""; position:absolute; inset:-14px auto auto -14px; width:46%; height:46%; border-radius:28px; background:linear-gradient(135deg,var(--brand),var(--accent)); opacity:.18; z-index:-1; }
 .family-photo figcaption{ font-size:.72rem; color:var(--text-3); margin-top:.5rem; text-align:right; }
 .family-copy h2{ font-size:clamp(1.6rem,3.2vw,2.3rem); line-height:1.15; margin:.5rem 0 .8rem; }

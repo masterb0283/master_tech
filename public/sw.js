@@ -1,7 +1,7 @@
 // Master VTU service worker: makes the app installable and lets the shell open offline.
 // Network-first for everything, so users always get the latest version when online.
 // API calls (/api/*) are never cached: balances and orders must always be live.
-const CACHE = 'mt-shell-v11';
+const CACHE = 'mt-shell-v12';
 const SHELL = ['/', '/styles.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png', '/vendor/fontawesome/css/all.min.css', '/vendor/fonts/fonts.css'];
 
 self.addEventListener('install', e => {
