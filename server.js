@@ -82,9 +82,13 @@ const publicDir = path.join(config.root, 'public');
 
 // The page itself, with link-preview tags (WhatsApp, Facebook, X, Google) pointing at this site's real address.
 const escAttr = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-let pageCache = null;
+// Cached, but rebuilt whenever something it shows changes in Admin (brand, contacts, price links), so saved
+// settings reach search engines without a restart.
+let pageCache = null, pageKey = '';
 function renderPage() {
-  if (pageCache && config.isProd) return pageCache;
+  const key = JSON.stringify([config.brand, config.publicUrl, config.support, seoLinksHTML()]);
+  if (pageCache && config.isProd && key === pageKey) return pageCache;
+  pageKey = key;
   const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
   const url = config.publicUrl, title = `${config.brand} — Cheap Data, Airtime, Electricity & Cable TV in Nigeria`;
   const desc = 'Buy cheap data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity and DStv/GOtv bills, get exam PINs and fund betting in seconds. Instant delivery, automatic refunds.';
