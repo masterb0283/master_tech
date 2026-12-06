@@ -234,7 +234,7 @@ function parseHash() {
   return { parts: decodeURIComponent(path).split('/').filter(Boolean), params: new URLSearchParams(q || '') };
 }
 function go(h) { if (location.hash.slice(1) === h) render(); else location.hash = h; }
-const TITLES = { app: 'Dashboard', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
+const TITLES = { app: 'Dashboard', deals: 'Today’s deals', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
 
 // Page views for the owner's Analytics tab: our own server only, no cookies, no third parties.
 let trackedOnce = false, lastTracked = null;
@@ -269,9 +269,11 @@ async function render() {
     try {
       if (r === 'admin') await pageAdmin(parts[1] || 'overview', isStale);
       else {
-        const pages = { '': pageDashboard, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
+        const pages = { '': pageDashboard, deals: pageDeals, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
         await (pages[parts[1] || ''] || pageDashboard)(params, isStale);
         if (!isStale() && BUY_SERVICES.includes(parts[1])) serviceStatusBanner(parts[1]);
+        if (!isStale() && DEAL_SVCS.includes(parts[1])) dealStrip(parts[1], isStale).catch(() => {});
+        if (!isStale() && !parts[1]) fillDashDeals(isStale).catch(() => {});
       }
     } catch (err) {
       if (!isStale() && err.code !== 'AUTH') $('#appMain').innerHTML = errorView(err, location.hash.slice(1));
@@ -538,6 +540,7 @@ function faqs() {
 
 /* ---------- home page ---------- */
 function pageHome() {
+  setTimeout(() => fillHomeDeals().catch(() => {}));
   const disc = Math.round(CFG.fees.airtimeDiscount * 100);
   const best = NET_KEYS.map(n => ({ net: n, plan: cheapestPerGB(CAT.plans.filter(p => p.network === n)) })).filter(x => x.plan);
   const lowestGB = best.length ? Math.round(Math.min(...best.map(b => perGB(b.plan)))) : 0;
@@ -578,6 +581,7 @@ function pageHome() {
     </div>
   </div>
 
+  <div id="homeDeals"></div>
   <div class="marquee" aria-label="Supported networks and billers"><div class="mq-track">${mq}<span aria-hidden="true" style="display:contents">${mq}</span></div></div>
 
   <section class="section family"><div class="container family-grid">
@@ -1104,7 +1108,7 @@ async function passkeyModal() {
 /* ---------- Notifications: the bell, and phone/computer push ---------- */
 const NOTE_ICON = { order: ['fa-circle-check', 'var(--success)'], deposit: ['fa-arrow-down', 'var(--success)'], support: ['fa-headset', 'var(--brand)'], sale: ['fa-money-bill-transfer', '#0D9488'],
   orderRefunded: ['fa-rotate-left', 'var(--warn)'], passwordChanged: ['fa-shield-halved', 'var(--danger)'], pinChanged: ['fa-shield-halved', 'var(--danger)'], accountStatus: ['fa-user-shield', 'var(--danger)'],
-  referralBonus: ['fa-gift', '#FF6A3D'], giftUnlocked: ['fa-gift', '#FF6A3D'], transfer: ['fa-paper-plane', 'var(--brand)'], newDevice: ['fa-laptop', 'var(--danger)'] };
+  referralBonus: ['fa-gift', '#FF6A3D'], giftUnlocked: ['fa-gift', '#FF6A3D'], transfer: ['fa-paper-plane', 'var(--brand)'], newDevice: ['fa-laptop', 'var(--danger)'], deal: ['fa-fire', '#F97316'] };
 async function openNotifications() {
   let d;
   try { d = await api('/notifications'); } catch (err) { return toast(err.message, 'error'); }
@@ -1243,7 +1247,13 @@ function insufficientModal(total, order = null) {
 
 /** order: { service, title, amount, fee, saved, fields, payload } — the server re-prices everything. */
 async function checkout(order) {
-  const total = round2(order.amount + (order.fee || 0));
+  // Today's deal: ask the server for the exact discount (it re-checks everything when you pay).
+  let deal = null;
+  if (DEAL_SVCS.includes(order.service)) {
+    await loadDeals();
+    if (liveDeals(order.service).length) { try { deal = (await api('/deal/check', { method: 'POST', body: { service: order.service, ...order.payload } })).deal; } catch { deal = null; } }
+  }
+  const total = round2(order.amount + (order.fee || 0) - (deal?.discount || 0));
   if (me.wallet < total) return insufficientModal(total, order);
   if (!me.hasPin) { const ok = await createPinFlow(); if (!ok) return; }
   const s = SVC[order.service];
@@ -1253,9 +1263,10 @@ async function checkout(order) {
       <div><span>Amount</span><strong class="mono">${fmt2(order.amount)}</strong></div>
       ${order.fee ? `<div><span>Service fee</span><strong class="mono">${fmt2(order.fee)}</strong></div>` : ''}
       ${order.saved ? `<div><span>You save</span><strong class="mono" style="color:var(--success)">${fmt2(order.saved)}</strong></div>` : ''}
+      ${deal ? `<div><span><i class="fa-solid fa-fire" style="color:#F97316"></i> ${esc(deal.title)}</span><strong class="mono" style="color:var(--success)">−${fmt2(deal.discount)}</strong></div>` : ''}
     </div>
     ${['data', 'airtime', 'cable', 'electricity'].includes(order.service) ? `<div class="repeat-row"><i class="fa-solid fa-rotate"></i><span>Repeat automatically</span><select class="select input" id="coRepeat"><option value="">No</option><option value="weekly">Every week</option><option value="monthly">Every month</option></select></div>` : ''}
-    <div class="promo-box" id="promoBox"><button type="button" class="promo-link" id="promoOpen"><i class="fa-solid fa-tag"></i> Have a promo code?</button></div>
+    ${deal ? '' : '<div class="promo-box" id="promoBox"><button type="button" class="promo-link" id="promoOpen"><i class="fa-solid fa-tag"></i> Have a promo code?</button></div>'}
     <div class="total-row"><span>Total</span><strong id="coTotal">${fmt2(total)}</strong></div>
     <div class="after-note">Balance after: <span class="mono" id="coAfter">${fmt2(me.wallet - total)}</span></div>
     <form id="payForm" novalidate>
@@ -1274,7 +1285,7 @@ async function checkout(order) {
     $('#coAfter', box).textContent = fmt2(me.wallet - t);
     $('#coPay', box).innerHTML = `<i class="fa-solid fa-lock"></i> Pay ${fmt2(t)}`;
   };
-  $('#promoOpen', box).addEventListener('click', () => {
+  $('#promoOpen', box)?.addEventListener('click', () => {
     $('#promoBox', box).innerHTML = `<div class="promo-row"><input class="input mono" id="promoCode" maxlength="20" placeholder="Enter code" autocomplete="off" style="text-transform:uppercase"><button type="button" class="btn btn-soft" id="promoApply">Apply</button></div><div class="err" id="promoErr"></div>`;
     const inp = $('#promoCode', box); inp.focus();
     const apply = async () => {
@@ -1302,7 +1313,7 @@ async function checkout(order) {
     $('.modal-x', box).hidden = true;
     try {
       const repeat = $('#coRepeat', box)?.value || '';
-      const r = await api('/purchase', { method: 'POST', body: { ...order.payload, service: order.service, pin, ...(promo ? { promo: promo.code } : {}), ...(repeat ? { repeat } : {}) } });
+      const r = await api('/purchase', { method: 'POST', body: { ...order.payload, service: order.service, pin, ...(promo ? { promo: promo.code } : {}), ...(deal ? { dealId: deal.id } : {}), ...(repeat ? { repeat } : {}) } });
       me = r.user; refreshChrome();
       if (r.schedule) setTimeout(() => toast(`Auto top-up set: this will repeat ${r.schedule.every === 'weekly' ? 'every week' : 'every month'}. Manage it in Auto top-ups.`), 600);
       if (r.scheduleError) setTimeout(() => toast(r.scheduleError, 'error'), 600);
@@ -1321,6 +1332,7 @@ async function checkout(order) {
       }
       if (err.code === 'INSUFFICIENT') { if (err.data?.balance != null) me.wallet = err.data.balance; refreshChrome(); return insufficientModal(err.data?.total ?? total, order); }
       if (err.code === 'NO_PIN') { me.hasPin = false; closeModal(); return createPinFlow(); }
+      if (err.code === 'DEAL_GONE') DEALS.at = 0;
       closeModal();
       toast(err.message, 'error');
     }
@@ -1764,7 +1776,7 @@ function pageData(params) {
     $('#typeSeg').hidden = !types.length;
     const list = plans.filter(p => p.type === st.type);
     $('#planGrid').innerHTML = list.length
-      ? list.map(p => `<button type="button" class="plan ${st.plan?.id === p.id ? 'active' : ''}" data-plan="${esc(p.id)}">${best.has(p.id) ? '<span class="p-badge">Best value</span>' : ''}<div class="p-size">${esc(p.size)}</div><div class="p-val">${esc(p.validity)}</div><div class="p-price">${fmt(p.price)}</div>${Number.isFinite(perGB(p)) ? `<div class="p-gb mono">${fmt(Math.round(perGB(p)))}/GB</div>` : ''}</button>`).join('')
+      ? list.map(p => `<button type="button" class="plan ${st.plan?.id === p.id ? 'active' : ''}" data-plan="${esc(p.id)}">${best.has(p.id) ? '<span class="p-badge">Best value</span>' : ''}<div class="p-size">${esc(p.size)}</div><div class="p-val">${esc(p.validity)}</div>${(() => { const dl = liveDeals('data').find(x => x.planId === p.id); return dl ? `<span class="p-badge deal-badge"><i class="fa-solid fa-fire"></i> Deal</span><div class="p-price">${dl.price === p.price ? `<s class="faint" style="font-weight:600">${fmt(p.price)}</s> ${fmt(dl.dealPrice)}` : fmt(p.price)}</div>` : `<div class="p-price">${fmt(p.price)}</div>`; })()}${Number.isFinite(perGB(p)) ? `<div class="p-gb mono">${fmt(Math.round(perGB(p)))}/GB</div>` : ''}</button>`).join('')
       : `<div style="grid-column:1/-1">${emptyState('fa-wifi', 'No plans available', `There are no active ${st.net} plans right now.`)}</div>`;
     drawSummary();
   };
@@ -1782,6 +1794,7 @@ function pageData(params) {
   form.elements.phone.addEventListener('change', drawSummary);
   bindBenef(form, b => { form.elements.phone.value = b.number; st.net = b.network || st.net; st.netManual = true; drawPlans(); updatePhone(); });
   drawPlans();
+  loadDeals().then(() => { if ($('#planGrid') && liveDeals('data').some(d => d.planId)) drawPlans(); }).catch(() => {});
   form.addEventListener('submit', e => {
     e.preventDefault(); clearErrors(form);
     const phone = normalizePhone(form.elements.phone.value);
@@ -3489,6 +3502,101 @@ async function pageSupport(_params, isStale) {
   $('#newTicket').addEventListener('click', () => reportProblem());
 }
 
+/* ---------- Admin: today's deals ---------- */
+async function adminDeals(isStale) {
+  const { deals } = await api('/admin/deals');
+  if (isStale()) return;
+  const SV = ['data', 'airtime', 'electricity', 'cable', 'exam'];
+  const targetsOf = svc => svc === 'data' || svc === 'airtime' ? NET_KEYS.map(n => [n, n]) : svc === 'electricity' ? CAT.discos.map(d => [d.id, d.short])
+    : svc === 'cable' ? Object.keys(CAT.cable).map(c => [c, c]) : CAT.exams.map(x => [x.id, x.short]);
+  const pad = n => String(n).padStart(2, '0');
+  const local = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const endOfDay = new Date(); endOfDay.setHours(23, 59, 0, 0);
+  const when = v => (v ? new Date(v).toLocaleString('en-NG', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
+  const state = d => (!d.active ? ['neutral', 'Off'] : d.live ? ['success', 'Live'] : new Date(d.endsAt) < new Date() ? ['neutral', 'Ended'] : ['pending', 'Coming']);
+  $('#adminBody').innerHTML = `
+    <div class="adm-grid">
+      <form class="card pad" id="dealForm" novalidate>
+        <div class="card-head"><h3><i class="fa-solid fa-fire" style="color:#F97316"></i> New deal</h3></div>
+        <div class="field"><label>Name customers see</label><input class="input" name="title" maxlength="60" placeholder="e.g. MTN 1GB evening deal"><div class="err"></div></div>
+        <div class="row2"><div class="field"><label>Service</label><select class="select" name="service">${SV.map(k => `<option value="${k}">${esc(SVC[k].label)}</option>`).join('')}</select><div class="err"></div></div>
+          <div class="field"><label id="dlTargetLbl">Network</label><select class="select" name="target"></select><div class="err"></div></div></div>
+        <div class="field" id="dlPlanWrap"><label>Data plan</label><select class="select" name="planId"></select><div class="err"></div></div>
+        <div class="row2"><div class="field"><label>Discount</label><div class="input-group"><input class="input mono" name="value" inputmode="decimal" placeholder="50"><select class="select input" name="kind" style="max-width:7rem"><option value="fixed">₦ off</option><option value="percent">% off</option></select></div><div class="err"></div></div>
+          <div class="field"><label>Max discount (₦, for %)</label><input class="input mono" name="maxDiscount" data-digits placeholder="optional"><div class="err"></div></div></div>
+        <div class="row2"><div class="field"><label>Starts</label><input class="input" type="datetime-local" name="startsAt" value="${local(new Date())}"><div class="err"></div></div>
+          <div class="field"><label>Ends</label><input class="input" type="datetime-local" name="endsAt" value="${local(endOfDay)}"><div class="err"></div></div></div>
+        <div class="row2"><div class="field"><label>Total buyers (blank = no limit)</label><input class="input mono" name="maxUses" data-digits placeholder="e.g. 100"><div class="err"></div></div>
+          <div class="field"><label>Times per customer (0 = no limit)</label><input class="input mono" name="perUser" data-digits value="1"><div class="err"></div></div></div>
+        <div class="notice" id="dlPreview" style="text-align:left;word-break:normal" hidden></div>
+        <div class="field"><label>Note (only you see it)</label><input class="input" name="note" maxlength="120" placeholder="e.g. Friday promo"></div>
+        <button class="btn btn-primary" type="submit">Save deal</button>
+        <p class="faint" style="font-size:.78rem;margin-top:.6rem">Discounts come out of your profit, but a deal never takes a price below what the order costs you at ClubKonnect (+ ₦1). Customers get it automatically on single purchases; it can’t be combined with promo codes.</p>
+      </form>
+      <div class="card pad"><div class="card-head"><h3>Your deals</h3><span class="pill neutral">${deals.length}</span></div>
+        ${deals.length ? `<div class="ticket-list">${deals.map(d => { const [cls, txt] = state(d); return `<div class="ticket">
+          <div class="ticket-top"><div><strong>${esc(d.title)}</strong><small>${esc(d.label)}${d.maxDiscount ? ` (max ₦${d.maxDiscount.toLocaleString()})` : ''} · ${esc(SVC[d.service].label)}${d.target ? ' · ' + esc(dealTargetName(d)) : ''}${d.plan ? ` · ${esc(d.plan.label)}: <b>${fmt(d.dealPrice ?? d.plan.dealPrice)}</b> instead of ${fmt(d.plan.price)}` : ''}</small></div><span class="pill ${cls}">${txt}</span></div>
+          <div class="ticket-txn">${d.used}${d.maxUses ? ` of ${d.maxUses}` : ''} bought · ₦${d.discountGiven.toLocaleString()} given · ${d.perUser ? `${d.perUser} per customer` : 'no per-customer limit'} · ${when(d.startsAt)} → ${when(d.endsAt)}${d.note ? ' · ' + esc(d.note) : ''}${d.notifiedAt ? ' · customers told' : ''}</div>
+          <div class="ticket-actions">${d.active && new Date(d.endsAt) > new Date() && !d.notifiedAt ? `<button class="btn btn-soft btn-sm" data-notify="${esc(d.id)}"><i class="fa-solid fa-bell"></i> Tell customers</button>` : ''}<button class="btn btn-ghost btn-sm" data-toggle="${esc(d.id)}" data-on="${d.active ? 0 : 1}">${d.active ? 'Switch off' : 'Switch on'}</button><button class="btn btn-ghost btn-sm" data-copy-deal="${esc(d.id)}"><i class="fa-regular fa-copy"></i> Run again</button></div></div>`; }).join('')}</div>`
+          : emptyState('fa-fire', 'No deals yet', 'Create one on the left, e.g. MTN 1GB for ₦50 less from 6pm to 9pm.')}</div>
+    </div>`;
+  const f = $('#dealForm'), el = f.elements;
+  const fillTargets = () => {
+    const svc = el.service.value;
+    $('#dlTargetLbl').textContent = { data: 'Network', airtime: 'Network', electricity: 'DisCo', cable: 'TV provider', exam: 'Exam' }[svc];
+    el.target.innerHTML = `<option value="">All</option>${targetsOf(svc).map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('')}`;
+    fillPlans();
+  };
+  const fillPlans = () => {
+    const on = el.service.value === 'data';
+    $('#dlPlanWrap').hidden = !on;
+    const plans = CAT.plans.filter(p => p.active !== false && (!el.target.value || p.network === el.target.value));
+    el.planId.innerHTML = `<option value="">Any plan</option>${plans.map(p => `<option value="${esc(p.id)}">${esc(`${p.network} ${p.size} ${p.type} · ${p.validity} · ₦${p.price.toLocaleString()}`)}</option>`).join('')}`;
+    preview();
+  };
+  const preview = () => {
+    const p = el.service.value === 'data' && CAT.plans.find(x => x.id === el.planId.value), v = Number(el.value.value);
+    const box = $('#dlPreview');
+    if (!p || !(v > 0)) { box.hidden = true; return; }
+    let k = el.kind.value === 'percent' ? p.price * v / 100 : v;
+    if (el.maxDiscount.value) k = Math.min(k, Number(el.maxDiscount.value));
+    box.hidden = false;
+    box.innerHTML = `<i class="fa-solid fa-calculator"></i> Customers would pay about <b>${fmt(Math.max(1, p.price - k))}</b> instead of ${fmt(p.price)}. If that's below your ClubKonnect cost, the deal is reduced to cost + ₦1.`;
+  };
+  el.service.addEventListener('change', fillTargets);
+  el.target.addEventListener('change', fillPlans);
+  for (const n of ['planId', 'value', 'kind', 'maxDiscount']) el[n].addEventListener('input', preview);
+  el.kind.addEventListener('change', preview);
+  fillTargets();
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(f);
+    const body = { title: el.title.value, service: el.service.value, target: el.target.value, planId: el.service.value === 'data' ? el.planId.value : '', kind: el.kind.value, value: el.value.value,
+      maxDiscount: el.maxDiscount.value, startsAt: el.startsAt.value ? new Date(el.startsAt.value).toISOString() : '', endsAt: el.endsAt.value ? new Date(el.endsAt.value).toISOString() : '',
+      maxUses: el.maxUses.value, perUser: el.perUser.value, note: el.note.value };
+    const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+    try { await api('/admin/deals', { method: 'POST', body }); DEALS.at = 0; toast('Deal saved.'); render(); }
+    catch (err) { setBusy(btn, false); if (err.field && el[err.field]) fieldError(f, err.field, err.message); else toast(err.message, 'error'); }
+  });
+  $('#adminBody').addEventListener('click', async e => {
+    const t = e.target.closest('[data-toggle]'), n = e.target.closest('[data-notify]'), c = e.target.closest('[data-copy-deal]');
+    if (t) {
+      await api(`/admin/deals/${encodeURIComponent(t.dataset.toggle)}/active`, { method: 'POST', body: { active: t.dataset.on === '1' } });
+      DEALS.at = 0; toast(t.dataset.on === '1' ? 'Deal switched on.' : 'Deal switched off.'); render();
+    } else if (n) {
+      if (!(await confirmDialog({ title: 'Tell all customers?', message: 'Every customer gets a notification in the app (and on their phone if they turned notifications on). You can do this once per deal.', okText: 'Send' }))) return;
+      try { const r = await api(`/admin/deals/${encodeURIComponent(n.dataset.notify)}/notify`, { method: 'POST' }); toast(`Sent to ${r.sent} customer${r.sent === 1 ? '' : 's'}.`); render(); }
+      catch (err) { toast(err.message, 'error'); }
+    } else if (c) {
+      const d = deals.find(x => x.id === c.dataset.copyDeal); if (!d) return;
+      el.title.value = d.title; el.service.value = d.service; fillTargets(); el.target.value = d.target || ''; fillPlans(); el.planId.value = d.planId || '';
+      el.kind.value = d.kind; el.value.value = d.value; el.maxDiscount.value = d.maxDiscount || ''; el.maxUses.value = d.maxUses || ''; el.perUser.value = d.perUser ?? 0; el.note.value = d.note || '';
+      const dur = new Date(d.endsAt) - new Date(d.startsAt), start = new Date();
+      el.startsAt.value = local(start); el.endsAt.value = local(new Date(start.getTime() + (dur > 0 ? dur : 3 * 3600_000)));
+      preview(); f.scrollIntoView({ behavior: 'smooth', block: 'start' }); toast('Copied. Check the times, then save.');
+    }
+  });
+}
+
 /* ---------- Admin: promo codes ---------- */
 async function adminPromos(isStale) {
   const { promos } = await api('/admin/promos');
@@ -4015,6 +4123,96 @@ async function refreshConfig() {
   try { const key = pricingKey(); const b = await api('/bootstrap'); CFG = b.config; CAT = b.catalog; CFG._for = key; applyStoreStatus(); } catch { /* keep current */ }
 }
 const serviceOff = k => CFG.services?.[k] === false || (CFG.maintenance && me?.role !== 'admin');
+/* ---------- Today's deals ---------- */
+const DEALS = { list: [], at: 0 };
+const DEAL_SVCS = ['data', 'airtime', 'electricity', 'cable', 'exam'];
+async function loadDeals(force = false) {
+  if (!force && Date.now() - DEALS.at < 60_000) return DEALS.list;
+  try { DEALS.list = (await api('/deals')).deals || []; DEALS.at = Date.now(); } catch { /* keep the last list */ }
+  return DEALS.list;
+}
+const liveDeals = svc => DEALS.list.filter(d => d.live && !d.usedUp && (!svc || d.service === svc));
+function dealTimeText(d) {
+  const ms = new Date(d.live ? d.endsAt : d.startsAt) - Date.now();
+  if (ms <= 0) return d.live ? 'Ended' : 'Starting now';
+  const h = Math.floor(ms / 3_600_000), m = Math.floor((ms % 3_600_000) / 60_000);
+  const t = h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${m}m` : `${Math.max(1, m)}m`;
+  return d.live ? `Ends in ${t}` : `Starts in ${t}`;
+}
+function dealTargetName(d) {
+  if (!d.target) return '';
+  if (d.service === 'electricity') return CAT.discos.find(x => x.id === d.target)?.short || d.target;
+  if (d.service === 'exam') return CAT.exams.find(x => x.id === d.target)?.short || d.target;
+  return d.target;
+}
+function dealLink(d) {
+  const q = (k, v) => (v ? `?${k}=${encodeURIComponent(v)}` : '');
+  if (d.service === 'data') return d.planId ? `app/data?plan=${encodeURIComponent(d.planId)}` : `app/data${q('net', d.target)}`;
+  if (d.service === 'airtime') return `app/airtime${q('net', d.target)}`;
+  if (d.service === 'electricity') return `app/electricity${q('disco', d.target)}`;
+  if (d.service === 'cable') return `app/cable${q('provider', d.target)}`;
+  return `app/exam${q('exam', d.target)}`;
+}
+function dealCard(d, signedIn = true) {
+  const what = d.plan ? `${d.plan.network} ${d.plan.size} ${d.plan.type} · ${d.plan.validity}` : `${SVC[d.service].label}${d.target ? ' · ' + dealTargetName(d) : ''}`;
+  const price = d.plan
+    ? `<div class="dl-price"><s>${fmt(d.price)}</s><strong>${fmt(d.dealPrice)}</strong></div>`
+    : `<div class="dl-price"><strong>${esc(d.label)}</strong>${d.maxDiscount ? `<small>up to ${fmt(d.maxDiscount)}</small>` : ''}</div>`;
+  const go = signedIn ? dealLink(d) : 'signup';
+  return `<div class="deal ${d.live ? '' : 'soon'}" style="--c:${SVC[d.service].color}">
+    <div class="dl-top"><span class="dl-tag">${d.live ? '<i class="fa-solid fa-fire"></i> Live' : '<i class="fa-regular fa-clock"></i> Coming'}</span><span class="dl-time" data-deal-time="${esc(d.id)}">${esc(dealTimeText(d))}</span></div>
+    <div class="dl-body">${svcIcon(d.service, 'txn-ic xs')}<div><strong class="dl-title">${esc(d.title)}</strong><span class="dl-what">${esc(what)}</span></div></div>
+    ${price}
+    <div class="dl-foot">${d.left != null ? `<span class="dl-left"><i class="fa-solid fa-users"></i> ${d.left} left</span>` : '<span></span>'}
+      ${d.usedUp ? '<span class="pill neutral">You’ve used it</span>' : d.live ? `<button class="btn btn-primary btn-sm" data-go="${esc(go)}">${signedIn ? 'Buy now' : 'Sign up to buy'}</button>` : ''}</div>
+  </div>`;
+}
+// Keeps the "Ends in …" labels current while a deals list is on screen.
+setInterval(() => {
+  for (const el of document.querySelectorAll('[data-deal-time]')) {
+    const d = DEALS.list.find(x => x.id === el.dataset.dealTime);
+    if (d) el.textContent = dealTimeText(d);
+  }
+}, 30_000);
+
+async function fillDashDeals(isStale) {
+  await loadDeals(true);
+  const list = DEALS.list.filter(d => !d.usedUp);
+  if (isStale() || !list.length || !$('.dash-left .quick')) return;
+  $('.dash-left .quick').insertAdjacentHTML('afterend', `<div class="card pad-sm deals-card">
+    <div class="card-head" style="padding:.3rem .5rem 0;margin-bottom:.6rem"><h3><i class="fa-solid fa-fire" style="color:#F97316"></i> Today’s deals</h3><button class="btn btn-ghost btn-sm" data-go="app/deals">See all <i class="fa-solid fa-chevron-right"></i></button></div>
+    <div class="deal-row">${list.slice(0, 6).map(d => dealCard(d)).join('')}</div></div>`);
+}
+async function fillHomeDeals() {
+  await loadDeals(true);
+  const list = DEALS.list.filter(d => d.live);
+  const box = $('#homeDeals');
+  if (!box || !list.length) return;
+  box.innerHTML = `<section class="section home-deals"><div class="container">
+    <div class="sec-head"><span class="eyebrow"><i class="fa-solid fa-fire"></i> Today’s deals</span><h2>Grab them before they’re gone</h2></div>
+    <div class="deal-row">${list.slice(0, 6).map(d => dealCard(d, !!me)).join('')}</div></div></section>`;
+}
+/** A line at the top of a buy page when that service has a deal on. */
+async function dealStrip(svc, isStale) {
+  await loadDeals();
+  const list = liveDeals(svc);
+  if (isStale() || !list.length) return;
+  const head = $('#appMain .page-head');
+  if (!head) return;
+  head.insertAdjacentHTML('afterend', `<div class="deal-strip">${list.slice(0, 3).map(d => `<button class="deal-line" data-go="${esc(dealLink(d))}"><i class="fa-solid fa-fire"></i><span><strong>${esc(d.title)}</strong> · ${d.plan ? `${fmt(d.dealPrice)} instead of ${fmt(d.price)}` : esc(d.label)}${d.target && !d.plan ? ' on ' + esc(dealTargetName(d)) : ''}</span><small data-deal-time="${esc(d.id)}">${esc(dealTimeText(d))}</small></button>`).join('')}</div>`);
+}
+async function pageDeals(_params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  await loadDeals(true);
+  if (isStale()) return;
+  const live = DEALS.list.filter(d => d.live), soon = DEALS.list.filter(d => !d.live);
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Today’s deals</h1><p>Limited-time prices. The discount is applied automatically when you pay.</p></div></div>
+    ${live.length ? `<div class="deal-grid">${live.map(d => dealCard(d)).join('')}</div>` : emptyState('fa-fire', 'No deals right now', 'New deals drop often. Turn on notifications so you hear about the next one first.', '<button class="btn btn-primary btn-sm" data-go="app">Back to dashboard</button>')}
+    ${soon.length ? `<h3 style="margin:1.6rem 0 .8rem">Coming soon</h3><div class="deal-grid">${soon.map(d => dealCard(d)).join('')}</div>` : ''}
+    <p class="faint" style="font-size:.8rem;margin-top:1.2rem">Deals can’t be combined with promo codes. They apply to purchases made one at a time in the app, not bulk orders or automatic repeats, and end early when they sell out.</p>`;
+}
+
 function serviceStatusBanner(k) {
   if (!serviceOff(k)) return;
   const main = $('#appMain');
@@ -4026,7 +4224,7 @@ function serviceStatusBanner(k) {
    ADMIN
    ===================================================================== */
 const ADMIN_TABS = [
-  ['overview', 'Overview', 'fa-chart-line'], ['money', 'Money', 'fa-sack-dollar'], ['users', 'Customers', 'fa-users'], ['transactions', 'Transactions', 'fa-receipt'], ['sales', 'Airtime to cash', 'fa-money-bill-transfer'], ['analytics', 'Analytics', 'fa-chart-column'], ['support', 'Support', 'fa-headset'], ['withdrawals', 'Withdrawals', 'fa-building-columns'], ['reminders', 'Reminders', 'fa-envelope-open-text'], ['promos', 'Promos', 'fa-tag'],
+  ['overview', 'Overview', 'fa-chart-line'], ['money', 'Money', 'fa-sack-dollar'], ['users', 'Customers', 'fa-users'], ['transactions', 'Transactions', 'fa-receipt'], ['sales', 'Airtime to cash', 'fa-money-bill-transfer'], ['analytics', 'Analytics', 'fa-chart-column'], ['support', 'Support', 'fa-headset'], ['withdrawals', 'Withdrawals', 'fa-building-columns'], ['reminders', 'Reminders', 'fa-envelope-open-text'], ['deals', 'Deals', 'fa-fire'], ['promos', 'Promos', 'fa-tag'],
   ['plans', 'Data plans', 'fa-wifi'], ['services', 'Services & prices', 'fa-sliders'], ['settings', 'Settings', 'fa-gear'], ['admins', 'Admins', 'fa-user-shield'], ['audit', 'Audit log', 'fa-clipboard-list'],
 ];
 let adminTick = null;
@@ -4053,7 +4251,7 @@ async function pageAdmin(tab, isStale) {
   };
   tick(); adminTick = setInterval(tick, 1000);
   $('.tabs .active')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // on phones the tab row scrolls
-  await ({ overview: adminOverview, money: adminMoney, users: adminUsers, transactions: adminTxns, sales: adminSales, analytics: adminAnalytics, support: adminSupport, withdrawals: adminWithdrawals, reminders: adminReminders, promos: adminPromos, plans: adminPlans, services: adminServices, settings: adminSettings, admins: adminAdmins, audit: adminAudit })[tab](isStale);
+  await ({ overview: adminOverview, money: adminMoney, users: adminUsers, transactions: adminTxns, sales: adminSales, analytics: adminAnalytics, support: adminSupport, withdrawals: adminWithdrawals, reminders: adminReminders, deals: adminDeals, promos: adminPromos, plans: adminPlans, services: adminServices, settings: adminSettings, admins: adminAdmins, audit: adminAudit })[tab](isStale);
 }
 
 function adminUnlock(st) {

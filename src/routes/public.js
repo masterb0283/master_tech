@@ -8,6 +8,7 @@ import { optionalAuth } from '../security.js';
 import { publicUser } from '../ledger.js';
 import { toNaira } from '../util.js';
 import { publicSellConfig } from './sell.js';
+import { publicDeals } from '../deals.js';
 import provider from '../providers/index.js';
 import { publicRecharge } from '../recharge.js';
 import { publicBetting } from '../betting.js';
@@ -59,6 +60,7 @@ router.get('/bootstrap', optionalAuth, (req, res) => {
 });
 
 router.get('/catalog', optionalAuth, (req, res) => res.json(publicCatalog(req.user)));
+router.get('/deals', optionalAuth, (req, res) => res.json({ deals: publicDeals(req.user) }));
 
 /**
  * QR code (SVG) for a link on this website, e.g. the home page or a referral link: GET /api/qr.svg?path=/#signup?ref=ABC

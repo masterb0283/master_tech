@@ -354,6 +354,34 @@ db.exec(`CREATE TABLE IF NOT EXISTS promo_uses (
   created_at    TEXT NOT NULL
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_promo_uses_code ON promo_uses(code, user_id)');
+// Today's Deals (see src/deals.js)
+db.exec(`CREATE TABLE IF NOT EXISTS deals (
+  id                TEXT PRIMARY KEY,
+  title             TEXT NOT NULL,
+  service           TEXT NOT NULL,
+  target            TEXT,
+  plan_id           TEXT,
+  kind              TEXT NOT NULL CHECK (kind IN ('percent','fixed')),
+  value             REAL NOT NULL,
+  max_discount_kobo INTEGER,
+  starts_at         TEXT,
+  ends_at           TEXT,
+  max_uses          INTEGER,
+  per_user          INTEGER,
+  active            INTEGER NOT NULL DEFAULT 1,
+  note              TEXT,
+  notified_at       TEXT,
+  created_at        TEXT NOT NULL
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS deal_uses (
+  id            TEXT PRIMARY KEY,
+  deal_id       TEXT NOT NULL,
+  user_id       TEXT NOT NULL,
+  txn_id        TEXT NOT NULL,
+  discount_kobo INTEGER NOT NULL,
+  created_at    TEXT NOT NULL
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_deal_uses ON deal_uses(deal_id, user_id)');
 db.exec(`CREATE TABLE IF NOT EXISTS passkeys (
   id           TEXT PRIMARY KEY,
   user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

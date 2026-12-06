@@ -13,6 +13,7 @@ import { HttpError, bad, isPhone, normalizePhone, maskPhone, newId, now, parseAm
 import { notify } from '../notify.js';
 import { tgAlert } from '../telegram.js';
 import { promoDiscount, recordPromoUse } from '../promos.js';
+import { findDeal, recordDealUse } from '../deals.js';
 import { REPEATABLE, createSchedule, listSchedules } from '../schedules.js';
 import { BULK_MAX, parseNumbers, createJob, processJobs, publicJob } from '../bulk.js';
 
@@ -65,6 +66,7 @@ const builders = {
       again: `app/data?net=${encodeURIComponent(plan.network)}&phone=${phone}`,
       beneficiary: { kind: 'phone', number: phone, network: plan.network, provider: plan.network, label: maskPhone(phone) },
       costKobo: plan.cost_kobo ?? null, // what the plan costs you at the provider
+      dealKey: { target: plan.network, planId: plan.id },
       fulfil: async ref => { const r = await provider.buyData({ network: plan.network, phone, plan: { id: plan.id, size: plan.size, type: plan.type, code: plan.provider_code }, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
     };
   },
@@ -84,6 +86,7 @@ const builders = {
       beneficiary: { kind: 'phone', number: phone, network, provider: network, label: maskPhone(phone) },
       // The provider charges the airtime value and pays its cashback afterwards: real cost = value − cashback.
       costKobo: Math.round(toKobo(amount) * (1 - (provider.airtimeCashback?.[network] || 0))),
+      dealKey: { target: network },
       fulfil: async ref => { const r = await provider.buyAirtime({ network, phone, amount, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
     };
   },
@@ -99,6 +102,7 @@ const builders = {
       again: `app/electricity?disco=${disco.id}&type=${type}&meter=${meter}`,
       beneficiary: { kind: 'meter', number: meter, provider: disco.id, extra: type, label: `${disco.short} · ${meter.slice(-4)}` },
       costKobo: toKobo(amount),
+      dealKey: { target: disco.id },
       fulfil: async ref => {
         const r = await provider.payElectricity({ disco: disco.id, type, meter, amount, phone: user.phone, ref });
         return {
@@ -121,6 +125,7 @@ const builders = {
       again: `app/cable?provider=${encodeURIComponent(prov)}&iuc=${iuc}`,
       beneficiary: { kind: 'iuc', number: iuc, provider: prov, label: `${prov} · ${iuc.slice(-4)}` },
       costKobo: (pkg[2] && get('SELECT cost_kobo FROM cable_packages WHERE provider = ? AND code = ?', prov, pkg[2])?.cost_kobo) ?? null,
+      dealKey: { target: prov },
       fulfil: async ref => {
         const r = await provider.payCable({ provider: prov, iuc, packageName: pkg[0], packageCode: pkg[2], phone: user.phone, ref });
         return { providerRef: r.providerRef, cost: r.cost, fields: r.activeUntil ? [['Active until', fmtDate(r.activeUntil)]] : [] };
@@ -146,6 +151,7 @@ const builders = {
       title: `${exam.short} ${exam.id === 'jamb' ? 'e-PIN' : 'PIN'}${quantity > 1 ? ' × ' + quantity : ''}`,
       amountKobo: agentPrice(user, 'exam', toKobo(exam.price), (config.examCosts?.[exam.id] || 0) * 100 || null) * quantity, feeKobo: 0, fields, again: `app/exam?exam=${exam.id}`,
       costKobo: config.examCosts?.[exam.id] ? toKobo(config.examCosts[exam.id]) * quantity : null,
+      dealKey: { target: exam.id },
       fulfil: async ref => {
         const r = await provider.buyExamPins({ exam, quantity, profileCode, phone: user.phone, ref });
         return { providerRef: r.providerRef, cost: r.cost, secret: { label: quantity > 1 ? `${exam.short} PINs` : `${exam.short} PIN`, values: r.pins.map(p => `PIN ${p.pin} · S/N ${p.serial}`) } };
@@ -225,13 +231,22 @@ export async function checkPin(user, pin) {
  * Used by the app (POST /purchase) and by USSD emergency data. Returns { status, body } for the reply.
  * `pinChecked: true` when the caller has already verified the PIN.
  */
-export async function performPurchase(user, b, { pinChecked = false, quiet = false } = {}) {
+export async function performPurchase(user, b, { pinChecked = false, quiet = false, deals = false } = {}) {
   b = b || {};
   const build = builders[b.service];
   if (!build) throw bad('Unknown service.', 'service');
   if (config.maintenance && user.role !== 'admin') throw new HttpError(503, 'We’re doing quick maintenance. Purchases are paused for a few minutes.', { code: 'MAINTENANCE' });
   if (config.services[b.service] === false) throw new HttpError(503, 'This service is temporarily unavailable. Please try again later.', { code: 'SERVICE_OFF' });
   const order = await build(b, user);
+  // Today's deal: applied automatically to single purchases made in the app (not bulk orders or repeats).
+  const dealArgs = () => ({ userId: user.id, service: b.service, ...order.dealKey, amountKobo: order.amountKobo, feeKobo: order.feeKobo, costKobo: order.costKobo ?? null });
+  const deal = deals && order.dealKey ? findDeal(dealArgs()) : null;
+  if (b.dealId && (!deal || deal.id !== b.dealId)) throw new HttpError(409, 'That deal has just ended or sold out, so the normal price applies. Please check the total and try again.', { code: 'DEAL_GONE' });
+  if (deal && b.promo) throw bad('Promo codes can’t be combined with today’s deal. Remove the code to get the deal price.', 'promo');
+  if (deal) {
+    order.amountKobo -= deal.discountKobo;
+    order.fields = [...order.fields, ['Deal', `${deal.title} (−₦${toNaira(deal.discountKobo).toLocaleString()})`]];
+  }
   // Promo code: checked before the PIN so a bad code doesn't use up a PIN attempt.
   const promo = b.promo ? promoDiscount(b.promo, { userId: user.id, service: b.service, amountKobo: order.amountKobo }) : null;
   if (promo) {
@@ -246,11 +261,16 @@ export async function performPurchase(user, b, { pinChecked = false, quiet = fal
   // 1) Reserve funds atomically (status: pending).
   const txnId = tx(() => {
     if (promo) promoDiscount(promo.code, { userId, service: b.service, amountKobo: order.amountKobo + promo.discountKobo }); // re-check limits inside the transaction
+    if (deal) { // re-check inside the transaction, so the last deal can't be used twice at the same moment
+      const again = findDeal({ ...dealArgs(), amountKobo: order.amountKobo + deal.discountKobo });
+      if (!again || again.id !== deal.id) throw new HttpError(409, 'That deal has just sold out, so the normal price applies. Please try again.', { code: 'DEAL_GONE' });
+    }
     const id = debitWallet(userId, {
       amountKobo: order.amountKobo, feeKobo: order.feeKobo, service: b.service, title: order.title,
       fields: order.fields, again: order.again, status: 'pending',
     });
     if (id && promo) recordPromoUse(promo.code, userId, id, promo.discountKobo);
+    if (id && deal) recordDealUse(deal.id, userId, id, deal.discountKobo);
     return id;
   });
   if (!txnId) {
@@ -369,6 +389,30 @@ router.delete('/schedules/:id', (req, res) => {
   res.json({ schedules: listSchedules(req.user.id) });
 });
 
+/** Preview today's deal at checkout. Same pricing as the order builders, without the meter/smartcard lookups. */
+router.post('/deal/check', verifyLimit, (req, res) => {
+  const b = req.body || {}, user = req.user;
+  let q = null;
+  if (b.service === 'data') {
+    const plan = get('SELECT * FROM plans WHERE id = ? AND active = 1', String(b.planId || ''));
+    if (plan) q = { target: plan.network, planId: plan.id, amountKobo: agentPrice(user, 'data', plan.price_kobo, plan.cost_kobo), costKobo: plan.cost_kobo ?? null };
+  } else if (b.service === 'airtime') {
+    const amount = parseAmount(b.amount);
+    if (NETWORKS[b.network] && amount > 0) q = { target: b.network, amountKobo: Math.round(toKobo(amount) * (1 - airtimeDiscount(user))), costKobo: Math.round(toKobo(amount) * (1 - (provider.airtimeCashback?.[b.network] || 0))) };
+  } else if (b.service === 'electricity') {
+    const amount = parseAmount(b.amount);
+    if (DISCOS.some(d => d.id === b.disco) && amount > 0) q = { target: b.disco, amountKobo: toKobo(amount), feeKobo: electricityFeeKobo(user), costKobo: toKobo(amount) };
+  } else if (b.service === 'cable') {
+    const pkg = CABLE[b.provider]?.find(p => p[0] === b.package);
+    if (pkg) q = { target: b.provider, amountKobo: agentPrice(user, 'cable', toKobo(pkg[1])), feeKobo: toKobo(config.fees.cableFee), costKobo: (pkg[2] && get('SELECT cost_kobo FROM cable_packages WHERE provider = ? AND code = ?', b.provider, pkg[2])?.cost_kobo) ?? null };
+  } else if (b.service === 'exam') {
+    const exam = EXAMS.find(x => x.id === b.exam), quantity = parseInt(b.quantity, 10) || 1;
+    if (exam) q = { target: exam.id, amountKobo: agentPrice(user, 'exam', toKobo(exam.price), (config.examCosts?.[exam.id] || 0) * 100 || null) * quantity, costKobo: config.examCosts?.[exam.id] ? toKobo(config.examCosts[exam.id]) * quantity : null };
+  }
+  const d = q ? findDeal({ userId: user.id, service: b.service, ...q }) : null;
+  res.json({ deal: d ? { id: d.id, title: d.title, discount: toNaira(d.discountKobo) } : null });
+});
+
 /** Preview a promo code at checkout: { code, service, amount (₦, before fees) }. */
 router.post('/promo/check', verifyLimit, (req, res) => {
   const b = req.body || {};
@@ -382,7 +426,7 @@ router.post('/promo/check', verifyLimit, (req, res) => {
 router.post('/purchase', buyLimit, requireVerified, async (req, res) => {
   const repeat = req.body?.repeat;
   if (repeat && (!['weekly', 'monthly'].includes(repeat) || !REPEATABLE.includes(req.body?.service))) throw bad('Only data, airtime, cable TV and electricity can repeat automatically.', 'repeat');
-  const r = await performPurchase(req.user, req.body);
+  const r = await performPurchase(req.user, req.body, { deals: true });
   if (repeat && (r.status === 200 || r.status === 202) && r.body.transaction) {
     try {
       const t = get('SELECT * FROM transactions WHERE ref = ?', r.body.transaction.ref);

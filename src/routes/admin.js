@@ -5,7 +5,7 @@ import config from '../config.js';
 import { get, all, run, tx, seedPlans } from '../db.js';
 import { requireAdmin, requireOwner, isOwner, destroyAllSessions, rateLimit } from '../security.js';
 import { creditWallet, debitWallet, getTxn, getUser, publicTxn } from '../ledger.js';
-import { NETWORKS, PLAN_TYPES, SERVICES } from '../catalog.js';
+import { NETWORKS, PLAN_TYPES, SERVICES, DISCOS, CABLE, EXAMS } from '../catalog.js';
 import { queryTxns, sendTxnCSV } from './account.js';
 import { currentSettings, defaultSettings, updateSettings, resetSettings } from '../settings.js';
 import { audit } from '../audit.js';
@@ -28,6 +28,7 @@ import { notify } from '../notify.js';
 import { publicTelegram, startLink, finishLink, updateTelegram, unlinkTelegram, testTelegram } from '../telegram.js';
 import { inbox } from '../inbox.js';
 import { listPromos, savePromo, cleanCode } from '../promos.js';
+import { listDeals, saveDeal, setDealActive, notifyDeal } from '../deals.js';
 import { adminWithdrawalRoutes } from './withdraw.js';
 import { analyticsReport } from '../analytics.js';
 
@@ -86,6 +87,25 @@ router.delete('/reviews/:id', (req, res) => {
   run('DELETE FROM reviews WHERE id = ?', req.params.id);
   audit(req, 'review.delete', req.params.id);
   res.json({ reviews: all('SELECT * FROM reviews ORDER BY created_at DESC') });
+});
+
+/* ---------------- Today's deals ---------------- */
+const dealTargets = () => ({ data: Object.keys(NETWORKS), airtime: Object.keys(NETWORKS), electricity: DISCOS.map(d => d.id), cable: Object.keys(CABLE), exam: EXAMS.map(e => e.id) });
+router.get('/deals', (_req, res) => res.json({ deals: listDeals() }));
+router.post('/deals', (req, res) => {
+  const id = saveDeal(req.body || {}, { targets: dealTargets() });
+  audit(req, 'deal.save', id, req.body || {});
+  res.json({ id, deals: listDeals() });
+});
+router.post('/deals/:id/active', (req, res) => {
+  setDealActive(req.params.id, !!req.body?.active);
+  audit(req, 'deal.active', req.params.id, { active: !!req.body?.active });
+  res.json({ deals: listDeals() });
+});
+router.post('/deals/:id/notify', (req, res) => {
+  const sent = notifyDeal(req.params.id);
+  audit(req, 'deal.notify', req.params.id, { sent });
+  res.json({ sent, deals: listDeals() });
 });
 
 /* ---------------- Promo codes ---------------- */
