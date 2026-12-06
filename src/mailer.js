@@ -197,24 +197,26 @@ export function mailNotice(to, { subject, title, intro, rows: list = [], note = 
 }
 
 /* ---------------- Reminder for customers who haven't bought in a while (src/winback.js) ---------------- */
-/** { name, days, balance (₦), dataFrom (₦ or null), unsubscribe (link) } */
+/** { kind: 'buyer'|'newbie', subject, message (already filled in), balance (₦), dataFrom (₦ or null), unsubscribe (link) } */
 export const mailWinback = (to, d) => sendMail({ to, ...buildWinback(d) });
 /** The reminder email itself ({ subject, text, html, headers }), also used for the admin's preview. */
-export function buildWinback({ name, days, balance, dataFrom, unsubscribe }) {
+export function buildWinback({ kind = 'buyer', subject, message, balance, dataFrom, unsubscribe }) {
   const naira = n => '₦' + Number(n).toLocaleString('en-NG', { maximumFractionDigits: 2 });
   const lines = [
-    balance > 0 ? `You still have ${naira(balance)} in your wallet, ready to use.` : null,
+    balance > 0 ? `You have ${naira(balance)} in your wallet, ready to use.` : null,
     dataFrom ? `1GB data from just ${naira(dataFrom)}.` : null,
     'Data and airtime for MTN, Airtel, Glo and 9mobile, plus electricity tokens, cable TV and exam PINs, in seconds, any time of day.',
   ].filter(Boolean);
-  const link = `${config.publicUrl}/#app`;
+  const newbie = kind === 'newbie';
+  const link = `${config.publicUrl}/#app${newbie && !(balance > 0) ? '/fund' : ''}`;
+  const cta = newbie ? (balance > 0 ? 'Make your first purchase' : 'Fund your wallet') : 'Buy now';
+  const paras = String(message || '').split(/\n\s*\n|\n/).map(x => x.trim()).filter(Boolean);
   return {
-    subject: balance > 0 ? `${name}, your ${naira(balance)} is waiting` : `${name}, need data or airtime today?`,
-    text: [`Hi ${name},`, '', `It’s been ${days} days since your last purchase on ${config.brand}. Whenever you need data, airtime or bills, we’re here.`, '',
-      ...lines.map(l => '• ' + l), '', `Buy now: ${link}`, '', `Don’t want these reminders? ${unsubscribe}`].join('\n'),
-    html: layout(`We’re here when you need data, ${name}`, `<p>Hi ${esc(name)}, it’s been ${days} days since your last purchase. Whenever you need data, airtime or bills, it takes just a few seconds.</p>
-      <ul style="padding-left:20px;margin:14px 0">${lines.map(l => `<li style="margin:6px 0">${esc(l)}</li>`).join('')}</ul>${button(link, 'Buy now')}`,
-      { preheader: lines[0], reason: 'You’re receiving this occasional reminder because you have an account with us.', unsubscribe }),
+    subject,
+    text: [...paras.flatMap(x => [x, '']), ...lines.map(l => '• ' + l), '', `${cta}: ${link}`, '', `Don’t want these reminders? ${unsubscribe}`].join('\n'),
+    html: layout(newbie ? `Welcome to ${config.brand}` : `We’re here when you need us`, `${paras.map(x => `<p>${esc(x)}</p>`).join('')}
+      <ul style="padding-left:20px;margin:14px 0">${lines.map(l => `<li style="margin:6px 0">${esc(l)}</li>`).join('')}</ul>${button(link, cta)}`,
+      { preheader: paras[1] || lines[0], reason: 'You’re receiving this occasional reminder because you have an account with us.', unsubscribe }),
     headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
   };
 }

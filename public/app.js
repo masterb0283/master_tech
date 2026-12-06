@@ -1306,10 +1306,8 @@ async function checkout(order) {
 function showReceipt(t, fresh = false) {
   const credit = t.direction === 'credit';
   const owner = !t.userId || t.userId === me?.id;
-  const statusText = fresh ? (t.status === 'success' ? 'Transaction successful' : t.status === 'failed' ? 'Transaction failed — wallet refunded' : t.status === 'pending' ? 'Processing — awaiting confirmation' : statusLabel(t.status)) : t.status === 'pending' ? 'Processing — awaiting confirmation' : statusLabel(t.status);
   const icon = t.status === 'success' ? 'fa-check' : t.status === 'refunded' ? 'fa-rotate-left' : t.status === 'pending' ? 'fa-hourglass-half' : 'fa-xmark';
   const net = (t.fields || []).find(([k]) => k === 'Network')?.[1];
-  const badge = { success: ['Successful', 'fa-circle-check'], pending: ['Processing', 'fa-hourglass-half'], failed: [credit ? 'Failed' : 'Failed · refunded', 'fa-circle-xmark'], refunded: ['Refunded', 'fa-rotate-left'] }[t.status] || [statusLabel(t.status), 'fa-circle-info'];
   const rows = [
     ...(t.fields || []).filter(([k]) => k !== 'Note'),
     ...(t.fee ? [['Service fee', fmt2(t.fee)]] : []),
@@ -1318,42 +1316,50 @@ function showReceipt(t, fresh = false) {
     ['Balance after', fmt2(t.balanceAfter)],
   ];
   const note = (t.fields || []).find(([k]) => k === 'Note')?.[1];
+  const head = {
+    success: [fresh ? 'Thank you!' : 'Successful', credit ? 'Your wallet was credited.' : 'Your transaction was successful.'],
+    pending: ['Processing…', t.service === 'withdrawal' ? 'Your withdrawal is on its way to your bank.' : 'We’re confirming it with the provider.'],
+    failed: ['Not successful', credit ? 'This payment didn’t go through.' : 'It didn’t go through. Your money is back in your wallet.'],
+    refunded: ['Refunded', 'The amount was returned to your wallet.'],
+  }[t.status] || [statusLabel(t.status), ''];
   const box = openModal(`
-    <div class="receipt rc2" id="receipt">
-      <div class="rc2-head">
-        <div class="rc2-brand"><span class="rc2-mark"><i class="fa-solid fa-bolt"></i></span><span>Master <em>VTU</em></span></div>
-        <div class="rc2-doc">Transaction receipt</div>
+    <div class="receipt rc3 ${esc(t.status)}" id="receipt">
+      <div class="rc3-top">
+        <div class="rc3-bar"><span class="rc3-brand"><span class="rc3-mark"><i class="fa-solid fa-bolt"></i></span>Master <em>VTU</em></span><span class="rc3-doc">Receipt</span></div>
+        <div class="rc3-check"><i class="fa-solid ${icon}"></i></div>
+        <div class="rc3-thanks">${esc(head[0])}</div>
+        <div class="rc3-sub">${esc(head[1])}</div>
+        <div class="rc3-conf">Ref: <span class="mono">${esc(t.ref)}</span></div>
       </div>
-      <div class="rc2-body">
-        <div class="rc2-hero">
-          ${net && NET_STYLE[net] ? netLogo(net, 'lg') : svcIcon(t.service, 'txn-ic rc2-svc')}
-          <div class="rc2-amount mono ${credit ? 'pos' : ''} ${t.status === 'failed' ? 'void' : ''}">${credit ? '+' : '−'}${fmt2(t.total)}</div>
-          <div class="rc2-title">${esc(t.title)}</div>
-          <span class="rc2-badge ${esc(t.status)}"><i class="fa-solid ${badge[1]}"></i> ${esc(fresh && t.status === 'success' ? (credit ? 'Wallet credited' : 'Transaction successful') : badge[0])}</span>
+      <div class="rc3-ticket">
+        <div class="rc3-hero">
+          ${net && NET_STYLE[net] ? netLogo(net, 'lg') : svcIcon(t.service, 'txn-ic rc3-svc')}
+          <div style="min-width:0"><div class="rc3-title">${esc(t.title)}</div>
+          <div class="rc3-amount mono ${credit ? 'pos' : ''} ${t.status === 'failed' ? 'void' : ''}">${credit ? '+' : '−'}${fmt2(t.total)}</div></div>
         </div>
-        ${t.status === 'pending' && t.service === 'withdrawal' ? '<div class="notice" style="text-align:left;word-break:normal;margin-top:1rem">Your withdrawal is waiting to be paid to your bank. We’ll notify you with the bank reference. If we can’t pay it, the amount and fee come back to your wallet.</div>' : t.status === 'pending' && t.direction === 'debit' ? '<div class="notice" style="text-align:left;word-break:normal;margin-top:1rem">Your order is being confirmed with the provider. This usually takes a few minutes. If it doesn’t go through, the full amount goes back to your wallet.</div>' : ''}
-        ${note && t.status !== 'pending' ? `<div class="rc2-note"><i class="fa-solid fa-circle-info"></i> ${esc(note)}</div>` : ''}
-        ${t.secret?.cards?.length ? `<button class="btn btn-primary btn-block no-print" id="rcCards" style="margin:1rem 0 0"><i class="fa-solid fa-print"></i>Print ${t.secret.cards.length} card${t.secret.cards.length > 1 ? 's' : ''}</button>` : ''}
-        ${t.secret ? `<div class="secret-box rc2-secret"><div class="lbl">${esc(t.secret.label)}</div>${t.secret.values.slice(0, t.secret.cards ? 5 : Infinity).map(v => `<div class="secret-row"><code>${esc(v)}</code><button class="icon-btn sm no-print" data-copy="${esc(v)}" aria-label="Copy"><i class="fa-regular fa-copy"></i></button></div>`).join('')}${t.secret.cards && t.secret.values.length > 5 ? `<div class="secret-row"><span class="faint">+${t.secret.values.length - 5} more: use Print cards or Copy all</span><button class="icon-btn sm no-print" data-copy="${esc(t.secret.values.join(String.fromCharCode(10)))}" aria-label="Copy all PINs"><i class="fa-regular fa-copy"></i></button></div>` : ''}</div>` : ''}
-        <div class="rc2-cut" aria-hidden="true"></div>
-        <dl class="rc2-rows">
+        ${t.status === 'pending' && t.service === 'withdrawal' ? '<div class="rc3-note">We’ll notify you with the bank reference. If we can’t pay it, the amount and fee come back to your wallet.</div>' : t.status === 'pending' && t.direction === 'debit' ? '<div class="rc3-note">This usually takes a few minutes. If it doesn’t go through, the full amount goes back to your wallet.</div>' : ''}
+        ${note && t.status !== 'pending' ? `<div class="rc3-note"><i class="fa-solid fa-circle-info"></i> ${esc(note)}</div>` : ''}
+        ${t.secret?.cards?.length ? `<button class="btn btn-primary btn-block no-print" id="rcCards" style="margin:.9rem 0 0"><i class="fa-solid fa-print"></i>Print ${t.secret.cards.length} card${t.secret.cards.length > 1 ? 's' : ''}</button>` : ''}
+        ${t.secret ? `<div class="secret-box rc3-secret"><div class="lbl">${esc(t.secret.label)}</div>${t.secret.values.slice(0, t.secret.cards ? 5 : Infinity).map(v => `<div class="secret-row"><code>${esc(v)}</code><button class="icon-btn sm no-print" data-copy="${esc(v)}" aria-label="Copy"><i class="fa-regular fa-copy"></i></button></div>`).join('')}${t.secret.cards && t.secret.values.length > 5 ? `<div class="secret-row"><span class="faint">+${t.secret.values.length - 5} more: use Print cards or Copy all</span><button class="icon-btn sm no-print" data-copy="${esc(t.secret.values.join(String.fromCharCode(10)))}" aria-label="Copy all PINs"><i class="fa-regular fa-copy"></i></button></div>` : ''}</div>` : ''}
+        <div class="rc3-cut" aria-hidden="true"></div>
+        <dl class="rc3-rows">
           ${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}
-          <div><dt>Reference</dt><dd class="mono rc2-ref">${esc(t.ref)}<button class="no-print" data-copy="${esc(t.ref)}" aria-label="Copy reference"><i class="fa-regular fa-copy"></i></button></dd></div>
+          <div><dt>Reference</dt><dd class="mono rc3-ref">${esc(t.ref)}<button class="no-print" data-copy="${esc(t.ref)}" aria-label="Copy reference"><i class="fa-regular fa-copy"></i></button></dd></div>
         </dl>
-        <div class="rc2-foot">
+        <div class="rc3-foot">
           <strong>Thank you for choosing ${esc(CFG.brand || 'Master VTU')}</strong>
-          <span>Need help? ${esc(CFG.support.phone || '')}${CFG.support.whatsapp ? ' · WhatsApp +' + esc(CFG.support.whatsapp) : ''} · ${esc(CFG.support.email)}</span>
-          <span class="faint">This is an electronic receipt and is valid without a signature.</span>
+          <span>Cheap data, airtime &amp; bills, any time · mastervtu.com</span>
+          <span>Help: ${esc(CFG.support.phone || '')}${CFG.support.whatsapp ? ' · WhatsApp +' + esc(CFG.support.whatsapp) : ''}</span>
         </div>
       </div>
     </div>
-    <div class="rc-actions no-print">
-      <button class="btn btn-soft" id="rcPrint"><i class="fa-solid fa-file-arrow-down"></i>Download PDF</button>
-      <button class="btn btn-soft" id="rcShare"><i class="fa-solid fa-share-nodes"></i>Share</button>
-      ${t.again && owner ? `<button class="btn btn-soft" data-go="${esc(t.again)}"><i class="fa-solid fa-rotate-right"></i>${t.status === 'failed' ? 'Try again' : 'Buy again'}</button>` : '<button class="btn btn-soft" data-close><i class="fa-solid fa-xmark"></i>Close</button>'}
+    <div class="rc3-actions no-print">
+      <button class="rc3-act" id="rcPrint"><span><i class="fa-solid fa-file-arrow-down"></i></span>Download</button>
+      ${t.again && owner ? `<button class="rc3-act" data-go="${esc(t.again)}"><span><i class="fa-solid fa-rotate-right"></i></span>${t.status === 'failed' ? 'Try again' : 'Buy again'}</button>` : ''}
+      ${owner && !credit ? `<button class="rc3-act" id="rcHelp"><span><i class="fa-solid fa-headset"></i></span>Report</button>` : `<button class="rc3-act" data-close><span><i class="fa-solid fa-xmark"></i></span>Close</button>`}
     </div>
-    ${owner && !credit ? `<button class="btn btn-ghost btn-sm btn-block no-print" id="rcHelp" style="margin-top:.6rem"><i class="fa-solid fa-headset"></i> Problem with this order? Report it</button>` : ''}
-    ${fresh ? '<button class="btn btn-primary btn-lg btn-block no-print" style="margin-top:.8rem" data-close>Done</button>' : ''}`,
+    <button class="btn btn-primary btn-lg btn-block rc3-share no-print" id="rcShare"><i class="fa-solid fa-share-nodes"></i> Share receipt</button>
+    ${fresh ? '<button class="btn btn-ghost btn-block no-print" style="margin-top:.5rem" data-close>Done</button>' : ''}`,
   { onClose: fresh ? () => render() : null });
   $('#rcPrint', box).addEventListener('click', () => window.print());
   $('#rcCards', box)?.addEventListener('click', () => printRechargeCards(t));
@@ -2167,17 +2173,18 @@ async function adminReminders(isStale) {
   if (isStale()) return;
   const ago = v => { const n = Math.floor((Date.now() - Date.parse(v)) / 86_400_000); return n <= 0 ? 'today' : n === 1 ? '1 day ago' : `${n} days ago`; };
   const status = !d.enabled ? '<div class="notice"><i class="fa-solid fa-circle-info"></i> Reminder emails are turned <b>off</b>. Turn them on in <a href="#admin/settings">Settings › Alerts & emails</a>.</div>'
-    : d.approval ? `<p class="faint" style="font-size:.85rem;margin:0 0 1rem">Customers who haven’t bought anything for <b>${d.days} days</b> wait here. Nothing is sent until you approve it. Tap <b>See email</b> to read exactly what they’ll get.</p>`
+    : d.approval ? `<p class="faint" style="font-size:.85rem;margin:0 0 1rem">Customers who haven’t bought anything for <b>${d.days} days</b> (or signed up and never bought) wait here. Nothing is sent until you approve it. Tap <b>See email</b> to read it, change the wording, then approve or don’t send.</p>`
     : `<div class="notice"><i class="fa-solid fa-circle-info"></i> Approval is off, so reminders are sent automatically in the daytime. To approve each one first, tick it in <a href="#admin/settings">Settings › Alerts & emails</a>.</div>`;
   $('#adminBody').innerHTML = `${status}
+    <div style="display:flex;justify-content:flex-end;margin:0 0 .7rem"><button class="btn btn-soft btn-sm" id="rmWording"><i class="fa-solid fa-pen"></i> Edit wording</button></div>
     <div class="card pad"><div class="card-head"><h3>Waiting for approval</h3><span class="pill neutral">${d.waiting.length}</span></div>
     ${d.waiting.length ? `<label class="check" style="margin:.2rem 0 .6rem"><input type="checkbox" id="rmAll"> <b>Select all</b></label>
       <div class="ticket-list" id="rmList">${d.waiting.map(w => `<div class="ticket" style="display:flex;gap:.7rem;align-items:flex-start">
         <input type="checkbox" data-rm="${esc(w.id)}" aria-label="Select ${esc(w.name)}" style="margin-top:.3rem;width:1.1rem;height:1.1rem;flex:none">
         <div style="flex:1;min-width:0"><div class="ticket-top"><div><strong>${esc(w.name)}</strong>${w.tier === 'agent' ? ' <span class="pill neutral">Agent</span>' : ''}<small>${esc(w.email)} · ${esc(w.phone)}</small></div><span class="pill ${w.balance > 0 ? 'success' : 'neutral'}" style="margin-left:auto;flex:none" title="Wallet balance">${fmt2(w.balance)}</span></div>
-        <div class="ticket-txn">${w.neverBought ? `Signed up ${esc(ago(w.lastBuy))}, never bought` : `Last bought ${esc(ago(w.lastBuy))}`} · <button class="btn btn-ghost btn-sm" data-pv="${esc(w.id)}" style="padding:.2rem .6rem"><i class="fa-regular fa-eye"></i> See email</button></div></div></div>`).join('')}</div>
-      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem"><button class="btn btn-primary" id="rmSend" disabled><i class="fa-solid fa-paper-plane"></i> Send to selected</button><button class="btn btn-ghost" id="rmSkip" disabled>Skip selected</button></div>
-      <p class="faint" style="font-size:.78rem;margin-top:.6rem">Skip = no email this time; they come back here if they buy again and go quiet again.${d.mailLive ? '' : ' Email isn’t set up, so sent emails are only printed in the server log.'}</p>`
+        <div class="ticket-txn">${w.neverBought ? `<span class="pill neutral" style="font-size:.7rem">New</span> Signed up ${esc(ago(w.lastBuy))}, never bought` : `Last bought ${esc(ago(w.lastBuy))}`} · <button class="btn btn-ghost btn-sm" data-pv="${esc(w.id)}" style="padding:.2rem .6rem"><i class="fa-regular fa-eye"></i> See email</button></div></div></div>`).join('')}</div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem"><button class="btn btn-primary" id="rmSend" disabled><i class="fa-solid fa-paper-plane"></i> Send to selected</button><button class="btn btn-ghost" id="rmSkip" disabled>Don’t send to selected</button></div>
+      <p class="faint" style="font-size:.78rem;margin-top:.6rem">Don’t send = no email this time; they come back here if they buy again and go quiet again.${d.mailLive ? '' : ' Email isn’t set up, so sent emails are only printed in the server log.'}</p>`
       : emptyState('fa-envelope-open-text', 'No one is waiting', `Customers appear here after ${d.days} days without buying.`)}
     </div>
     ${d.recent.length ? `<div class="card pad" style="margin-top:1rem"><div class="card-head"><h3>Recently reminded or skipped</h3></div><div class="ticket-list">${d.recent.map(r => `<div class="ticket"><div class="ticket-top"><div><strong>${esc(r.name)}</strong><small>${esc(r.email)}</small></div><span class="faint" style="font-size:.8rem">${esc(timeAgo(r.at))}</span></div></div>`).join('')}</div></div>` : ''}`;
@@ -2191,10 +2198,10 @@ async function adminReminders(isStale) {
     send.innerHTML = `<i class="fa-solid fa-paper-plane"></i> Send to ${n ? n + ' selected' : 'selected'}`;
     if (all) all.checked = n > 0 && n === boxes().length;
   };
-  async function act(kind, ids) {
+  async function act(kind, ids, custom = null) {
     try {
-      const r = await api('/admin/reminders/' + kind, { method: 'POST', body: { ids } });
-      if (kind === 'skip') toast(`Skipped ${r.skipped}.`);
+      const r = await api('/admin/reminders/' + kind, { method: 'POST', body: { ids, ...(custom ? { custom } : {}) } });
+      if (kind === 'skip') toast(`Not sent: ${r.skipped} removed from the list.`);
       else if (r.error) toast(`Sent ${r.sent}, then the email service refused: ${r.error}`, 'error');
       else toast(`${r.sent} reminder${r.sent === 1 ? '' : 's'} ${r.mailLive ? 'sent' : 'printed in the server log'}.`);
       render();
@@ -2202,23 +2209,92 @@ async function adminReminders(isStale) {
   }
   body.addEventListener('change', e => { if (e.target.id === 'rmAll') boxes().forEach(c => { c.checked = e.target.checked; }); sync(); });
   body.addEventListener('click', async e => {
+    if (e.target.closest('#rmWording')) return reminderWordingEditor();
     const pv = e.target.closest('[data-pv]');
     if (pv) {
       setBusy(pv, true, '…');
-      try {
-        const p = await api(`/admin/reminders/${encodeURIComponent(pv.dataset.pv)}/preview`);
-        const box = openModal(`<h3>Email preview</h3><p class="faint" style="font-size:.82rem;margin:.3rem 0 .2rem">To: ${esc(p.to)}</p><p style="font-weight:700;margin:0 0 .7rem">${esc(p.subject)}</p>
-          <iframe sandbox title="Email preview" style="width:100%;height:62vh;border:1px solid var(--border);border-radius:12px;background:#EEF0F4"></iframe>
-          <div style="display:flex;gap:.5rem;margin-top:.8rem"><button class="btn btn-primary" id="pvSend" style="flex:1"><i class="fa-solid fa-paper-plane"></i> Send this one</button><button class="btn btn-ghost" data-close>Close</button></div>`);
-        box.querySelector('iframe').srcdoc = p.html;
-        box.querySelector('#pvSend').addEventListener('click', async ev => { setBusy(ev.currentTarget, true, 'Sending…'); closeModal(); await act('send', [pv.dataset.pv]); });
-      } catch (err) { toast(err.message, 'error'); }
+      try { reminderReview(await api(`/admin/reminders/${encodeURIComponent(pv.dataset.pv)}/preview`), pv.dataset.pv); } catch (err) { toast(err.message, 'error'); }
       setBusy(pv, false);
       return;
     }
     if (e.target.closest('#rmSend')) { const ids = picked(); if (ids.length && await confirmDialog({ title: `Send ${ids.length} reminder email${ids.length === 1 ? '' : 's'}?`, message: 'They go out now.', okText: 'Send' })) await act('send', ids); }
     if (e.target.closest('#rmSkip')) { const ids = picked(); if (ids.length) await act('skip', ids); }
   });
+}
+
+/** One customer's reminder: read it, change the wording for just them, then approve (send) or don't send. */
+function reminderReview(p, id) {
+  const box = openModal(`<h3>Review email</h3><p class="faint" style="font-size:.82rem;margin:.3rem 0 .8rem">To: ${esc(p.to)} · ${p.kind === 'newbie' ? 'new sign-up, never bought' : 'bought before'}</p>
+    <form id="rvForm" novalidate>
+      <div class="field"><label>Subject</label><input class="input" name="subject" maxlength="150" value="${esc(p.subject)}"><div class="err"></div></div>
+      <div class="field"><label>Message</label><textarea class="input" name="message" rows="5" maxlength="2000" style="resize:vertical;height:auto;min-height:8.5rem;padding-top:.7rem;line-height:1.45">${esc(p.message)}</textarea><div class="err"></div>
+        <small class="faint" style="font-size:.76rem">Changes here are for this customer only. The wallet balance, data price and button are added automatically.</small></div>
+    </form>
+    <button type="button" class="btn btn-ghost btn-sm" id="rvRefresh" style="margin:.2rem 0 .5rem"><i class="fa-solid fa-rotate"></i> Update preview</button>
+    <iframe sandbox title="Email preview" style="width:100%;height:42vh;border:1px solid var(--border);border-radius:12px;background:#EEF0F4"></iframe>
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.8rem"><button class="btn btn-primary" id="rvSend" style="flex:1 1 9rem"><i class="fa-solid fa-check"></i> Approve &amp; send</button><button class="btn btn-ghost" id="rvSkip" style="flex:1 1 7rem"><i class="fa-solid fa-xmark"></i> Don’t send</button></div>`);
+  const frame = box.querySelector('iframe'), f = box.querySelector('#rvForm');
+  frame.srcdoc = p.html;
+  const original = { subject: p.subject, message: p.message };
+  const wording = () => ({ subject: f.elements.subject.value, message: f.elements.message.value });
+  const edited = () => { const w = wording(); return w.subject.trim() !== original.subject || w.message.trim() !== original.message; };
+  const showErr = err => { f.querySelectorAll('.err').forEach(x => { x.textContent = ''; }); const el = err.field && f.elements[err.field]; if (el) el.closest('.field').querySelector('.err').textContent = err.message; else toast(err.message, 'error'); };
+  box.querySelector('#rvRefresh').addEventListener('click', async ev => {
+    setBusy(ev.currentTarget, true, '…');
+    try { const r = await api(`/admin/reminders/${encodeURIComponent(id)}/preview`, { method: 'POST', body: wording() }); frame.srcdoc = r.html; showErr({}); } catch (err) { showErr(err); }
+    setBusy(ev.currentTarget, false);
+  });
+  box.querySelector('#rvSend').addEventListener('click', async ev => {
+    const btn = ev.currentTarget; setBusy(btn, true, 'Sending…');
+    try {
+      const custom = edited() ? wording() : null;
+      if (custom) await api(`/admin/reminders/${encodeURIComponent(id)}/preview`, { method: 'POST', body: custom }); // checks the wording first
+      const r = await api('/admin/reminders/send', { method: 'POST', body: { ids: [id], ...(custom ? { custom } : {}) } });
+      closeModal();
+      if (r.error) toast(`The email service refused it: ${r.error}`, 'error'); else toast(r.mailLive ? 'Approved and sent.' : 'Approved (email isn’t set up, so it was printed in the server log).');
+      render();
+    } catch (err) { showErr(err); setBusy(btn, false); }
+  });
+  box.querySelector('#rvSkip').addEventListener('click', async () => {
+    try { await api('/admin/reminders/skip', { method: 'POST', body: { ids: [id] } }); closeModal(); toast('Not sent. Removed from the list.'); render(); } catch (err) { toast(err.message, 'error'); }
+  });
+}
+
+/** The standard wording of both kinds of reminder, with a live sample. */
+async function reminderWordingEditor() {
+  let d;
+  try { d = await api('/admin/reminders/templates'); } catch (err) { return toast(err.message, 'error'); }
+  const t = { buyer: { ...d.templates.buyer }, newbie: { ...d.templates.newbie } };
+  let kind = 'buyer';
+  const box = openModal(`<h3>Reminder wording</h3><p class="faint" style="font-size:.82rem;margin:.3rem 0 .8rem">Used for every reminder from now on. You can still change one customer’s email when you review it.</p>
+    <div class="seg" id="wdKind" style="margin-bottom:.8rem"><button type="button" class="active" data-k="buyer">Bought before</button><button type="button" data-k="newbie">Never bought</button></div>
+    <form id="wdForm" novalidate>
+      <div class="field"><label>Subject</label><input class="input" name="subject" maxlength="150"><div class="err"></div></div>
+      <div class="field"><label>Message</label><textarea class="input" name="message" rows="5" maxlength="2000" style="resize:vertical;height:auto;min-height:8.5rem;padding-top:.7rem;line-height:1.45"></textarea><div class="err"></div>
+        <small class="faint" style="font-size:.76rem">Write <b>{name}</b> for the customer’s first name, <b>{balance}</b> for their wallet balance, <b>{brand}</b> for ${esc(CFG.brand || 'the shop name')}. A blank line starts a new paragraph.</small></div>
+    </form>
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin:.2rem 0 .5rem"><button type="button" class="btn btn-ghost btn-sm" id="wdRefresh"><i class="fa-solid fa-rotate"></i> Update sample</button><button type="button" class="btn btn-ghost btn-sm" id="wdReset">Use our standard wording</button></div>
+    <iframe sandbox title="Sample email" style="width:100%;height:38vh;border:1px solid var(--border);border-radius:12px;background:#EEF0F4"></iframe>
+    <div style="display:flex;gap:.5rem;margin-top:.8rem"><button class="btn btn-primary" id="wdSave" style="flex:1"><i class="fa-solid fa-check"></i> Save wording</button><button class="btn btn-ghost" data-close>Cancel</button></div>`);
+  const f = box.querySelector('#wdForm'), frame = box.querySelector('iframe');
+  const keep = () => { t[kind] = { subject: f.elements.subject.value, message: f.elements.message.value }; };
+  const showErr = err => { f.querySelectorAll('.err').forEach(x => { x.textContent = ''; }); const el = err.field && f.elements[err.field]; if (el) el.closest('.field').querySelector('.err').textContent = err.message; else if (err.message) toast(err.message, 'error'); };
+  const sample = async () => { keep(); try { const r = await api('/admin/reminders/templates/preview', { method: 'POST', body: { kind, ...t[kind] } }); frame.srcdoc = r.html; showErr({}); } catch (err) { showErr(err); } };
+  const show = k => { kind = k; f.elements.subject.value = t[k].subject; f.elements.message.value = t[k].message; box.querySelectorAll('#wdKind button').forEach(b => b.classList.toggle('active', b.dataset.k === k)); sample(); };
+  box.querySelector('#wdKind').addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (b && b.dataset.k !== kind) { keep(); show(b.dataset.k); } });
+  box.querySelector('#wdRefresh').addEventListener('click', sample);
+  box.querySelector('#wdReset').addEventListener('click', () => { t[kind] = { ...d.defaults[kind] }; show(kind); });
+  box.querySelector('#wdSave').addEventListener('click', async ev => {
+    keep(); const btn = ev.currentTarget; setBusy(btn, true, 'Saving…');
+    try { await api('/admin/reminders/templates', { method: 'PUT', body: { templates: t } }); closeModal(); toast('Wording saved.'); render(); }
+    catch (err) {
+      setBusy(btn, false);
+      const which = /^New sign-ups/.test(err.message) ? 'newbie' : /^Returning/.test(err.message) ? 'buyer' : kind;
+      if (which !== kind) show(which);
+      showErr({ ...err, message: err.message.replace(/^[^:]+: /, '') });
+    }
+  });
+  show('buyer');
 }
 
 /* =====================================================================
@@ -4208,7 +4284,7 @@ function printQrPoster({ refCode = null, back = 'admin/settings', overrides = nu
   if (!w) return toast('Allow pop-ups for this site to print the poster.', 'error');
   const origin = location.origin, site = origin.replace(/^https?:\/\//, '');
   const brand = esc(CFG.brand || 'Master VTU');
-  const logoTxt = brand.includes('_') ? brand.replace('_', '_<em>') + '</em>' : brand;
+  const logoTxt = brand.includes('_') ? brand.replace('_', '_<em>') + '</em>' : brand.replace(/ (\S+)$/, ' <em>$1</em>');
   const target = refCode ? `/#signup?ref=${refCode}` : '/';
   const naira = n => '₦' + Number(n).toLocaleString('en-NG');
   // Cheapest 1GB per network, and the cheapest data overall, from the live price list.
@@ -4217,17 +4293,17 @@ function printQrPoster({ refCode = null, back = 'admin/settings', overrides = nu
   const cheapest = oneGb.length ? Math.min(...oneGb.map(x => x.price)) : null;
   const disc = Math.round((CFG.fees?.airtimeDiscount || 0) * 100);
   const gift = CFG.fees?.welcomeBonus > 0 ? CFG.fees.welcomeBonus : 0;
-  const autoServices = [['📶', 'Data', 'All networks, SME & gifting'], ['📱', 'Airtime', disc ? `${disc}% off every top-up` : 'Instant top-up'], ['💡', 'Electricity', 'Prepaid tokens in seconds'],
-    ['📺', 'DStv · GOtv · StarTimes', 'Renew without queues'], ['🎓', 'WAEC · NECO · JAMB', 'Exam PINs instantly'], ['⚽', 'Betting wallets', 'Fund in seconds'],
-    ...(CFG.sellAirtime?.enabled ? [['💸', 'Airtime to cash', 'Sell spare airtime']] : []), ['🖨️', 'Recharge cards', 'Print & sell for profit']].slice(0, 8);
-  const services = P.services?.length ? P.services.map(([t, d]) => ['', esc(t), esc(d || '')]) : autoServices;
-  const benefits = P.benefits?.length ? P.benefits.map(esc) : ['Instant, automatic delivery', 'Failed order? Money back automatically', 'Wallet protected by your PIN',
-    ...(CFG.rewards?.enabled ? ['Cashback and referral rewards'] : []), ...(CFG.rewards?.agent?.enabled ? ['Agent prices for resellers'] : []), 'Real people on WhatsApp to help'];
+  // Kept short on purpose: 6 services (name only) and 3 reasons, so the poster reads at a glance.
+  const autoServices = [['📶', 'Data'], ['📱', disc ? `Airtime ${disc}% off` : 'Airtime'], ['💡', 'Electricity'], ['📺', 'DStv · GOtv'], ['🎓', 'Exam PINs'],
+    CFG.sellAirtime?.enabled ? ['💸', 'Airtime to cash'] : ['🖨️', 'Recharge cards']];
+  const services = (P.services?.length ? P.services.map(([t]) => ['', esc(t)]) : autoServices).slice(0, 6);
+  const benefits = (P.benefits?.length ? P.benefits.map(esc) : ['Delivered in seconds, 24/7', 'Failed order? Instant refund', 'Real people on WhatsApp']).slice(0, 3);
+  const familyImg = `${origin}/images/poster-family.svg`;
   const showPrices = P.showPrices !== false && oneGb.length;
   // Admin's own headline; "{price}" is replaced by the cheapest 1GB price.
   const headline = P.headline ? esc(P.headline).replace('{price}', cheapest ? `<span>${naira(cheapest)}</span>` : '')
-    : `${cheapest ? `Cheap data from <span>${naira(cheapest)}</span> per GB` : 'Cheap data, airtime & bills'}<br>delivered in seconds`;
-  const subheading = esc(P.subheading || 'Buy for yourself, your family or your customers, any time, day or night.');
+    : `${cheapest ? `1GB data from <span>${naira(cheapest)}</span>` : 'Cheap data, airtime &amp; bills'}`;
+  const subheading = esc(P.subheading || 'Data, airtime and bills for the whole family, in seconds.');
   const offer = refCode
     ? `<b>Use my code <span class="code">${esc(refCode)}</span> when you sign up</b>${P.offer ? `. ${esc(P.offer)}` : gift ? ` and start your <b>${naira(gift)} welcome gift</b>.` : '.'}`
     : P.offer ? `<b>${esc(P.offer)}</b>` : gift ? `<b>New here? Sign up free and start your ${naira(gift)} welcome gift.</b>` : '<b>Sign up free. No monthly fees.</b>';
@@ -4240,66 +4316,71 @@ function printQrPoster({ refCode = null, back = 'admin/settings', overrides = nu
   .bar button.ghost{background:#fff;color:#2A2350;border:1.5px solid #D5D0EA}
   .wrap{overflow-x:auto;padding:0 0 20px}
   .poster{width:210mm;height:297mm;margin:0 auto;background:#fff;display:flex;flex-direction:column;overflow:hidden}
-  .top{background:linear-gradient(140deg,${c1} 0%,${c2} 55%,${c3} 100%);color:#fff;padding:11mm 14mm 9mm;text-align:center}
-  .logo{display:inline-flex;align-items:center;gap:10px;font-weight:900;font-size:26px}
-  .logo i{width:40px;height:40px;border-radius:11px;background:#fff;display:inline-flex;align-items:center;justify-content:center}
-  .logo em{font-style:normal;color:#FF7A45}
-  .top h1{font-size:33px;line-height:1.12;margin:9px 0 6px;font-weight:900}
-  .top h1 span{color:#FFD24A}
-  .top p{margin:0;font-size:15px;opacity:.92}
-  .prices{display:grid;grid-template-columns:repeat(${Math.max(1, oneGb.length)},1fr);gap:8px;margin:7mm 0 0}
-  .price{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);border-radius:12px;padding:8px 6px}
-  .price img{height:26px;max-width:70px;object-fit:contain;background:#fff;border-radius:6px;padding:2px 5px}
-  .price b{display:block;font-size:21px;margin-top:4px}
-  .price small{font-size:11px;opacity:.85}
-  .body{flex:1;display:grid;grid-template-columns:1fr 78mm;gap:8mm;padding:8mm 14mm 0}
-  h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:${accent};margin:0 0 4mm}
-  .svc{display:grid;grid-template-columns:1fr 1fr;gap:3mm}
-  .svc div{border:1.5px solid #E4E0F5;border-radius:10px;padding:7px 9px;font-size:12px;color:#4A4466;line-height:1.3}
-  .svc div b{display:block;font-size:14px;color:#0F0B1E}
-  .steps{margin:7mm 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3mm}
-  .steps li{display:flex;gap:10px;align-items:center;font-size:14px}
-  .steps li span{flex:0 0 26px;height:26px;border-radius:50%;background:${accent};color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center}
-  .side{display:flex;flex-direction:column;align-items:center;text-align:center}
-  .qr{width:74mm;height:74mm;padding:4mm;border-radius:6mm;background:#fff;box-shadow:0 0 0 2mm ${accent},0 8px 24px rgba(40,20,120,.18)}
+  .top{position:relative;background:linear-gradient(150deg,${c1} 0%,${c2} 60%,${c3} 100%);color:#fff;padding:12mm 14mm 0;overflow:hidden}
+  .top::after{content:"";position:absolute;right:-30mm;top:-30mm;width:110mm;height:110mm;border-radius:50%;background:rgba(255,255,255,.07)}
+  .logo{display:inline-flex;align-items:center;gap:9px;font-weight:900;font-size:22px}
+  .logo i{width:34px;height:34px;border-radius:10px;background:#fff;display:inline-flex;align-items:center;justify-content:center}
+  .logo em{font-style:normal;color:#FF8A5B}
+  .hero{display:grid;grid-template-columns:1fr 82mm;gap:6mm;align-items:end;position:relative;z-index:1}
+  .hero.nofam{grid-template-columns:1fr}
+  .copy{padding-bottom:10mm}
+  .top h1{font-size:40px;line-height:1.05;margin:9mm 0 4mm;font-weight:900;letter-spacing:-.02em}
+  .top h1 span{color:#FFD24A;white-space:nowrap}
+  .top p{margin:0;font-size:15px;line-height:1.4;opacity:.9;max-width:95mm}
+  .fam{width:82mm;height:82mm;object-fit:contain;object-position:bottom;display:block}
+  .prices{display:flex;gap:3mm;margin:0 -14mm;padding:5mm 14mm;background:rgba(0,0,0,.22);position:relative;z-index:1}
+  .price{flex:1;display:flex;align-items:center;gap:7px;background:#fff;color:#0F0B1E;border-radius:10px;padding:6px 8px}
+  .price img{height:22px;width:22px;object-fit:contain;border-radius:5px}
+  .price b{font-size:16px;line-height:1}.price small{display:block;font-size:10px;color:#6B6585;font-weight:600}
+  .mid{flex:1;display:grid;grid-template-columns:1fr 70mm;gap:10mm;padding:8mm 14mm 8mm;align-items:center}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.12em;color:${accent};margin:0 0 4mm}
+  .svc{display:grid;grid-template-columns:repeat(3,1fr);gap:3mm}
+  .svc div{border-radius:14px;background:#F5F3FD;padding:14px 6px;text-align:center;font-size:14px;font-weight:800;color:#1E1838}
+  .svc div i{display:block;font-style:normal;font-size:28px;margin-bottom:6px}
+  .why{margin:9mm 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3.5mm;font-size:15px;font-weight:600;color:#2A2350}
+  .why li{display:flex;align-items:center;gap:8px}
+  .why li::before{content:"✓";flex:0 0 20px;height:20px;border-radius:50%;background:#16A34A;color:#fff;font-size:12px;font-weight:900;display:flex;align-items:center;justify-content:center}
+  .side{text-align:center}
+  .qr{width:66mm;height:66mm;margin:0 auto;padding:3.5mm;border-radius:5mm;background:#fff;box-shadow:0 0 0 1.6mm ${accent},0 8px 22px rgba(40,20,120,.16)}
   .qr img{width:100%;height:100%;display:block}
-  .scan{margin:6mm 0 1mm;font-size:20px;font-weight:900}
-  .url{font-size:14px;font-weight:700;color:${accent};word-break:break-all}
-  .why{margin:6mm 0 0;padding:0;list-style:none;text-align:left;font-size:13px;display:flex;flex-direction:column;gap:2.2mm;width:100%}
-  .why li::before{content:"✓";color:#16A34A;font-weight:900;margin-right:7px}
-  .offer{margin:6mm 14mm 0;background:#FFF4E5;border:2px dashed #FF9A3D;border-radius:12px;padding:9px 14px;text-align:center;font-size:15px;color:#5A3200}
+  .scan{margin:5mm 0 1mm;font-size:18px;font-weight:900}
+  .url{display:inline-block;font-size:15px;font-weight:900;color:#fff;background:${accent};padding:5px 12px;border-radius:999px;word-break:break-all}
+  .offer{margin:0 14mm;background:#FFF4E5;border:2px dashed #FF9A3D;border-radius:12px;padding:10px 14px;text-align:center;font-size:15px;color:#5A3200}
   .offer .code{background:#FF7A45;color:#fff;padding:1px 8px;border-radius:6px;letter-spacing:.06em}
-  .note{margin:3mm 14mm 0;text-align:center;font-size:14px;font-weight:700;color:#2A2350}
-  .foot{margin-top:6mm;background:#F4F2FB;padding:5mm 14mm;display:flex;justify-content:space-between;gap:10px;font-size:13px;color:#3A3355;flex-wrap:wrap}
+  .note{margin:3mm 14mm 0;text-align:center;font-size:13px;font-weight:700;color:#2A2350}
+  .foot{margin-top:6mm;background:#F4F2FB;padding:4.5mm 14mm;display:flex;justify-content:center;gap:18px;font-size:12.5px;color:#3A3355;flex-wrap:wrap}
   .foot b{color:#0F0B1E}
   @media print{body{background:#fff}.bar{display:none}.wrap{padding:0;overflow:visible}.poster{margin:0}@page{size:A4;margin:0}}
 </style></head><body>
 <div class="bar"><button class="ghost" id="goBack">← Back</button><button id="printNow">Print / Save as PDF</button></div>
 <div class="wrap"><div class="poster">
   <div class="top">
-    <div class="logo"><i><svg viewBox="0 0 24 24" width="24" height="24"><path fill="${accent}" d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg></i><span>${logoTxt}</span></div>
-    <h1>${headline}</h1>
-    <p>${subheading}</p>
-    ${showPrices ? `<div class="prices">${oneGb.map(x => `<div class="price"><img src="${origin}/images/networks/${x.img}" alt="${x.n}"><b>${naira(x.price)}</b><small>1GB ${x.n}</small></div>`).join('')}</div>` : ''}
+    <div class="logo"><i><svg viewBox="0 0 24 24" width="20" height="20"><path fill="${accent}" d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg></i><span>${logoTxt}</span></div>
+    <div class="hero" id="hero">
+      <div class="copy"><h1>${headline}</h1><p>${subheading}</p></div>
+      <img class="fam" id="fam" src="${familyImg}" alt="">
+    </div>
+    ${showPrices ? `<div class="prices">${oneGb.map(x => `<div class="price"><img src="${origin}/images/networks/${x.img}" alt="${x.n}"><div><b>${naira(x.price)}</b><small>1GB ${x.n}</small></div></div>`).join('')}</div>` : '<div style="height:6mm"></div>'}
   </div>
-  <div class="body">
+  <div class="mid">
     <div>
-      <h2>Everything in one app</h2>
-      <div class="svc">${services.map(([i, t, d]) => `<div><b>${i ? i + ' ' : ''}${t}</b>${d}</div>`).join('')}</div>
-      <h2 style="margin-top:7mm">Start in 1 minute</h2>
-      <ol class="steps"><li><span>1</span>Scan the QR code with your phone camera</li><li><span>2</span>Sign up free with your phone number and email</li><li><span>3</span>Add money by card, transfer or USSD, then buy</li></ol>
+      <h2>All in one app</h2>
+      <div class="svc">${services.map(([i, t]) => `<div>${i ? `<i>${i}</i>` : ''}${t}</div>`).join('')}</div>
+      <ul class="why">${benefits.map(b => `<li>${b}</li>`).join('')}</ul>
     </div>
     <div class="side">
       <div class="qr"><img src="${qrSrc(target)}" alt="QR code"></div>
       <div class="scan">Scan to start</div>
       <div class="url">${esc(site)}</div>
-      <ul class="why">${benefits.map(b => `<li>${b}</li>`).join('')}</ul>
     </div>
   </div>
   <div class="offer">${offer}</div>${P.note ? `<div class="note">${esc(P.note)}</div>` : ''}
-  <div class="foot"><span>Need help? <b>${esc(CFG.support?.phone || '')}</b></span>${CFG.support?.whatsapp ? `<span>WhatsApp: <b>+${esc(CFG.support.whatsapp)}</b></span>` : ''}<span><b>${esc(CFG.support?.email || '')}</b></span></div>
+  <div class="foot"><span>Help: <b>${esc(CFG.support?.phone || '')}</b></span>${CFG.support?.whatsapp ? `<span>WhatsApp: <b>+${esc(CFG.support.whatsapp)}</b></span>` : ''}<span><b>${esc(CFG.support?.email || '')}</b></span></div>
 </div></div></body></html>`);
   w.document.close();
+  const fam = w.document.getElementById('fam');
+  const noFam = () => { fam.remove(); w.document.getElementById('hero').classList.add('nofam'); };
+  if (fam.complete && !fam.naturalWidth) noFam(); else fam.addEventListener('error', noFam);
   w.document.getElementById('printNow').addEventListener('click', () => w.print());
   // Back: close the poster tab. Where that isn't allowed (some phones and installed apps), go back to the app instead.
   w.document.getElementById('goBack').addEventListener('click', () => {
@@ -4311,16 +4392,16 @@ function printQrPoster({ refCode = null, back = 'admin/settings', overrides = nu
 /** Admin: edit the poster's wording and colour, preview it, save it. Empty boxes are written automatically. */
 function posterEditor() {
   const P = { ...(CFG.poster || {}) };
-  const svc = [...(P.services || []), ...Array(8).fill(['', ''])].slice(0, 8);
-  const ben = [...(P.benefits || []), ...Array(7).fill('')].slice(0, 7);
+  const svc = [...(P.services || []), ...Array(6).fill(['', ''])].slice(0, 6);
+  const ben = [...(P.benefits || []), ...Array(3).fill('')].slice(0, 3);
   const box = openModal(`<h3>Customise poster</h3><p class="muted" style="font-size:.86rem;margin:.3rem 0 1rem">Leave a box empty to let us write it (with your live prices). Customers’ referral posters use the same wording, plus their own code.</p>
     <form id="pstForm" novalidate>
-      <div class="field"><label>Headline</label><input class="input" name="headline" maxlength="80" value="${esc(P.headline || '')}" placeholder="Cheap data from {price} per GB delivered in seconds"><div class="hint">Type <b>{price}</b> to show your cheapest 1GB price.</div><div class="err"></div></div>
-      <div class="field"><label>Sub-heading</label><input class="input" name="subheading" maxlength="140" value="${esc(P.subheading || '')}" placeholder="Buy for yourself, your family or your customers, any time, day or night."><div class="err"></div></div>
+      <div class="field"><label>Headline</label><input class="input" name="headline" maxlength="80" value="${esc(P.headline || '')}" placeholder="1GB data from {price}"><div class="hint">Type <b>{price}</b> to show your cheapest 1GB price.</div><div class="err"></div></div>
+      <div class="field"><label>Sub-heading</label><input class="input" name="subheading" maxlength="140" value="${esc(P.subheading || '')}" placeholder="Data, airtime and bills for the whole family, in seconds."><div class="err"></div></div>
       <label class="check"><input type="checkbox" name="showPrices" ${P.showPrices !== false ? 'checked' : ''}> Show the 1GB price for each network</label>
       <div class="field"><label>Colour</label><div class="seg" id="pstTheme">${Object.entries(POSTER_THEME_NAMES).map(([k, l]) => `<button type="button" data-theme-pick="${k}" class="${(P.theme || 'purple') === k ? 'active' : ''}"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${POSTER_THEMES[k][2]};margin-right:.35rem"></span>${l}</button>`).join('')}</div></div>
-      <div class="field"><label>Services (up to 8: name and a short line)</label>${svc.map(([t, d], i) => `<div class="row2" style="margin-bottom:.4rem"><input class="input" data-svc-t="${i}" maxlength="30" value="${esc(t)}" placeholder="${i === 0 ? 'e.g. 📶 Data' : ''}"><input class="input" data-svc-d="${i}" maxlength="40" value="${esc(d)}" placeholder="${i === 0 ? 'e.g. All networks, SME & gifting' : ''}"></div>`).join('')}<div class="hint">Leave all empty to list your services automatically.</div></div>
-      <div class="field"><label>Why choose us (up to 7)</label>${ben.map((b, i) => `<input class="input" data-ben="${i}" maxlength="50" value="${esc(b)}" style="margin-bottom:.4rem" placeholder="${i === 0 ? 'e.g. Instant, automatic delivery' : ''}">`).join('')}</div>
+      <div class="field"><label>Services (up to 6, short names)</label><div class="row2">${svc.map(([t], i) => `<input class="input" data-svc-t="${i}" maxlength="22" value="${esc(t)}" placeholder="${i === 0 ? 'e.g. 📶 Data' : ''}" style="margin-bottom:.4rem">`).join('')}</div><div class="hint">Leave all empty to list your services automatically.</div></div>
+      <div class="field"><label>Why choose us (up to 3, short)</label>${ben.map((b, i) => `<input class="input" data-ben="${i}" maxlength="34" value="${esc(b)}" style="margin-bottom:.4rem" placeholder="${i === 0 ? 'e.g. Instant, automatic delivery' : ''}">`).join('')}</div>
       <div class="field"><label>Offer (the highlighted strip)</label><input class="input" name="offer" maxlength="160" value="${esc(P.offer || '')}" placeholder="New here? Sign up free and start your welcome gift."><div class="err"></div></div>
       <div class="field"><label>Extra line (optional)</label><input class="input" name="note" maxlength="120" value="${esc(P.note || '')}" placeholder="e.g. Shop 12, Main Market, Onitsha · Open every day"><div class="err"></div></div>
       <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.6rem"><button type="button" class="btn btn-ghost" id="pstPreview"><i class="fa-solid fa-eye"></i> Preview</button><button type="button" class="btn btn-ghost" id="pstReset">Use automatic wording</button><button type="submit" class="btn btn-primary" style="margin-left:auto">Save poster</button></div>
@@ -4330,8 +4411,8 @@ function posterEditor() {
   $('#pstTheme', box).addEventListener('click', e => { const b = e.target.closest('[data-theme-pick]'); if (!b) return; theme = b.dataset.themePick; $$('#pstTheme button', box).forEach(x => x.classList.toggle('active', x === b)); });
   const values = () => ({
     headline: f.elements.headline.value.trim(), subheading: f.elements.subheading.value.trim(), showPrices: f.elements.showPrices.checked, theme,
-    services: [...Array(8).keys()].map(i => [$(`[data-svc-t="${i}"]`, box).value.trim(), $(`[data-svc-d="${i}"]`, box).value.trim()]).filter(([t]) => t),
-    benefits: [...Array(7).keys()].map(i => $(`[data-ben="${i}"]`, box).value.trim()).filter(Boolean),
+    services: [...Array(6).keys()].map(i => [$(`[data-svc-t="${i}"]`, box).value.trim(), '']).filter(([t]) => t),
+    benefits: [...Array(3).keys()].map(i => $(`[data-ben="${i}"]`, box).value.trim()).filter(Boolean),
     offer: f.elements.offer.value.trim(), note: f.elements.note.value.trim(),
   });
   $('#pstPreview', box).addEventListener('click', () => printQrPoster({ overrides: values() }));

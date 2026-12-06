@@ -18,7 +18,7 @@ import { moneyReport, moneyNow } from '../finance.js';
 import { mailIsLive, mailSaleUpdate, mailTicketReply } from '../mailer.js';
 import { publicTicket } from './support.js';
 import { checkProviderBalance, sendDailyReport } from '../alerts.js';
-import { dueForReminder, sendWinbacks, remindersWaiting, reminderPreview, skipReminders } from '../winback.js';
+import { dueForReminder, sendWinbacks, remindersWaiting, reminderPreview, skipReminders, getTemplates, saveTemplates, templateSample, checkWording, DEFAULT_TEMPLATES } from '../winback.js';
 import { checkPrices, lastPriceCheck } from '../priceGuard.js';
 import { emailBackup, backupPassword } from '../backupMail.js';
 import { publicSale } from './sell.js';
@@ -160,8 +160,29 @@ router.get('/reminders', (_req, res) => res.json({
   waiting: remindersWaiting(),
   recent: all(`SELECT name, email, winback_at AS at FROM users WHERE winback_at IS NOT NULL ORDER BY winback_at DESC LIMIT 15`),
 }));
+// The wording of the two kinds of reminder (bought before / never bought), with a sample of each.
+const wordingOrBad = (w, label) => { try { return checkWording(w, label); } catch (err) { throw bad(err.message, err.field); } };
+router.get('/reminders/templates', (_req, res) => res.json({ templates: getTemplates(), defaults: DEFAULT_TEMPLATES }));
+router.post('/reminders/templates/preview', (req, res) => {
+  const kind = req.body?.kind === 'newbie' ? 'newbie' : 'buyer';
+  wordingOrBad(req.body);
+  const m = templateSample(kind, req.body);
+  res.json({ subject: m.subject, html: m.html });
+});
+router.put('/reminders/templates', (req, res) => {
+  let t;
+  try { t = saveTemplates(req.body?.templates); } catch (err) { throw bad(err.message, err.field); }
+  audit(req, 'reminders.wording');
+  res.json({ templates: t });
+});
 router.get('/reminders/:id/preview', (req, res) => {
   const p = reminderPreview(req.params.id);
+  if (!p) throw new HttpError(404, 'Customer not found.');
+  res.json(p);
+});
+// Preview with the admin's edited wording for this one customer (nothing is saved).
+router.post('/reminders/:id/preview', (req, res) => {
+  const p = reminderPreview(req.params.id, wordingOrBad(req.body));
   if (!p) throw new HttpError(404, 'Customer not found.');
   res.json(p);
 });
@@ -169,8 +190,10 @@ const reminderIds = b => { const ids = b?.ids; if (!Array.isArray(ids) || !ids.l
 router.post('/reminders/send', async (req, res) => {
   const ids = reminderIds(req.body);
   if (!config.alerts.winback) throw new HttpError(400, 'Reminder emails are turned off in Settings › Alerts & emails.');
-  const r = await sendWinbacks({ ids });
-  audit(req, 'reminders.send', null, { asked: ids.length, sent: r.sent });
+  const custom = req.body.custom ? wordingOrBad(req.body.custom) : null;
+  if (custom && ids.length !== 1) throw bad('Edited wording can only be sent to one customer at a time.', 'ids');
+  const r = await sendWinbacks({ ids, custom });
+  audit(req, 'reminders.send', null, { asked: ids.length, sent: r.sent, edited: !!custom });
   res.json({ ...r, mailLive: mailIsLive() });
 });
 router.post('/reminders/skip', (req, res) => {

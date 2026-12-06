@@ -60,9 +60,16 @@ test('a quiet customer gets one reminder with their balance; recent buyers, the 
   const r = await sendWinbacks({ force: true });
   assert.equal(r.sent, 2, 'Ada and Bola');
   const toAda = mailsTo('ada@wb.test').join('\n');
-  assert.match(toAda, /Subject: Ada, your ₦[\d,.]+ is waiting/);
+  assert.match(toAda, /Subject: Ada, need data or airtime today\?/);
+  assert.match(toAda, /it’s been a few days since your last purchase/);
+  assert.match(toAda, /You have ₦[\d,.]+ in your wallet/);
+  assert.doesNotMatch(toAda, /\d+ days since/, 'no exact day count');
   assert.match(toAda, /unsubscribe\?t=[\w-]{20,}/);
-  assert.match(mailsTo('bola@wb.test').join('\n'), /Subject: Bola, need data or airtime today\?/);
+  const toBola = mailsTo('bola@wb.test').join('\n'); // signed up, never bought: the welcome kind
+  assert.match(toBola, /Subject: Bola, your first top-up is one tap away/);
+  assert.match(toBola, /haven’t made your first purchase yet/);
+  assert.match(toBola, /Fund your wallet: \S+#app\/fund/);
+  assert.doesNotMatch(toBola, /since your last purchase/);
   assert.equal(mailsTo('owner@wb.test').length + mailsTo('chidi@wb.test').length + mailsTo('nv@wb.test').length, 0);
   // Running again sends nothing: one reminder per quiet spell
   mails.length = 0;
@@ -164,4 +171,41 @@ test('with approval on, nothing goes out by itself; the owner previews, sends or
   assert.equal((await owner('/admin/reminders/skip', { method: 'POST', body: { ids: [chidi1.id] } })).data.skipped, 1);
   assert.equal(mailsTo('chidi@wb.test').length, 0, 'skipping sends nothing');
   assert.equal((await owner('/admin/reminders')).data.waiting.length, 0);
+});
+
+test('the owner can change the wording, and edit one customer’s email before approving it', async () => {
+  const config = (await import('../src/config.js')).default;
+  config.alerts.winback = true; config.alerts.winbackDays = 3; config.alerts.winbackApproval = true;
+  run('UPDATE users SET winback_at = NULL, email_reminders = 1');
+  run('UPDATE users SET created_at = ?', daysAgo(10));
+  run(`UPDATE transactions SET created_at = ?`, daysAgo(5));
+  const t = (await owner('/admin/reminders/templates')).data;
+  assert.match(t.templates.buyer.message, /a few days/);
+  assert.equal((await ada('/admin/reminders/templates')).status, 403);
+  // Bad wording is refused, with the box to fix
+  const badSave = await owner('/admin/reminders/templates', { method: 'PUT', body: { templates: { buyer: { subject: 'Hi', message: 'Short' }, newbie: t.templates.newbie } } });
+  assert.equal(badSave.status, 400); assert.equal(badSave.data.field, 'subject');
+  // Sample of the new wording, then save it
+  const wording = { subject: '{name}, we miss you at {brand}', message: 'Hello {name}, your wallet has {balance}. Come back soon!' };
+  const sample = (await owner('/admin/reminders/templates/preview', { method: 'POST', body: { kind: 'buyer', ...wording } })).data;
+  assert.equal(sample.subject, 'Ada, we miss you at Master VTU');
+  assert.match(sample.html, /your wallet has ₦1,500/);
+  assert.equal((await owner('/admin/reminders/templates', { method: 'PUT', body: { templates: { ...t.templates, buyer: wording } } })).status, 200);
+  const list = (await owner('/admin/reminders')).data.waiting;
+  const a = list.find(w => w.name === 'Ada Okafor'), b = list.find(w => w.name === 'Bola Ade'), c = list.find(w => w.name === 'Chidi Eze');
+  assert.equal(b.neverBought, true); assert.equal(a.neverBought, false);
+  const pv = (await owner(`/admin/reminders/${a.id}/preview`)).data;
+  assert.equal(pv.subject, 'Ada, we miss you at Master VTU', 'saved wording is used');
+  assert.equal(pv.kind, 'buyer');
+  // Edit for this customer only: preview, then approve and send
+  const custom = { subject: 'Ada, a special hello', message: 'Hi Ada, just for you: data is cheap today.' };
+  assert.match((await owner(`/admin/reminders/${a.id}/preview`, { method: 'POST', body: custom })).data.html, /just for you/);
+  assert.equal((await owner('/admin/reminders/send', { method: 'POST', body: { ids: [a.id, c.id], custom } })).data.field, 'ids', 'edited wording is for one customer');
+  mails.length = 0;
+  assert.equal((await owner('/admin/reminders/send', { method: 'POST', body: { ids: [a.id], custom } })).data.sent, 1);
+  assert.match(mailsTo('ada@wb.test').join('\n'), /Subject: Ada, a special hello[\s\S]*just for you/);
+  mails.length = 0;
+  assert.equal((await owner('/admin/reminders/send', { method: 'POST', body: { ids: [b.id] } })).data.sent, 1);
+  assert.match(mailsTo('bola@wb.test').join('\n'), /Subject: Bola, your first top-up/, 'the other kind keeps its own wording');
+  assert.equal((await owner('/admin/reminders/templates')).data.templates.buyer.subject, wording.subject, 'a one-off edit doesn’t change the saved wording');
 });

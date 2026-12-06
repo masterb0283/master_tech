@@ -21,11 +21,11 @@ const config = (await import('../src/config.js')).default;
 let server, root, base;
 after(() => { server.close(); console.log = realLog; console.error = realErr; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows */ } });
 
-function client() {
+function client(ua = 'Mozilla/5.0 (Windows NT 10.0) Chrome/130') {
   const jar = {};
   return async (p, { method = 'GET', body, raw } = {}) => {
     const cookie = Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ');
-    const res = await fetch((raw ? root : base) + p, { method, headers: { 'X-MT-Client': 'web', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0) Chrome/130', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetch((raw ? root : base) + p, { method, headers: { 'X-MT-Client': 'web', 'User-Agent': ua, ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
     for (const c of res.headers.getSetCookie?.() || []) { const [kv] = c.split(';'); const [k, v] = kv.split('='); jar[k] = v; }
     if (raw) return { status: res.status, type: res.headers.get('content-type'), text: await res.text() };
     let data = null; try { data = await res.json(); } catch { /* empty */ }
@@ -108,7 +108,7 @@ test('send money: name check first, PIN, limits, both sides credited and notifie
 });
 
 test('new-device sign-in alerts: the first device is remembered, a new one triggers an alert', async () => {
-  const phone = client(), laptop = client();
+  const phone = client('Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Safari/604.1'), laptop = client('Mozilla/5.0 (Windows NT 10.0; Win64) Chrome/131');
   await phone('/auth/login', { method: 'POST', body: { id: 'bola@gr.test', password: 'Secret123!' } });
   await phone('/auth/login', { method: 'POST', body: { id: 'bola@gr.test', password: 'Secret123!' } });
   const before = (await phone('/notifications')).data.notifications.filter(n => /New sign-in/.test(n.title)).length;
@@ -119,6 +119,10 @@ test('new-device sign-in alerts: the first device is remembered, a new one trigg
   assert.ok(mails.some(m => /To: bola@gr\.test/.test(m) && /New sign-in/.test(m)), 'and an email');
   await laptop('/auth/login', { method: 'POST', body: { id: 'bola@gr.test', password: 'Secret123!' } });
   assert.equal((await laptop('/notifications')).data.notifications.filter(n => /New sign-in/.test(n.title)).length, after, 'no repeat for a known device');
+  // The same phone with its cookie gone (new web address, cleared data, home-screen app): no alert about themselves.
+  const samePhone = client('Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Safari/604.1');
+  await samePhone('/auth/login', { method: 'POST', body: { id: 'bola@gr.test', password: 'Secret123!' } });
+  assert.equal((await samePhone('/notifications')).data.notifications.filter(n => /New sign-in/.test(n.title)).length, after, 'same browser, new cookie: no alert');
 });
 
 test('fingerprint login: setup options are tied to this website; unknown passkeys are refused', async () => {

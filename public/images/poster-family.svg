@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" role="img" aria-label="A happy Nigerian family in traditional attire showing mastervtu.com on a phone">
+  <defs>
+    <pattern id="ankara" width="18" height="18" patternUnits="userSpaceOnUse">
+      <rect width="18" height="18" fill="#12A150"/>
+      <circle cx="9" cy="9" r="5" fill="#FFD24A"/><circle cx="9" cy="9" r="2.2" fill="#E8432E"/>
+      <circle cx="0" cy="0" r="2.5" fill="#fff"/><circle cx="18" cy="0" r="2.5" fill="#fff"/><circle cx="0" cy="18" r="2.5" fill="#fff"/><circle cx="18" cy="18" r="2.5" fill="#fff"/>
+    </pattern>
+    <pattern id="george" width="14" height="14" patternUnits="userSpaceOnUse">
+      <rect width="14" height="14" fill="#C8102E"/>
+      <path d="M0 7h14M7 0v14" stroke="#F4B400" stroke-width="1.2" opacity=".55"/>
+      <circle cx="7" cy="7" r="1.8" fill="#FFE08A"/>
+    </pattern>
+    <pattern id="aso" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+      <rect width="10" height="10" fill="#F59E0B"/><rect width="4" height="10" fill="#FCD34D"/>
+    </pattern>
+    <linearGradient id="agbada" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2D4BD8"/><stop offset="1" stop-color="#1B2F9E"/></linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3B1FA8"/><stop offset="1" stop-color="#5B34F0"/></linearGradient>
+  </defs>
+
+  <!-- soft glow behind the family -->
+  <circle cx="200" cy="250" r="175" fill="#fff" opacity=".10"/>
+
+  <!-- ===== Father: Yoruba agbada and fila ===== -->
+  <g>
+    <path d="M18 400 C24 300 40 205 95 188 C150 205 166 300 172 400 Z" fill="url(#agbada)"/>
+    <path d="M60 196 C75 240 115 240 130 196 C118 190 72 190 60 196 Z" fill="#E9B949"/>
+    <path d="M70 200 C82 228 108 228 120 200" fill="none" stroke="#FFF3C4" stroke-width="2.5"/>
+    <path d="M95 232 L95 330" stroke="#E9B949" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="95" cy="262" r="3.5" fill="#FFF3C4"/><circle cx="95" cy="290" r="3.5" fill="#FFF3C4"/>
+    <rect x="84" y="160" width="22" height="30" rx="9" fill="#5C3520"/>
+    <circle cx="95" cy="132" r="34" fill="#6B3E26"/>
+    <ellipse cx="61" cy="134" rx="5" ry="8" fill="#5C3520"/><ellipse cx="129" cy="134" rx="5" ry="8" fill="#5C3520"/>
+    <!-- fila (cap), tipped to one side -->
+    <path d="M60 116 C58 84 92 72 120 82 C140 88 146 100 140 112 C120 104 84 106 60 116 Z" fill="#2D4BD8"/>
+    <path d="M60 116 C84 106 120 104 140 112 L138 118 C118 111 84 112 61 122 Z" fill="#E9B949"/>
+    <path d="M118 82 C136 74 150 84 148 98 C142 92 132 88 122 88 Z" fill="#1B2F9E"/>
+    <!-- face -->
+    <ellipse cx="83" cy="134" rx="3.4" ry="4.2" fill="#1A0F0A"/><ellipse cx="107" cy="134" rx="3.4" ry="4.2" fill="#1A0F0A"/>
+    <path d="M78 125 q5 -3 10 0 M102 125 q5 -3 10 0" stroke="#2B1810" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+    <path d="M80 148 Q95 164 110 148 Q95 156 80 148 Z" fill="#fff" stroke="#3B1F12" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M78 150 q-2 10 6 16 M112 150 q2 10 -6 16" stroke="#3B2216" stroke-width="2" fill="none" opacity=".35"/>
+  </g>
+
+  <!-- ===== Mother: Igbo george wrapper, gele and coral beads ===== -->
+  <g>
+    <path d="M232 400 C236 300 252 222 305 208 C358 222 374 300 378 400 Z" fill="url(#george)"/>
+    <path d="M262 236 C280 270 330 270 348 236" fill="none" stroke="#F4B400" stroke-width="3"/>
+    <rect x="294" y="180" width="22" height="30" rx="9" fill="#7A4628"/>
+    <circle cx="305" cy="150" r="31" fill="#8A5232"/>
+    <!-- coral beads -->
+    <path d="M285 202 Q305 222 325 202" fill="none" stroke="#E8432E" stroke-width="5" stroke-dasharray="0.1 7" stroke-linecap="round"/>
+    <path d="M281 208 Q305 234 329 208" fill="none" stroke="#FF6A3D" stroke-width="5.5" stroke-dasharray="0.1 7.5" stroke-linecap="round"/>
+    <ellipse cx="274" cy="153" rx="4.5" ry="7" fill="#7A4628"/><ellipse cx="336" cy="153" rx="4.5" ry="7" fill="#7A4628"/>
+    <circle cx="274" cy="163" r="3.5" fill="#F4B400"/><circle cx="336" cy="163" r="3.5" fill="#F4B400"/>
+    <!-- gele (head-tie): big folded fan -->
+    <path d="M262 140 C246 96 272 66 305 64 C340 62 368 92 350 140 C336 126 276 126 262 140 Z" fill="url(#aso)"/>
+    <path d="M262 140 C258 112 236 100 228 84 C252 82 270 96 280 112 Z" fill="#F59E0B"/>
+    <path d="M350 140 C356 112 378 100 384 82 C360 80 340 94 330 112 Z" fill="#F59E0B"/>
+    <path d="M270 120 C285 104 325 104 342 120" fill="none" stroke="#B45309" stroke-width="2" opacity=".6"/>
+    <path d="M276 100 C290 88 322 88 336 100" fill="none" stroke="#B45309" stroke-width="2" opacity=".5"/>
+    <path d="M262 140 C276 126 336 126 350 140 L348 146 C334 134 278 134 264 146 Z" fill="#B45309" opacity=".55"/>
+    <!-- face -->
+    <ellipse cx="294" cy="154" rx="3.2" ry="4" fill="#1A0F0A"/><ellipse cx="316" cy="154" rx="3.2" ry="4" fill="#1A0F0A"/>
+    <path d="M288 147 q6 -4 11 -1 M311 146 q6 -3 11 1" stroke="#2B1810" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <ellipse cx="287" cy="164" rx="5" ry="3" fill="#E8735A" opacity=".45"/><ellipse cx="323" cy="164" rx="5" ry="3" fill="#E8735A" opacity=".45"/>
+    <path d="M292 167 Q305 182 318 167 Q305 174 292 167 Z" fill="#fff" stroke="#8E2A2A" stroke-width="2.4" stroke-linejoin="round"/>
+  </g>
+
+  <!-- ===== Son: Hausa kaftan and embroidered zana cap ===== -->
+  <g>
+    <path d="M112 400 C114 330 128 268 170 258 C212 268 226 330 228 400 Z" fill="#F8FAFC"/>
+    <path d="M150 262 C158 286 182 286 190 262" fill="none" stroke="#0F8A4B" stroke-width="3"/>
+    <path d="M170 280 L170 350" stroke="#0F8A4B" stroke-width="3" stroke-linecap="round"/>
+    <path d="M160 300 h20 M162 314 h16 M160 328 h20" stroke="#0F8A4B" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M112 400 C114 330 128 268 170 258 C150 290 140 340 138 400 Z" fill="#E2E8F0"/>
+    <rect x="161" y="236" width="18" height="24" rx="7" fill="#64391F"/>
+    <circle cx="170" cy="214" r="26" fill="#7A4A2C"/>
+    <ellipse cx="144" cy="216" rx="4" ry="6" fill="#64391F"/><ellipse cx="196" cy="216" rx="4" ry="6" fill="#64391F"/>
+    <!-- zana cap -->
+    <path d="M145 204 C144 180 160 170 170 170 C180 170 196 180 195 204 Z" fill="#0F8A4B"/>
+    <path d="M147 196 h46" stroke="#FFD24A" stroke-width="2" stroke-dasharray="4 3"/>
+    <path d="M152 186 l6 -6 l6 6 l6 -6 l6 6 l6 -6 l6 6" fill="none" stroke="#FFD24A" stroke-width="1.8"/>
+    <path d="M145 204 h50" stroke="#065F35" stroke-width="3"/>
+    <!-- face -->
+    <ellipse cx="161" cy="217" rx="3" ry="3.8" fill="#1A0F0A"/><ellipse cx="179" cy="217" rx="3" ry="3.8" fill="#1A0F0A"/>
+    <path d="M159 227 Q170 240 181 227 Q170 233 159 227 Z" fill="#fff" stroke="#3B1F12" stroke-width="2" stroke-linejoin="round"/>
+  </g>
+
+  <!-- ===== Daughter: Ankara dress and hair puffs ===== -->
+  <g>
+    <path d="M186 400 C190 336 204 284 244 274 C284 284 298 336 302 400 Z" fill="url(#ankara)"/>
+    <path d="M222 278 C230 296 258 296 266 278" fill="none" stroke="#fff" stroke-width="3"/>
+    <rect x="236" y="254" width="17" height="22" rx="7" fill="#87502F"/>
+    <circle cx="224" cy="200" r="13" fill="#1B1210"/><circle cx="266" cy="200" r="13" fill="#1B1210"/>
+    <circle cx="224" cy="200" r="13" fill="none" stroke="#FFD24A" stroke-width="2.5" stroke-dasharray="3 5"/>
+    <circle cx="266" cy="200" r="13" fill="none" stroke="#FFD24A" stroke-width="2.5" stroke-dasharray="3 5"/>
+    <circle cx="245" cy="232" r="25" fill="#9A5F3A"/>
+    <path d="M220 228 C220 206 236 198 245 198 C256 198 270 206 270 228 C262 216 252 212 245 212 C236 212 226 216 220 228 Z" fill="#1B1210"/>
+    <ellipse cx="236" cy="236" rx="3" ry="3.8" fill="#1A0F0A"/><ellipse cx="254" cy="236" rx="3" ry="3.8" fill="#1A0F0A"/>
+    <ellipse cx="230" cy="245" rx="4" ry="2.5" fill="#E8735A" opacity=".5"/><ellipse cx="260" cy="245" rx="4" ry="2.5" fill="#E8735A" opacity=".5"/>
+    <path d="M235 245 Q245 257 255 245 Q245 250 235 245 Z" fill="#fff" stroke="#8E2A2A" stroke-width="2" stroke-linejoin="round"/>
+  </g>
+
+  <!-- ===== The phone, held up by the children ===== -->
+  <g transform="rotate(-6 207 336)">
+    <rect x="166" y="282" width="84" height="122" rx="14" fill="#0F0B1E"/>
+    <rect x="172" y="290" width="72" height="108" rx="9" fill="url(#screen)"/>
+    <rect x="196" y="285" width="24" height="3" rx="1.5" fill="#3A3355"/>
+    <rect x="198" y="302" width="20" height="20" rx="6" fill="#fff"/>
+    <path d="M209.5 305 l-6.5 9 h4.5 l-.8 6 l6.5 -9 h-4.5 z" fill="#4F2BD9"/>
+    <text x="208" y="337" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="10" font-weight="900" fill="#fff">Master <tspan fill="#FF8A5B">VTU</tspan></text>
+    <rect x="180" y="345" width="56" height="9" rx="4.5" fill="#fff" opacity=".18"/>
+    <rect x="180" y="358" width="56" height="9" rx="4.5" fill="#fff" opacity=".18"/>
+    <rect x="182" y="372" width="52" height="15" rx="7.5" fill="#FFD24A"/>
+    <text x="208" y="382.5" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="6.6" font-weight="900" fill="#1B1146">mastervtu.com</text>
+  </g>
+  <!-- little hands on the phone -->
+  <ellipse cx="166" cy="356" rx="11" ry="9" fill="#7A4A2C"/>
+  <ellipse cx="252" cy="346" rx="11" ry="9" fill="#9A5F3A"/>
+
+  <!-- mastervtu.com badge -->
+  <g transform="translate(200 46)">
+    <rect x="-98" y="-20" width="196" height="40" rx="20" fill="#fff"/>
+    <circle cx="-76" cy="0" r="13" fill="#4F2BD9"/>
+    <path d="M-74.5 -8 l-6.5 9 h4.5 l-.8 6 l6.5 -9 h-4.5 z" fill="#fff"/>
+    <text x="13" y="6" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="900" fill="#1B1146">mastervtu.com</text>
+  </g>
+</svg>

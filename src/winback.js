@@ -6,6 +6,8 @@
 //   • With approval on (config.alerts.winbackApproval, the default) nothing is sent automatically: the customers wait
 //     in Admin › Reminders, where the owner previews each email and sends or skips them.
 //   • Every email has a one-tap unsubscribe link (also as a List-Unsubscribe header, so Gmail shows "Unsubscribe").
+//   • Two kinds: 'buyer' (bought before, then went quiet) and 'newbie' (signed up, never bought). The owner can change
+//     the wording of each (saved in settings 'winbackTemplates'), and edit one customer's email before approving it.
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import config from './config.js';
@@ -40,25 +42,65 @@ export function dueForReminder(days = config.alerts.winbackDays, limit = PER_RUN
 const cheapest1GB = () => get(`SELECT MIN(price_kobo) AS p FROM plans WHERE active = 1 AND size = '1GB' AND lower(validity) NOT LIKE '%night%'`)?.p;
 const daysQuiet = u => Math.max(config.alerts.winbackDays, Math.floor((Date.now() - Date.parse(u.last_buy)) / 86_400_000));
 const firstName = u => String(u.name).trim().split(/\s+/)[0];
+const kindOf = u => (u.last_buy === u.created_at ? 'newbie' : 'buyer');
+
+/* ---------------- Wording (the owner can change it in Admin › Reminders) ---------------- */
+export const DEFAULT_TEMPLATES = {
+  buyer: {
+    subject: '{name}, need data or airtime today?',
+    message: 'Hi {name}, it’s been a few days since your last purchase on {brand}.\n\nWhenever you need data, airtime or bills, we’re here, and it only takes a few seconds.',
+  },
+  newbie: {
+    subject: '{name}, your first top-up is one tap away',
+    message: 'Hi {name}, welcome to {brand}! You signed up a few days ago but haven’t made your first purchase yet.\n\nFund your wallet once, then buy data, airtime, electricity or cable TV in seconds, any time of day.',
+  },
+};
+const LIMITS = { subject: [3, 150], message: [10, 2000] };
+const clean = v => String(v ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim();
+/** Checks { subject, message } from the admin. Throws a message the admin can read. */
+export function checkWording(w, label = '') {
+  const out = {};
+  for (const k of ['subject', 'message']) {
+    const v = clean(w?.[k]);
+    const [min, max] = LIMITS[k];
+    if (v.length < min || v.length > max) { const e = new Error(`${label}${k === 'subject' ? 'Subject' : 'Message'} must be ${min}–${max} characters.`); e.field = k; throw e; }
+    out[k] = k === 'subject' ? v.replace(/\s+/g, ' ') : v;
+  }
+  return out;
+}
+export function getTemplates() {
+  let saved = {};
+  try { saved = JSON.parse(get(`SELECT value FROM settings WHERE key = 'winbackTemplates'`)?.value || '{}') || {}; } catch { /* use defaults */ }
+  return { buyer: { ...DEFAULT_TEMPLATES.buyer, ...(saved.buyer || {}) }, newbie: { ...DEFAULT_TEMPLATES.newbie, ...(saved.newbie || {}) } };
+}
+export function saveTemplates(t) {
+  const next = { buyer: checkWording(t?.buyer, 'Returning customers: '), newbie: checkWording(t?.newbie, 'New sign-ups: ') };
+  run(`INSERT INTO settings (key, value, updated_at) VALUES ('winbackTemplates', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, JSON.stringify(next), now());
+  return getTemplates();
+}
+const naira = n => '₦' + Number(n).toLocaleString('en-NG', { maximumFractionDigits: 2 });
+/** {name} {balance} {brand} in the wording become the customer's own details. */
+const fill = (text, u) => String(text).replace(/\{(name|balance|brand)\}/g, (_, k) => (k === 'name' ? firstName(u) : k === 'brand' ? config.brand : naira((u.wallet_kobo || 0) / 100)));
 
 /**
  * Sends the reminders that are due. The 10-minute timer calls it with no options: it sends only when approval is off,
  * in the daytime. { ids } = the owner approved these customers (sent straight away, whatever the time).
  * { force } skips the daytime and approval checks (tests).
  */
-export async function sendWinbacks({ force = false, ids = null } = {}) {
+export async function sendWinbacks({ force = false, ids = null, custom = null } = {}) {
   if (!config.alerts.winback || !(config.alerts.winbackDays > 0)) return { sent: 0, off: true };
   const approved = Array.isArray(ids);
   if (!approved && !force && config.alerts.winbackApproval) return { sent: 0, waiting: true };
   if (!approved && !force) { const h = lagosHour(); if (h < 9 || h >= 19) return { sent: 0, night: true }; }
   const dataFrom = cheapest1GB();
+  if (custom && !(approved && ids.length === 1)) custom = null; // an edited email is for one customer only
   const want = approved ? new Set(ids.map(String)) : null;
   const list = approved ? dueForReminder(config.alerts.winbackDays, 100_000).filter(u => want.has(u.id)).slice(0, 200) : dueForReminder();
   let sent = 0, error = null;
   for (const u of list) {
     // Marked first, so a slow mail service or a restart can never send the same customer two reminders.
     run('UPDATE users SET winback_at = ? WHERE id = ?', now(), u.id);
-    const r = await mailWinbackFor(u, dataFrom);
+    const r = await mailWinback(u.email, emailData(u, dataFrom, unsubLink(u), custom));
     // The mail service refused it (e.g. daily limit reached): undo the mark so they get it later, and stop for now.
     if (r?.error) { run('UPDATE users SET winback_at = ? WHERE id = ?', u.winback_at, u.id); console.error('[winback] mail service error, will retry later:', r.error); error = r.error; break; }
     sent++;
@@ -66,22 +108,34 @@ export async function sendWinbacks({ force = false, ids = null } = {}) {
   return { sent, ...(error ? { error } : {}) };
 }
 
-const emailData = (u, dataFrom, unsubscribe) => ({ name: firstName(u), days: daysQuiet(u), balance: (u.wallet_kobo || 0) / 100, dataFrom: dataFrom ? dataFrom / 100 : null, unsubscribe });
-const mailWinbackFor = (u, dataFrom) => mailWinback(u.email, emailData(u, dataFrom, unsubLink(u)));
+/** The email's details for one customer. custom = { subject, message } the admin wrote for just this customer. */
+function emailData(u, dataFrom, unsubscribe, custom = null) {
+  const kind = kindOf(u), w = custom || getTemplates()[kind];
+  return { kind, subject: fill(w.subject, u), message: fill(w.message, u), balance: (u.wallet_kobo || 0) / 100, dataFrom: dataFrom ? dataFrom / 100 : null, unsubscribe };
+}
 
 /** For Admin › Reminders: who is waiting, and each one's exact email. */
 export function remindersWaiting() {
   return dueForReminder(config.alerts.winbackDays || 3, 100_000).map(u => ({
     id: u.id, name: u.name, email: u.email, phone: u.phone, tier: u.tier || 'customer', balance: (u.wallet_kobo || 0) / 100,
-    lastBuy: u.last_buy, neverBought: u.last_buy === u.created_at, days: daysQuiet(u),
+    lastBuy: u.last_buy, neverBought: kindOf(u) === 'newbie', days: daysQuiet(u),
   }));
 }
-export function reminderPreview(userId) {
+/** The exact email one customer would get (custom = the admin's edited wording, not saved). */
+export function reminderPreview(userId, custom = null) {
   const u = dueForReminder(config.alerts.winbackDays || 3, 100_000).find(x => x.id === userId)
     || get(`SELECT u.*, u.created_at AS last_buy FROM users u WHERE u.id = ?`, userId);
   if (!u) return null;
-  const m = buildWinback(emailData(u, cheapest1GB(), `${config.publicUrl}/unsubscribe?t=preview`));
-  return { to: u.email, subject: m.subject, html: m.html };
+  const d = emailData(u, cheapest1GB(), `${config.publicUrl}/unsubscribe?t=preview`, custom);
+  const m = buildWinback(d);
+  return { to: u.email, kind: d.kind, subject: m.subject, message: d.message, html: m.html };
+}
+/** A sample of each kind of email for the wording editor (a made-up customer, ₦0 or ₦1,500 in the wallet). */
+export function templateSample(kind, wording) {
+  const u = { name: 'Ada Okafor', wallet_kobo: kind === 'buyer' ? 150_000 : 0, created_at: '2026-01-01', last_buy: kind === 'newbie' ? '2026-01-01' : '2026-01-05' };
+  const w = checkWording(wording);
+  const p = cheapest1GB();
+  return buildWinback({ kind, subject: fill(w.subject, u), message: fill(w.message, u), balance: u.wallet_kobo / 100, dataFrom: p ? p / 100 : null, unsubscribe: `${config.publicUrl}/unsubscribe?t=preview` });
 }
 /** "Not this time": marks them as reminded without an email, so they wait for their next quiet spell. */
 export function skipReminders(ids) {
