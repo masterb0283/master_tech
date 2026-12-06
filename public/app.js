@@ -3758,97 +3758,151 @@ async function adminSupport(isStale, params) {
 
 function pageProfile() {
   const benefs = me.beneficiaries || [];
-  const kindIcon = b => b.network ? netLogo(b.network) : svcIcon(b.kind === 'meter' ? 'electricity' : b.kind === 'betting' ? 'betting' : 'cable');
+  const tier = me.role === 'admin' ? 'Admin' : me.tier === 'agent' ? 'Agent' : 'Personal';
+  const row = (ic, title, sub, right, attrs = '') => `<${attrs.startsWith('href') ? 'a' : 'button type="button"'} class="pf-row" ${attrs}>
+      <span class="pf-ic"><i class="${ic}"></i></span><span class="pf-txt"><strong>${title}</strong>${sub ? `<small>${sub}</small>` : ''}</span>${right ?? '<i class="fa-solid fa-chevron-right pf-go"></i>'}</${attrs.startsWith('href') ? 'a' : 'button'}>`;
+  const toggle = (ic, title, sub, id, on) => `<label class="pf-row" for="${id}">
+      <span class="pf-ic"><i class="${ic}"></i></span><span class="pf-txt"><strong>${title}</strong>${sub ? `<small>${sub}</small>` : ''}</span>
+      <span class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span></span></span></label>`;
   $('#appMain').innerHTML = `
-    <div class="page-head"><div><h1>Profile & settings</h1><p>Manage your details, security and preferences.</p></div></div>
-    <div class="two-col">
-      <div style="display:flex; flex-direction:column; gap:1.3rem">
-        <div class="card pad photo-card">
+    <div class="pf">
+      <section class="pf-hero">
+        <button class="pf-out" type="button" data-logout>Sign out <i class="fa-solid fa-right-from-bracket"></i></button>
+        <label class="pf-photo" title="${me.avatar ? 'Change photo' : 'Add a photo'}">
           ${avatarHTML(me, 'photo-lg')}
-          <div style="flex:1;min-width:160px"><h3 style="margin:0 0 .2rem">Profile photo</h3><p class="muted" style="font-size:.85rem;margin:0 0 .7rem">Add a clear photo of yourself. Only you and our support team can see it.</p>
-            <div style="display:flex;gap:.5rem;flex-wrap:wrap"><label class="btn btn-primary btn-sm" style="cursor:pointer"><i class="fa-solid fa-camera"></i> ${me.avatar ? 'Change photo' : 'Upload photo'}<input type="file" id="photoInput" accept="image/*" hidden></label>
-            ${me.avatar ? '<button class="btn btn-ghost btn-sm" type="button" id="photoRemove">Remove</button>' : ''}</div></div>
+          <span class="pf-cam"><i class="fa-solid fa-camera"></i></span>
+          <input type="file" id="photoInput" accept="image/*" hidden>
+        </label>
+        <div class="pf-name"><h1>${esc(me.name)}</h1><button class="pf-edit" type="button" id="editInfo" aria-label="Edit your details"><i class="fa-regular fa-pen-to-square"></i></button></div>
+        <p class="pf-mail">${esc(me.email)}</p>
+        <div class="pf-tags"><span class="pf-tag">${tier}</span><span class="pf-tag">Member since ${esc(new Date(me.createdAt).toLocaleDateString('en-NG', { month: 'short', year: 'numeric' }))}</span></div>
+      </section>
+
+      <section class="pf-sheet">
+        <h2 class="pf-label">Account</h2>
+        <div class="pf-list">
+          ${row('fa-regular fa-user', 'Personal information', `${esc(me.phone || 'Add your phone number')}`, null, 'id="pfInfo"')}
+          ${row('fa-solid fa-lock', 'Change password', 'Signs you out of other devices', null, 'id="pfPw"')}
+          ${row('fa-solid fa-shield-halved', 'Transaction PIN', me.hasPin ? 'Needed for every purchase' : '<span style="color:var(--danger)">Not set yet</span>', `<span class="pf-chip">${me.hasPin ? 'Change' : 'Set PIN'}</span>`, 'id="pinBtn"')}
+          ${row('fa-solid fa-fingerprint', 'Fingerprint / Face ID', '<span id="pkSummary">Log in without typing your password</span>', null, 'id="pkManage"')}
+          ${row('fa-regular fa-address-book', 'Saved beneficiaries', benefs.length ? `${benefs.length} saved number${benefs.length === 1 ? '' : 's'}` : 'Numbers you save at checkout', null, 'id="pfBenef"')}
         </div>
-        <form class="card pad" id="infoForm" novalidate>
-          <div class="card-head"><h3>Personal information</h3><span class="pill ${esc(me.role)}">${esc(me.role)}</span></div>
-          <div class="field"><label>Full name</label><input class="input" name="name" value="${esc(me.name)}" autocomplete="name"><div class="err"></div></div>
-          <div class="row2">
-            <div class="field"><label>Email</label><input class="input" value="${esc(me.email)}" disabled></div>
-            <div class="field"><label>Phone number</label><input class="input mono" name="phone" data-digits maxlength="11" inputmode="numeric" value="${esc(me.phone)}"><div class="err"></div></div>
-          </div>
-          <button class="btn btn-primary" type="submit">Save changes</button>
-        </form>
-        <form class="card pad" id="pwForm" novalidate>
-          <div class="card-head"><h3>Change password</h3></div>
-          <div class="field"><label>Current password</label><input class="input" type="password" name="current" autocomplete="current-password"><div class="err"></div></div>
-          <div class="field"><label>New password</label><input class="input" type="password" name="next" placeholder="At least 8 characters" autocomplete="new-password"><div class="err"></div></div>
-          <p class="faint" style="font-size:.8rem; margin:-.3rem 0 1rem">Changing your password signs you out of other devices.</p>
-          <button class="btn btn-outline" type="submit">Update password</button>
-        </form>
-        <div class="card pad"><div class="card-head"><h3>Saved beneficiaries</h3><span class="pill neutral">${benefs.length}</span></div>
-          ${benefs.length ? `<div class="txn-list">${benefs.map(b => `<div class="txn">${kindIcon(b)}<span class="txn-main"><span class="txn-title">${esc(b.label)}</span><span class="txn-sub mono">${esc(b.number)} · ${b.kind === 'phone' ? 'Phone' : b.kind === 'meter' ? 'Meter' : 'Smartcard'}</span></span><button class="icon-btn sm" data-del-benef="${esc(b.id)}" aria-label="Remove"><i class="fa-solid fa-trash"></i></button></div>`).join('')}</div>`
-            : '<p class="muted" style="font-size:.88rem">Tick “Save as beneficiary” during checkout to add numbers here.</p>'}
+
+        <h2 class="pf-label">Preferences</h2>
+        <div class="pf-list">
+          ${toggle('fa-regular fa-bell', 'Notifications', 'Alerts on this phone for deliveries and top-ups', 'pushSwitch', false)}
+          ${toggle('fa-regular fa-envelope', 'Email receipts', 'Receipts, refunds and bonuses by email', 'receiptSwitch', me.emailReceipts !== false)}
+          ${toggle('fa-regular fa-clock', 'Reminder emails', 'A gentle reminder if you’ve been away', 'reminderSwitch', me.emailReminders !== false)}
+          ${toggle('fa-regular fa-moon', 'Dark mode', 'Easier on the eyes at night', 'themeSwitch', document.documentElement.dataset.theme === 'dark')}
+          ${toggle('fa-regular fa-eye-slash', 'Hide balance', 'Mask your balance on this device', 'hideSwitch', pref.get('hideBal', false))}
         </div>
-      </div>
-      <aside class="sticky-side">
-        <div class="card pad">
-          <div class="card-head"><h3>Security & preferences</h3></div>
-          <div class="settings-row"><div class="sr-txt"><strong>Transaction PIN</strong><small>${me.hasPin ? 'Required for every purchase' : 'Not set yet'}</small></div><button class="btn btn-sm btn-soft" id="pinBtn">${me.hasPin ? 'Change' : 'Set PIN'}</button></div>
-          <div class="settings-row"><div class="sr-txt"><strong>Dark mode</strong><small>Easier on the eyes at night</small></div><label class="switch"><input type="checkbox" id="themeSwitch" ${document.documentElement.dataset.theme === 'dark' ? 'checked' : ''}><span></span></label></div>
-          <div class="settings-row"><div class="sr-txt"><strong>Hide balance</strong><small>Mask your balance on this device</small></div><label class="switch"><input type="checkbox" id="hideSwitch" ${pref.get('hideBal', false) ? 'checked' : ''}><span></span></label></div>
-          <div class="settings-row"><div class="sr-txt"><strong>Fingerprint / Face ID login</strong><small id="pkSummary">Log in without typing your password</small></div><button class="btn btn-sm btn-soft" id="pkManage">Set up</button></div>
-          <div class="settings-row"><div class="sr-txt"><strong>Phone notifications</strong><small>Alerts on this device for deliveries, top-ups and replies</small></div><label class="switch"><input type="checkbox" id="pushSwitch"><span></span></label></div>
-          <div class="settings-row"><div class="sr-txt"><strong>Email receipts & updates</strong><small>Receipts, refunds, bonuses and investment updates. Security alerts are always sent.</small></div><label class="switch"><input type="checkbox" id="receiptSwitch" ${me.emailReceipts !== false ? 'checked' : ''}><span></span></label></div>
-          <div class="settings-row"><div class="sr-txt"><strong>Reminder emails</strong><small>An occasional reminder if you haven’t bought anything for a few days.</small></div><label class="switch"><input type="checkbox" id="reminderSwitch" ${me.emailReminders !== false ? 'checked' : ''}><span></span></label></div>
-          <div class="settings-row"><div class="sr-txt"><strong>Member since</strong><small>${esc(new Date(me.createdAt).toLocaleDateString('en-NG', { dateStyle: 'long' }))}</small></div></div>
+
+        <h2 class="pf-label">Customer support</h2>
+        <div class="pf-list">
+          ${row('fa-solid fa-circle-info', `What is ${esc(CFG.brand || 'Master VTU')}`, '', null, 'data-go="app/about"')}
+          ${row('fa-regular fa-circle-question', 'Help centre', 'Answers to common questions', null, 'data-go="app/support"')}
+          ${row('fa-regular fa-comment-dots', 'Contact us', 'WhatsApp, email or call', null, 'id="pfContact"')}
+          ${row('fa-solid fa-user-shield', 'Privacy notice', '', null, 'href="#privacy" data-legal="privacy"')}
+          ${row('fa-regular fa-file-lines', 'User agreement', '', null, 'href="#terms" data-legal="terms"')}
         </div>
-        <div class="card pad">
-          <div class="card-head"><h3>Need help?</h3></div>
-          <div class="chips" style="margin:0">
-            <a class="chip" target="_blank" rel="noopener" href="https://wa.me/${esc(CFG.support.whatsapp)}"><i class="fa-brands fa-whatsapp" style="color:#25D366"></i>WhatsApp</a>
-            <a class="chip" href="mailto:${esc(CFG.support.email)}"><i class="fa-solid fa-envelope"></i>Email</a>
-            <a class="chip" href="tel:${esc(CFG.support.phone.replace(/\s/g, ''))}"><i class="fa-solid fa-phone"></i>Call</a>
-            ${CFG.support.phone2 ? `<a class="chip" href="tel:${esc(CFG.support.phone2.replace(/\s/g, ''))}"><i class="fa-solid fa-phone"></i>Call ${esc(CFG.support.phone2)}</a>` : ''}
-          </div>
+
+        <div class="pf-list pf-danger">
+          ${row('fa-regular fa-trash-can', 'Close my account', 'Ask our team to close your account', null, 'id="pfClose"')}
         </div>
-        <button class="btn btn-danger-soft btn-block" data-logout><i class="fa-solid fa-right-from-bracket"></i> Log out</button>
-      </aside>
+        <button class="btn btn-danger-soft btn-block pf-logout" data-logout><i class="fa-solid fa-right-from-bracket"></i> Log out</button>
+      </section>
     </div>`;
-  const info = $('#infoForm');
-  info.addEventListener('submit', async e => {
-    e.preventDefault(); clearErrors(info);
-    const name = info.elements.name.value.trim(), phone = normalizePhone(info.elements.phone.value);
-    if (name.split(/\s+/).length < 2) return fieldError(info, 'name', 'Enter your first and last name.');
-    if (!isPhone(phone)) return fieldError(info, 'phone', 'Enter a valid 11-digit number.');
-    const btn = info.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
-    try { const r = await api('/me', { method: 'PATCH', body: { name, phone } }); me = r.user; refreshChrome(); toast('Profile updated.'); }
-    catch (err) { showFormError(info, err); }
-    finally { setBusy(btn, false); }
+
+  // Personal information (and photo removal) in a sheet
+  const openInfo = () => {
+    openModal(`<h3 style="margin-top:0">Personal information</h3>
+      <form id="infoForm" novalidate>
+        <div class="field"><label>Full name</label><input class="input" name="name" value="${esc(me.name)}" autocomplete="name"><div class="err"></div></div>
+        <div class="field"><label>Email</label><input class="input" value="${esc(me.email)}" disabled></div>
+        <div class="field"><label>Phone number</label><input class="input mono" name="phone" data-digits maxlength="11" inputmode="numeric" value="${esc(me.phone)}"><div class="err"></div></div>
+        <button class="btn btn-primary btn-block" type="submit">Save changes</button>
+        ${me.avatar ? '<button class="btn btn-ghost btn-block" type="button" id="photoRemove" style="margin-top:.5rem">Remove profile photo</button>' : ''}
+      </form>`);
+    const info = $('#infoForm');
+    info.addEventListener('submit', async e => {
+      e.preventDefault(); clearErrors(info);
+      const name = info.elements.name.value.trim(), phone = normalizePhone(info.elements.phone.value);
+      if (name.split(/\s+/).length < 2) return fieldError(info, 'name', 'Enter your first and last name.');
+      if (!isPhone(phone)) return fieldError(info, 'phone', 'Enter a valid 11-digit number.');
+      const btn = info.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+      try { const r = await api('/me', { method: 'PATCH', body: { name, phone } }); me = r.user; refreshChrome(); closeModal(); toast('Profile updated.'); pageProfile(); }
+      catch (err) { showFormError(info, err); }
+      finally { setBusy(btn, false); }
+    });
+    $('#photoRemove')?.addEventListener('click', async () => {
+      closeModal();
+      if (!(await confirmDialog({ title: 'Remove your profile photo?', message: 'Your initials will show instead.', okText: 'Remove' }))) return;
+      try { const r = await api('/me/avatar', { method: 'DELETE' }); me = r.user; refreshChrome(); toast('Photo removed.'); render(); } catch (err) { toast(err.message, 'error'); }
+    });
+  };
+  $('#editInfo').addEventListener('click', openInfo);
+  $('#pfInfo').addEventListener('click', openInfo);
+
+  $('#pfPw').addEventListener('click', () => {
+    openModal(`<h3 style="margin-top:0">Change password</h3>
+      <form id="pwForm" novalidate>
+        <div class="field"><label>Current password</label><input class="input" type="password" name="current" autocomplete="current-password"><div class="err"></div></div>
+        <div class="field"><label>New password</label><input class="input" type="password" name="next" placeholder="At least 8 characters" autocomplete="new-password"><div class="err"></div></div>
+        <p class="faint" style="font-size:.8rem; margin:-.3rem 0 1rem">Changing your password signs you out of other devices.</p>
+        <button class="btn btn-primary btn-block" type="submit">Update password</button>
+      </form>`);
+    const pw = $('#pwForm');
+    pw.addEventListener('submit', async e => {
+      e.preventDefault(); clearErrors(pw);
+      if (pw.elements.next.value.length < 8) return fieldError(pw, 'next', 'Use at least 8 characters.');
+      const btn = pw.querySelector('[type=submit]'); setBusy(btn, true, 'Updating…');
+      try { await api('/me/password', { method: 'POST', body: { current: pw.elements.current.value, next: pw.elements.next.value } }); closeModal(); toast('Password updated.'); }
+      catch (err) { showFormError(pw, err); }
+      finally { setBusy(btn, false); }
+    });
   });
-  const pw = $('#pwForm');
-  pw.addEventListener('submit', async e => {
-    e.preventDefault(); clearErrors(pw);
-    if (pw.elements.next.value.length < 8) return fieldError(pw, 'next', 'Use at least 8 characters.');
-    const btn = pw.querySelector('[type=submit]'); setBusy(btn, true, 'Updating…');
-    try { await api('/me/password', { method: 'POST', body: { current: pw.elements.current.value, next: pw.elements.next.value } }); pw.reset(); toast('Password updated.'); }
-    catch (err) { showFormError(pw, err); }
-    finally { setBusy(btn, false); }
+
+  const kindIcon = b => b.network ? netLogo(b.network) : svcIcon(b.kind === 'meter' ? 'electricity' : b.kind === 'betting' ? 'betting' : 'cable');
+  const openBenefs = () => {
+    const list = me.beneficiaries || [];
+    openModal(`<h3 style="margin-top:0">Saved beneficiaries</h3>
+      ${list.length ? `<div class="txn-list">${list.map(b => `<div class="txn">${kindIcon(b)}<span class="txn-main"><span class="txn-title">${esc(b.label)}</span><span class="txn-sub mono">${esc(b.number)} · ${b.kind === 'phone' ? 'Phone' : b.kind === 'meter' ? 'Meter' : 'Smartcard'}</span></span><button class="icon-btn sm" data-del-benef="${esc(b.id)}" aria-label="Remove"><i class="fa-solid fa-trash"></i></button></div>`).join('')}</div>`
+        : '<p class="muted" style="font-size:.88rem">Tick “Save as beneficiary” during checkout to add numbers here.</p>'}`);
+    $$('[data-del-benef]').forEach(b => b.addEventListener('click', async () => {
+      try { const r = await api('/me/beneficiaries/' + encodeURIComponent(b.dataset.delBenef), { method: 'DELETE' }); me = r.user; toast('Beneficiary removed.'); closeModal(); pageProfile(); openBenefs(); }
+      catch (err) { toast(err.message, 'error'); }
+    }));
+  };
+  $('#pfBenef').addEventListener('click', openBenefs);
+
+  $('#pfContact').addEventListener('click', () => {
+    const tel = p => esc(String(p).replace(/\s/g, ''));
+    openModal(`<h3 style="margin-top:0">Contact us</h3><p class="muted" style="font-size:.88rem">We reply fast on WhatsApp.</p>
+      <div class="pf-list">
+        ${row('fa-brands fa-whatsapp', 'WhatsApp', 'Chat with us', null, `href="https://wa.me/${esc(CFG.support.whatsapp)}" target="_blank" rel="noopener"`)}
+        ${row('fa-regular fa-envelope', 'Email', esc(CFG.support.email), null, `href="mailto:${esc(CFG.support.email)}"`)}
+        ${row('fa-solid fa-phone', 'Call', esc(CFG.support.phone), null, `href="tel:${tel(CFG.support.phone)}"`)}
+        ${CFG.support.phone2 ? row('fa-solid fa-phone', 'Call', esc(CFG.support.phone2), null, `href="tel:${tel(CFG.support.phone2)}"`) : ''}
+      </div>`);
   });
+
+  $('#pfClose').addEventListener('click', async () => {
+    if (!(await confirmDialog({ title: 'Close your account?', message: 'Our team will confirm it’s you, help you with any money left in your wallet, then close the account. You’ll continue on WhatsApp.', okText: 'Continue' }))) return;
+    const msg = `Hello, I want to close my ${CFG.brand || 'Master VTU'} account. My email is ${me.email}.`;
+    window.open(`https://wa.me/${CFG.support.whatsapp}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+  });
+
   $('#pinBtn').addEventListener('click', async () => { if (await (me.hasPin ? changePinFlow() : createPinFlow())) pageProfile(); });
   $('#photoInput')?.addEventListener('change', async e => {
     const file = e.target.files?.[0]; if (!file) return;
-    const label = e.target.closest('label'); setBusy(label, true, 'Uploading…');
+    const label = e.target.closest('label'); label.classList.add('busy');
     try {
       const image = await squarePhoto(file);
       const r = await api('/me/avatar', { method: 'POST', body: { image } });
       me = r.user; refreshChrome(); toast('Profile photo updated.'); render();
     } catch (err) { toast(err.message, 'error'); render(); }
   });
-  $('#photoRemove')?.addEventListener('click', async () => {
-    if (!(await confirmDialog({ title: 'Remove your profile photo?', message: 'Your initials will show instead.', okText: 'Remove' }))) return;
-    try { const r = await api('/me/avatar', { method: 'DELETE' }); me = r.user; refreshChrome(); toast('Photo removed.'); render(); } catch (err) { toast(err.message, 'error'); }
-  });
-  api('/passkeys').then(d => { const n = d.passkeys.length; const sm = $('#pkSummary'), mb = $('#pkManage'); if (sm) sm.textContent = n ? `On for ${n} device${n === 1 ? '' : 's'}` : 'Log in without typing your password'; if (mb) mb.textContent = n ? 'Manage' : 'Set up'; }).catch(() => {});
+  api('/passkeys').then(d => { const n = d.passkeys.length; const sm = $('#pkSummary'); if (sm) sm.textContent = n ? `On for ${n} device${n === 1 ? '' : 's'}` : 'Log in without typing your password'; }).catch(() => {});
   $('#pkManage')?.addEventListener('click', () => passkeyModal());
   pushSubscription().then(s => { const el = $('#pushSwitch'); if (el) el.checked = !!s && Notification.permission === 'granted'; });
   $('#pushSwitch')?.addEventListener('change', async e => {
@@ -3867,10 +3921,6 @@ function pageProfile() {
   });
   $('#themeSwitch').addEventListener('change', toggleTheme);
   $('#hideSwitch').addEventListener('change', e => { pref.set('hideBal', e.target.checked); refreshChrome(); });
-  $$('[data-del-benef]').forEach(b => b.addEventListener('click', async () => {
-    try { const r = await api('/me/beneficiaries/' + encodeURIComponent(b.dataset.delBenef), { method: 'DELETE' }); me = r.user; toast('Beneficiary removed.'); pageProfile(); }
-    catch (err) { toast(err.message, 'error'); }
-  }));
 }
 
 /* =====================================================================
