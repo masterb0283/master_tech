@@ -9,6 +9,7 @@ import { HttpError } from './src/util.js';
 import publicRoutes from './src/routes/public.js';
 import authRoutes from './src/routes/auth.js';
 import accountRoutes from './src/routes/account.js';
+import businessRoutes from './src/routes/business.js';
 import serviceRoutes from './src/routes/services.js';
 import sellRoutes from './src/routes/sell.js';
 import assistantRoutes from './src/routes/assistant.js';
@@ -66,6 +67,7 @@ api.use('/admin-auth', adminAuthRoutes); // unlock / lock the admin panel
 api.use('/admin', adminRoutes);
 api.use('/', assistantRoutes); // /assistant/chat              (visitors and customers)
 api.use('/', sellRoutes);      // /sell-airtime                  (auth required)
+api.use('/', businessRoutes);  // /business (agents: My Business)
 api.use('/', extrasRoutes);    // /loan, /savings (Save & Earn)  (auth required)
 api.use('/', keyRoutes);       // /developer (reseller API keys)  (auth required)
 api.use('/', withdrawRoutes);  // /withdraw (to bank)           (auth required)

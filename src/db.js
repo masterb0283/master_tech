@@ -491,6 +491,7 @@ addColumn('pending_signups', 'completed_user_id', 'TEXT');
 addColumn('users', 'email_reminders', 'INTEGER NOT NULL DEFAULT 1'); // 0 = customer turned "haven't bought in a while" reminders off
 addColumn('users', 'winback_at', 'TEXT');   // when the last reminder was sent
 addColumn('users', 'unsub_token', 'TEXT');  // secret in the unsubscribe link
+addColumn('users', 'biz_prices', 'TEXT'); // My Business: the agent's selling-price rules (JSON)
 
 const cache = new Map();
 const stmt = sql => {

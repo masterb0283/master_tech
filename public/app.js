@@ -234,7 +234,7 @@ function parseHash() {
   return { parts: decodeURIComponent(path).split('/').filter(Boolean), params: new URLSearchParams(q || '') };
 }
 function go(h) { if (location.hash.slice(1) === h) render(); else location.hash = h; }
-const TITLES = { app: 'Dashboard', deals: 'Today’s deals', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
+const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
 
 // Page views for the owner's Analytics tab: our own server only, no cookies, no third parties.
 let trackedOnce = false, lastTracked = null;
@@ -269,7 +269,7 @@ async function render() {
     try {
       if (r === 'admin') await pageAdmin(parts[1] || 'overview', isStale);
       else {
-        const pages = { '': pageDashboard, deals: pageDeals, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
+        const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
         await (pages[parts[1] || ''] || pageDashboard)(params, isStale);
         if (!isStale() && BUY_SERVICES.includes(parts[1])) serviceStatusBanner(parts[1]);
         if (!isStale() && DEAL_SVCS.includes(parts[1])) dealStrip(parts[1], isStale).catch(() => {});
@@ -989,6 +989,7 @@ function renderShell(parts) {
     ${CFG.savings?.enabled ? link('app/savings', 'fa-chart-line', 'Invest & Earn') : ''}
     <div class="side-label">Account</div>
     ${CFG.rewards?.enabled ? link('app/earn', 'fa-coins', 'Earn & rewards') : ''}
+    ${link('app/business', 'fa-store', 'My Business')}
     ${link('app/referrals', 'fa-gift', 'Refer & earn')}
     ${link('app/profile', 'fa-gear', 'Settings')}
     ${link('app/support', 'fa-headset', 'Help & support')}
@@ -1619,6 +1620,7 @@ async function pageDashboard(_params, isStale) {
     + (CFG.sellAirtime?.enabled ? `<button class="q-tile" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><i class="fa-solid fa-money-bill-transfer"></i>Sell airtime</button>` : '')
     + (CFG.savings?.enabled ? `<button class="q-tile" data-go="app/savings" style="--c:${SVC.savings.color}"><i class="fa-solid fa-chart-line"></i>Invest</button>` : '')
     + `<button class="q-tile" data-go="app/send" style="--c:${SVC.transfer.color}"><i class="fa-solid fa-paper-plane"></i>Send</button>`
+    + (me.tier === 'agent' || me.role === 'admin' ? '<button class="q-tile" data-go="app/business" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i>My Business</button>' : '')
     + '<button class="q-tile" data-go="app/referrals" style="--c:#FF6A3D"><i class="fa-solid fa-gift"></i>Refer</button>'
     + '<button class="q-tile" data-loan style="--c:#0EA5E9"><i class="fa-solid fa-hand-holding-dollar"></i>Loan</button>';
   const again = [], seenAgain = new Set();
@@ -4123,6 +4125,129 @@ async function refreshConfig() {
   try { const key = pricingKey(); const b = await api('/bootstrap'); CFG = b.config; CAT = b.catalog; CFG._for = key; applyStoreStatus(); } catch { /* keep current */ }
 }
 const serviceOff = k => CFG.services?.[k] === false || (CFG.maintenance && me?.role !== 'admin');
+/* ---------- My Business (agents) ---------- */
+const BIZ_RULE_SVCS = [['data', 'Data', 'on top of what you pay'], ['airtime', 'Airtime', 'on top of the airtime value (0 = sell at face value)'], ['electricity', 'Electricity', 'service charge per token'],
+  ['cable', 'Cable TV', 'on top of what you pay'], ['exam', 'Exam PINs', 'on top of what you pay'], ['recharge', 'Recharge cards', 'on top of the card value (0 = sell at face value)']];
+const waNumber = n => (/^0\d{10}$/.test(n) ? '234' + n.slice(1) : String(n).replace(/\D/g, ''));
+const bizBuyLink = c => (c.kind === 'phone' ? `app/data?phone=${encodeURIComponent(c.number)}` : c.kind === 'meter' ? `app/electricity?meter=${encodeURIComponent(c.number)}` : c.kind === 'iuc' ? `app/cable?iuc=${encodeURIComponent(c.number)}` : 'app/betting');
+async function pageBusiness(params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const days = [1, 7, 30, 90].includes(Number(params.get('days'))) ? Number(params.get('days')) : 30;
+  let r;
+  try { r = await api('/business/report?days=' + days); }
+  catch (err) {
+    if (err.code !== 'NOT_AGENT') throw err;
+    if (isStale()) return;
+    $('#appMain').innerHTML = `
+      <div class="page-head"><div><h1>My Business</h1><p>Everything you need to run a data and airtime business from your phone.</p></div></div>
+      <div class="card pad biz-upsell">
+        <span class="txn-ic" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i></span>
+        <h3>Become an agent to unlock My Business</h3>
+        <ul class="biz-feats">
+          <li><i class="fa-solid fa-tags"></i><span><b>Agent prices</b> on data, airtime, cable TV and exam PINs</span></li>
+          <li><i class="fa-solid fa-chart-column"></i><span><b>Daily sales and profit</b>, worked out for you</span></li>
+          <li><i class="fa-solid fa-address-book"></i><span><b>Your customers</b> and who buys the most</span></li>
+          <li><i class="fa-brands fa-whatsapp"></i><span><b>Your own price list</b> to share on WhatsApp, and reminders for customers who’ve gone quiet</span></li>
+          <li><i class="fa-solid fa-file-csv"></i><span><b>Download reports</b> for your records</span></li>
+        </ul>
+        <button class="btn btn-primary btn-lg" data-go="app/earn">See agent prices <i class="fa-solid fa-arrow-right"></i></button>
+      </div>`;
+    return;
+  }
+  if (isStale()) return;
+  const t = r.totals, maxDay = Math.max(...r.daily.map(d => d.paid), 1);
+  const per = { 1: 'Today', 7: '7 days', 30: '30 days', 90: '90 days' };
+  const custName = c => c.label || c.number;
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>My Business</h1><p>Your sales, profit and customers${r.agent ? ' at agent prices' : ''}.</p></div>
+      <button class="btn btn-outline btn-sm" id="bizCsv"><i class="fa-solid fa-download"></i> Download report</button></div>
+    <div class="seg biz-seg">${Object.entries(per).map(([k, v]) => `<button type="button" data-go="app/business?days=${k}" class="${Number(k) === days ? 'active' : ''}">${v}</button>`).join('')}</div>
+    <div class="biz-stats">
+      <div class="card stat" style="--c:var(--brand)"><div class="st-lbl"><i class="fa-solid fa-receipt"></i>Orders</div><div class="st-val">${t.orders.toLocaleString()}</div></div>
+      <div class="card stat" style="--c:var(--danger)"><div class="st-lbl"><i class="fa-solid fa-arrow-up"></i>You paid</div><div class="st-val">${fmt(t.paid)}</div></div>
+      <div class="card stat" style="--c:#0EA5E9"><div class="st-lbl"><i class="fa-solid fa-cash-register"></i>Your sales</div><div class="st-val">${fmt(t.sales)}</div></div>
+      <div class="card stat" style="--c:var(--success)"><div class="st-lbl"><i class="fa-solid fa-sack-dollar"></i>Your profit</div><div class="st-val">${fmt(t.profit)}</div></div>
+      <div class="card stat" style="--c:#F97316"><div class="st-lbl"><i class="fa-solid fa-users"></i>Customers</div><div class="st-val">${t.customers.toLocaleString()}</div></div>
+    </div>
+    <p class="faint biz-note"><i class="fa-solid fa-circle-info"></i> Sales and profit are worked out from <a href="#biz-prices">your selling prices</a> below. Change them to match what you really charge.</p>
+    <div class="biz-grid">
+      <div class="card pad">
+        <div class="card-head"><h3>Sales by day</h3><span class="mono muted" style="font-size:.85rem">${fmt(t.paid)}</span></div>
+        ${t.orders ? `<div class="chart biz-chart">${r.daily.map(d => `<div class="col"><div class="bar ${d.paid ? '' : 'zero'}" style="height:${d.paid ? Math.max(6, d.paid / maxDay * 100) : 3}%" data-v="${fmt(d.paid)} · +${fmt(d.profit)}"></div><span class="lbl">${r.daily.length > 10 ? new Date(d.date).getDate() : new Date(d.date + 'T12:00:00').toLocaleDateString('en-NG', { weekday: 'short' })}</span></div>`).join('')}</div>`
+          : emptyState('fa-chart-column', 'No sales in this period', 'Buy data or airtime for your customers and your figures show up here.', '<button class="btn btn-primary btn-sm" data-go="app/data">Buy data</button>')}
+        ${r.services.length ? `<div class="biz-svcs">${r.services.map(s => `<div class="biz-svc">${svcIcon(s.service, 'txn-ic xs')}<span>${esc(SVC[s.service]?.label || s.service)}<small>${s.orders} order${s.orders === 1 ? '' : 's'}</small></span><b class="mono">${fmt(s.paid)}</b><b class="mono pos">+${fmt(s.profit)}</b></div>`).join('')}</div>` : ''}
+      </div>
+      <div class="card pad">
+        <div class="card-head" id="bizCust"><h3>Top customers</h3><span class="pill neutral">${t.customers}</span></div>
+        ${r.customers.length ? `<div class="biz-list">${r.customers.map((c, i) => `<div class="biz-row"><span class="biz-rank">${i + 1}</span><span class="biz-who"><b>${esc(custName(c))}</b><small>${c.label ? esc(c.number) + ' · ' : c.kind === 'meter' ? 'Meter · ' : c.kind === 'iuc' ? 'Smartcard · ' : ''}${c.orders} order${c.orders === 1 ? '' : 's'} · last ${esc(timeAgo(c.lastAt))}</small></span>
+          <span class="biz-amt"><b class="mono">${fmt(c.paid)}</b><small class="pos">+${fmt(c.profit)}</small></span>
+          <span class="biz-acts">${c.kind !== 'betting' ? `<button class="icon-btn" data-name-kind="${esc(c.kind)}" data-name-num="${esc(c.number)}" data-name-cur="${esc(c.label || '')}" title="Give this customer a name" aria-label="Give this customer a name"><i class="fa-solid fa-pen"></i></button>` : ''}<button class="icon-btn" data-go="${esc(bizBuyLink(c))}" title="Buy for this customer" aria-label="Buy for this customer"><i class="fa-solid fa-bolt"></i></button>${c.kind === 'phone' ? `<a class="icon-btn" target="_blank" rel="noopener" href="https://wa.me/${waNumber(c.number)}" title="Chat on WhatsApp" aria-label="Chat on WhatsApp"><i class="fa-brands fa-whatsapp"></i></a>` : ''}</span></div>`).join('')}</div>
+          <p class="faint" style="font-size:.78rem;margin-top:.7rem">Tip: tap <i class="fa-solid fa-pen"></i> to give a customer a name. It shows here and in your saved numbers when you buy.</p>`
+          : emptyState('fa-address-book', 'No customers yet', 'The numbers you buy for show up here, with what they spend.')}
+      </div>
+    </div>
+    ${r.followUps.length ? `<div class="card pad" style="margin-top:1.2rem">
+      <div class="card-head"><h3><i class="fa-solid fa-bell" style="color:#F97316"></i> Customers to follow up</h3><span class="faint" style="font-size:.82rem">They used to buy regularly</span></div>
+      <div class="biz-list">${r.followUps.map(f => { const msg = `Hello${f.label ? ' ' + f.label : ''}, it’s been ${f.daysAgo} days since your last top-up. Do you need data or airtime today? I can send it in seconds. 😊`; return `<div class="biz-row"><span class="biz-rank"><i class="fa-regular fa-clock"></i></span>
+        <span class="biz-who"><b>${esc(f.label || f.number)}</b><small>${f.orders} orders · last ${f.daysAgo} days ago · ${esc(f.lastTitle)}</small></span>
+        <span class="biz-acts"><a class="btn btn-soft btn-sm" target="_blank" rel="noopener" href="https://wa.me/${waNumber(f.number)}?text=${encodeURIComponent(msg)}"><i class="fa-brands fa-whatsapp"></i> Remind</a></span></div>`; }).join('')}</div></div>` : ''}
+    <div class="biz-grid" style="margin-top:1.2rem">
+      <form class="card pad" id="bizPrices" novalidate>
+        <div class="card-head"><h3 id="biz-prices"><i class="fa-solid fa-tags" style="color:var(--brand)"></i> Your selling prices</h3></div>
+        <p class="muted" style="font-size:.85rem;margin-top:-.3rem">What you add when you sell to your customers. Used for your profit figures and your price list.</p>
+        ${BIZ_RULE_SVCS.map(([k, label, hint]) => `<div class="biz-rule"><span><b>${label}</b><small>${hint}</small></span>
+          <div class="input-group"><input class="input mono" name="${k}" inputmode="decimal" value="${esc(String(r.prices[k].value))}"><select class="select input" name="${k}_kind" style="max-width:5.5rem"><option value="fixed" ${r.prices[k].kind === 'fixed' ? 'selected' : ''}>₦</option><option value="percent" ${r.prices[k].kind === 'percent' ? 'selected' : ''}>%</option></select></div><div class="err" data-err="${k}"></div></div>`).join('')}
+        <button class="btn btn-primary" type="submit">Save prices</button>
+      </form>
+      <div class="card pad">
+        <div class="card-head"><h3><i class="fa-brands fa-whatsapp" style="color:#25D366"></i> Your data price list</h3></div>
+        <p class="muted" style="font-size:.85rem;margin-top:-.3rem">Your prices for every plan, ready to share with customers.</p>
+        <div class="seg" id="plNet">${NET_KEYS.map((n, i) => `<button type="button" data-net="${esc(n)}" class="${i === 0 ? 'active' : ''}">${esc(n)}</button>`).join('')}</div>
+        <div id="plBody">${loadingView()}</div>
+        <div class="biz-share"><a class="btn btn-primary" id="plWa" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i> Share on WhatsApp</a><button class="btn btn-outline" id="plCopy" type="button"><i class="fa-regular fa-copy"></i> Copy</button></div>
+      </div>
+    </div>`;
+  $('#bizCsv').addEventListener('click', () => downloadFile('/api/business/report.csv?days=' + days));
+  $('#bizCust').parentElement.addEventListener('click', e => {
+    const b = e.target.closest('[data-name-num]'); if (!b) return;
+    const box = openModal(`<h3>Customer name</h3><p class="m-sub">${esc(b.dataset.nameNum)}</p>
+      <form id="cnForm" novalidate><div class="field"><input class="input" name="name" maxlength="40" placeholder="e.g. Mama Ngozi" value="${esc(b.dataset.nameCur)}" autofocus><div class="err"></div></div>
+      <div class="row2"><button class="btn btn-outline" type="button" data-close>Cancel</button><button class="btn btn-primary" type="submit">Save</button></div></form>`);
+    const f2 = $('#cnForm', box);
+    f2.addEventListener('submit', async ev => {
+      ev.preventDefault(); clearErrors(f2);
+      try { await api('/business/customer-name', { method: 'PUT', body: { kind: b.dataset.nameKind, number: b.dataset.nameNum, name: f2.elements.name.value } }); closeModal(); toast('Saved.'); render(); }
+      catch (err) { fieldError(f2, 'name', err.message); }
+    });
+  });
+  // selling prices
+  const f = $('#bizPrices');
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); $$('[data-err]', f).forEach(x => { x.textContent = ''; });
+    const body = Object.fromEntries(BIZ_RULE_SVCS.map(([k]) => [k, { kind: f.elements[k + '_kind'].value, value: f.elements[k].value }]));
+    const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+    try { await api('/business/prices', { method: 'PUT', body }); toast('Prices saved.'); render(); }
+    catch (err) { setBusy(btn, false); const box = err.field && $(`[data-err="${err.field}"]`, f); if (box) box.textContent = err.message; else toast(err.message, 'error'); }
+  });
+  // price list
+  let list = null, net = NET_KEYS[0];
+  const text = () => {
+    const plans = list.plans.filter(p => p.network === net);
+    const types = [...new Set(plans.map(p => p.type))];
+    return `*${me.name} · ${net} data prices* 📶\n` + types.map(ty => `\n*${ty}*\n` + plans.filter(p => p.type === ty).map(p => `${p.size} (${p.validity}): ₦${p.sell.toLocaleString('en-NG')}`).join('\n')).join('\n')
+      + `\n\nSend your number and the plan you want. Delivered in seconds ✅`;
+  };
+  const drawList = () => {
+    const plans = list.plans.filter(p => p.network === net);
+    $('#plBody').innerHTML = plans.length ? `<div class="pl-table">${plans.map(p => `<div class="pl-row"><span>${esc(p.size)} <small>${esc(p.type)} · ${esc(p.validity)}</small></span><span class="mono faint" title="You pay">${Number.isInteger(p.pay) ? fmt(p.pay) : fmt2(p.pay)}</span><b class="mono">${fmt(p.sell)}</b></div>`).join('')}</div>
+      <div class="pl-key faint"><span>Plan</span><span>You pay</span><span>You sell</span></div>` : emptyState('fa-wifi', 'No plans', `There are no active ${net} plans right now.`);
+    $('#plWa').href = `https://wa.me/?text=${encodeURIComponent(text())}`;
+  };
+  $('#plNet').addEventListener('click', e => { const b = e.target.closest('[data-net]'); if (!b || !list) return; net = b.dataset.net; $$('#plNet button').forEach(x => x.classList.toggle('active', x === b)); drawList(); });
+  $('#plCopy').addEventListener('click', () => list && copyText(text(), 'Price list copied. Paste it in WhatsApp or anywhere.'));
+  try { list = await api('/business/price-list'); if (!isStale()) drawList(); } catch (err) { if (!isStale()) $('#plBody').innerHTML = `<p class="faint">${esc(err.message)}</p>`; }
+}
+
 /* ---------- Today's deals ---------- */
 const DEALS = { list: [], at: 0 };
 const DEAL_SVCS = ['data', 'airtime', 'electricity', 'cable', 'exam'];
