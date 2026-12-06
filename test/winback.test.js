@@ -22,8 +22,9 @@ let server, base, root;
 after(() => { server.close(); console.log = realLog; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows */ } });
 function client() {
   let cookie = '';
-  return async (p, { method = 'GET', body } = {}) => {
-    const res = await fetch(base + p, { method, headers: { 'X-MT-Client': 'web', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  return async (p, { method = 'GET', body, type } = {}) => {
+    const raw = !!type; // type = send body as-is with this Content-Type (e.g. an image)
+    const res = await fetch((p.startsWith('http') ? '' : base) + p, { method, headers: { 'X-MT-Client': 'web', ...(body ? { 'Content-Type': type || 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? (raw ? body : JSON.stringify(body)) : undefined });
     const set = res.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
     let data = null; try { data = await res.json(); } catch { /* empty */ }
     return { status: res.status, data };
@@ -208,4 +209,27 @@ test('the owner can change the wording, and edit one customer’s email before a
   assert.equal((await owner('/admin/reminders/send', { method: 'POST', body: { ids: [b.id] } })).data.sent, 1);
   assert.match(mailsTo('bola@wb.test').join('\n'), /Subject: Bola, your first top-up/, 'the other kind keeps its own wording');
   assert.equal((await owner('/admin/reminders/templates')).data.templates.buyer.subject, wording.subject, 'a one-off edit doesn’t change the saved wording');
+});
+
+test('the owner can change the poster picture, and go back to the family picture', async () => {
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(400, 7)]);
+  // Before: our family illustration
+  let r = await fetch(root + '/poster-picture', { redirect: 'manual' });
+  assert.equal(r.status, 302); assert.equal(r.headers.get('location'), '/images/poster-family.svg');
+  assert.equal((await ada('/bootstrap')).data.config.poster.picture, null, 'the app knows it is ours');
+  // Only admins, only real pictures
+  assert.equal((await ada('/admin/poster-picture', { method: 'PUT', body: png, type: 'image/png' })).status, 403);
+  assert.equal((await owner('/admin/poster-picture', { method: 'PUT', body: Buffer.from('<svg onload=alert(1)>'.padEnd(300)), type: 'image/png' })).data.field, 'picture');
+  assert.equal((await owner('/admin/poster-picture', { method: 'PUT', body: Buffer.from('x'.repeat(300)), type: 'image/svg+xml' })).data.field, 'picture');
+  assert.equal((await owner('/admin/poster-picture', { method: 'PUT', body: Buffer.concat([png, Buffer.alloc(2.1 * 1024 * 1024)]), type: 'image/png' })).status, 413, 'over 2 MB');
+  // Upload
+  const up = await owner('/admin/poster-picture', { method: 'PUT', body: png, type: 'image/png' });
+  assert.equal(up.status, 200); assert.ok(up.data.picture);
+  assert.equal((await ada('/bootstrap')).data.config.poster.picture, up.data.picture, 'the app loads the new one');
+  r = await fetch(root + '/poster-picture');
+  assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/png');
+  assert.equal(Buffer.from(await r.arrayBuffer()).length, png.length);
+  // Back to ours
+  assert.equal((await owner('/admin/poster-picture', { method: 'DELETE' })).data.picture, null);
+  assert.equal((await fetch(root + '/poster-picture', { redirect: 'manual' })).status, 302);
 });

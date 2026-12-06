@@ -147,6 +147,7 @@ function validatePoster(p) {
   };
   text('headline', 80, 'headline'); text('subheading', 140, 'sub-heading'); text('offer', 160, 'offer'); text('note', 120, 'extra line');
   if ('showPrices' in p) out.showPrices = p.showPrices !== false;
+  if ('showPicture' in p) out.showPicture = p.showPicture !== false;
   if ('theme' in p) { if (!POSTER_THEMES.includes(p.theme)) throw bad('Choose a colour.', 'poster.theme'); out.theme = p.theme; }
   if ('services' in p) {
     if (!Array.isArray(p.services) || p.services.length > 8) throw bad('Up to 8 services.', 'poster.services');

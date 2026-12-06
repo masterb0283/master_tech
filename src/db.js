@@ -207,6 +207,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS cable_packages (
 )`);
 addColumn('users', 'rewards_kobo', 'INTEGER NOT NULL DEFAULT 0 CHECK (rewards_kobo >= 0)');
 addColumn('users', 'tier', `TEXT NOT NULL DEFAULT 'customer'`); // customer | agent
+// The shop's own pictures (e.g. 'poster': the picture on the printable poster). Kept in the database so they survive redeploys.
+db.exec(`CREATE TABLE IF NOT EXISTS site_images (
+  key        TEXT PRIMARY KEY,
+  mime       TEXT NOT NULL,
+  data       BLOB NOT NULL,
+  updated_at TEXT NOT NULL
+)`);
 db.exec(`CREATE TABLE IF NOT EXISTS avatars (
   user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   mime       TEXT NOT NULL,

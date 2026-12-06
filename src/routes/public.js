@@ -2,7 +2,7 @@ import { Router } from 'express';
 import QRCode from 'qrcode';
 import { HttpError } from '../util.js';
 import config from '../config.js';
-import { all } from '../db.js';
+import { all, get } from '../db.js';
 import { NETWORKS, PLAN_TYPES, DISCOS, CABLE, EXAMS } from '../catalog.js';
 import { optionalAuth } from '../security.js';
 import { publicUser } from '../ledger.js';
@@ -42,7 +42,7 @@ export function publicConfig(user = null) {
     brand: config.brand, demoMode: config.demoMode, demoTopup: config.demoMode && config.provider === 'mock', provider: config.provider, support: config.support,
     fees: { ...config.fees, airtimeDiscount: airtimeDiscount(user), electricityFee: toNaira(electricityFeeKobo(user)) },
     services: config.services, maintenance: config.maintenance, signupsOpen: config.signupsOpen,
-    poster: config.poster,
+    poster: { ...config.poster, picture: get(`SELECT updated_at FROM site_images WHERE key = 'poster'`)?.updated_at || null }, // null = our family picture
     withdraw: { enabled: config.withdraw.enabled, fee: config.withdraw.fee, holdHours: config.withdraw.holdHours },
     announcement: config.announcement, requireEmailVerification: config.requireEmailVerification,
     assistant: assistantAvailable(),

@@ -1,6 +1,6 @@
 // Admin API. Every route needs an unlocked admin session (see security.requireAdmin),
 // and every change is written to the audit log.
-import { Router } from 'express';
+import express, { Router } from 'express';
 import config from '../config.js';
 import { get, all, run, tx, seedPlans } from '../db.js';
 import { requireAdmin, requireOwner, isOwner, destroyAllSessions, rateLimit } from '../security.js';
@@ -153,6 +153,27 @@ router.post('/telegram/test', requireOwner, async (req, res) => {
   res.json({ ok: true });
 });
 router.delete('/telegram', requireOwner, (req, res) => { unlinkTelegram(); audit(req, 'telegram.unlink'); res.json({ telegram: publicTelegram() }); });
+
+/* ---------------- Poster picture: the owner's own photo instead of our family illustration ----------------
+   Sent as the raw image (the app shrinks it first). Only real JPEG/PNG/WebP files up to 2 MB. */
+const PIC_MAGIC = { 'image/jpeg': [0xff, 0xd8, 0xff], 'image/png': [0x89, 0x50, 0x4e, 0x47], 'image/webp': [0x52, 0x49, 0x46, 0x46] };
+router.put('/poster-picture', express.raw({ type: Object.keys(PIC_MAGIC), limit: '2mb' }), (req, res) => {
+  const mime = String(req.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  const buf = Buffer.isBuffer(req.body) ? req.body : null;
+  if (!PIC_MAGIC[mime] || !buf) throw bad('Choose a JPG, PNG or WebP picture.', 'picture');
+  if (buf.length < 200) throw bad('That picture is empty or damaged.', 'picture');
+  if (!PIC_MAGIC[mime].every((b, i) => buf[i] === b) || (mime === 'image/webp' && buf.subarray(8, 12).toString('latin1') !== 'WEBP')) throw bad('That file isn’t a valid picture.', 'picture');
+  const at = now();
+  run(`INSERT INTO site_images (key, mime, data, updated_at) VALUES ('poster', ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET mime = excluded.mime, data = excluded.data, updated_at = excluded.updated_at`, mime, buf, at);
+  audit(req, 'poster.picture', null, { bytes: buf.length });
+  res.json({ picture: at });
+});
+router.delete('/poster-picture', (req, res) => {
+  run(`DELETE FROM site_images WHERE key = 'poster'`);
+  audit(req, 'poster.picture.reset');
+  res.json({ picture: null });
+});
 
 /* ---------------- Reminder emails waiting for approval (src/winback.js) ---------------- */
 router.get('/reminders', (_req, res) => res.json({

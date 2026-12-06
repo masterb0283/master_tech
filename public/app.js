@@ -1001,6 +1001,30 @@ function avatarHTML(u, cls = '', style = '') {
   return `<span class="avatar ${cls}" style="${style}">${esc(initials(u?.name || '?'))}</span>`;
 }
 /** Shrinks a chosen photo to a square JPEG (cropped to the centre) so it uploads fast. Resolves to a data: URL. */
+/** The poster picture, made no bigger than 1000px (sharp enough to print), as JPEG, or WebP/PNG to keep a see-through background. */
+function posterPicture(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !/^image\/(jpeg|png|webp)$/.test(file.type)) return reject(new Error('Please choose a JPG, PNG or WebP picture.'));
+    if (file.size > 20 * 1024 * 1024) return reject(new Error('That picture is too large (over 20 MB).'));
+    const reader = new FileReader(), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1000 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
+      const clear = file.type !== 'image/jpeg';
+      const tryType = (type, q) => new Promise(r => c.toBlob(b => r(b && b.type === type ? b : null), type, q));
+      (async () => {
+        let b = clear ? (await tryType('image/webp', 0.9)) || (await tryType('image/png')) : await tryType('image/jpeg', 0.88);
+        if (b && b.size > 1.9 * 1024 * 1024) b = await tryType('image/jpeg', 0.8); // too big: give up the see-through background
+        b ? resolve(b) : reject(new Error('Couldn’t read that picture. Try another one.'));
+      })();
+    };
+    img.onerror = () => reject(new Error('Couldn’t read that picture. Try another one.'));
+    reader.onload = () => { img.src = reader.result; };
+    reader.onerror = () => reject(new Error('Couldn’t read that picture. Try another one.'));
+    reader.readAsDataURL(file);
+  });
+}
 function squarePhoto(file, size = 320) {
   return new Promise((resolve, reject) => {
     if (!file || !/^image\//.test(file.type)) return reject(new Error('Please choose a photo (JPG or PNG).'));
@@ -4298,7 +4322,7 @@ function printQrPoster({ refCode = null, back = 'admin/settings', overrides = nu
     CFG.sellAirtime?.enabled ? ['💸', 'Airtime to cash'] : ['🖨️', 'Recharge cards']];
   const services = (P.services?.length ? P.services.map(([t]) => ['', esc(t)]) : autoServices).slice(0, 6);
   const benefits = (P.benefits?.length ? P.benefits.map(esc) : ['Delivered in seconds, 24/7', 'Failed order? Instant refund', 'Real people on WhatsApp']).slice(0, 3);
-  const familyImg = `${origin}/images/poster-family.svg`;
+  const familyImg = P.showPicture === false ? '' : `${origin}/poster-picture?v=${encodeURIComponent(P.picture || 'family')}`;
   const showPrices = P.showPrices !== false && oneGb.length;
   // Admin's own headline; "{price}" is replaced by the cheapest 1GB price.
   const headline = P.headline ? esc(P.headline).replace('{price}', cheapest ? `<span>${naira(cheapest)}</span>` : '')
@@ -4356,9 +4380,9 @@ function printQrPoster({ refCode = null, back = 'admin/settings', overrides = nu
 <div class="wrap"><div class="poster">
   <div class="top">
     <div class="logo"><i><svg viewBox="0 0 24 24" width="20" height="20"><path fill="${accent}" d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg></i><span>${logoTxt}</span></div>
-    <div class="hero" id="hero">
+    <div class="hero${familyImg ? '' : ' nofam'}" id="hero">
       <div class="copy"><h1>${headline}</h1><p>${subheading}</p></div>
-      <img class="fam" id="fam" src="${familyImg}" alt="">
+      ${familyImg ? `<img class="fam" id="fam" src="${familyImg}" alt="">` : ''}
     </div>
     ${showPrices ? `<div class="prices">${oneGb.map(x => `<div class="price"><img src="${origin}/images/networks/${x.img}" alt="${x.n}"><div><b>${naira(x.price)}</b><small>1GB ${x.n}</small></div></div>`).join('')}</div>` : '<div style="height:6mm"></div>'}
   </div>
@@ -4380,7 +4404,7 @@ function printQrPoster({ refCode = null, back = 'admin/settings', overrides = nu
   w.document.close();
   const fam = w.document.getElementById('fam');
   const noFam = () => { fam.remove(); w.document.getElementById('hero').classList.add('nofam'); };
-  if (fam.complete && !fam.naturalWidth) noFam(); else fam.addEventListener('error', noFam);
+  if (fam) { if (fam.complete && !fam.naturalWidth) noFam(); else fam.addEventListener('error', noFam); }
   w.document.getElementById('printNow').addEventListener('click', () => w.print());
   // Back: close the poster tab. Where that isn't allowed (some phones and installed apps), go back to the app instead.
   w.document.getElementById('goBack').addEventListener('click', () => {
@@ -4399,6 +4423,16 @@ function posterEditor() {
       <div class="field"><label>Headline</label><input class="input" name="headline" maxlength="80" value="${esc(P.headline || '')}" placeholder="1GB data from {price}"><div class="hint">Type <b>{price}</b> to show your cheapest 1GB price.</div><div class="err"></div></div>
       <div class="field"><label>Sub-heading</label><input class="input" name="subheading" maxlength="140" value="${esc(P.subheading || '')}" placeholder="Data, airtime and bills for the whole family, in seconds."><div class="err"></div></div>
       <label class="check"><input type="checkbox" name="showPrices" ${P.showPrices !== false ? 'checked' : ''}> Show the 1GB price for each network</label>
+      <div class="field" style="margin-top:.8rem"><label>Picture</label>
+        <div style="display:flex;gap:.9rem;align-items:center;flex-wrap:wrap">
+          <img id="pstPic" src="/poster-picture?v=${encodeURIComponent(P.picture || 'family')}" alt="Poster picture" style="width:96px;height:96px;object-fit:contain;border-radius:12px;background:linear-gradient(150deg,#1B1146,#5B34F0)">
+          <div style="display:flex;flex-direction:column;gap:.45rem;align-items:flex-start">
+            <label class="btn btn-soft btn-sm" style="cursor:pointer" id="pstPicLbl"><i class="fa-solid fa-image"></i> Upload picture<input type="file" id="pstPicFile" accept="image/jpeg,image/png,image/webp" hidden></label>
+            <button type="button" class="btn btn-ghost btn-sm" id="pstPicReset" ${P.picture ? '' : 'hidden'}>Use our family picture</button>
+            <label class="check" style="margin:0"><input type="checkbox" name="showPicture" ${P.showPicture !== false ? 'checked' : ''}> Show a picture on the poster</label>
+          </div>
+        </div>
+        <div class="hint">A square picture works best. A PNG with a see-through background looks great on the coloured top.</div><div class="err" id="pstPicErr"></div></div>
       <div class="field"><label>Colour</label><div class="seg" id="pstTheme">${Object.entries(POSTER_THEME_NAMES).map(([k, l]) => `<button type="button" data-theme-pick="${k}" class="${(P.theme || 'purple') === k ? 'active' : ''}"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${POSTER_THEMES[k][2]};margin-right:.35rem"></span>${l}</button>`).join('')}</div></div>
       <div class="field"><label>Services (up to 6, short names)</label><div class="row2">${svc.map(([t], i) => `<input class="input" data-svc-t="${i}" maxlength="22" value="${esc(t)}" placeholder="${i === 0 ? 'e.g. 📶 Data' : ''}" style="margin-bottom:.4rem">`).join('')}</div><div class="hint">Leave all empty to list your services automatically.</div></div>
       <div class="field"><label>Why choose us (up to 3, short)</label>${ben.map((b, i) => `<input class="input" data-ben="${i}" maxlength="34" value="${esc(b)}" style="margin-bottom:.4rem" placeholder="${i === 0 ? 'e.g. Instant, automatic delivery' : ''}">`).join('')}</div>
@@ -4410,12 +4444,29 @@ function posterEditor() {
   let theme = P.theme || 'purple';
   $('#pstTheme', box).addEventListener('click', e => { const b = e.target.closest('[data-theme-pick]'); if (!b) return; theme = b.dataset.themePick; $$('#pstTheme button', box).forEach(x => x.classList.toggle('active', x === b)); });
   const values = () => ({
-    headline: f.elements.headline.value.trim(), subheading: f.elements.subheading.value.trim(), showPrices: f.elements.showPrices.checked, theme,
+    headline: f.elements.headline.value.trim(), subheading: f.elements.subheading.value.trim(), showPrices: f.elements.showPrices.checked, showPicture: f.elements.showPicture.checked, theme,
     services: [...Array(6).keys()].map(i => [$(`[data-svc-t="${i}"]`, box).value.trim(), '']).filter(([t]) => t),
     benefits: [...Array(3).keys()].map(i => $(`[data-ben="${i}"]`, box).value.trim()).filter(Boolean),
     offer: f.elements.offer.value.trim(), note: f.elements.note.value.trim(),
   });
-  $('#pstPreview', box).addEventListener('click', () => printQrPoster({ overrides: values() }));
+  $('#pstPreview', box).addEventListener('click', () => printQrPoster({ overrides: { ...values(), picture: CFG.poster?.picture || null } }));
+  // Picture: saved straight away (it isn't part of the Save button), shrunk on the phone first.
+  const picDone = async picture => { await refreshConfig(); $('#pstPic', box).src = `/poster-picture?v=${encodeURIComponent(picture || 'family')}`; $('#pstPicReset', box).hidden = !picture; $('#pstPicErr', box).textContent = ''; };
+  $('#pstPicFile', box).addEventListener('change', async e => {
+    const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
+    const lbl = $('#pstPicLbl', box); lbl.style.opacity = '.55'; lbl.style.pointerEvents = 'none';
+    try {
+      const blob = await posterPicture(file);
+      const res = await fetch('/api/admin/poster-picture', { method: 'PUT', credentials: 'same-origin', headers: { 'X-MT-Client': 'web', 'Content-Type': blob.type }, body: blob });
+      const d = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(d?.error || (res.status === 413 ? 'That picture is too large.' : 'Upload failed. Please try again.'));
+      await picDone(d.picture); f.elements.showPicture.checked = true; toast('Picture updated. It’s on your poster now.');
+    } catch (err) { $('#pstPicErr', box).textContent = err.message; }
+    lbl.style.opacity = ''; lbl.style.pointerEvents = '';
+  });
+  $('#pstPicReset', box).addEventListener('click', async () => {
+    try { await api('/admin/poster-picture', { method: 'DELETE' }); await picDone(null); toast('Back to our family picture.'); } catch (err) { toast(err.message, 'error'); }
+  });
   $('#pstReset', box).addEventListener('click', async () => {
     if (!await confirmDialog({ title: 'Use automatic wording?', message: 'Your custom poster text and colour will be removed.', okText: 'Reset' })) return;
     try { await api('/admin/settings/reset', { method: 'POST', body: { keys: ['poster'] } }); await refreshConfig(); toast('Poster reset to automatic wording.'); }

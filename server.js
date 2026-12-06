@@ -124,6 +124,12 @@ app.use(unsubscribeRoutes); // /unsubscribe?t=… from reminder emails
 app.get('/help', (req, res) => { helpView(req, 'help'); sendHelp(res, helpIndexPage()); });
 app.get('/help/:slug', (req, res) => { const html = helpArticlePage(req.params.slug); if (html) helpView(req, `help/${req.params.slug}`); return html ? sendHelp(res, html) : sendHelp(res, helpIndexPage(), 404); });
 // Price pages (src/seoPages.js): /mtn-data-plans, /buy-airtime, … with today's live prices.
+// The poster picture: the owner's upload, or our family illustration.
+app.get('/poster-picture', (_req, res) => {
+  const img = get(`SELECT mime, data FROM site_images WHERE key = 'poster'`);
+  if (!img) return res.redirect(302, '/images/poster-family.svg');
+  res.set({ 'Content-Type': img.mime, 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff' }).send(Buffer.from(img.data));
+});
 app.get('/:slug', (req, res, next) => {
   if (req.params.slug === `${indexNowKey()}.txt`) return res.type('text/plain').send(indexNowKey()); // proves to Bing we own the site
   const html = seoPage(req.params.slug);

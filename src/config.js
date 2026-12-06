@@ -81,7 +81,7 @@ const config = {
   signupsOpen: true,
   announcement: '',
   // Printable poster (Admin › Settings › Website QR code › Customise). Empty text = written automatically.
-  poster: { headline: '', subheading: '', showPrices: true, services: [], benefits: [], offer: '', note: '', theme: 'purple' },
+  poster: { headline: '', subheading: '', showPrices: true, showPicture: true, services: [], benefits: [], offer: '', note: '', theme: 'purple' },
   // Airtime to cash: the SIMs that receive customers' airtime, and what share of its value is paid out.
   sellAirtime: {
     enabled: true,
