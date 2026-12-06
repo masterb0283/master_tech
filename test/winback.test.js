@@ -187,7 +187,7 @@ test('the owner can change the wording, and edit one customer’s email before a
   const badSave = await owner('/admin/reminders/templates', { method: 'PUT', body: { templates: { buyer: { subject: 'Hi', message: 'Short' }, newbie: t.templates.newbie } } });
   assert.equal(badSave.status, 400); assert.equal(badSave.data.field, 'subject');
   // Sample of the new wording, then save it
-  const wording = { subject: '{name}, we miss you at {brand}', message: 'Hello {name}, your wallet has {balance}. Come back soon!' };
+  const wording = { subject: '{Name}, we miss you at { brand }', message: 'Hello {name}, your wallet has {BALANCE}. Come back soon!' };
   const sample = (await owner('/admin/reminders/templates/preview', { method: 'POST', body: { kind: 'buyer', ...wording } })).data;
   assert.equal(sample.subject, 'Ada, we miss you at Master VTU');
   assert.match(sample.html, /your wallet has ₦1,500/);

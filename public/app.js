@@ -1390,9 +1390,16 @@ function showReceipt(t, fresh = false) {
     const b = ev.currentTarget; b.disabled = true;
     try {
       const blob = await receiptImage(t, { fresh, owner, rows, note, head });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fileName;
-      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
-      toast('Receipt saved as a picture.');
+      // iPhone/iPad (especially the home-screen app) ignore downloads: open the share sheet, where "Save Image" puts it in Photos.
+      const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const file = new File([blob], fileName, { type: 'image/png' });
+      if (ios && navigator.canShare?.({ files: [file] })) {
+        try { await navigator.share({ files: [file] }); } catch (err) { if (err?.name !== 'AbortError') throw err; }
+      } else {
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fileName;
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
+        toast('Receipt saved as a picture.');
+      }
     } catch (err) { toast('Couldn’t save the picture: ' + err.message, 'error'); }
     b.disabled = false;
   });
@@ -1482,7 +1489,7 @@ async function receiptImage(t, { owner = true, rows = [], note = '', head = ['',
   let y = TY + 24; const ix = TX + 22;
   if (logo) { g.save(); rr(ix, y, 56, 56, 14); g.clip(); g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(NET_STYLE[net].color.replace(/var\((--[\w-]+)\)/, '$1')).trim() || '#eee'; g.fillRect(ix, y, 56, 56); g.drawImage(logo, ix, y, 56, 56); g.restore(); }
   else { const sc = (SVC[t.service] || SVC.admin || {}).color || '#4F2BD9'; rr(ix, y, 56, 56, 14); g.fillStyle = sc; g.fill(); const emo = { electricity: '💡', cable: '📺', exam: '🎓', airtime: '📱', data: '📶', betting: '⚽', recharge: '🖨️', funding: '💳', withdrawal: '🏦', transfer: '💸', referral: '🎁', cashback: '🎁' }[t.service]; g.textAlign = 'center'; if (emo) { g.font = `28px ${FONT}`; g.fillText(emo, ix + 28, y + 30); } else { g.fillStyle = '#fff'; g.font = font(900, 22); g.fillText((t.title || '?').trim()[0].toUpperCase(), ix + 28, y + 29); } }
-  g.textAlign = 'left'; g.fillStyle = '#4A5261'; g.fillText(fit(t.title, TW - 110, 700, 14), ix + 70, y + 16);
+  g.textAlign = 'left'; g.fillStyle = '#4A5261'; g.fillText(fit(t.title || '', TW - 110, 700, 14), ix + 70, y + 16);
   g.fillStyle = t.status === 'failed' ? '#98A2B3' : credit ? '#079455' : '#0B0D12'; g.font = font(900, 27, true);
   const amt = `${credit ? '+' : '−'}${fmt2(t.total)}`; g.fillText(fit(amt, TW - 110, 900, 27, true), ix + 70, y + 42);
   if (t.status === 'failed') { const aw = g.measureText(amt).width; g.fillRect(ix + 70, y + 42, aw, 2); }
@@ -2403,7 +2410,9 @@ function reminderReview(p, id) {
       if (custom) await api(`/admin/reminders/${encodeURIComponent(id)}/preview`, { method: 'POST', body: custom }); // checks the wording first
       const r = await api('/admin/reminders/send', { method: 'POST', body: { ids: [id], ...(custom ? { custom } : {}) } });
       closeModal();
-      if (r.error) toast(`The email service refused it: ${r.error}`, 'error'); else toast(r.mailLive ? 'Approved and sent.' : 'Approved (email isn’t set up, so it was printed in the server log).');
+      if (r.error) toast(`The email service refused it: ${r.error}`, 'error');
+      else if (!r.sent) toast('Nothing sent: this customer was already reminded, bought again or turned reminders off.');
+      else toast(r.mailLive ? 'Approved and sent.' : 'Approved (email isn’t set up, so it was printed in the server log).');
       render();
     } catch (err) { showErr(err); setBusy(btn, false); }
   });

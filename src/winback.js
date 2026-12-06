@@ -80,7 +80,8 @@ export function saveTemplates(t) {
 }
 const naira = n => '₦' + Number(n).toLocaleString('en-NG', { maximumFractionDigits: 2 });
 /** {name} {balance} {brand} in the wording become the customer's own details. */
-const fill = (text, u) => String(text).replace(/\{(name|balance|brand)\}/g, (_, k) => (k === 'name' ? firstName(u) : k === 'brand' ? config.brand : naira((u.wallet_kobo || 0) / 100)));
+// {Name}, { name } and {NAME} all work: easy to mistype on a phone.
+const fill = (text, u) => String(text).replace(/\{\s*(name|balance|brand)\s*\}/gi, (_, k) => { k = k.toLowerCase(); return k === 'name' ? firstName(u) : k === 'brand' ? config.brand : naira((u.wallet_kobo || 0) / 100); });
 
 /**
  * Sends the reminders that are due. The 10-minute timer calls it with no options: it sends only when approval is off,
