@@ -273,7 +273,7 @@ async function render() {
         await (pages[parts[1] || ''] || pageDashboard)(params, isStale);
         if (!isStale() && BUY_SERVICES.includes(parts[1])) serviceStatusBanner(parts[1]);
         if (!isStale() && DEAL_SVCS.includes(parts[1])) dealStrip(parts[1], isStale).catch(() => {});
-        if (!isStale() && !parts[1]) fillDashDeals(isStale).catch(() => {});
+        if (!isStale() && !parts[1]) { bindCheckin(); fillDashDeals(isStale).catch(() => {}); }
       }
     } catch (err) {
       if (!isStale() && err.code !== 'AUTH') $('#appMain').innerHTML = errorView(err, location.hash.slice(1));
@@ -1255,6 +1255,11 @@ async function checkout(order) {
     if (liveDeals(order.service).length) { try { deal = (await api('/deal/check', { method: 'POST', body: { service: order.service, ...order.payload } })).deal; } catch { deal = null; } }
   }
   const total = round2(order.amount + (order.fee || 0) - (deal?.discount || 0));
+  // Check-in points the customer can use on this order (the server works out the cap).
+  let ptsOffer = null;
+  if (DEAL_SVCS.includes(order.service) && (me.points || 0) > 0) {
+    try { ptsOffer = (await api('/points/check', { method: 'POST', body: { service: order.service, ...order.payload } })).points; } catch { ptsOffer = null; }
+  }
   if (me.wallet < total) return insufficientModal(total, order);
   if (!me.hasPin) { const ok = await createPinFlow(); if (!ok) return; }
   const s = SVC[order.service];
@@ -1268,6 +1273,7 @@ async function checkout(order) {
     </div>
     ${['data', 'airtime', 'cable', 'electricity'].includes(order.service) ? `<div class="repeat-row"><i class="fa-solid fa-rotate"></i><span>Repeat automatically</span><select class="select input" id="coRepeat"><option value="">No</option><option value="weekly">Every week</option><option value="monthly">Every month</option></select></div>` : ''}
     ${deal ? '' : '<div class="promo-box" id="promoBox"><button type="button" class="promo-link" id="promoOpen"><i class="fa-solid fa-tag"></i> Have a promo code?</button></div>'}
+    ${ptsOffer ? `<label class="pts-row"><input type="checkbox" id="coPts"><span><i class="fa-solid fa-fire" style="color:#F97316"></i> Use ${ptsOffer.points} point${ptsOffer.points === 1 ? '' : 's'}</span><b class="mono">−${fmt2(ptsOffer.discount)}</b></label>` : ''}
     <div class="total-row"><span>Total</span><strong id="coTotal">${fmt2(total)}</strong></div>
     <div class="after-note">Balance after: <span class="mono" id="coAfter">${fmt2(me.wallet - total)}</span></div>
     <form id="payForm" novalidate>
@@ -1281,8 +1287,9 @@ async function checkout(order) {
   // Promo code: preview the discount, then send the code with the order (the server re-checks it).
   let promo = null;
   const showTotals = () => {
-    const t = round2(total - (promo?.discount || 0));
-    $('#coTotal', box).innerHTML = promo ? `<s class="faint" style="font-weight:600;margin-right:.4rem">${fmt2(total)}</s>${fmt2(t)}` : fmt2(t);
+    const usePts = !!$('#coPts', box)?.checked;
+    const t = round2(total - (promo?.discount || 0) - (usePts ? ptsOffer.discount : 0));
+    $('#coTotal', box).innerHTML = promo || usePts ? `<s class="faint" style="font-weight:600;margin-right:.4rem">${fmt2(total)}</s>${fmt2(t)}` : fmt2(t);
     $('#coAfter', box).textContent = fmt2(me.wallet - t);
     $('#coPay', box).innerHTML = `<i class="fa-solid fa-lock"></i> Pay ${fmt2(t)}`;
   };
@@ -1303,6 +1310,7 @@ async function checkout(order) {
     $('#promoApply', box).addEventListener('click', apply);
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
   });
+  $('#coPts', box)?.addEventListener('change', showTotals);
   pinInput.addEventListener('input', () => { if (pinInput.value.length === 4) form.requestSubmit(); });
   form.addEventListener('submit', async e => {
     e.preventDefault(); if (busy) return; clearErrors(form);
@@ -1314,7 +1322,7 @@ async function checkout(order) {
     $('.modal-x', box).hidden = true;
     try {
       const repeat = $('#coRepeat', box)?.value || '';
-      const r = await api('/purchase', { method: 'POST', body: { ...order.payload, service: order.service, pin, ...(promo ? { promo: promo.code } : {}), ...(deal ? { dealId: deal.id } : {}), ...(repeat ? { repeat } : {}) } });
+      const r = await api('/purchase', { method: 'POST', body: { ...order.payload, service: order.service, pin, ...(promo ? { promo: promo.code } : {}), ...(deal ? { dealId: deal.id } : {}), ...($('#coPts', box)?.checked ? { usePoints: true } : {}), ...(repeat ? { repeat } : {}) } });
       me = r.user; refreshChrome();
       if (r.schedule) setTimeout(() => toast(`Auto top-up set: this will repeat ${r.schedule.every === 'weekly' ? 'every week' : 'every month'}. Manage it in Auto top-ups.`), 600);
       if (r.scheduleError) setTimeout(() => toast(r.scheduleError, 'error'), 600);
@@ -1642,6 +1650,7 @@ async function pageDashboard(_params, isStale) {
           </div>
         </div>
         <div class="quick">${quick}</div>
+        ${checkinCard(d.checkin)}
         ${giftCard()}
         ${again.length ? `<div class="card pad-sm"><div class="card-head" style="padding:.3rem .5rem 0;margin-bottom:.6rem"><h3>Buy again</h3><span class="faint" style="font-size:.8rem">One tap to repeat</span></div>
           <div class="again-row">${again.map(t => `<button class="again" data-go="${esc(t.again)}">${svcIcon(t.service, 'txn-ic xs')}<span>${esc(t.title)}</span><i class="fa-solid fa-rotate-right"></i></button>`).join('')}</div></div>` : ''}
@@ -1656,6 +1665,9 @@ async function pageDashboard(_params, isStale) {
           <div class="card stat" style="--c:var(--brand)"><div class="st-lbl"><i class="fa-solid fa-receipt"></i>Orders this month</div><div class="st-val">${d.monthOrders}</div></div>
           <div class="card stat" style="--c:var(--success)"><div class="st-lbl"><i class="fa-solid fa-arrow-down"></i>Total funded</div><div class="st-val">${fmt(d.totalFunded)}</div></div>
         </div>
+        ${d.monthByService?.length ? `<div class="card pad spend-card"><div class="card-head"><h3>This month</h3><span class="mono muted" style="font-size:.85rem">${fmt(d.monthSpent)}</span></div>
+          ${d.monthByService.map(s => { const top = d.monthByService[0].total || 1; return `<div class="sp-row">${svcIcon(s.service, 'txn-ic xs')}<span class="sp-name">${esc(SVC[s.service]?.label || s.service)}<small>${s.orders} order${s.orders === 1 ? '' : 's'}</small></span><span class="sp-bar"><i style="width:${Math.max(4, s.total / top * 100)}%;background:${SVC[s.service]?.color || 'var(--brand)'}"></i></span><b class="mono">${fmt(s.total)}</b></div>`; }).join('')}
+          ${d.monthSaved > 0 ? `<div class="sp-saved"><i class="fa-solid fa-piggy-bank"></i><span>You saved <b>${fmt2(d.monthSaved)}</b> with ${esc(CFG.brand || 'Master VTU')} this month</span></div>` : ''}</div>` : ''}
         <div class="card pad-sm">
           <div class="card-head" style="padding:.3rem .5rem 0"><h3>Recent activity</h3>${d.recent.length ? '<button class="btn btn-ghost btn-sm" data-go="app/history">See all <i class="fa-solid fa-chevron-right"></i></button>' : ''}</div>
           <div class="txn-list">${d.recent.length ? d.recent.map(t => txnRow(t)).join('') : emptyState('fa-receipt', 'No transactions yet', 'Your purchases and top-ups will show up here.', '<button class="btn btn-primary btn-sm" data-go="app/data">Buy data</button>')}</div>
@@ -3504,6 +3516,34 @@ async function pageSupport(_params, isStale) {
   $('#newTicket').addEventListener('click', () => reportProblem());
 }
 
+/* ---------- Admin: daily check-in settings ---------- */
+async function adminCheckin(isStale) {
+  const { settings: s, stats: st } = await api('/admin/checkin');
+  if (isStale()) return;
+  $('#ckAdmin').innerHTML = `<form class="card pad" id="ckForm" novalidate style="margin-bottom:1.2rem">
+    <div class="card-head"><h3><i class="fa-solid fa-calendar-check" style="color:#F97316"></i> Daily check-in points</h3>
+      <label class="check" style="margin:0"><input type="checkbox" name="enabled" ${s.enabled ? 'checked' : ''}> On</label></div>
+    <p class="muted" style="font-size:.85rem;margin-top:-.3rem">Customers tap once a day to collect points, and use them at checkout for a small discount. Today: <b>${st.today}</b> checked in · this week: <b>${st.week}</b> customers · customers hold <b>${st.heldPoints.toLocaleString()}</b> points (${fmt2(st.heldWorth)}) · used this month: ${fmt2(st.usedWorth)}</p>
+    <div class="label">Points for each day of the streak</div>
+    <div class="ck-ladder">${s.ladder.map((p, i) => `<div class="field"><label>Day ${i + 1}</label><input class="input mono" name="day${i + 1}" data-digits value="${p}"><div class="err"></div></div>`).join('')}</div>
+    <div class="row2"><div class="field"><label>One point is worth (₦)</label><input class="input mono" name="pointValue" inputmode="decimal" value="${s.pointValue}"><div class="err"></div></div>
+      <div class="field"><label>Only for customers who bought in the last (days)</label><input class="input mono" name="needPurchaseDays" data-digits value="${s.needPurchaseDays}"><div class="err"></div></div></div>
+    <div class="row2"><div class="field"><label>Most off one order (% of the price)</label><input class="input mono" name="maxPct" data-digits value="${s.maxPct}"><div class="err"></div></div>
+      <div class="field"><label>Most off one order (₦)</label><input class="input mono" name="maxNaira" data-digits value="${s.maxNaira}"><div class="err"></div></div></div>
+    <button class="btn btn-primary" type="submit">Save check-in settings</button>
+    <p class="faint" style="font-size:.78rem;margin-top:.6rem">With the standard settings a customer who checks in every day collects 18 points (₦18) a week, and it only costs you when they buy. Points never take a price below your ClubKonnect cost.</p>
+  </form>`;
+  const f = $('#ckForm');
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(f);
+    const el = f.elements;
+    const body = { enabled: el.enabled.checked, ladder: [1, 2, 3, 4, 5, 6, 7].map(i => el['day' + i].value), pointValue: el.pointValue.value, maxPct: el.maxPct.value, maxNaira: el.maxNaira.value, needPurchaseDays: el.needPurchaseDays.value };
+    const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+    try { await api('/admin/checkin', { method: 'PUT', body }); toast('Check-in settings saved.'); adminCheckin(isStale); }
+    catch (err) { setBusy(btn, false); if (err.field && el[err.field]) fieldError(f, err.field, err.message); else toast(err.message, 'error'); }
+  });
+}
+
 /* ---------- Admin: today's deals ---------- */
 async function adminDeals(isStale) {
   const { deals } = await api('/admin/deals');
@@ -3517,6 +3557,7 @@ async function adminDeals(isStale) {
   const when = v => (v ? new Date(v).toLocaleString('en-NG', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
   const state = d => (!d.active ? ['neutral', 'Off'] : d.live ? ['success', 'Live'] : new Date(d.endsAt) < new Date() ? ['neutral', 'Ended'] : ['pending', 'Coming']);
   $('#adminBody').innerHTML = `
+    <div id="ckAdmin"></div>
     <div class="adm-grid">
       <form class="card pad" id="dealForm" novalidate>
         <div class="card-head"><h3><i class="fa-solid fa-fire" style="color:#F97316"></i> New deal</h3></div>
@@ -3542,6 +3583,7 @@ async function adminDeals(isStale) {
           <div class="ticket-actions">${d.active && new Date(d.endsAt) > new Date() && !d.notifiedAt ? `<button class="btn btn-soft btn-sm" data-notify="${esc(d.id)}"><i class="fa-solid fa-bell"></i> Tell customers</button>` : ''}<button class="btn btn-ghost btn-sm" data-toggle="${esc(d.id)}" data-on="${d.active ? 0 : 1}">${d.active ? 'Switch off' : 'Switch on'}</button><button class="btn btn-ghost btn-sm" data-copy-deal="${esc(d.id)}"><i class="fa-regular fa-copy"></i> Run again</button></div></div>`; }).join('')}</div>`
           : emptyState('fa-fire', 'No deals yet', 'Create one on the left, e.g. MTN 1GB for ₦50 less from 6pm to 9pm.')}</div>
     </div>`;
+  adminCheckin(isStale).catch(err => { if (!isStale()) $('#ckAdmin').innerHTML = `<p class="faint">${esc(err.message)}</p>`; });
   const f = $('#dealForm'), el = f.elements;
   const fillTargets = () => {
     const svc = el.service.value;
@@ -4246,6 +4288,40 @@ async function pageBusiness(params, isStale) {
   $('#plNet').addEventListener('click', e => { const b = e.target.closest('[data-net]'); if (!b || !list) return; net = b.dataset.net; $$('#plNet button').forEach(x => x.classList.toggle('active', x === b)); drawList(); });
   $('#plCopy').addEventListener('click', () => list && copyText(text(), 'Price list copied. Paste it in WhatsApp or anywhere.'));
   try { list = await api('/business/price-list'); if (!isStale()) drawList(); } catch (err) { if (!isStale()) $('#plBody').innerHTML = `<p class="faint">${esc(err.message)}</p>`; }
+}
+
+/* ---------- Daily check-in (dashboard card) ---------- */
+function checkinCard(c) {
+  if (!c?.enabled) return '';
+  const cur = c.dayInWeek - 1; // index of today's square
+  const days = c.ladder.map((p, i) => {
+    const done = c.checkedToday ? i <= cur : i < cur && c.streak > 0;
+    const today = i === cur;
+    return `<div class="ck-day ${done ? 'done' : ''} ${today ? 'today' : ''} ${i === 6 ? 'big' : ''}"><span>${i === 6 ? '<i class="fa-solid fa-gift"></i>' : 'Day ' + (i + 1)}</span><b>${done ? '<i class="fa-solid fa-check"></i>' : '+' + p}</b></div>`;
+  }).join('');
+  const btn = !c.eligible ? `<button class="btn btn-soft btn-sm" data-go="app/data">Buy to start</button>`
+    : c.checkedToday ? '<button class="btn btn-soft btn-sm" disabled><i class="fa-solid fa-check"></i> Done today</button>'
+    : `<button class="btn btn-primary btn-sm ck-go" id="ckBtn"><i class="fa-solid fa-hand-pointer"></i> Check in · +${c.nextPoints}</button>`;
+  return `<div class="card pad-sm ck-card" id="ckCard">
+    <div class="ck-head"><div><h3><i class="fa-solid fa-fire" style="color:#F97316"></i> Daily check-in</h3>
+      <p>${c.streak ? `<b>${c.streak}-day streak</b> · ` : ''}<b>${c.points.toLocaleString()} point${c.points === 1 ? '' : 's'}</b>${c.points ? ` = ${fmt2(c.worth)} off` : ''}</p></div>${btn}</div>
+    <div class="ck-days">${days}</div>
+    <p class="ck-note">${!c.eligible ? `Buy anything (data, airtime or a bill) to start collecting points every day.`
+      : c.checkedToday ? `Come back tomorrow for <b>+${c.nextPoints}</b>. Don’t break your streak!`
+      : 'Tap every day. Day 3 and day 7 give extra.'} Use points at checkout for up to ${c.maxPct}% off an order${c.maxNaira ? ` (max ${fmt(c.maxNaira)})` : ''}.</p>
+  </div>`;
+}
+function bindCheckin() {
+  $('#ckBtn')?.addEventListener('click', async e => {
+    const b = e.currentTarget; setBusy(b, true, '');
+    try {
+      const r = await api('/checkin', { method: 'POST' });
+      me = r.user; refreshChrome();
+      $('#ckCard').outerHTML = checkinCard(r);
+      $('#ckCard').classList.add('ck-pop');
+      toast(`+${r.earned} point${r.earned === 1 ? '' : 's'}! ${r.streak > 1 ? `🔥 ${r.streak}-day streak` : 'See you tomorrow'}`);
+    } catch (err) { setBusy(b, false); toast(err.message, 'error'); }
+  });
 }
 
 /* ---------- Today's deals ---------- */

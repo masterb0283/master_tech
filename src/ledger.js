@@ -12,7 +12,7 @@ export function publicUser(u) {
     id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, status: u.status,
     wallet: toNaira(u.wallet_kobo), referralCode: u.referral_code, accountNumber: u.account_number,
     hasPin: !!u.pin_hash, createdAt: u.created_at, emailVerified: !!u.email_verified_at,
-    tier: u.tier || 'customer', rewards: toNaira(u.rewards_kobo || 0), gift: giftStatus(u), emailReceipts: u.email_receipts !== 0, emailReminders: u.email_reminders !== 0,
+    tier: u.tier || 'customer', rewards: toNaira(u.rewards_kobo || 0), points: u.points || 0, gift: giftStatus(u), emailReceipts: u.email_receipts !== 0, emailReminders: u.email_reminders !== 0,
     unread: get('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL', u.id).n,
     avatar: u.avatar_at ? `/api/avatar/${u.id}?v=${encodeURIComponent(u.avatar_at)}` : null,
     beneficiaries: all('SELECT id, kind, number, network, provider, extra, label FROM beneficiaries WHERE user_id = ? ORDER BY created_at DESC', u.id),

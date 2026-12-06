@@ -9,6 +9,7 @@ import { startFunding, confirmPayment } from '../paystack.js';
 const PURCHASES = SERVICES.map(s => "'" + s + "'").join(','); // real purchases (not top-ups, reserves or adjustments)
 import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, newId, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
+import { checkinStatus, doCheckin, pointsSavedKobo } from '../checkin.js';
 import { inbox, unreadCount, pushConfigured, publicVapidKey, sendPush } from '../inbox.js';
 
 const router = Router();
@@ -141,13 +142,30 @@ router.get('/dashboard', (req, res) => {
     return { date: d.toISOString(), total: toNaira(total) };
   });
   const month = debits.filter(t => new Date(t.created_at) >= monthStart);
+  // Where the money went this month, and what Master VTU saved them (discounts, deals, promos, points, cashback).
+  const mStart = monthStart.toISOString();
+  const bySvc = all(`SELECT service, COUNT(*) AS n, SUM(total_kobo) AS s FROM transactions WHERE user_id = ? AND direction = 'debit' AND status = 'success' AND service IN (${PURCHASES}) AND created_at >= ? GROUP BY service ORDER BY s DESC`, uid, mStart);
+  const airtimeSaved = all(`SELECT total_kobo, fields FROM transactions WHERE user_id = ? AND service = 'airtime' AND direction = 'debit' AND status = 'success' AND created_at >= ?`, uid, mStart)
+    .reduce((s, t) => { try { const v = Number(String(JSON.parse(t.fields).find(([k]) => k === 'Airtime value')?.[1] || '').replace(/[^\d.]/g, '')); return s + (v ? Math.max(0, Math.round(v * 100) - t.total_kobo) : 0); } catch { return s; } }, 0);
+  const okUse = table => get(`SELECT COALESCE(SUM(u.discount_kobo),0) AS s FROM ${table} u JOIN transactions t ON t.id = u.txn_id WHERE u.user_id = ? AND t.status = 'success' AND u.created_at >= ?`, uid, mStart).s;
+  const cashback = get(`SELECT COALESCE(SUM(amount_kobo),0) AS s FROM rewards_ledger WHERE user_id = ? AND kind = 'cashback' AND created_at >= ?`, uid, mStart).s;
+  const savedKobo = airtimeSaved + okUse('deal_uses') + okUse('promo_uses') + pointsSavedKobo(uid, mStart) + cashback;
   const funded = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND service = 'funding'`, uid).s;
   const recent = all('SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 6', uid).map(t => publicTxn(t));
   res.json({
     user: publicUser(getUser(uid)), chart, recent,
     monthSpent: toNaira(month.reduce((s, t) => s + t.total_kobo, 0)), monthOrders: month.length, totalFunded: toNaira(funded),
+    monthByService: bySvc.map(r => ({ service: r.service, orders: r.n, total: toNaira(r.s) })), monthSaved: toNaira(Math.max(0, savedKobo)),
+    checkin: checkinStatus(req.user),
     savings: savingsSummary(uid),
   });
+});
+
+/* ---------------- Daily check-in ---------------- */
+router.get('/checkin', (req, res) => res.json(checkinStatus(req.user)));
+router.post('/checkin', requireVerified, (req, res) => {
+  const r = doCheckin(req.user);
+  res.json({ ...r, user: publicUser(getUser(req.user.id)) });
 });
 
 /* ---------------- Transactions ---------------- */

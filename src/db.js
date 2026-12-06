@@ -492,6 +492,21 @@ addColumn('users', 'email_reminders', 'INTEGER NOT NULL DEFAULT 1'); // 0 = cust
 addColumn('users', 'winback_at', 'TEXT');   // when the last reminder was sent
 addColumn('users', 'unsub_token', 'TEXT');  // secret in the unsubscribe link
 addColumn('users', 'biz_prices', 'TEXT'); // My Business: the agent's selling-price rules (JSON)
+// Daily check-in points (see src/checkin.js)
+addColumn('users', 'points', 'INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0)');
+addColumn('users', 'streak', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('users', 'last_checkin', 'TEXT'); // Nigeria date (YYYY-MM-DD) of the last check-in
+db.exec(`CREATE TABLE IF NOT EXISTS points_ledger (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  kind       TEXT NOT NULL CHECK (kind IN ('checkin','spend','return','adjust')),
+  points     INTEGER NOT NULL,
+  day        TEXT,
+  txn_id     TEXT,
+  created_at TEXT NOT NULL
+)`);
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_points_checkin_day ON points_ledger(user_id, day) WHERE kind = 'checkin'`);
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_points_txn ON points_ledger(txn_id, kind) WHERE txn_id IS NOT NULL`);
 
 const cache = new Map();
 const stmt = sql => {

@@ -1218,3 +1218,35 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
   .biz-rule{ grid-template-columns:minmax(0, 1fr); }
   .pl-row, .pl-key{ grid-template-columns:minmax(0, 1fr) 4.6rem 4.6rem; padding:.5rem .6rem; }
 }
+
+/* Daily check-in */
+.ck-card{ padding:1rem 1.1rem; border:1.5px solid color-mix(in srgb, #F97316 30%, var(--border)); }
+.ck-head{ display:flex; justify-content:space-between; align-items:flex-start; gap:.8rem; }
+.ck-head h3{ font-size:1rem; margin:0 0 .15rem; }
+.ck-head p{ margin:0; font-size:.82rem; color:var(--text-2); }
+.ck-days{ display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:.35rem; margin:.85rem 0 .6rem; }
+.ck-day{ display:flex; flex-direction:column; align-items:center; gap:.15rem; padding:.45rem .1rem; border-radius:12px; background:var(--surface-2, #F1F5F9); border:1.5px solid transparent; font-size:.68rem; color:var(--text-3); text-align:center; }
+.ck-day b{ font-size:.85rem; color:var(--text); font-family:var(--mono); }
+.ck-day.big{ background:linear-gradient(160deg, #FFF1E7, #FFE4D6); color:#C2410C; }
+.ck-day.big b{ color:#C2410C; }
+.ck-day.done{ background:color-mix(in srgb, var(--success) 14%, var(--surface)); color:var(--success); }
+.ck-day.done b{ color:var(--success); }
+.ck-day.today{ border-color:#F97316; }
+.ck-note{ font-size:.76rem; color:var(--text-3); margin:0; }
+.ck-go{ background:linear-gradient(90deg, #F97316, #EF4444); border:0; }
+.ck-pop{ animation:ckPop .5s ease; }
+@keyframes ckPop{ 0%{ transform:scale(1); } 40%{ transform:scale(1.03); } 100%{ transform:scale(1); } }
+.ck-ladder{ display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:.5rem; }
+.ck-ladder .field label{ font-size:.74rem; }
+.pts-row{ display:flex; align-items:center; gap:.6rem; padding:.7rem .85rem; margin:.4rem 0 .6rem; border-radius:var(--r); background:#FFF7ED; border:1px solid #FED7AA; cursor:pointer; font-size:.9rem; }
+.pts-row span{ flex:1; }
+.pts-row b{ color:var(--success); }
+[data-theme="dark"] .pts-row, [data-theme="dark"] .ck-day.big{ background:color-mix(in srgb, #F97316 14%, var(--surface)); border-color:color-mix(in srgb, #F97316 35%, transparent); }
+/* This month's spending */
+.spend-card .sp-row{ display:grid; grid-template-columns:auto minmax(0, 6.5rem) minmax(0, 1fr) auto; gap:.65rem; align-items:center; padding:.35rem 0; font-size:.86rem; }
+.sp-name small{ display:block; font-size:.72rem; color:var(--text-3); }
+.sp-bar{ height:8px; border-radius:99px; background:var(--surface-2, #F1F5F9); overflow:hidden; }
+.sp-bar i{ display:block; height:100%; border-radius:99px; }
+.sp-saved{ display:flex; gap:.6rem; align-items:center; margin-top:.8rem; padding:.7rem .85rem; border-radius:var(--r); background:color-mix(in srgb, var(--success) 10%, var(--surface)); color:var(--text); font-size:.86rem; }
+.sp-saved i{ color:var(--success); font-size:1.1rem; }
+@media (max-width:560px){ .ck-ladder{ grid-template-columns:repeat(4, minmax(0, 1fr)); } .ck-day{ font-size:.6rem; } }

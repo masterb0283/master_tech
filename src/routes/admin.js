@@ -29,6 +29,7 @@ import { publicTelegram, startLink, finishLink, updateTelegram, unlinkTelegram, 
 import { inbox } from '../inbox.js';
 import { listPromos, savePromo, cleanCode } from '../promos.js';
 import { listDeals, saveDeal, setDealActive, notifyDeal } from '../deals.js';
+import { getCheckinSettings, saveCheckinSettings, checkinStats, returnPointsForTxn } from '../checkin.js';
 import { adminWithdrawalRoutes } from './withdraw.js';
 import { analyticsReport } from '../analytics.js';
 
@@ -92,6 +93,12 @@ router.delete('/reviews/:id', (req, res) => {
 /* ---------------- Today's deals ---------------- */
 const dealTargets = () => ({ data: Object.keys(NETWORKS), airtime: Object.keys(NETWORKS), electricity: DISCOS.map(d => d.id), cable: Object.keys(CABLE), exam: EXAMS.map(e => e.id) });
 router.get('/deals', (_req, res) => res.json({ deals: listDeals() }));
+router.get('/checkin', (_req, res) => res.json({ settings: getCheckinSettings(), stats: checkinStats() }));
+router.put('/checkin', (req, res) => {
+  const settings = saveCheckinSettings(req.body || {});
+  audit(req, 'checkin.settings', 'checkin', settings);
+  res.json({ settings, stats: checkinStats() });
+});
 router.post('/deals', (req, res) => {
   const id = saveDeal(req.body || {}, { targets: dealTargets() });
   audit(req, 'deal.save', id, req.body || {});
@@ -655,6 +662,7 @@ router.post('/transactions/:id/refund', (req, res) => {
     if (t.direction !== 'debit' || !['success', 'pending'].includes(t.status) || !SERVICES.includes(t.service)) throw new HttpError(400, 'Only successful or pending purchases can be refunded.');
     run(`UPDATE transactions SET status = ? WHERE id = ?`, t.status === 'pending' ? 'failed' : 'refunded', t.id);
     reverseForTxn(t.id); // take back cashback / referral commission earned on this order
+    returnPointsForTxn(t.id); // give back check-in points used on it
     const id = creditWallet(t.user_id, t.total_kobo, { service: 'refund', title: `Refund · ${t.title}`, fields: [['Original ref', t.ref], ['By', req.user.name]] });
     return { id, t };
   });

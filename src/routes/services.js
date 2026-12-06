@@ -14,6 +14,7 @@ import { notify } from '../notify.js';
 import { tgAlert } from '../telegram.js';
 import { promoDiscount, recordPromoUse } from '../promos.js';
 import { findDeal, recordDealUse } from '../deals.js';
+import { pointsDiscount, spendPoints, returnPointsForTxn } from '../checkin.js';
 import { REPEATABLE, createSchedule, listSchedules } from '../schedules.js';
 import { BULK_MAX, parseNumbers, createJob, processJobs, publicJob } from '../bulk.js';
 
@@ -253,6 +254,12 @@ export async function performPurchase(user, b, { pinChecked = false, quiet = fal
     order.amountKobo -= promo.discountKobo;
     order.fields = [...order.fields, ['Promo', `${promo.code} (−₦${toNaira(promo.discountKobo).toLocaleString()})`]];
   }
+  // Check-in points: the customer chose to use them (single purchases only; capped, and never below cost + ₦1).
+  const pts = deals && b.usePoints ? pointsDiscount(user, { amountKobo: order.amountKobo, feeKobo: order.feeKobo, costKobo: order.costKobo ?? null }) : null;
+  if (pts) {
+    order.amountKobo -= pts.discountKobo;
+    order.fields = [...order.fields, ['Points', `${pts.points} point${pts.points === 1 ? '' : 's'} (−₦${toNaira(pts.discountKobo).toLocaleString()})`]];
+  }
   if (!pinChecked) await checkPin(user, b.pin);
 
   const userId = user.id;
@@ -271,6 +278,7 @@ export async function performPurchase(user, b, { pinChecked = false, quiet = fal
     });
     if (id && promo) recordPromoUse(promo.code, userId, id, promo.discountKobo);
     if (id && deal) recordDealUse(deal.id, userId, id, deal.discountKobo);
+    if (id && pts) spendPoints(userId, id, pts.points);
     return id;
   });
   if (!txnId) {
@@ -308,6 +316,7 @@ export async function performPurchase(user, b, { pinChecked = false, quiet = fal
       const t = getTxn(txnId);
       const fields = [...JSON.parse(t.fields), ['Note', 'Amount refunded to your wallet']];
       run(`UPDATE transactions SET status = 'failed', fields = ?, balance_after_kobo = balance_before_kobo WHERE id = ?`, JSON.stringify(fields), txnId);
+      returnPointsForTxn(txnId);
     });
     notify(userId, 'orderRefunded', { title: order.title, amount: toNaira(total), ref, balance: toNaira(getUser(userId).wallet_kobo) });
     return { status: 502, body: {
@@ -389,9 +398,8 @@ router.delete('/schedules/:id', (req, res) => {
   res.json({ schedules: listSchedules(req.user.id) });
 });
 
-/** Preview today's deal at checkout. Same pricing as the order builders, without the meter/smartcard lookups. */
-router.post('/deal/check', verifyLimit, (req, res) => {
-  const b = req.body || {}, user = req.user;
+/** The order's price for checkout previews: same pricing as the order builders, without the meter/smartcard lookups. */
+function quoteFor(user, b) {
   let q = null;
   if (b.service === 'data') {
     const plan = get('SELECT * FROM plans WHERE id = ? AND active = 1', String(b.planId || ''));
@@ -409,8 +417,21 @@ router.post('/deal/check', verifyLimit, (req, res) => {
     const exam = EXAMS.find(x => x.id === b.exam), quantity = parseInt(b.quantity, 10) || 1;
     if (exam) q = { target: exam.id, amountKobo: agentPrice(user, 'exam', toKobo(exam.price), (config.examCosts?.[exam.id] || 0) * 100 || null) * quantity, costKobo: config.examCosts?.[exam.id] ? toKobo(config.examCosts[exam.id]) * quantity : null };
   }
-  const d = q ? findDeal({ userId: user.id, service: b.service, ...q }) : null;
+  return q;
+}
+/** Preview today's deal at checkout. */
+router.post('/deal/check', verifyLimit, (req, res) => {
+  const b = req.body || {}, q = quoteFor(req.user, b);
+  const d = q ? findDeal({ userId: req.user.id, service: b.service, ...q }) : null;
   res.json({ deal: d ? { id: d.id, title: d.title, discount: toNaira(d.discountKobo) } : null });
+});
+/** Preview how many check-in points this order can use (after any deal). */
+router.post('/points/check', verifyLimit, (req, res) => {
+  const b = req.body || {}, q = quoteFor(req.user, b);
+  if (!q) return res.json({ points: null });
+  const d = findDeal({ userId: req.user.id, service: b.service, ...q });
+  const p = pointsDiscount(req.user, { amountKobo: q.amountKobo - (d?.discountKobo || 0), feeKobo: q.feeKobo || 0, costKobo: q.costKobo ?? null });
+  res.json({ points: p ? { points: p.points, discount: toNaira(p.discountKobo) } : null });
 });
 
 /** Preview a promo code at checkout: { code, service, amount (₦, before fees) }. */
