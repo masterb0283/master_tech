@@ -1455,8 +1455,10 @@ async function receiptImage(t, { owner = true, rows = [], note = '', head = ['',
   // ---- header
   const grd = g.createRadialGradient(W / 2, PAD, 10, W / 2, PAD, 420); grd.addColorStop(0, COL[1]); grd.addColorStop(0.75, COL[0]); grd.addColorStop(1, COL[0]);
   rr(PAD, PAD, W - PAD * 2, HEAD_H, 24); g.fillStyle = grd; g.fill();
-  g.save(); rr(PAD, PAD, W - PAD * 2, HEAD_H, 24); g.clip(); g.fillStyle = 'rgba(255,255,255,.10)';
-  for (let y = PAD + 8; y < PAD + HEAD_H; y += 24) for (let x = PAD + 8 + ((y / 24) % 2) * 12; x < W - PAD; x += 24) { g.beginPath(); g.arc(x, y, 1.6, 0, 7); g.fill(); }
+  // "mastervtu.com" faintly across the header too
+  g.save(); rr(PAD, PAD, W - PAD * 2, HEAD_H, 24); g.clip();
+  g.translate(W / 2, PAD + HEAD_H / 2); g.rotate(-0.35); g.font = font(900, 17); g.fillStyle = 'rgba(255,255,255,.10)'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let yy = -HEAD_H; yy < HEAD_H; yy += 46) for (let xx = -W + (Math.round(yy / 46) % 2) * 85; xx < W; xx += 170) g.fillText('mastervtu.com', xx, yy);
   g.restore();
   // brand + RECEIPT pill
   rr(PAD + 18, PAD + 16, 26, 26, 7); g.fillStyle = '#fff'; g.fill();
