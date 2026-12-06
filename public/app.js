@@ -1642,11 +1642,10 @@ async function pageDashboard(_params, isStale) {
         <div class="wstack">
           <button class="wback" data-go="app/earn" title="Rewards and points">
             <span class="wb-ic"><i class="fa-solid fa-coins"></i></span>
-            <span class="wb-txt">${me.role === 'admin' ? 'Admin' : me.tier === 'agent' ? 'Agent' : 'Personal'} · ${hidden ? '••' : `${(me.points || 0).toLocaleString()} pts`}${me.rewards ? ` · ${hidden ? '₦ ••' : fmt2(me.rewards)} rewards` : ''}</span>
-            <span class="wb-id mono">•••• ${esc(String(me.accountNumber || '').slice(-4))}</span>
+            <span class="wb-txt">${hidden ? '••' : `${(me.points || 0).toLocaleString()} point${me.points === 1 ? '' : 's'}`}${me.rewards ? ` · ${hidden ? '₦ ••' : fmt2(me.rewards)} rewards` : ''}</span>
           </button>
           <div class="wallet wcard">
-            <div class="w-top"><span class="wc-logo"><i class="fa-solid fa-bolt"></i></span><span class="wc-num mono">•••• •••• ${esc(String(me.accountNumber || '').slice(-4))}</span></div>
+            <div class="w-top"><span class="wc-logo"><i class="fa-solid fa-bolt"></i></span><span class="pill" style="background:rgba(255,255,255,.18);color:#fff">${me.role === 'admin' ? 'Admin' : me.tier === 'agent' ? 'Agent' : 'Personal'}</span></div>
             <div class="w-lbl">Balance <button id="eyeBtn" aria-label="${hidden ? 'Show' : 'Hide'} balance"><i class="fa-solid ${hidden ? 'fa-eye-slash' : 'fa-eye'}"></i></button></div>
             <div class="w-amt">${hidden ? '₦ ••••••' : fmt2(me.wallet)}</div>
             ${me.gift?.locked ? `<button class="w-gift" data-go="app/referrals" title="Not part of your spendable balance yet. Invite friends to unlock it."><i class="fa-solid fa-gift"></i><span>Welcome bonus <strong class="mono">${hidden ? '₦ ••••' : fmt2(me.gift.amount || CFG.fees.welcomeBonus)}</strong></span><span class="w-gift-tag"><i class="fa-solid fa-lock"></i> ${me.gift.friends}/${me.gift.needed} friends</span></button>` : ''}
@@ -1660,7 +1659,7 @@ async function pageDashboard(_params, isStale) {
         <div class="card acts4">
           <button class="act" data-go="app/send"><span class="act-ic"><i class="fa-solid fa-arrow-up" style="transform:rotate(45deg)"></i></span>Send</button>
           <button class="act" data-loan><span class="act-ic"><i class="fa-solid fa-arrow-down" style="transform:rotate(45deg)"></i></span>Borrow</button>
-          <button class="act" data-go="${CFG.withdraw?.enabled ? 'app/withdraw' : 'app/history'}"><span class="act-ic"><i class="fa-solid ${CFG.withdraw?.enabled ? 'fa-building-columns' : 'fa-receipt'}"></i></span>${CFG.withdraw?.enabled ? 'Withdraw' : 'History'}</button>
+          <button class="act" data-go="app/history"><span class="act-ic"><i class="fa-solid fa-receipt"></i></span>History</button>
           <button class="act" data-go="app/services"><span class="act-ic"><i class="fa-solid fa-ellipsis"></i></span>More</button>
         </div>
         <div class="card quick-card"><div class="card-head"><h3>Services</h3><button class="btn btn-ghost btn-sm" data-go="app/services">View all</button></div><div class="quick">${quick}</div></div>
