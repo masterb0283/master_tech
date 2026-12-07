@@ -283,6 +283,7 @@ const I18N_ROWS = {
   'Log out': ['Log out', 'Jáde', 'Fita', 'Pụọ'],
   'Sign out': ['Sign out', 'Jáde', 'Fita', 'Pụọ'],
   'Language': ['Language', 'Èdè', 'Harshe', 'Asụsụ'],
+  'Switch account': ['Change account', 'Yí àkáǹtì padà', 'Canza asusu', 'Gbanwee akaụntụ'],
   'Save changes': ['Save am', 'Fi pamọ́', 'Ajiye', 'Chekwaa'],
   'Cancel': ['Cancel', 'Fagilé', 'Soke', 'Kagbuo'],
   'Continue': ['Continue', 'Tẹ̀síwájú', 'Ci gaba', 'Gaa n’ihu'],
@@ -940,7 +941,7 @@ function pageAuth(mode, params) {
   if (mode === 'login') body = `
     <h1>Welcome back</h1><p class="muted">Log in to your Master VTU wallet.</p>
     <form id="authForm" novalidate>
-      <div class="field"><label>Email or phone number</label><div class="input-wrap"><i class="fa-solid fa-user lead"></i><input class="input" name="id" placeholder="you@example.com or 080…" autocomplete="username"></div><div class="err"></div></div>
+      <div class="field"><label>Email or phone number</label><div class="input-wrap"><i class="fa-solid fa-user lead"></i><input class="input" name="id" placeholder="you@example.com or 080…" autocomplete="username" value="${esc(params?.get?.('as') || '')}"></div><div class="err"></div></div>
       <div class="field"><label style="display:flex;justify-content:space-between;">Password <a href="#forgot" style="font-weight:700">Forgot?</a></label>${pw('password', 'Your password', 'current-password')}<div class="err"></div></div>
       <button class="btn btn-primary btn-lg btn-block" type="submit">Log in</button>
       ${passkeysSupported() ? '<div class="or-line"><span>or</span></div><button class="btn btn-outline btn-lg btn-block" type="button" id="pkLogin"><i class="fa-solid fa-fingerprint"></i> Log in with fingerprint / Face ID</button>' : ''}
@@ -983,6 +984,7 @@ function pageAuth(mode, params) {
   applyTheme(document.documentElement.dataset.theme);
   const form = $('#authForm');
   form.elements[0]?.focus();
+  if (mode === 'login' && params?.get?.('as')) setTimeout(() => $('#authForm [name=password]')?.focus(), 80);
   $('#pkLogin')?.addEventListener('click', async e => {
     const b = e.currentTarget; setBusy(b, true, 'Waiting for your fingerprint…');
     try {
@@ -1068,6 +1070,43 @@ function pageAuth(mode, params) {
     }
   });
 }
+/* ---------------- Switch account ----------------
+   Remembers the accounts used on this phone (name and email only, never passwords or sessions).
+   Switching signs out of the current account and opens the login with the other account filled in. */
+const MAX_ACCOUNTS = 5;
+const savedAccounts = () => (pref.get('accounts', []) || []).filter(a => a && a.email);
+function rememberAccount(u) {
+  if (!u?.email) return;
+  const list = savedAccounts(), cur = list.find(a => a.email === u.email);
+  if (cur && cur.name === u.name && list[0] === cur) return;
+  pref.set('accounts', [{ email: u.email, name: u.name || u.email }, ...list.filter(a => a.email !== u.email)].slice(0, MAX_ACCOUNTS));
+}
+function forgetAccount(email) { pref.set('accounts', savedAccounts().filter(a => a.email !== email)); }
+async function switchToAccount(email) {
+  try { await api('/auth/logout', { method: 'POST', body: {} }); } catch { /* ignore */ }
+  try { sessionStorage.removeItem(aiStoreKey()); } catch { /* private mode */ }
+  if (AI.open) aiToggle(false);
+  me = null; TXN_CACHE.clear(); closeModal();
+  go(email ? 'login?as=' + encodeURIComponent(email) : 'login');
+}
+function switchAccountModal() {
+  rememberAccount(me);
+  const draw = () => {
+    const list = savedAccounts();
+    openModal(`<h3 style="margin-top:0">Switch account</h3><p class="muted" style="font-size:.88rem">Accounts used on this phone. You’ll confirm with your password or fingerprint.</p>
+      <div class="pf-list acct-list" data-no-i18n>${list.map(a => `<div class="pf-row acct-row">
+          ${avatarHTML(a.email === me.email ? me : { name: a.name }, 'acct-av')}
+          <button type="button" class="acct-pick" data-acct="${esc(a.email)}"><strong>${esc(a.name)}</strong><small>${esc(a.email)}</small></button>
+          ${a.email === me.email ? '<span class="pf-chip">Current</span>' : `<button type="button" class="icon-btn sm" data-forget="${esc(a.email)}" aria-label="Remove from this phone"><i class="fa-solid fa-xmark"></i></button>`}
+        </div>`).join('')}</div>
+      <button type="button" class="btn btn-outline btn-block" id="acctAdd" style="margin-top:1rem"><i class="fa-solid fa-plus"></i> Add another account</button>`);
+    $$('[data-acct]').forEach(b => b.addEventListener('click', () => { if (b.dataset.acct === me.email) closeModal(); else switchToAccount(b.dataset.acct); }));
+    $$('[data-forget]').forEach(b => b.addEventListener('click', () => { forgetAccount(b.dataset.forget); draw(); }));
+    $('#acctAdd').addEventListener('click', () => switchToAccount(''));
+  };
+  draw();
+}
+
 async function logout() {
   try { await api('/auth/logout', { method: 'POST', body: {} }); } catch { /* ignore */ }
   try { sessionStorage.removeItem(aiStoreKey()); } catch { /* private mode */ }
@@ -1092,6 +1131,7 @@ function goBack() {
 }
 function renderShell(parts) {
   noteRoute();
+  rememberAccount(me);
   const route = parts.slice(0, 2).join('/');
   const key = parts[0] === 'admin' ? 'admin' : (parts[1] || 'app');
   const title = parts[0] === 'admin' ? 'Admin' : (TITLES[key] || 'Dashboard');
@@ -3916,6 +3956,7 @@ function pageProfile() {
           ${row('fa-solid fa-lock', 'Change password', 'Signs you out of other devices', null, 'id="pfPw"')}
           ${row('fa-solid fa-shield-halved', 'Transaction PIN', me.hasPin ? 'Needed for every purchase' : '<span style="color:var(--danger)">Not set yet</span>', `<span class="pf-chip">${me.hasPin ? 'Change' : 'Set PIN'}</span>`, 'id="pinBtn"')}
           ${row('fa-solid fa-fingerprint', 'Fingerprint / Face ID', '<span id="pkSummary">Log in without typing your password</span>', null, 'id="pkManage"')}
+          ${row('fa-solid fa-users', 'Switch account', savedAccounts().length > 1 ? `${savedAccounts().length} accounts on this phone` : 'Use another account on this phone', null, 'id="pfSwitch"')}
           ${row('fa-regular fa-address-book', 'Saved beneficiaries', benefs.length ? `${benefs.length} saved number${benefs.length === 1 ? '' : 's'}` : 'Numbers you save at checkout', null, 'id="pfBenef"')}
         </div>
 
@@ -4004,6 +4045,7 @@ function pageProfile() {
   $('#pfBenef').addEventListener('click', openBenefs);
 
   $('#pfLang').addEventListener('click', languageModal);
+  $('#pfSwitch').addEventListener('click', switchAccountModal);
   $('#pfContact').addEventListener('click', () => {
     const tel = p => esc(String(p).replace(/\s/g, ''));
     openModal(`<h3 style="margin-top:0">Contact us</h3><p class="muted" style="font-size:.88rem">We reply fast on WhatsApp.</p>

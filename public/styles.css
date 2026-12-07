@@ -1379,3 +1379,10 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
   .ai-foot{ display:none; }
   body.ai-open{ overflow:hidden; }
 }
+
+/* Switch account */
+.acct-row{ cursor:default; }
+.acct-row .avatar.acct-av{ width:40px; height:40px; flex-shrink:0; font-size:.85rem; }
+.acct-pick{ flex:1; min-width:0; text-align:left; background:none; border:0; padding:0; font:inherit; color:inherit; cursor:pointer; }
+.acct-pick strong{ display:block; font-size:.95rem; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.acct-pick small{ display:block; color:var(--text-2); font-size:.8rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
