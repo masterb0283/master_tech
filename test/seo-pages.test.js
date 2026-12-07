@@ -51,10 +51,11 @@ test('the sitemap lists the price pages; the home page links to them and has a f
   assert.match(home, /"@type":"WebSite"/);
 });
 
-test('unknown addresses still open the app, not an error', async () => {
+test('unknown addresses still open the app, but answer 404 so search engines skip them', async () => {
   const { status, html } = await page('/some-random-page');
-  assert.equal(status, 200);
-  assert.match(html, /id="siteMain"/);
+  assert.equal(status, 404);
+  assert.match(html, /id="siteMain"/, 'the visitor still sees the site, not a blank error');
+  assert.equal((await page('/')).status, 200, 'the home page is a normal page');
   assert.equal((await page('/styles.css')).status, 200, 'files are not mistaken for price pages');
 });
 
