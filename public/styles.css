@@ -1350,3 +1350,17 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .pay-quick{ grid-template-columns:repeat(3, minmax(0, 1fr)); gap:.3rem; }
 .pay-quick .q-tile{ background:none; border:0; box-shadow:none; padding:.6rem .2rem; font-size:.8rem; font-weight:600; color:var(--text-2); }
 .pay-quick .q-tile i{ width:52px; height:52px; border-radius:50%; font-size:1.1rem; }
+
+/* Dashboard: customer ID beside the greeting; shorter balance card */
+.hello-top{ display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
+.hello-top h1{ min-width:0; }
+.hello-id{ display:inline-flex; align-items:center; gap:.35rem; padding:.35rem .7rem; border-radius:999px; background:var(--surface); border:1px solid var(--border); color:var(--text-2); font:inherit; font-size:.78rem; font-weight:600; cursor:pointer; white-space:nowrap; }
+.hello-id small{ font-size:.68rem; font-weight:800; color:var(--brand); letter-spacing:.04em; }
+.hello-id .mono{ color:var(--text); font-weight:700; }
+.hello-id i{ font-size:.75rem; }
+.wallet.wcard{ min-height:0; padding-bottom:3.2rem; }
+.wcard .w-amt{ margin-bottom:.4rem; }
+.lang-list .pf-row{ padding:.85rem .2rem; }
+
+/* Bottom bar: hidden labels must not push the icon off centre */
+@media (max-width:960px){ .bottom-nav button:not(.active){ gap:0; } }

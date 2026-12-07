@@ -214,6 +214,123 @@ const pref = {
   get(k, d) { try { const v = localStorage.getItem('mt:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('mt:' + k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
+
+/* ---------------- Language ----------------
+   The app is written in English. When the customer picks another language, the labels on the main screens
+   (menus, dashboard, profile, services, common buttons) are swapped for the words below as they appear.
+   Words not in the list stay in English. Order of each row: Pidgin, Yorùbá, Hausa, Igbo. */
+const LANGS = [
+  { code: 'en', name: 'English' },
+  { code: 'pcm', name: 'Pidgin' },
+  { code: 'yo', name: 'Yorùbá' },
+  { code: 'ha', name: 'Hausa' },
+  { code: 'ig', name: 'Igbo' },
+];
+const I18N_ROWS = {
+  'Dashboard': ['Dashboard', 'Ojú-ìwé àkọ́kọ́', 'Babban shafi', 'Ihu mbụ'],
+  'Home': ['Home', 'Ilé', 'Gida', 'Ụlọ'],
+  'History': ['History', 'Ìtàn', 'Tarihi', 'Akụkọ'],
+  'Wallet': ['Wallet', 'Àpò owó', 'Jaka', 'Akpa ego'],
+  'Profile': ['Profile', 'Profaili', 'Bayananka', 'Profaịlụ'],
+  'Pay': ['Pay', 'Sanwó', 'Biya', 'Kwụọ'],
+  'Transactions': ['Transactions', 'Àwọn ìsanwó', 'Ma’amaloli', 'Azụmahịa'],
+  'Send money': ['Send money', 'Fi owó ránṣẹ́', 'Aika kuɗi', 'Zipu ego'],
+  'Withdraw': ['Comot money', 'Gba owó jáde', 'Cire kuɗi', 'Wepụta ego'],
+  'Bulk buy': ['Buy plenty', 'Rà lọ́pọ̀', 'Saya da yawa', 'Zụta ọtụtụ'],
+  'Services': ['Services', 'Àwọn iṣẹ́', 'Ayyuka', 'Ọrụ'],
+  'Buy data': ['Buy data', 'Ra data', 'Sayi data', 'Zụta data'],
+  'Electricity': ['Light bill', 'Owó iná', 'Wutar lantarki', 'Ọkụ eletrik'],
+  'Exam PINs': ['Exam PIN', 'PIN ìdánwò', 'PIN jarrabawa', 'PIN ule'],
+  'Fund betting': ['Fund betting', 'Fowó sí betting', 'Saka kuɗi a betting', 'Tinye ego na betting'],
+  'Print recharge card': ['Print recharge card', 'Tẹ káàdì ìpè jáde', 'Buga katin caji', 'Bipụta kaadị oku'],
+  'Sell airtime': ['Sell airtime', 'Ta airtime', 'Sayar da airtime', 'Ree airtime'],
+  'Earn & rewards': ['Earn & rewards', 'Èrè àti ẹ̀bùn', 'Riba da kyauta', 'Uru na onyinye'],
+  'Refer & earn': ['Refer & earn', 'Pe ọ̀rẹ́, jèrè', 'Gayyata ka samu', 'Kpọọ enyi, nweta'],
+  'Refer': ['Refer', 'Pe ọ̀rẹ́', 'Gayyata', 'Kpọọ enyi'],
+  'Settings': ['Settings', 'Ètò', 'Saituna', 'Ntọala'],
+  'Help & support': ['Help & support', 'Ìrànlọ́wọ́', 'Taimako', 'Enyemaka'],
+  'About us': ['About us', 'Nípa wa', 'Game da mu', 'Maka anyị'],
+  'Account': ['Account', 'Àkáǹtì', 'Asusu', 'Akaụntụ'],
+  'Personal': ['Personal', 'Ti ara ẹni', 'Na kai', 'Nke onwe'],
+  'Hello': ['How far', 'Ẹ n lẹ́', 'Sannu', 'Ndewo'],
+  'What would you like to pay for today?': ['Wetin you wan pay for today?', 'Kí lo fẹ́ sanwó fún lónìí?', 'Me kake so ka biya yau?', 'Gịnị ka ị chọrọ ịkwụ ụgwọ taa?'],
+  'Balance': ['Balance', 'Owó tó kù', 'Ragowar kuɗi', 'Ego fọdụrụ'],
+  'Fund wallet': ['Put money', 'Fowó sí àpò', 'Saka kuɗi', 'Tinye ego'],
+  'Send': ['Send', 'Fi ránṣẹ́', 'Aika', 'Zipu'],
+  'Borrow': ['Borrow', 'Yá owó', 'Aro', 'Gbazite'],
+  'More': ['More', 'Síwájú sí i', 'Ƙari', 'Ndị ọzọ'],
+  'View all': ['See all', 'Wo gbogbo', 'Duba duka', 'Hụ ha niile'],
+  'What do you want to pay for?': ['Wetin you wan pay for?', 'Kí lo fẹ́ sanwó fún?', 'Me kake so ka biya?', 'Gịnị ka ị chọrọ ịkwụ ụgwọ?'],
+  'See all services': ['See all services', 'Wo gbogbo iṣẹ́', 'Duba duk ayyuka', 'Hụ ọrụ niile'],
+  'Daily check-in': ['Daily check-in', 'Wọlé ojoojúmọ́', 'Shiga kullum', 'Nbanye kwa ụbọchị'],
+  'This month': ['This month', 'Oṣù yìí', 'Wannan wata', 'Ọnwa a'],
+  'Profile & settings': ['Profile & settings', 'Profaili àti ètò', 'Bayananka da saituna', 'Profaịlụ na ntọala'],
+  'Preferences': ['Wetin you like', 'Àwọn àṣàyàn', 'Zaɓuɓɓuka', 'Nhọrọ'],
+  'Customer support': ['Customer support', 'Ìrànlọ́wọ́ oníbàárà', 'Taimakon abokan ciniki', 'Enyemaka ndị ahịa'],
+  'Personal information': ['Your details', 'Àlàyé nípa rẹ', 'Bayananka', 'Ozi gbasara gị'],
+  'Change password': ['Change password', 'Yí ọ̀rọ̀ aṣínà padà', 'Canza kalmar sirri', 'Gbanwee okwuntughe'],
+  'Transaction PIN': ['Transaction PIN', 'PIN ìsanwó', 'PIN biya', 'PIN ịkwụ ụgwọ'],
+  'Saved beneficiaries': ['Saved numbers', 'Àwọn nọ́mbà tí o fipamọ́', 'Lambobin da ka ajiye', 'Nọmba ị chekwara'],
+  'Notifications': ['Notifications', 'Ìfitónilétí', 'Sanarwa', 'Ọkwa'],
+  'Email receipts': ['Email receipts', 'Ìwé ìsanwó lórí ímeèlì', 'Rasit ta imel', 'Akwụkwọ nnata n’email'],
+  'Reminder emails': ['Reminder emails', 'Ímeèlì ìránnilétí', 'Imel tunatarwa', 'Email ncheta'],
+  'Dark mode': ['Dark mode', 'Àwọ̀ dúdú', 'Yanayin duhu', 'Agba ọchịchịrị'],
+  'Hide balance': ['Hide balance', 'Fi owó tó kù pamọ́', 'Ɓoye ragowar kuɗi', 'Zoo ego fọdụrụ'],
+  'Help centre': ['Help centre', 'Ibùdó ìrànlọ́wọ́', 'Cibiyar taimako', 'Ebe enyemaka'],
+  'Contact us': ['Contact us', 'Kàn sí wa', 'Tuntuɓe mu', 'Kpọtụrụ anyị'],
+  'Privacy notice': ['Privacy notice', 'Ìkéde àṣírí', 'Sanarwar sirri', 'Ọkwa nzuzo'],
+  'Log out': ['Log out', 'Jáde', 'Fita', 'Pụọ'],
+  'Sign out': ['Sign out', 'Jáde', 'Fita', 'Pụọ'],
+  'Language': ['Language', 'Èdè', 'Harshe', 'Asụsụ'],
+  'Save changes': ['Save am', 'Fi pamọ́', 'Ajiye', 'Chekwaa'],
+  'Cancel': ['Cancel', 'Fagilé', 'Soke', 'Kagbuo'],
+  'Continue': ['Continue', 'Tẹ̀síwájú', 'Ci gaba', 'Gaa n’ihu'],
+  'Phone number': ['Phone number', 'Nọ́mbà fóònù', 'Lambar waya', 'Nọmba ekwentị'],
+  'Amount': ['Amount', 'Iye owó', 'Adadin kuɗi', 'Ego ole'],
+  'Network': ['Network', 'Nẹ́tíwọ̀ọ̀kì', 'Layin sadarwa', 'Netwọk'],
+};
+const LANG = (() => { const c = pref.get('lang', 'en'); return LANGS.some(l => l.code === c) ? c : 'en'; })();
+const I18N = (() => {
+  const col = ['pcm', 'yo', 'ha', 'ig'].indexOf(LANG);
+  if (col < 0) return null;
+  const m = new Map();
+  for (const [en, row] of Object.entries(I18N_ROWS)) if (row[col] && row[col] !== en) m.set(en, row[col]);
+  return m;
+})();
+function translateNode(root) {
+  if (!I18N || !root) return;
+  if (root.nodeType === 3) { swapText(root); return; }
+  if (root.nodeType !== 1 || root.closest?.('input,textarea,script,style,[data-no-i18n]')) return;
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) swapText(n);
+}
+function swapText(n) {
+  const raw = n.nodeValue; if (!raw || raw.length > 60) return;
+  const key = raw.trim(); if (!key) return;
+  const to = I18N.get(key); if (to == null) return;
+  if (n.parentElement?.closest('[data-no-i18n]')) return;
+  n.nodeValue = raw.replace(key, to);
+}
+function startTranslating() {
+  document.documentElement.lang = LANG === 'pcm' ? 'pcm' : LANG;
+  if (!I18N) return;
+  translateNode(document.body);
+  new MutationObserver(list => {
+    for (const m of list) {
+      if (m.type === 'characterData') swapText(m.target);
+      else m.addedNodes.forEach(translateNode);
+    }
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+}
+function languageModal() {
+  openModal(`<h3 style="margin-top:0">Language</h3><p class="muted" style="font-size:.88rem">Choose the language for the app’s menus and buttons on this phone.</p>
+    <div class="pf-list lang-list" data-no-i18n>${LANGS.map(l => `<button type="button" class="pf-row" data-lang="${l.code}"><span class="pf-txt"><strong>${esc(l.name)}</strong></span>${l.code === LANG ? '<i class="fa-solid fa-circle-check" style="color:var(--brand)"></i>' : ''}</button>`).join('')}</div>`);
+  $$('[data-lang]').forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.lang === LANG) { closeModal(); return; }
+    pref.set('lang', b.dataset.lang);
+    location.reload();
+  }));
+}
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
   $$('[data-theme-toggle] i').forEach(i => { i.className = 'fa-solid ' + (t === 'dark' ? 'fa-sun' : 'fa-moon'); });
@@ -1653,7 +1770,7 @@ async function pageDashboard(_params, isStale) {
     ${needPinBanner()}
     <div class="dash">
       <div class="dash-left">
-        <div class="hello"><h1 title="${esc(me.name)}">Hello <span>${esc(firstName(me.name))}</span>!</h1><p>What would you like to pay for today?</p></div>
+        <div class="hello"><div class="hello-top"><h1 title="${esc(me.name)}">Hello <span>${esc(firstName(me.name))}</span>!</h1><button class="hello-id" type="button" data-copy="${esc(me.accountNumber)}" title="Your Master VTU customer ID, for support. It is not a bank account: never transfer money to it."><small>ID</small> <span class="mono">${esc(me.accountNumber)}</span> <i class="fa-regular fa-copy"></i></button></div><p>What would you like to pay for today?</p></div>
         <div class="wstack">
           <button class="wback" data-go="app/earn" title="Rewards and points">
             <span class="wb-ic"><i class="fa-solid fa-coins"></i></span>
@@ -1664,10 +1781,6 @@ async function pageDashboard(_params, isStale) {
             <div class="w-lbl">Balance <button id="eyeBtn" aria-label="${hidden ? 'Show' : 'Hide'} balance"><i class="fa-solid ${hidden ? 'fa-eye-slash' : 'fa-eye'}"></i></button></div>
             <div class="w-amt">${hidden ? '₦ ••••••' : fmt2(me.wallet)}</div>
             ${me.gift?.locked ? `<button class="w-gift" data-go="app/referrals" title="Not part of your spendable balance yet. Invite friends to unlock it."><i class="fa-solid fa-gift"></i><span>Welcome bonus <strong class="mono">${hidden ? '₦ ••••' : fmt2(me.gift.amount || CFG.fees.welcomeBonus)}</strong></span><span class="w-gift-tag"><i class="fa-solid fa-lock"></i> ${me.gift.friends}/${me.gift.needed} friends</span></button>` : ''}
-            <div class="w-foot">
-              <div class="w-acct">Name<strong>${esc(me.name)}</strong></div>
-              <div class="w-acct" title="Your Master VTU customer ID, for support. It is not a bank account: never transfer money to it.">Customer ID<strong>${esc(me.accountNumber)}</strong></div>
-            </div>
           </div>
           <button class="wfund" data-go="app/fund"><span><i class="fa-solid fa-plus"></i></span>Fund wallet</button>
         </div>
@@ -3806,6 +3919,7 @@ function pageProfile() {
 
         <h2 class="pf-label">Preferences</h2>
         <div class="pf-list">
+          ${row('fa-solid fa-language', 'Language', `<span data-no-i18n>${esc(LANGS.find(l => l.code === LANG).name)}</span>`, null, 'id="pfLang"')}
           ${toggle('fa-regular fa-bell', 'Notifications', 'Alerts on this phone for deliveries and top-ups', 'pushSwitch', false)}
           ${toggle('fa-regular fa-envelope', 'Email receipts', 'Receipts, refunds and bonuses by email', 'receiptSwitch', me.emailReceipts !== false)}
           ${toggle('fa-regular fa-clock', 'Reminder emails', 'A gentle reminder if you’ve been away', 'reminderSwitch', me.emailReminders !== false)}
@@ -3887,6 +4001,7 @@ function pageProfile() {
   };
   $('#pfBenef').addEventListener('click', openBenefs);
 
+  $('#pfLang').addEventListener('click', languageModal);
   $('#pfContact').addEventListener('click', () => {
     const tel = p => esc(String(p).replace(/\s/g, ''));
     openModal(`<h3 style="margin-top:0">Contact us</h3><p class="muted" style="font-size:.88rem">We reply fast on WhatsApp.</p>
@@ -6021,6 +6136,7 @@ window.addEventListener('offline', () => { $('#offlineBar').hidden = false; });
 window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
 
 (async function init() {
+  startTranslating();
   applyTheme(pref.get('theme', null) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   $('#menuBtn').addEventListener('click', openDrawer);
   $('#backBtn').addEventListener('click', goBack);
