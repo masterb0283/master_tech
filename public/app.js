@@ -4296,6 +4296,25 @@ function aiToggle(open = !AI.open) {
   document.body.classList.toggle('ai-open', open);
   $('#aiFab').hidden = open || !CFG?.assistant;
   if (open) { if (AI.key !== aiStoreKey()) aiLoad(); aiRender(); setTimeout(() => $('#aiInput')?.focus(), 50); }
+  aiFitViewport();
+}
+/** Phones: keep the chat (and its Send button) inside the part of the screen the keyboard leaves visible. */
+function aiFitViewport() {
+  const vv = window.visualViewport, panel = $('#aiPanel');
+  if (!vv || !panel) return;
+  if (!AI.fitBound) {
+    AI.fitBound = true;
+    const fit = () => {
+      if (!AI.open) return;
+      panel.style.setProperty('--ai-vh', vv.height + 'px');
+      panel.style.setProperty('--ai-top', vv.offsetTop + 'px');
+      const m = $('#aiMsgs'); if (m) m.scrollTop = m.scrollHeight;
+    };
+    vv.addEventListener('resize', fit);
+    vv.addEventListener('scroll', fit);
+    AI.fit = fit;
+  }
+  AI.fit();
 }
 
 async function aiSend(text) {

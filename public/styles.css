@@ -1365,3 +1365,17 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .wcard .w-who button .mono{ color:#fff; }
 .wallet.wcard{ padding-bottom:1.35rem; }
 .wcard .w-gift + .w-who, .wcard .w-amt + .w-who{ margin-top:.6rem; }
+
+/* Phones: 16px text in every box so iPhones don't zoom in when typing (the zoom pushed the chat's Send button off screen) */
+@media (max-width:960px){
+  input, select, textarea, .input, .select, .ai-form textarea{ font-size:16px; }
+}
+/* Chat on phones: Send button always visible; the panel fits above the keyboard (height set from the visible area in app.js) */
+@media (max-width:600px){
+  .ai-panel{ height:var(--ai-vh, 100dvh); top:var(--ai-top, 0); bottom:auto; }
+  .ai-form{ padding:.6rem .7rem calc(.5rem + env(safe-area-inset-bottom)); gap:.45rem; }
+  .ai-form textarea{ min-width:0; }
+  .ai-send{ width:46px; height:46px; }
+  .ai-foot{ display:none; }
+  body.ai-open{ overflow:hidden; }
+}
