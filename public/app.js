@@ -252,6 +252,7 @@ const I18N_ROWS = {
   'About us': ['About us', 'Nípa wa', 'Game da mu', 'Maka anyị'],
   'Account': ['Account', 'Àkáǹtì', 'Asusu', 'Akaụntụ'],
   'Personal': ['Personal', 'Ti ara ẹni', 'Na kai', 'Nke onwe'],
+  'My Business': ['My Business', 'Iṣẹ́ mi', 'Kasuwancina', 'Azụmahịa m'],
   'Hello': ['How far', 'Ẹ n lẹ́', 'Sannu', 'Ndewo'],
   'What would you like to pay for today?': ['Wetin you wan pay for today?', 'Kí lo fẹ́ sanwó fún lónìí?', 'Me kake so ka biya yau?', 'Gịnị ka ị chọrọ ịkwụ ụgwọ taa?'],
   'Balance': ['Balance', 'Owó tó kù', 'Ragowar kuɗi', 'Ego fọdụrụ'],
@@ -1759,7 +1760,7 @@ async function pageDashboard(_params, isStale) {
   const quick = BUY_SERVICES.flatMap(k => k === 'airtime' ? [k, 'bulk'] : [k]).map(k => k === 'bulk' ? `<button class="q-tile" data-go="app/bulk" style="--c:#7C3AED"><i class="fa-solid fa-layer-group"></i>Bulk buy</button>` : tileOf(k)).join('')
     + (CFG.sellAirtime?.enabled ? `<button class="q-tile" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><i class="fa-solid fa-money-bill-transfer"></i>Sell airtime</button>` : '')
     + (CFG.savings?.enabled ? `<button class="q-tile" data-go="app/savings" style="--c:${SVC.savings.color}"><i class="fa-solid fa-chart-line"></i>Invest</button>` : '')
-    + (me.tier === 'agent' || me.role === 'admin' ? '<button class="q-tile" data-go="app/business" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i>My Business</button>' : '')
+    + '<button class="q-tile" data-go="app/business" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i>My Business</button>'
     + '<button class="q-tile" data-go="app/referrals" style="--c:#FF6A3D"><i class="fa-solid fa-gift"></i>Refer</button>'
     + '';
   const again = [], seenAgain = new Set();
