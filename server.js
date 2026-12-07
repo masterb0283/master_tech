@@ -152,7 +152,9 @@ app.use(express.static(publicDir, {
   // Fonts and icon files in /vendor never change, so phones keep them for 30 days.
   setHeaders: (res, file) => res.set('Cache-Control', /[\\/]vendor[\\/]|\.woff2$/.test(file) ? 'public, max-age=2592000' : /\.(png|svg|ico|jpe?g|webp)$/.test(file) ? 'public, max-age=86400' : 'no-cache'),
 }));
-app.use((req, res, next) => (req.method === 'GET' && !req.path.startsWith('/api/') ? sendPage(req, res) : next()));
+// Unknown addresses still show the app (so a mistyped link isn't a dead end) but answer 404,
+// so search engines don't treat every made-up address as a real page.
+app.use((req, res, next) => (req.method === 'GET' && !req.path.startsWith('/api/') ? sendPage(req, res.status(404)) : next()));
 
 /* ---------------- Errors ---------------- */
 // eslint-disable-next-line no-unused-vars
