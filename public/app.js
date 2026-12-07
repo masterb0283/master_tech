@@ -1770,7 +1770,7 @@ async function pageDashboard(_params, isStale) {
     ${needPinBanner()}
     <div class="dash">
       <div class="dash-left">
-        <div class="hello"><div class="hello-top"><h1 title="${esc(me.name)}">Hello <span>${esc(firstName(me.name))}</span>!</h1><button class="hello-id" type="button" data-copy="${esc(me.accountNumber)}" title="Your Master VTU customer ID, for support. It is not a bank account: never transfer money to it."><small>ID</small> <span class="mono">${esc(me.accountNumber)}</span> <i class="fa-regular fa-copy"></i></button></div><p>What would you like to pay for today?</p></div>
+        <div class="hello"><h1 title="${esc(me.name)}">Hello <span>${esc(firstName(me.name))}</span>!</h1><p>What would you like to pay for today?</p></div>
         <div class="wstack">
           <button class="wback" data-go="app/earn" title="Rewards and points">
             <span class="wb-ic"><i class="fa-solid fa-coins"></i></span>
@@ -1781,6 +1781,7 @@ async function pageDashboard(_params, isStale) {
             <div class="w-lbl">Balance <button id="eyeBtn" aria-label="${hidden ? 'Show' : 'Hide'} balance"><i class="fa-solid ${hidden ? 'fa-eye-slash' : 'fa-eye'}"></i></button></div>
             <div class="w-amt">${hidden ? '₦ ••••••' : fmt2(me.wallet)}</div>
             ${me.gift?.locked ? `<button class="w-gift" data-go="app/referrals" title="Not part of your spendable balance yet. Invite friends to unlock it."><i class="fa-solid fa-gift"></i><span>Welcome bonus <strong class="mono">${hidden ? '₦ ••••' : fmt2(me.gift.amount || CFG.fees.welcomeBonus)}</strong></span><span class="w-gift-tag"><i class="fa-solid fa-lock"></i> ${me.gift.friends}/${me.gift.needed} friends</span></button>` : ''}
+            <div class="w-who"><strong>${esc(me.name)}</strong><button type="button" data-copy="${esc(me.accountNumber)}" title="Your Master VTU customer ID, for support. It is not a bank account: never transfer money to it.">ID <span class="mono">${esc(me.accountNumber)}</span> <i class="fa-regular fa-copy"></i></button></div>
           </div>
           <button class="wfund" data-go="app/fund"><span><i class="fa-solid fa-plus"></i></span>Fund wallet</button>
         </div>
