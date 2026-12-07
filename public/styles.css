@@ -1368,7 +1368,7 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 
 /* Phones: 16px text in every box so iPhones don't zoom in when typing (the zoom pushed the chat's Send button off screen) */
 @media (max-width:960px){
-  input, select, textarea, .input, .select, .ai-form textarea{ font-size:16px; }
+  input, select, textarea, .input, .select, .ai-form textarea, .px-tools .select, .repeat-row .select{ font-size:16px; }
 }
 /* Chat on phones: Send button always visible; the panel fits above the keyboard (height set from the visible area in app.js) */
 @media (max-width:600px){

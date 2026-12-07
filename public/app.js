@@ -1121,7 +1121,7 @@ async function logout() {
 /* In-app back button: steps back through pages visited in the app, or to the dashboard when there is nothing to go back to. */
 const navStack = [];
 function noteRoute() {
-  const h = location.hash.slice(1).split('?')[0];
+  const h = location.hash.slice(1); // keep ?filters so the stack matches the browser's own history
   if (navStack.length > 1 && navStack[navStack.length - 2] === h) navStack.pop();
   else if (navStack[navStack.length - 1] !== h) navStack.push(h);
 }
@@ -4300,7 +4300,7 @@ function aiBuild() {
       <div class="ai-title"><strong>Master VTU Assistant</strong><small><span class="ai-dot"></span>AI · replies in seconds</small></div>
       <button class="icon-btn sm" id="aiNew" title="Start a new chat" aria-label="Start a new chat"><i class="fa-solid fa-rotate-right"></i></button>
       <button class="icon-btn sm" id="aiClose" aria-label="Close assistant"><i class="fa-solid fa-xmark"></i></button></div>
-    <div class="ai-msgs" id="aiMsgs" aria-live="polite"></div>
+    <div class="ai-msgs" id="aiMsgs" aria-live="polite" data-no-i18n></div>
     <form class="ai-form" id="aiForm" autocomplete="off">
       <textarea id="aiInput" rows="1" maxlength="1000" placeholder="Ask me anything…" aria-label="Message"></textarea>
       <button class="ai-send" type="submit" aria-label="Send"><i class="fa-solid fa-paper-plane"></i></button>
