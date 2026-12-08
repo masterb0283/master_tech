@@ -4794,11 +4794,12 @@ $('#helpBtn')?.addEventListener('click', () => {
   const row = (icon, c, title, sub, attrs) => `<${attrs.startsWith('href') ? 'a' : 'button'} class="help-opt" ${attrs} style="--c:${c}"><i class="${icon}"></i><span><strong>${esc(title)}</strong><small>${esc(sub)}</small></span><i class="fa-solid fa-chevron-right go"></i></${attrs.startsWith('href') ? 'a' : 'button'}>`;
   const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-headset"></i></span><div><h3>How can we help?</h3><p>We usually reply within minutes.</p></div></div>
     <div class="help-opts">
-      ${s.whatsapp ? row('fa-brands fa-whatsapp', '#16A34A', 'Chat on WhatsApp', 'Fastest for failed orders and payments', `href="https://wa.me/${encodeURIComponent(s.whatsapp)}" target="_blank" rel="noopener" data-close`) : ''}
       ${CFG.assistant ? row('fa-solid fa-comment-dots', '#4F2BD9', 'Ask our assistant', 'Instant answers, any time', 'type="button" id="helpAi"') : ''}
-      ${tel ? row('fa-solid fa-phone', '#2563EB', 'Call us', s.phone, `href="tel:${esc(tel)}" data-close`) : ''}
       ${row('fa-solid fa-ticket', '#D97706', 'Report a problem', 'Open a support request about an order', 'type="button" data-go="app/support" data-close')}
       ${row('fa-solid fa-book-open', '#475569', 'Help articles', 'How to buy, fund, withdraw and more', 'href="/help" data-close')}
+      ${s.whatsapp ? row('fa-brands fa-whatsapp', '#16A34A', 'Chat on WhatsApp', 'Fastest for failed orders and payments', `href="https://wa.me/${encodeURIComponent(s.whatsapp)}" target="_blank" rel="noopener" data-close`) : ''}
+      ${tel ? row('fa-solid fa-phone', '#2563EB', 'Call us', s.phone, `href="tel:${esc(tel)}" data-close`) : ''}
+      ${s.phone2 ? row('fa-solid fa-phone', '#2563EB', 'Call us (second line)', s.phone2, `href="tel:${esc(String(s.phone2).replace(/[^\d+]/g, ''))}" data-close`) : ''}
     </div>`);
   $('#helpAi', box)?.addEventListener('click', () => { closeModal(); aiToggle(true); });
 });
