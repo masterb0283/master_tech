@@ -1,0 +1,186 @@
+// Bulk SMS: price by pages × numbers, scam and sender-name checks, refunds, daily limits, sender approvals,
+// and the BulkSMSNigeria client (with a fake fetch: tests never reach the real account).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-sms-'));
+Object.assign(process.env, {
+  VTU_PROVIDER: 'mock', CLUBKONNECT_USER_ID: '', CLUBKONNECT_API_KEY: '', PAYSTACK_SECRET_KEY: '', BULKSMS_API_TOKEN: '', SMS_DEFAULT_SENDER: 'MasterVTU',
+  DB_FILE: path.join(tmp, 's.db'), DEMO_MODE: 'true', ADMIN_EMAIL: 'owner@sms.test', BACKUP_KEEP: '0', SMS_PRICE: '7.5', SMS_COST: '6.98',
+  REQUIRE_EMAIL_VERIFICATION: 'true', MAIL_PROVIDER: 'console', BREVO_API_KEY: '', RESEND_API_KEY: '', TELEGRAM_BOT_TOKEN: '',
+  WELCOME_BONUS: '0', REFERRAL_BONUS: '0', GEMINI_API_KEY: '', GROQ_API_KEY: '', ANTHROPIC_API_KEY: '',
+});
+const realLog = console.log, realErr = console.error;
+console.log = (...a) => { if (!String(a[0]).includes('[mail]')) realLog(...a); };
+console.error = (...a) => { if (!String(a[0]).startsWith('[purchase]')) realErr(...a); };
+const { app } = await import('../server.js');
+const config = (await import('../src/config.js')).default;
+const { run } = await import('../src/db.js');
+const sms = await import('../src/sms.js');
+let server, base;
+after(() => { server.close(); sms.setSmsFetch(null); console.log = realLog; console.error = realErr; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows */ } });
+
+function client() {
+  let cookie = '';
+  return async (p, { method = 'GET', body } = {}) => {
+    const res = await fetch(base + p, { method, headers: { 'X-MT-Client': 'web', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const set = res.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    let data = null; try { data = await res.json(); } catch { /* empty */ }
+    return { status: res.status, data };
+  };
+}
+const ada = client(), owner = client();
+const me = async c => (await c('/me')).data.user;
+const nums = n => Array.from({ length: n }, (_, i) => '0803' + String(1000000 + i).slice(-7)).join('\n');
+const send = body => ada('/purchase', { method: 'POST', body: { service: 'sms', sender: 'MasterVTU', numbers: '08031234567, 08051234567', message: 'Church meeting holds on Sunday by 4pm. God bless.', pin: '2580', ...body } });
+
+before(async () => {
+  await new Promise(r => { server = app.listen(0, () => { base = `http://127.0.0.1:${server.address().port}/api`; r(); }); });
+  for (const [c, name, email, phone] of [[owner, 'Shop Owner', 'owner@sms.test', '08011111111'], [ada, 'Ada Okafor', 'ada@sms.test', '08031234567']]) {
+    const s = await c('/auth/signup', { method: 'POST', body: { name, email, phone, password: 'Secret123!', agree: true } });
+    await c('/auth/verify', { method: 'POST', body: { code: s.data.verification.devCode } });
+    await c('/me/pin', { method: 'POST', body: { pin: '2580' } });
+  }
+  await ada('/wallet/fund', { method: 'POST', body: { amount: '10000' } });
+});
+
+test('message text: smart quotes, accents and emoji are cleaned; pages are 160 then 153 characters', () => {
+  assert.equal(sms.cleanMessage('“Hello” – Ọjọ́ Ẹtì 😀 ₦500…'), '"Hello" - Ojo Eti N500...');
+  assert.equal(sms.smsPages('a'.repeat(160)), 1);
+  assert.equal(sms.smsPages('a'.repeat(161)), 2);
+  assert.equal(sms.smsPages('a'.repeat(306)), 2);
+  assert.equal(sms.smsPages('a'.repeat(307)), 3);
+  assert.equal(sms.smsLength('[x]'), 5, 'brackets count double');
+});
+
+test('scam messages and fake sender names are refused', () => {
+  for (const m of ['Send your BVN to claim', 'Your account has been blocked, call us', 'Reply with your OTP', 'Win now: bit.ly/abc', 'Enter your ATM card number']) {
+    assert.throws(() => sms.checkMessage(m), { field: 'message' }, m);
+  }
+  assert.ok(sms.checkMessage('Church meeting holds on Sunday by 4pm.'));
+  for (const s of ['GTBank', 'MTN NG', 'Opay', 'CBN', 'Master VTU', 'ab', '12345', 'TooLongName1', 'bad-name!']) {
+    assert.throws(() => sms.checkSender(s), { field: 'sender' }, s);
+  }
+  assert.equal(sms.checkSender('MyShop 2'), 'MyShop 2');
+});
+
+test('the page shows the price, the shop sender name and today’s limit', async () => {
+  const r = await ada('/sms');
+  assert.equal(r.status, 200);
+  assert.equal(r.data.ready, true);
+  assert.equal(r.data.mode, 'demo');
+  assert.equal(r.data.price, 7.5);
+  assert.deepEqual(r.data.senders, ['MasterVTU']);
+  assert.equal(r.data.dailyLeft, sms.SMS_DAILY_NEW, 'new accounts get the small daily limit');
+});
+
+test('sending charges pages × numbers × price, records the message, and pays no cashback', async () => {
+  const w = (await me(ada)).wallet;
+  const r = await send({ message: 'x'.repeat(200) }); // 2 pages
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.transaction.status, 'success');
+  assert.equal(r.data.transaction.total, 2 * 2 * 7.5);
+  assert.equal((await me(ada)).wallet, w - 30);
+  assert.equal((await me(ada)).rewards, 0);
+  const page = (await ada('/sms')).data;
+  assert.equal(page.history[0].recipients, 2);
+  assert.equal(page.history[0].pages, 2);
+  assert.equal(page.dailyLeft, sms.SMS_DAILY_NEW - 2);
+  const rep = await ada('/sms/report/' + page.history[0].ref);
+  assert.deepEqual(rep.data.report.summary, { total: 2, delivered: 2, pending: 0, failed: 0 });
+});
+
+test('bad input is refused before any money moves', async () => {
+  const w = (await me(ada)).wallet;
+  assert.equal((await send({ sender: 'GTBank' })).data.field, 'sender', 'only your own sender names');
+  assert.equal((await send({ numbers: '0803123, 12345' })).data.field, 'numbers');
+  assert.equal((await send({ numbers: '' })).data.field, 'numbers');
+  assert.equal((await send({ message: 'Send your BVN now' })).data.field, 'message');
+  assert.equal((await send({ message: 'y'.repeat(153 * 6 + 1) })).data.field, 'message');
+  assert.equal((await send({ numbers: nums(sms.SMS_DAILY_NEW) })).data.field, 'numbers', 'over the new-account daily limit');
+  assert.equal((await me(ada)).wallet, w);
+});
+
+test('a rejected message is refunded; an unanswered one waits for an admin and is not auto-refunded', async () => {
+  const w = (await me(ada)).wallet;
+  const f = await send({ message: 'FAILTEST hello' });
+  assert.equal(f.status, 502);
+  assert.equal(f.data.transaction.status, 'failed');
+  assert.equal((await me(ada)).wallet, w);
+  const p = await send({ message: 'SLOWTEST hello' });
+  assert.equal(p.status, 202);
+  assert.equal(p.data.transaction.status, 'pending');
+  const { checkPendingOrders } = await import('../src/pending.js');
+  run(`UPDATE transactions SET created_at = ? WHERE ref = ?`, new Date(Date.now() - 3600_000).toISOString(), p.data.transaction.ref);
+  await checkPendingOrders();
+  const t = (await ada('/transactions?limit=5')).data.transactions.find(x => x.ref === p.data.transaction.ref);
+  assert.equal(t.status, 'pending', 'the pending checker leaves SMS alone');
+});
+
+test('customers ask for a sender name; the admin approves it and then it can be used', async () => {
+  assert.equal((await ada('/sms/senders', { method: 'POST', body: { sender: 'Zenith', purpose: 'Customer updates for my shop' } })).data.field, 'sender');
+  assert.equal((await ada('/sms/senders', { method: 'POST', body: { sender: 'ADASHOP', purpose: 'short' } })).data.field, 'purpose');
+  const r = await ada('/sms/senders', { method: 'POST', body: { sender: 'ADASHOP', purpose: 'Price updates for my shop customers' } });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.request.status, 'pending');
+  assert.equal((await ada('/sms/senders', { method: 'POST', body: { sender: 'adashop', purpose: 'Price updates for my shop customers' } })).status, 400, 'no duplicates');
+  assert.equal((await send({ sender: 'ADASHOP' })).data.field, 'sender', 'not usable until approved');
+
+  assert.equal((await ada('/admin/sms')).status, 403, 'customers can’t see the admin list');
+  assert.equal((await owner('/admin/sms')).status, 403, 'admin panel must be unlocked');
+  const start = await owner('/admin-auth/start', { method: 'POST', body: { password: 'Secret123!' } });
+  await owner('/admin-auth/confirm', { method: 'POST', body: { code: start.data.devCode } });
+  const list = await owner('/admin/sms');
+  assert.equal(list.status, 200);
+  assert.equal(list.data.counts.pending, 1);
+  const id = list.data.senders[0].id;
+  assert.equal((await owner(`/admin/sms/senders/${id}/reject`, { method: 'POST', body: {} })).data.field, 'note');
+  assert.equal((await owner(`/admin/sms/senders/${id}/approve`, { method: 'POST', body: {} })).status, 200);
+  assert.equal((await owner(`/admin/sms/senders/${id}/approve`, { method: 'POST', body: {} })).status, 409);
+  assert.deepEqual((await ada('/sms')).data.senders, ['MasterVTU', 'ADASHOP']);
+  assert.equal((await send({ sender: 'ADASHOP' })).status, 200);
+});
+
+test('turned off in Admin › Services means no sending', async () => {
+  config.services.sms = false;
+  assert.equal((await ada('/sms')).data.ready, false);
+  assert.equal((await send({})).status, 503);
+  config.services.sms = true;
+});
+
+test('BulkSMSNigeria client: sends in international format, and reads success, errors and delivery reports', async () => {
+  config.sms.token = 'test-token';
+  const calls = [];
+  const reply = (status, body) => ({ status, text: async () => JSON.stringify(body) });
+  let next = () => reply(200, { status: 'success', code: 'BSNG-0000', data: { message_id: 'abc123', cost: 13.96, page_count: 1 } });
+  sms.setSmsFetch(async (url, opts) => { calls.push({ url, opts }); return next(url); });
+  try {
+    const r = await sms.sendSms({ sender: 'MasterVTU', numbers: ['08031234567', '09012345678'], message: 'Hi', ref: 'MT1' });
+    assert.deepEqual(r, { messageId: 'abc123', cost: 13.96 });
+    const body = JSON.parse(calls[0].opts.body);
+    assert.equal(calls[0].url, 'https://www.bulksmsnigeria.com/api/v2/sms');
+    assert.equal(calls[0].opts.headers.Authorization, 'Bearer test-token');
+    assert.deepEqual(body, { from: 'MasterVTU', to: '2348031234567,2349012345678', body: 'Hi', gateway: 'direct-refund', customer_reference: 'MT1' });
+
+    for (const [status, definite] of [[401, true], [402, true], [403, true], [422, true], [409, true], [429, false], [500, false], [503, false]]) {
+      next = () => reply(status, { status: 'error', code: 'BSNG-X', error: { message: 'nope' } });
+      await assert.rejects(sms.sendSms({ sender: 'MasterVTU', numbers: ['08031234567'], message: 'Hi', ref: 'MT2' }), e => e.definite === definite, String(status));
+    }
+    next = () => { throw new Error('socket hang up'); };
+    await assert.rejects(sms.sendSms({ sender: 'MasterVTU', numbers: ['08031234567'], message: 'Hi', ref: 'MT3' }), e => e.definite === false);
+
+    next = () => reply(200, { status: 'success', data: { reports: [{ recipient: '2348031234567', delivery_status: 'delivrd' }, { recipient: '2349012345678', delivery_status: 'undeliv' }], pagination: { last_page: 1 } } });
+    const rep = await sms.deliveryReport({ message_id: 'abc123', numbers: JSON.stringify(['08031234567', '09012345678', '07011112222']) });
+    assert.deepEqual(rep.summary, { total: 3, delivered: 1, pending: 1, failed: 1 });
+
+    next = () => reply(200, { data: { status: 'success' }, balance: { total_balance: 9884.24 } });
+    assert.equal(await sms.smsBalance(), 9884.24);
+    config.sms.sandbox = true;
+    await sms.smsBalance();
+    assert.equal(calls.at(-1).url, 'https://www.bulksmsnigeria.com/api/sandbox/v2/balance');
+  } finally { config.sms.token = ''; config.sms.sandbox = false; sms.setSmsFetch(null); }
+  await assert.rejects(() => { config.sms.token = 'real'; return sms.smsBalance().finally(() => { config.sms.token = ''; }); }, /tests must never call/);
+});

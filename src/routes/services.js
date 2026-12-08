@@ -17,6 +17,7 @@ import { findDeal, recordDealUse } from '../deals.js';
 import { pointsDiscount, spendPoints, returnPointsForTxn } from '../checkin.js';
 import { REPEATABLE, createSchedule, listSchedules } from '../schedules.js';
 import { BULK_MAX, parseNumbers, createJob, processJobs, publicJob } from '../bulk.js';
+import { planSms, sendSms } from '../sms.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -172,6 +173,25 @@ const builders = {
       beneficiary: { kind: 'betting', number: customerId, provider: co.code, label: `${co.name} · ${customerId}` },
       costKobo: Math.round(toKobo(amount) * (co.rate || 1)),
       fulfil: async ref => { const r = await provider.fundBetting({ company: co.code, customerId, amount, phone: user.phone, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
+    };
+  },
+
+  // Bulk SMS: one message to up to 500 numbers. The message is saved before sending so it can be looked up later.
+  sms(b, user) {
+    const p = planSms(user, b);
+    const n = p.numbers.length;
+    return {
+      title: `SMS to ${n} number${n === 1 ? '' : 's'}`, amountKobo: p.amountKobo, feeKobo: 0,
+      fields: [['Sender name', p.sender], ['Numbers', String(n)], ['Pages', String(p.pages)], ['Message', p.message.length > 80 ? p.message.slice(0, 77) + '...' : p.message]],
+      again: 'app/sms',
+      costKobo: p.costKobo,
+      fulfil: async ref => {
+        run(`INSERT INTO sms_messages (ref, user_id, sender, numbers, body, pages, recipients, created_at) VALUES (?,?,?,?,?,?,?,?)`,
+          ref, user.id, p.sender, JSON.stringify(p.numbers), p.message, p.pages, n, now());
+        const r = await sendSms({ sender: p.sender, numbers: p.numbers, message: p.message, ref });
+        run('UPDATE sms_messages SET message_id = ? WHERE ref = ?', r.messageId, ref);
+        return { providerRef: r.messageId, cost: r.cost };
+      },
     };
   },
 

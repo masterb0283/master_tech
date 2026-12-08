@@ -280,6 +280,30 @@ db.exec(`CREATE TABLE IF NOT EXISTS withdrawals (
   reviewed_at    TEXT
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_withdrawals_status ON withdrawals(status, created_at)');
+// Bulk SMS: sender names customers asked for, and each message sent (one per SMS order, keyed by the order ref).
+db.exec(`CREATE TABLE IF NOT EXISTS sms_senders (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  sender      TEXT NOT NULL,
+  purpose     TEXT NOT NULL,
+  status      TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')),
+  note        TEXT,
+  created_at  TEXT NOT NULL,
+  decided_at  TEXT
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_sms_senders_user ON sms_senders(user_id, status)');
+db.exec(`CREATE TABLE IF NOT EXISTS sms_messages (
+  ref         TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  sender      TEXT NOT NULL,
+  numbers     TEXT NOT NULL,
+  body        TEXT NOT NULL,
+  pages       INTEGER NOT NULL,
+  recipients  INTEGER NOT NULL,
+  message_id  TEXT,
+  created_at  TEXT NOT NULL
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_sms_messages_user ON sms_messages(user_id, created_at)');
 db.exec(`CREATE TABLE IF NOT EXISTS bulk_jobs (
   id           TEXT PRIMARY KEY,
   user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

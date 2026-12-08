@@ -51,11 +51,11 @@ export function awardForPurchase(txnId) {
     maybeUnlockGift(buyer.referred_by); // and possibly the referrer's welcome gift
   }
   if (!r.enabled) return;
-  if (!isAgent(buyer)) {
+  if (!isAgent(buyer) && t.service !== 'sms') { // Bulk SMS margins are too small for cashback
     addReward(buyer.id, 'cashback', Math.floor(t.total_kobo * (r.cashback[t.service] || 0)), t.id, `${Math.round((r.cashback[t.service] || 0) * 1000) / 10}% on ${t.title}`);
   }
   // Recharge cards earn a fixed small profit per card, so they pay no referral commission.
-  if (buyer.referred_by && r.referralCommission > 0 && !['recharge', 'betting'].includes(t.service)) {
+  if (buyer.referred_by && r.referralCommission > 0 && !['recharge', 'betting', 'sms'].includes(t.service)) {
     const ref = getUser(buyer.referred_by);
     if (ref && ref.status === 'active' && ref.email_verified_at) {
       const first = buyer.name.split(' ')[0];

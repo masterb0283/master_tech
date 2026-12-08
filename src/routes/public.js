@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { smsReady } from '../sms.js';
 import QRCode from 'qrcode';
 import { HttpError } from '../util.js';
 import config from '../config.js';
@@ -62,6 +63,7 @@ export function publicConfig(user = null) {
     assistant: assistantAvailable(),
     rewards: publicRewardsConfig(),
     stats: publicStats(),
+    smsReady: smsReady(), // Bulk SMS has an API token (hidden from menus until it does)
     paystack: paystackEnabled(),
     airtimeMin: provider.minAirtime || 50,
     savings: { enabled: config.savings.enabled, bestRate: Math.max(0, ...config.savings.plans.map(p => p.rate)) },

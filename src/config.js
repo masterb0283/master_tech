@@ -41,6 +41,8 @@ const config = {
     twitter: str(env.SOCIAL_X, ''), tiktok: str(env.SOCIAL_TIKTOK, ''), waChannel: str(env.SOCIAL_WHATSAPP_CHANNEL, ''),
   },
   // Play Store app: package name and the SHA-256 signing fingerprint(s) from Play Console (comma-separated). Empty = off.
+  // Bulk SMS through BulkSMSNigeria. No token = Bulk SMS is off. BULKSMS_SANDBOX=true uses their free test mode.
+  sms: { token: str(env.BULKSMS_API_TOKEN, ''), sandbox: bool(env.BULKSMS_SANDBOX, false), defaultSender: str(env.SMS_DEFAULT_SENDER, 'MasterVTU') },
   android: { package: str(env.ANDROID_PACKAGE, ''), sha256: str(env.ANDROID_SHA256, '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean) },
   fees: {
     welcomeBonus: num(env.WELCOME_BONUS, 1000),
@@ -54,6 +56,8 @@ const config = {
     airtimeDiscount: num(env.AIRTIME_DISCOUNT, 0.02),
     electricityFee: num(env.ELECTRICITY_FEE, 100),
     cableFee: num(env.CABLE_FEE, 100),
+    smsPrice: num(env.SMS_PRICE, 7.5), // ₦ customers pay per SMS page per number (Bulk SMS)
+    smsCost: num(env.SMS_COST, 6.98),  // ₦ BulkSMSNigeria charges you per page (₦6.49 + VAT), for profit reports
     bettingFee: num(env.BETTING_FEE, 20), // ₦ service fee per betting top-up (ClubKonnect's own discount is only 0.05%)
     minFunding: num(env.MIN_FUNDING, 100),
     maxFunding: num(env.MAX_FUNDING, 1_000_000),
@@ -76,7 +80,7 @@ const config = {
   adminSessionMinutes: Math.max(5, num(env.ADMIN_SESSION_MINUTES, 15)),
   adminIps: str(env.ADMIN_IPS, '').split(',').map(s => s.trim()).filter(Boolean),
   // Editable from Admin › Settings at runtime (these are the defaults)
-  services: { data: true, airtime: true, electricity: true, cable: true, exam: true, recharge: true, betting: true },
+  services: { data: true, airtime: true, electricity: true, cable: true, exam: true, recharge: true, betting: true, sms: true },
   // Recharge card printing: your profit per card (at least ₦3), which networks are sold, and the provider's cost
   // rates (filled in by Sync from ClubKonnect; null = the built-in rates in src/recharge.js).
   recharge: { profit: Math.max(3, num(env.RECHARGE_PROFIT, 3)), networks: { MTN: true, Glo: true, Airtel: true, '9mobile': true }, rates: null },

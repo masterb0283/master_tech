@@ -52,7 +52,7 @@ export const EXAMS = [
   { id: 'jamb', name: 'JAMB UTME e-PIN', short: 'JAMB', price: 7700 },
 ];
 
-export const SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'recharge', 'betting'];
+export const SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'recharge', 'betting', 'sms'];
 export const ALL_TXN_SERVICES = [...SERVICES, 'transfer', 'withdrawal', 'funding', 'bonus', 'referral', 'refund', 'admin', 'sellairtime', 'savings', 'rewards', 'agent', 'reserve'];
 
 /* ---------------- Airtime to cash ----------------

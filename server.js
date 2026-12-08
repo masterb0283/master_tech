@@ -11,6 +11,7 @@ import authRoutes from './src/routes/auth.js';
 import accountRoutes from './src/routes/account.js';
 import businessRoutes from './src/routes/business.js';
 import serviceRoutes from './src/routes/services.js';
+import { smsRoutes, adminSmsRoutes } from './src/routes/sms.js';
 import sellRoutes from './src/routes/sell.js';
 import assistantRoutes from './src/routes/assistant.js';
 import extrasRoutes from './src/routes/extras.js';
@@ -64,6 +65,7 @@ api.use('/auth', authRoutes);
 api.use('/', passkeyRoutes);  // /passkeys (signed in) and /auth/passkey (log in with fingerprint)
 api.use('/webhooks', webhookRoutes);
 api.use('/admin-auth', adminAuthRoutes); // unlock / lock the admin panel
+api.use('/', adminSmsRoutes); // /admin/sms (sender name approvals)
 api.use('/admin', adminRoutes);
 api.use('/', assistantRoutes); // /assistant/chat              (visitors and customers)
 api.use('/', sellRoutes);      // /sell-airtime                  (auth required)
@@ -73,6 +75,7 @@ api.use('/', keyRoutes);       // /developer (reseller API keys)  (auth required
 api.use('/', withdrawRoutes);  // /withdraw (to bank)           (auth required)
 api.use('/', transferRoutes);  // /transfer (send money)       (auth required)
 api.use('/', supportRoutes);   // /support (help requests)      (auth required)
+api.use('/', smsRoutes);      // /sms (Bulk SMS page data)      (auth required)
 api.use('/', serviceRoutes);   // /verify/*, /purchase   (auth required)
 api.use('/', accountRoutes);   // /me, /dashboard, /transactions, /referrals, /wallet (auth required)
 api.use((_req, _res, next) => next(new HttpError(404, 'Not found.')));

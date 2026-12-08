@@ -1,0 +1,205 @@
+// Bulk SMS: customers send a text message to many numbers, paid from their wallet, through BulkSMSNigeria
+// (https://www.bulksmsnigeria.com/api, v2). The API token lives only in the BULKSMS_API_TOKEN variable.
+//   - Without a token the service is off (with VTU_PROVIDER=mock it is simulated, for the demo and tests).
+//   - Price = pages × numbers × fees.smsPrice (Admin › Settings). A page is 160 characters (153 when longer).
+//   - Sender names: the shop's own (SMS_DEFAULT_SENDER, e.g. MasterVTU) or a name the customer asked for and an
+//     admin approved (after registering it on the BulkSMSNigeria dashboard).
+//   - Anti-scam: banks/networks/government names can't be sender names, messages asking for BVN/PIN/OTP/passwords
+//     or saying an account is blocked are refused, link shorteners are refused, and new accounts have a daily cap.
+import config from './config.js';
+import { all, get, run } from './db.js';
+import { HttpError, ProviderError, bad, newId, now } from './util.js';
+import { parseNumbers } from './bulk.js';
+
+export const SMS_MAX_NUMBERS = 500;  // per message (one API call)
+export const SMS_MAX_PAGES = 6;      // 918 characters
+export const SMS_DAILY_NEW = 100;    // numbers per day for new accounts
+export const SMS_DAILY = 3000;       // numbers per day for everyone else
+
+const isMock = () => !config.sms.token && config.provider === 'mock';
+/** On when there is an API token (or in the demo/mock setup) and the service isn't paused in Admin. */
+export const smsReady = () => !!config.sms.token || isMock();
+export const smsMode = () => (config.sms.token ? (config.sms.sandbox ? 'sandbox' : 'live') : isMock() ? 'demo' : 'off');
+
+/* ---------------- Message text ---------------- */
+const GSM = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
+const GSM_EXT = '^{}\\[~]|€';
+
+/** Makes the text safe for a normal SMS: smart quotes/dashes become plain ones, accents are dropped
+ *  (ọ → o, é → e), emoji and other symbols are removed. The same rules run in the app for the preview. */
+export function cleanMessage(text) {
+  let s = String(text ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[‘’‚‛′`]/g, "'").replace(/[“”„‟″]/g, '"')
+    .replace(/[‐‑‒–—―−]/g, '-').replace(/…/g, '...').replace(/[  -​  　\t]/g, ' ')
+    .replace(/₦/g, 'N')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '');
+  s = [...s].filter(ch => GSM.includes(ch) || GSM_EXT.includes(ch)).join('');
+  return s.replace(/[ ]{2,}/g, ' ').replace(/ +([.,!?;:])/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
+}
+export const smsLength = s => [...s].reduce((n, ch) => n + (GSM_EXT.includes(ch) ? 2 : 1), 0);
+export const smsPages = s => { const n = smsLength(s); return n <= 160 ? 1 : Math.ceil(n / 153); };
+
+const SCAM = [
+  [/\b(bvn|otp|cvv|pin|pins|password|passcode|passwords)\b/i, 'Messages can’t mention BVN, PIN, OTP, CVV or passwords. This keeps people safe from scams.'],
+  [/\b(atm|debit|credit)\s*card\s*(number|details|no)\b|\bcard\s*(number|details)\b/i, 'Messages can’t ask for card details.'],
+  [/\b(account|wallet|card|line|sim|bvn|nin)\b.{0,30}\b(blocked|block|suspended|suspend|restricted|deactivated|frozen|closed|barred)\b/i, 'Messages saying an account or line is blocked are not allowed, because scammers use them.'],
+  [/\b(bit\.ly|tinyurl\.com|t\.co|cutt\.ly|is\.gd|shorturl\.at|rb\.gy|tiny\.cc|ow\.ly|rebrand\.ly)\b/i, 'Short links (like bit.ly) are not allowed. Use your full website address.'],
+];
+export function checkMessage(text) {
+  const s = cleanMessage(text);
+  if (smsLength(s) < 2) throw bad('Type your message.', 'message');
+  if (smsPages(s) > SMS_MAX_PAGES) throw bad(`Your message is too long. Keep it under ${153 * SMS_MAX_PAGES} characters (${SMS_MAX_PAGES} pages).`, 'message');
+  for (const [re, why] of SCAM) if (re.test(s)) throw bad(why, 'message');
+  return s;
+}
+
+/* ---------------- Sender names ---------------- */
+// Names nobody may send as: banks, fintechs, networks, government, exam bodies, payment companies and us.
+const PROTECTED = ['bank', 'gtb', 'gtco', 'guaranty', 'access', 'zenith', 'uba', 'firstbank', 'fbn', 'fidelity', 'union', 'sterling', 'wema', 'alat', 'polaris',
+  'ecobank', 'fcmb', 'stanbic', 'keystone', 'jaiz', 'providus', 'heritage', 'unity', 'titan', 'globus', 'suntrust', 'taj', 'lotus', 'parallex', 'premium',
+  'opay', 'palmpay', 'moniepoint', 'kuda', 'carbon', 'fairmoney', 'vfd', 'paga', 'chipper', 'paystack', 'flutterwave', 'interswitch', 'quickteller',
+  'remita', 'nibss', 'verve', 'visa', 'mastercard', 'cbn', 'efcc', 'icpc', 'ncc', 'firs', 'inec', 'nimc', 'npf', 'police', 'army', 'navy', 'dss', 'customs',
+  'immigration', 'frsc', 'jamb', 'waec', 'neco', 'nabteb', 'mtn', 'airtel', 'glo', 'globacom', '9mobile', 'etisalat', 'dstv', 'gotv', 'multichoice',
+  'startimes', 'bet9ja', 'sportybet', 'betking', '1xbet', 'nairabet', 'mastervtu', 'master vtu', 'whatsapp', 'facebook', 'google', 'apple', 'binance', 'lottery'];
+const squash = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+export function checkSender(v) {
+  const s = String(v ?? '').trim().replace(/\s+/g, ' ');
+  if (!/^[A-Za-z0-9 ]{3,11}$/.test(s) || !/[A-Za-z]/.test(s)) throw bad('Sender names are 3 to 11 letters or numbers (at least one letter), for example MYSHOP.', 'sender');
+  const q = squash(s);
+  if (PROTECTED.some(p => q.includes(squash(p)))) throw bad('That name looks like a bank, network, government office or other company. Please use your own business name.', 'sender');
+  return s;
+}
+/** Sender names the customer can use now: the shop's own, then their approved names. */
+export function sendersFor(userId) {
+  const own = all(`SELECT sender FROM sms_senders WHERE user_id = ? AND status = 'approved' ORDER BY sender`, userId).map(r => r.sender);
+  return [...(config.sms.defaultSender ? [config.sms.defaultSender] : []), ...own];
+}
+export const publicSender = r => ({ id: r.id, sender: r.sender, purpose: r.purpose, status: r.status, note: r.note || '', createdAt: r.created_at, decidedAt: r.decided_at });
+
+export function requestSender(userId, { sender, purpose }) {
+  const s = checkSender(sender);
+  const p = String(purpose ?? '').trim().replace(/\s+/g, ' ');
+  if (p.length < 10 || p.length > 200) throw bad('Tell us what the messages are for (10 to 200 characters), for example “Church meeting reminders”.', 'purpose');
+  if (get(`SELECT 1 FROM sms_senders WHERE user_id = ? AND lower(sender) = lower(?) AND status IN ('pending','approved')`, userId, s)) throw bad('You have already asked for this name.', 'sender');
+  if (get(`SELECT COUNT(*) AS n FROM sms_senders WHERE user_id = ? AND status = 'pending'`, userId).n >= 3) throw bad('You have 3 names waiting for approval. Please wait for them first.', 'sender');
+  const id = newId('sid');
+  run(`INSERT INTO sms_senders (id, user_id, sender, purpose, status, created_at) VALUES (?,?,?,?,'pending',?)`, id, userId, s, p, now());
+  return get('SELECT * FROM sms_senders WHERE id = ?', id);
+}
+
+/* ---------------- Limits and price ---------------- */
+/** Numbers sent in the last 24 hours (refunded messages don't count). */
+export function sentToday(userId) {
+  return get(`SELECT COALESCE(SUM(m.recipients), 0) AS n FROM sms_messages m JOIN transactions t ON t.ref = m.ref
+              WHERE m.user_id = ? AND m.created_at >= ? AND t.status <> 'failed'`, userId, new Date(Date.now() - 86_400_000).toISOString()).n;
+}
+/** New accounts (under 7 days old and under ₦5,000 bought) get a small daily cap, so a fresh account can't spam. */
+export function dailyLimit(user) {
+  const young = Date.now() - Date.parse(user.created_at) < 7 * 86_400_000;
+  const spent = get(`SELECT COALESCE(SUM(total_kobo), 0) AS k FROM transactions WHERE user_id = ? AND direction = 'debit' AND status = 'success' AND service <> 'sms'`, user.id).k;
+  return young && spent < 500_000 ? SMS_DAILY_NEW : SMS_DAILY;
+}
+export const smsPriceKobo = () => Math.round(Number(config.fees.smsPrice) * 100);
+export const smsCostKobo = () => Math.round(Number(config.fees.smsCost) * 100);
+
+/** Checks a send request and works out the price. Throws a friendly error for anything wrong. */
+export function planSms(user, b) {
+  if (!smsReady()) throw new HttpError(503, 'Bulk SMS is not available right now.', { code: 'SERVICE_OFF' });
+  const senders = sendersFor(user.id);
+  const sender = String(b.sender ?? '').trim();
+  if (!senders.includes(sender)) throw bad(senders.length ? 'Choose one of your sender names.' : 'Ask for a sender name first.', 'sender');
+  const { numbers, invalid } = parseNumbers(b.numbers);
+  if (invalid.length) throw bad(`These don’t look like Nigerian phone numbers: ${invalid.slice(0, 5).join(', ')}${invalid.length > 5 ? '…' : ''}`, 'numbers');
+  if (!numbers.length) throw bad('Add at least one phone number.', 'numbers');
+  if (numbers.length > SMS_MAX_NUMBERS) throw bad(`Up to ${SMS_MAX_NUMBERS} numbers per message. Split the list and send again.`, 'numbers');
+  const message = checkMessage(b.message);
+  const pages = smsPages(message);
+  const left = Math.max(0, dailyLimit(user) - sentToday(user.id));
+  if (numbers.length > left) throw bad(left ? `You can send to ${left} more number${left === 1 ? '' : 's'} today. New accounts have a daily limit that grows as you use Master VTU.` : 'You’ve reached today’s SMS limit. Please try again tomorrow.', 'numbers');
+  const n = numbers.length;
+  return { sender, numbers: numbers.map(x => x.phone), message, pages, amountKobo: smsPriceKobo() * pages * n, costKobo: smsCostKobo() * pages * n };
+}
+
+/* ---------------- BulkSMSNigeria API ---------------- */
+let fetcher = (...a) => fetch(...a), fakeFetch = false; // replaceable in tests
+export const setSmsFetch = fn => { fakeFetch = !!fn; fetcher = fn || ((...a) => fetch(...a)); };
+const base = () => (config.sms.sandbox ? 'https://www.bulksmsnigeria.com/api/sandbox/v2' : 'https://www.bulksmsnigeria.com/api/v2');
+const intl = p => '234' + p.slice(1); // 08031234567 → 2348031234567
+
+async function call(method, path, body, { timeoutMs = 60_000 } = {}) {
+  // Safety lock: automated tests may only use a fake fetch, never the real BulkSMSNigeria account.
+  if (process.env.NODE_TEST_CONTEXT && !fakeFetch) throw new ProviderError('Blocked: tests must never call the real BulkSMSNigeria account.', { definite: true });
+  let res, text;
+  try {
+    res = await fetcher(base() + path, {
+      method, signal: AbortSignal.timeout(timeoutMs),
+      headers: { Authorization: `Bearer ${config.sms.token}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    text = await res.text();
+  } catch (err) {
+    throw new ProviderError(`BulkSMSNigeria unreachable: ${err.message}`, { definite: false });
+  }
+  let data = null; try { data = JSON.parse(text); } catch { /* not JSON */ }
+  const why = data?.error?.message || data?.message || `HTTP ${res.status}`;
+  const code = data?.code || data?.error?.code || '';
+  if (res.status === 429 || res.status >= 500) throw new ProviderError(`BulkSMSNigeria busy (${res.status}): ${why}`, { definite: false });
+  if (res.status === 401) throw new ProviderError('BulkSMSNigeria rejected the API token. Check BULKSMS_API_TOKEN on Railway.', { definite: true });
+  if (res.status === 402 || code === 'BSNG-3001') throw new ProviderError('BulkSMSNigeria balance is too low. Top up your BulkSMSNigeria wallet.', { definite: true });
+  if (res.status === 403) throw new ProviderError(`BulkSMSNigeria refused it (sender name not registered there, or API access off): ${why}`, { definite: true });
+  if (res.status >= 400 || data?.status === 'error') throw new ProviderError(`BulkSMSNigeria: ${why}${code ? ` (${code})` : ''}`, { definite: true });
+  if (!data) throw new ProviderError(`BulkSMSNigeria sent an unreadable reply (${res.status}).`, { definite: false });
+  return data;
+}
+
+/** Sends one message to the numbers. Returns { messageId, cost (₦) }. */
+export async function sendSms({ sender, numbers, message, ref }) {
+  if (isMock()) {
+    if (/FAILTEST/.test(message)) throw new ProviderError('Simulated: message rejected.', { definite: true });
+    if (/SLOWTEST/.test(message)) throw new ProviderError('Simulated: no answer.', { definite: false });
+    return { messageId: 'DEMO-' + ref, cost: (smsCostKobo() * smsPages(message) * numbers.length) / 100 };
+  }
+  const d = await call('POST', '/sms', { from: sender, to: numbers.map(intl).join(','), body: message, gateway: 'direct-refund', customer_reference: ref });
+  const messageId = d?.data?.message_id;
+  if (!messageId) throw new ProviderError('BulkSMSNigeria accepted the message but sent no message ID.', { definite: false });
+  return { messageId: String(messageId), cost: Number(d.data.cost) || null };
+}
+
+const DELIVERED = ['delivrd', 'delivered', 'success'];
+const FAILED = ['undeliv', 'undelivered', 'expired', 'rejectd', 'rejected', 'failed', 'dnd', 'blocked', 'invalid'];
+const stateOf = s => { const v = String(s || '').toLowerCase(); return DELIVERED.includes(v) ? 'delivered' : FAILED.some(f => v.includes(f)) ? 'failed' : 'pending'; };
+
+/** Delivery report for one sent message: { summary: {total, delivered, pending, failed}, items: [{phone, state}] }. */
+export async function deliveryReport(row) {
+  const numbers = JSON.parse(row.numbers);
+  if (!row.message_id) return { summary: { total: numbers.length, delivered: 0, pending: numbers.length, failed: 0 }, items: numbers.map(phone => ({ phone, state: 'pending' })) };
+  let reports;
+  if (isMock()) {
+    reports = numbers.map(p => ({ recipient: intl(p), delivery_status: 'delivrd' }));
+  } else {
+    reports = [];
+    for (let page = 1; page <= 5; page++) {
+      const d = await call('GET', `/delivery-reports?message_id=${encodeURIComponent(row.message_id)}&page=${page}&per_page=1000`, null, { timeoutMs: 20_000 });
+      reports.push(...(d?.data?.reports || []));
+      if (!(d?.data?.pagination?.last_page > page)) break;
+    }
+  }
+  const byPhone = new Map(reports.map(r => [String(r.recipient || '').replace(/^\+?234/, '0'), stateOf(r.delivery_status)]));
+  const items = numbers.map(phone => ({ phone, state: byPhone.get(phone) || 'pending' }));
+  const count = st => items.filter(i => i.state === st).length;
+  return { summary: { total: items.length, delivered: count('delivered'), pending: count('pending'), failed: count('failed') }, items };
+}
+
+/** Your BulkSMSNigeria balance in ₦ (null when unknown). */
+export async function smsBalance() {
+  if (isMock()) return null;
+  if (!config.sms.token) return null;
+  const d = await call('GET', '/balance', null, { timeoutMs: 15_000 });
+  const v = Number(d?.balance?.total_balance ?? d?.data?.balance);
+  return Number.isFinite(v) ? v : null;
+}
+
+export const publicSms = r => r && ({
+  ref: r.ref, sender: r.sender, message: r.body, pages: r.pages, recipients: r.recipients, status: r.status, total: r.total_kobo / 100, createdAt: r.created_at,
+});

@@ -29,6 +29,7 @@ const SVC = {
   exam:        { label: 'Exam PINs',      icon: 'fa-graduation-cap',       color: '#059669', route: 'app/exam' },
   betting:     { label: 'Fund betting',   icon: 'fa-futbol',               color: '#16A34A', route: 'app/betting' },
   recharge:    { label: 'Print recharge card', icon: 'fa-print',                color: '#0891B2', route: 'app/recharge' },
+  sms:         { label: 'Bulk SMS',       icon: 'fa-comment-sms',          color: '#7C3AED', route: 'app/sms' },
   transfer:    { label: 'Send money',     icon: 'fa-paper-plane',          color: '#4F2BD9', route: 'app/send' },
   withdrawal:  { label: 'Withdraw to bank', icon: 'fa-building-columns',   color: '#0F766E', route: 'app/withdraw' },
   funding:     { label: 'Wallet funding', icon: 'fa-arrow-down',           color: '#059669' },
@@ -40,7 +41,9 @@ const SVC = {
   savings:     { label: 'Invest & Earn',     icon: 'fa-piggy-bank',          color: '#16A34A', route: 'app/savings' },
   reserve:     { label: 'Emergency data (ended)', icon: 'fa-life-ring',    color: '#64748B' },
 };
-const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge'];
+const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'sms'];
+// What customers see in menus: Bulk SMS only once the SMS account is connected.
+const shownServices = () => BUY_SERVICES.filter(k => k !== 'sms' || CFG.smsReady);
 
 /* =====================================================================
    API CLIENT
@@ -397,6 +400,15 @@ const I18N_ROWS = {
   "Join channel": ["Join channel","Darapọ̀","Shiga","Sonye"],
   "WhatsApp channel": ["WhatsApp channel","Ikanni WhatsApp","Tashar WhatsApp","Ọwa WhatsApp"],
   "Deals, giveaways and updates": ["Deals, giveaway and update","Ìpèsè, ẹ̀bùn àti ìròyìn","Tayi, kyaututtuka da labarai","Onyinye, ihe nrite na mmelite"],
+  // Bulk SMS
+  "Bulk SMS": ["Bulk SMS","SMS lọ́pọ̀","SMS da yawa","SMS n’ọtụtụ"],
+  "Sender name": ["Sender name","Orúkọ olùfiránṣẹ́","Sunan mai aikawa","Aha onye na-eziga"],
+  "Ask for your own name": ["Ask for your own name","Béèrè fún orúkọ tìrẹ","Nemi sunanka","Rịọ maka aha nke gị"],
+  "My sender names": ["My sender names","Àwọn orúkọ olùfiránṣẹ́ mi","Sunayen aikawa na","Aha m ji eziga"],
+  "Recent messages": ["Recent messages","Àwọn ìfiránṣẹ́ àìpẹ́","Saƙonni na kwanan nan","Ozi ndị na-adịbeghị anya"],
+  "Delivery report": ["Delivery report","Ìròyìn ìfijíṣẹ́","Rahoton isarwa","Akụkọ nnyefe"],
+  "Ask for a sender name": ["Ask for sender name","Béèrè fún orúkọ olùfiránṣẹ́","Nemi sunan mai aikawa","Rịọ maka aha onye na-eziga"],
+  "Send request": ["Send request","Fi ìbéèrè ránṣẹ́","Aika buƙata","Ziga arịrịọ"],
 };
 const LANG = (() => { const c = pref.get('lang', 'en'); return LANGS.some(l => l.code === c) ? c : 'en'; })();
 const I18N = (() => {
@@ -460,7 +472,7 @@ function parseHash() {
   return { parts: decodeURIComponent(path).split('/').filter(Boolean), params: new URLSearchParams(q || '') };
 }
 function go(h) { if (location.hash.slice(1) === h) render(); else location.hash = h; }
-const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
+const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', sms: 'Bulk SMS', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
 
 // Page views for the owner's Analytics tab: our own server only, no cookies, no third parties.
 let trackedOnce = false, lastTracked = null;
@@ -495,7 +507,7 @@ async function render() {
     try {
       if (r === 'admin') await pageAdmin(parts[1] || 'overview', isStale);
       else {
-        const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
+        const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, sms: pageSms, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
         await (pages[parts[1] || ''] || pageDashboard)(params, isStale);
         if (!isStale() && BUY_SERVICES.includes(parts[1])) serviceStatusBanner(parts[1]);
         if (!isStale() && DEAL_SVCS.includes(parts[1])) dealStrip(parts[1], isStale).catch(() => {});
@@ -1268,6 +1280,7 @@ function renderShell(parts) {
     ${link('app/exam', 'fa-graduation-cap', 'Exam PINs')}
     ${link('app/betting', 'fa-futbol', 'Fund betting')}
     ${link('app/recharge', 'fa-print', 'Print recharge card')}
+    ${CFG.smsReady ? link('app/sms', 'fa-comment-sms', 'Bulk SMS') : ''}
     ${CFG.sellAirtime?.enabled ? link('app/sell', 'fa-money-bill-transfer', 'Sell airtime') : ''}
     ${CFG.savings?.enabled ? link('app/savings', 'fa-chart-line', 'Invest & Earn') : ''}
     <div class="side-label">Account</div>
@@ -1555,7 +1568,7 @@ async function checkout(order) {
       ${deal ? `<div><span><i class="fa-solid fa-fire" style="color:#F97316"></i> ${esc(deal.title)}</span><strong class="mono" style="color:var(--success)">−${fmt2(deal.discount)}</strong></div>` : ''}
     </div>
     ${['data', 'airtime', 'cable', 'electricity'].includes(order.service) ? `<div class="repeat-row"><i class="fa-solid fa-rotate"></i><span>Repeat automatically</span><select class="select input" id="coRepeat"><option value="">No</option><option value="weekly">Every week</option><option value="monthly">Every month</option></select></div>` : ''}
-    ${deal ? '' : '<div class="promo-box" id="promoBox"><button type="button" class="promo-link" id="promoOpen"><i class="fa-solid fa-tag"></i> Have a promo code?</button></div>'}
+    ${deal || order.service === 'sms' ? '' : '<div class="promo-box" id="promoBox"><button type="button" class="promo-link" id="promoOpen"><i class="fa-solid fa-tag"></i> Have a promo code?</button></div>'}
     ${ptsOffer ? `<label class="pts-row"><input type="checkbox" id="coPts"><span><i class="fa-solid fa-fire" style="color:#F97316"></i> Use ${ptsOffer.points} point${ptsOffer.points === 1 ? '' : 's'}</span><b class="mono">−${fmt2(ptsOffer.discount)}</b></label>` : ''}
     <div class="total-row"><span>Total</span><strong id="coTotal">${fmt2(total)}</strong></div>
     <div class="after-note">Balance after: <span class="mono" id="coAfter">${fmt2(me.wallet - total)}</span></div>
@@ -1806,7 +1819,7 @@ async function receiptImage(t, { owner = true, rows = [], note = '', head = ['',
   // icon + title + amount
   let y = TY + 24; const ix = TX + 22;
   if (logo) { g.save(); rr(ix, y, 56, 56, 14); g.clip(); g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(NET_STYLE[net].color.replace(/var\((--[\w-]+)\)/, '$1')).trim() || '#eee'; g.fillRect(ix, y, 56, 56); g.drawImage(logo, ix, y, 56, 56); g.restore(); }
-  else { const sc = (SVC[t.service] || SVC.admin || {}).color || '#4F2BD9'; rr(ix, y, 56, 56, 14); g.fillStyle = sc; g.fill(); const emo = { electricity: '💡', cable: '📺', exam: '🎓', airtime: '📱', data: '📶', betting: '⚽', recharge: '🖨️', funding: '💳', withdrawal: '🏦', transfer: '💸', referral: '🎁', cashback: '🎁' }[t.service]; g.textAlign = 'center'; if (emo) { g.font = `28px ${FONT}`; g.fillText(emo, ix + 28, y + 30); } else { g.fillStyle = '#fff'; g.font = font(900, 22); g.fillText((t.title || '?').trim()[0].toUpperCase(), ix + 28, y + 29); } }
+  else { const sc = (SVC[t.service] || SVC.admin || {}).color || '#4F2BD9'; rr(ix, y, 56, 56, 14); g.fillStyle = sc; g.fill(); const emo = { electricity: '💡', cable: '📺', exam: '🎓', airtime: '📱', data: '📶', betting: '⚽', recharge: '🖨️', sms: '✉️', funding: '💳', withdrawal: '🏦', transfer: '💸', referral: '🎁', cashback: '🎁' }[t.service]; g.textAlign = 'center'; if (emo) { g.font = `28px ${FONT}`; g.fillText(emo, ix + 28, y + 30); } else { g.fillStyle = '#fff'; g.font = font(900, 22); g.fillText((t.title || '?').trim()[0].toUpperCase(), ix + 28, y + 29); } }
   g.textAlign = 'left'; g.fillStyle = '#4A5261'; g.fillText(fit(t.title || '', TW - 110, 700, 14), ix + 70, y + 16);
   g.fillStyle = t.status === 'failed' ? '#98A2B3' : credit ? '#079455' : '#0B0D12'; g.font = font(900, 27, true);
   const amt = `${credit ? '+' : '−'}${fmt2(t.total)}`; g.fillText(fit(amt, TW - 110, 900, 27, true), ix + 70, y + 42);
@@ -1919,7 +1932,7 @@ async function pageDashboard(_params, isStale) {
   const max = Math.max(...d.chart.map(c => c.total), 1);
   const weekTotal = d.chart.reduce((s, c) => s + c.total, 0);
   const tileOf = k => `<button class="q-tile ${serviceOff(k) ? 'off' : ''}" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><i class="fa-solid ${SVC[k].icon}"></i>${esc(SVC[k].label)}${serviceOff(k) ? '<small class="off-tag">Paused</small>' : ''}</button>`;
-  const quick = BUY_SERVICES.flatMap(k => k === 'airtime' ? [k, 'bulk'] : [k]).map(k => k === 'bulk' ? `<button class="q-tile" data-go="app/bulk" style="--c:#7C3AED"><i class="fa-solid fa-layer-group"></i>Bulk buy</button>` : tileOf(k)).join('')
+  const quick = shownServices().flatMap(k => k === 'airtime' ? [k, 'bulk'] : [k]).map(k => k === 'bulk' ? `<button class="q-tile" data-go="app/bulk" style="--c:#7C3AED"><i class="fa-solid fa-layer-group"></i>Bulk buy</button>` : tileOf(k)).join('')
     + (CFG.sellAirtime?.enabled ? `<button class="q-tile" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><i class="fa-solid fa-money-bill-transfer"></i>Sell airtime</button>` : '')
     + (CFG.savings?.enabled ? `<button class="q-tile" data-go="app/savings" style="--c:${SVC.savings.color}"><i class="fa-solid fa-chart-line"></i>Invest</button>` : '')
     + '<button class="q-tile" data-go="app/business" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i>My Business</button>'
@@ -2016,7 +2029,7 @@ async function loanModal() {
 }
 function pageServices() {
   $('#appMain').innerHTML = `<div class="page-head"><div><h1>Pay bills</h1><p>Choose a service to get started.</p></div></div>
-    <div class="svc-grid">${BUY_SERVICES.map(k => `<button class="svc-card" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><span class="s-ic"><i class="fa-solid ${SVC[k].icon}"></i></span><h3>${esc(SVC[k].label)}</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button>`).join('')}
+    <div class="svc-grid">${shownServices().map(k => `<button class="svc-card" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><span class="s-ic"><i class="fa-solid ${SVC[k].icon}"></i></span><h3>${esc(SVC[k].label)}</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button>`).join('')}
     ${CFG.sellAirtime?.enabled ? `<button class="svc-card" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><span class="s-ic"><i class="fa-solid fa-money-bill-transfer"></i></span><h3>Sell airtime</h3><span class="go">Get cash <i class="fa-solid fa-arrow-right"></i></span></button>` : ''}
     ${CFG.savings?.enabled ? `<button class="svc-card" data-go="app/savings" style="--c:${SVC.savings.color}"><span class="s-ic"><i class="fa-solid fa-piggy-bank"></i></span><h3>Invest & Earn</h3><span class="go">Grow your money <i class="fa-solid fa-arrow-right"></i></span></button>` : ''}
     <button class="svc-card" data-go="app/referrals" style="--c:#FF6A3D"><span class="s-ic"><i class="fa-solid fa-gift"></i></span><h3>Refer & earn</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button></div>`;
@@ -2670,6 +2683,37 @@ async function adminWithdrawals(isStale) {
   });
 }
 
+async function adminSms(isStale) {
+  const status = new URLSearchParams(location.hash.split('?')[1] || '').get('status') || 'pending';
+  const d = await api('/admin/sms?status=' + status);
+  if (isStale()) return;
+  const mode = { live: ['success', 'Live'], sandbox: ['pending', 'Test mode (sandbox)'], demo: ['pending', 'Demo (simulated)'], off: ['failed', 'Off: no API token'] }[d.mode];
+  $('#adminBody').innerHTML = `
+    <div class="card pad" style="margin-bottom:1rem"><div class="kv">
+      <div><span>BulkSMSNigeria</span><strong><span class="pill ${mode[0]}">${mode[1]}</span>${d.on ? '' : ' <span class="pill failed">Paused in Services</span>'}</strong></div>
+      <div><span>Your SMS balance</span><strong class="mono">${d.balance != null ? fmt2(d.balance) : d.balanceError ? esc(d.balanceError) : '—'}</strong></div>
+      <div><span>Price to customers / your cost (per page)</span><strong class="mono">${fmt2(d.price)} / ${fmt2(d.cost)}</strong></div>
+      <div><span>Last 30 days</span><strong>${d.month.orders} message${d.month.orders === 1 ? '' : 's'} · ${d.month.pages.toLocaleString()} pages · ${fmt2(d.month.revenue)} sales · ${fmt2(d.month.profit)} profit</strong></div>
+      <div><span>Shop sender name</span><strong>${esc(d.defaultSender || 'None')}</strong></div></div>
+      ${d.mode === 'off' ? '<p class="faint" style="font-size:.8rem;margin-top:.8rem">Add your BulkSMSNigeria API token on Railway as <b>BULKSMS_API_TOKEN</b> to turn Bulk SMS on. Change prices in <a href="#admin/settings">Settings</a>.</p>' : '<p class="faint" style="font-size:.8rem;margin-top:.8rem">Keep your BulkSMSNigeria wallet topped up: messages fail (and customers are refunded) when it runs out. Change prices in <a href="#admin/settings">Settings</a>.</p>'}</div>
+    <div class="seg" style="margin-bottom:1rem">${[['pending', `To approve (${d.counts.pending})`], ['approved', `Approved (${d.counts.approved})`], ['rejected', `Not approved (${d.counts.rejected})`]].map(([k, l]) => `<button data-go="admin/sms?status=${k}" class="${k === status ? 'active' : ''}">${esc(l)}</button>`).join('')}</div>
+    <div class="card pad">${d.senders.length ? `<div class="ticket-list">${d.senders.map(r => `<div class="ticket" data-sid="${esc(r.id)}">
+      <div class="ticket-top"><div><strong>${esc(r.sender)}</strong><small>${esc(r.userName)} · ${esc(r.userPhone)} · ${esc(timeAgo(r.createdAt))}</small></div>${senderPill(r.status)}</div>
+      <div class="ticket-txn">For: ${esc(r.purpose)}</div>${r.note ? `<div class="ticket-txn">Reason: ${esc(r.note)}</div>` : ''}
+      ${r.status === 'pending' ? '<div class="ticket-actions"><button class="btn btn-primary btn-sm" data-approve><i class="fa-solid fa-check"></i> Approve</button><button class="btn btn-ghost btn-sm" data-reject>Reject</button></div>' : ''}</div>`).join('')}</div>`
+      : emptyState('fa-comment-sms', 'Nothing here', status === 'pending' ? 'No sender name is waiting for approval.' : 'No sender names in this list.')}
+      ${status === 'pending' && d.senders.length ? '<p class="faint" style="font-size:.8rem;margin-top:1rem">First register the name on your BulkSMSNigeria dashboard (Sender IDs) and wait for their approval. Then tap <b>Approve</b> here. If you approve a name they haven’t approved, the customer’s messages will fail and be refunded.</p>' : ''}</div>`;
+  $('#adminBody').addEventListener('click', async e => {
+    const card = e.target.closest('[data-sid]'); if (!card) return;
+    const ok = !!e.target.closest('[data-approve]'), no = !!e.target.closest('[data-reject]');
+    if (!ok && !no) return;
+    let note = '';
+    if (no) { note = (prompt('Reason (shown to the customer):') || '').trim(); if (note.length < 3) return toast('Tell the customer why.', 'error'); }
+    try { await api(`/admin/sms/senders/${encodeURIComponent(card.dataset.sid)}/${ok ? 'approve' : 'reject'}`, { method: 'POST', body: { note } }); toast(ok ? 'Approved. The customer has been told.' : 'Rejected. The customer has been told.'); render(); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+}
+
 async function adminReminders(isStale) {
   const d = await api('/admin/reminders');
   if (isStale()) return;
@@ -2981,6 +3025,125 @@ function pageBetting(params) {
       fields: [['Betting company', c.name], ['Customer ID', id], ['Account name', st.verified.name]],
       payload: { company: c.code, customerId: id, amount: String(a), saveBeneficiary: form.elements.save.checked },
     });
+  });
+}
+
+/* =====================================================================
+   BULK SMS
+   ===================================================================== */
+// Same text rules as the server (src/sms.js): plain SMS characters only, 160 per page (153 when longer).
+const SMS_GSM = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà', SMS_EXT = '^{}\\[~]|€';
+function smsClean(text) {
+  let s = String(text ?? '').replace(/\r\n?/g, '\n')
+    .replace(/[‘’‚‛′`]/g, "'").replace(/[“”„‟″]/g, '"')
+    .replace(/[‐‑‒–—―−]/g, '-').replace(/…/g, '...').replace(/[\u00A0\u2000-\u200B\u202F\u205F\u3000\t]/g, ' ')
+    .replace(/₦/g, 'N').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  s = [...s].filter(ch => SMS_GSM.includes(ch) || SMS_EXT.includes(ch)).join('');
+  return s.replace(/[ ]{2,}/g, ' ').replace(/ +([.,!?;:])/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
+}
+const smsLen = s => [...s].reduce((n, ch) => n + (SMS_EXT.includes(ch) ? 2 : 1), 0);
+const smsPagesOf = s => { const n = smsLen(s); return n <= 160 ? 1 : Math.ceil(n / 153); };
+const senderPill = st => `<span class="pill ${st === 'approved' ? 'success' : st === 'rejected' ? 'failed' : 'pending'}">${st === 'approved' ? 'Approved' : st === 'rejected' ? 'Not approved' : 'Waiting'}</span>`;
+
+async function pageSms(params, isStale) {
+  const d = await api('/sms');
+  if (isStale()) return;
+  if (!d.ready) {
+    $('#appMain').innerHTML = `<div class="page-head"><div><h1>Bulk SMS</h1></div></div><div class="card pad">${emptyState('fa-comment-sms', 'Bulk SMS is not available right now', 'Please check back later.')}</div>`;
+    return;
+  }
+  const maxChars = 153 * d.maxPages;
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Bulk SMS</h1><p>Send one text message to up to ${d.maxNumbers} numbers: church and school notices, shop promos, reminders. ${fmt2(d.price)} per page per number.</p></div></div>
+    ${needPinBanner()}
+    ${d.mode === 'sandbox' ? '<div class="notice"><i class="fa-solid fa-flask"></i> Test mode: messages are not really sent and nobody is charged by the SMS company.</div>' : ''}
+    <div class="two-col">
+      <form class="card pad" id="smsForm" novalidate>
+        <div class="step-label"><span>1</span>Sender name</div>
+        <div class="field"><select class="select input" name="sender">${d.senders.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select><div class="err"></div>
+          <div class="hint">What people see as the sender. <button type="button" class="promo-link" id="smsAsk">Ask for your own name</button></div></div>
+        <div class="step-label"><span>2</span>Phone numbers</div>
+        <div class="field"><textarea class="input mono" name="numbers" rows="6" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="One per line, or separated by commas&#10;08031234567&#10;08051234567">${esc(params.get('to') || '')}</textarea><div class="err"></div><div class="hint" id="smsCount">0 numbers</div></div>
+        <div class="step-label"><span>3</span>Message</div>
+        <div class="field"><textarea class="input" name="message" rows="6" maxlength="${maxChars + 200}" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="e.g. Dear parent, school resumes on Monday 8th by 7:30am. Thank you."></textarea><div class="err"></div><div class="hint" id="smsChars">0 characters · 1 page</div></div>
+        <p class="faint" style="font-size:.78rem;margin:-.2rem 0 1rem"><i class="fa-solid fa-shield-halved"></i> To stop scams, messages can’t ask for BVN, PIN, OTP, passwords or card details, or say an account is blocked. Numbers on Do-Not-Disturb (DND) may not receive promo messages.</p>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="smsBtn">Continue</button>
+      </form>
+      <aside class="sticky-side">
+        <div class="card pad summary"><div class="card-head"><h3>Summary</h3></div><div id="smsSum"></div></div>
+        <div class="card pad" style="margin-top:1rem"><div class="card-head"><h3>My sender names</h3></div>
+          ${d.defaultSender ? `<div class="kv"><div><span>${esc(d.defaultSender)}</span><strong>${senderPill('approved')}</strong></div></div>` : ''}
+          ${d.requests.length ? `<div class="kv">${d.requests.map(r => `<div><span>${esc(r.sender)}${r.status === 'rejected' && r.note ? `<small class="faint" style="display:block;font-size:.75rem">${esc(r.note)}</small>` : ''}</span><strong>${senderPill(r.status)}</strong></div>`).join('')}</div>` : '<p class="faint" style="font-size:.82rem;margin:.4rem 0 0">Want your business name as the sender? Tap <b>Ask for your own name</b>. Approval takes 1 to 7 days.</p>'}
+        </div>
+        <div class="card pad" style="margin-top:1rem" id="smsRecent"><div class="card-head"><h3>Recent messages</h3></div>
+          ${d.history.length ? d.history.map(m => `<button class="txn" data-sms="${esc(m.ref)}">${svcIcon('sms', 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${esc(m.message.length > 40 ? m.message.slice(0, 38) + '…' : m.message)}</span><span class="txn-sub">${m.recipients} number${m.recipients === 1 ? '' : 's'} · ${esc(m.sender)} · ${esc(timeAgo(m.createdAt))}</span></span><span class="pill ${esc(m.status)}">${esc(statusLabel(m.status))}</span></button>`).join('') : '<p class="faint" style="font-size:.85rem">None yet.</p>'}
+        </div>
+      </aside>
+    </div>`;
+  const form = $('#smsForm');
+  const st = {};
+  const draw = () => {
+    const { ok, bad, dup } = parseBulk(form.elements.numbers.value);
+    const msg = smsClean(form.elements.message.value), len = smsLen(msg), pages = msg ? smsPagesOf(msg) : 0;
+    const changed = msg !== form.elements.message.value.trim().replace(/\r\n?/g, '\n') && msg.length > 0;
+    $('#smsCount').innerHTML = `${ok.length} number${ok.length === 1 ? '' : 's'}${dup ? ` · ${dup} duplicate${dup === 1 ? '' : 's'} removed` : ''}${bad.length ? ` · <span style="color:var(--danger)">${bad.length} invalid: ${esc(bad.slice(0, 3).join(', '))}</span>` : ''}`;
+    $('#smsChars').innerHTML = `${len} character${len === 1 ? '' : 's'} · ${pages || 1} page${pages > 1 ? 's' : ''}${len > maxChars ? ` · <span style="color:var(--danger)">too long (max ${maxChars})</span>` : pages ? ` · ${pages === 1 ? 160 - len : pages * 153 - len} left on this page` : ''}${changed ? '<br><span style="color:var(--warn)">Emoji, accents and special symbols are changed or removed, because a normal SMS can’t show them.</span>' : ''}`;
+    const total = round2(d.price * (pages || 0) * ok.length);
+    $('#smsSum').innerHTML = `<div class="kv"><div><span>Sender</span><strong>${esc(form.elements.sender.value || '—')}</strong></div><div><span>Numbers</span><strong>${ok.length}</strong></div><div><span>Pages</span><strong>${pages || '—'}</strong></div><div><span>Price per page</span><strong class="mono">${fmt2(d.price)}</strong></div></div>
+      <div class="total-row"><span>Total</span><strong>${fmt2(total)}</strong></div>
+      <p class="faint" style="font-size:.78rem;margin-top:.6rem">You can send to ${d.dailyLeft.toLocaleString()} more number${d.dailyLeft === 1 ? '' : 's'} today.</p>`;
+    $('#smsBtn').innerHTML = total ? `Send to ${ok.length} number${ok.length === 1 ? '' : 's'} · ${fmt2(total)}` : 'Continue';
+    Object.assign(st, { ok, bad, msg, len, pages, total });
+  };
+  form.addEventListener('input', draw);
+  form.addEventListener('change', draw);
+  draw();
+  form.addEventListener('submit', e => {
+    e.preventDefault(); clearErrors(form);
+    if (st.bad.length) return fieldError(form, 'numbers', `Fix or remove these numbers: ${st.bad.slice(0, 5).join(', ')}`);
+    if (!st.ok.length) return fieldError(form, 'numbers', 'Add at least one phone number.');
+    if (st.ok.length > d.maxNumbers) return fieldError(form, 'numbers', `Up to ${d.maxNumbers} numbers per message. Split the list and send again.`);
+    if (st.ok.length > d.dailyLeft) return fieldError(form, 'numbers', d.dailyLeft ? `You can send to ${d.dailyLeft} more numbers today.` : 'You’ve reached today’s SMS limit. Please try again tomorrow.');
+    if (st.len < 2) return fieldError(form, 'message', 'Type your message.');
+    if (st.len > maxChars) return fieldError(form, 'message', `Your message is too long. Keep it under ${maxChars} characters.`);
+    const n = st.ok.length;
+    checkout({
+      service: 'sms', title: `SMS to ${n} number${n === 1 ? '' : 's'}`, amount: st.total, fee: 0,
+      fields: [['Sender name', form.elements.sender.value], ['Numbers', String(n)], ['Pages', String(st.pages)], ['Message', st.msg.length > 80 ? st.msg.slice(0, 77) + '...' : st.msg]],
+      payload: { sender: form.elements.sender.value, numbers: form.elements.numbers.value, message: st.msg },
+    });
+  });
+  $('#smsAsk').addEventListener('click', () => {
+    const box = openModal(`<h3>Ask for a sender name</h3><p class="faint" style="font-size:.85rem;margin:.3rem 0 1rem">Use your business, church or school name. Names that look like a bank, network or government office are not allowed. Approval takes 1 to 7 days.</p>
+      <form id="sidForm" novalidate>
+        <div class="field"><label>Sender name (3 to 11 letters or numbers)</label><input class="input" name="sender" maxlength="11" autocomplete="off" placeholder="e.g. ADASHOP"><div class="err"></div></div>
+        <div class="field"><label>What will you send?</label><input class="input" name="purpose" maxlength="200" autocomplete="off" placeholder="e.g. Price updates for my shop customers"><div class="err"></div></div>
+        <button class="btn btn-primary btn-block" type="submit">Send request</button></form>`);
+    const f = $('#sidForm', box);
+    f.addEventListener('submit', async ev => {
+      ev.preventDefault(); clearErrors(f);
+      const sender = f.elements.sender.value.trim(), purpose = f.elements.purpose.value.trim();
+      if (!/^[A-Za-z0-9 ]{3,11}$/.test(sender) || !/[A-Za-z]/.test(sender)) return fieldError(f, 'sender', 'Use 3 to 11 letters or numbers, with at least one letter.');
+      if (purpose.length < 10) return fieldError(f, 'purpose', 'Tell us a little more (at least 10 characters).');
+      const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Sending…');
+      try { await api('/sms/senders', { method: 'POST', body: { sender, purpose } }); closeModal(); toast('Request sent. We’ll tell you when it’s approved.'); render(); }
+      catch (err) { setBusy(btn, false); if (err.field) fieldError(f, err.field, err.message); else toast(err.message, 'error'); }
+    });
+  });
+  $('#smsRecent').addEventListener('click', async e => {
+    const b = e.target.closest('[data-sms]'); if (!b) return;
+    const m = d.history.find(x => x.ref === b.dataset.sms); if (!m) return;
+    const box = openModal(`<div class="sheet-head">${svcIcon('sms')}<div><h3>Delivery report</h3><p>${esc(m.sender)} · ${esc(timeAgo(m.createdAt))} · ${fmt2(m.total)}</p></div></div>
+      <div class="secret-box" style="white-space:pre-wrap;font-size:.88rem">${esc(m.message)}</div><div id="smsRep">${loadingView()}</div>`);
+    try {
+      const r = await api('/sms/report/' + encodeURIComponent(m.ref));
+      const el = $('#smsRep', box); if (!el) return;
+      if (r.refunded) { el.innerHTML = '<p class="faint" style="margin-top:1rem">This message was not sent, and the money went back to your wallet.</p>'; return; }
+      const sm = r.report.summary, lbl = { delivered: 'Delivered', pending: 'Waiting', failed: 'Not delivered' }, cls = { delivered: 'success', pending: 'pending', failed: 'failed' };
+      el.innerHTML = `<div class="kv" style="margin-top:1rem"><div><span>Delivered</span><strong>${sm.delivered} of ${sm.total}</strong></div><div><span>Waiting</span><strong>${sm.pending}</strong></div><div><span>Not delivered</span><strong>${sm.failed}</strong></div></div>
+        <div class="kv" style="margin-top:.8rem;max-height:40vh;overflow:auto">${r.report.items.slice(0, 500).map(i => `<div><span class="mono">${esc(i.phone)}</span><strong><span class="pill ${cls[i.state]}">${lbl[i.state]}</span></strong></div>`).join('')}</div>
+        ${sm.pending ? '<p class="faint" style="font-size:.78rem;margin-top:.6rem">Reports can take a few minutes. Phones that are off get the message when they come back on.</p>' : ''}`;
+    } catch (err) { const el = $('#smsRep', box); if (el) el.innerHTML = `<p class="faint" style="margin-top:1rem">${esc(err.message)}</p>`; }
   });
 }
 
@@ -4802,7 +4965,7 @@ function serviceStatusBanner(k) {
    ADMIN
    ===================================================================== */
 const ADMIN_TABS = [
-  ['overview', 'Overview', 'fa-chart-line'], ['money', 'Money', 'fa-sack-dollar'], ['users', 'Customers', 'fa-users'], ['transactions', 'Transactions', 'fa-receipt'], ['sales', 'Airtime to cash', 'fa-money-bill-transfer'], ['analytics', 'Analytics', 'fa-chart-column'], ['support', 'Support', 'fa-headset'], ['withdrawals', 'Withdrawals', 'fa-building-columns'], ['reminders', 'Reminders', 'fa-envelope-open-text'], ['deals', 'Deals', 'fa-fire'], ['promos', 'Promos', 'fa-tag'],
+  ['overview', 'Overview', 'fa-chart-line'], ['money', 'Money', 'fa-sack-dollar'], ['users', 'Customers', 'fa-users'], ['transactions', 'Transactions', 'fa-receipt'], ['sales', 'Airtime to cash', 'fa-money-bill-transfer'], ['analytics', 'Analytics', 'fa-chart-column'], ['support', 'Support', 'fa-headset'], ['withdrawals', 'Withdrawals', 'fa-building-columns'], ['sms', 'Bulk SMS', 'fa-comment-sms'], ['reminders', 'Reminders', 'fa-envelope-open-text'], ['deals', 'Deals', 'fa-fire'], ['promos', 'Promos', 'fa-tag'],
   ['plans', 'Data plans', 'fa-wifi'], ['services', 'Services & prices', 'fa-sliders'], ['settings', 'Settings', 'fa-gear'], ['admins', 'Admins', 'fa-user-shield'], ['audit', 'Audit log', 'fa-clipboard-list'],
 ];
 let adminTick = null;
@@ -4829,7 +4992,7 @@ async function pageAdmin(tab, isStale) {
   };
   tick(); adminTick = setInterval(tick, 1000);
   $('.tabs .active')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // on phones the tab row scrolls
-  await ({ overview: adminOverview, money: adminMoney, users: adminUsers, transactions: adminTxns, sales: adminSales, analytics: adminAnalytics, support: adminSupport, withdrawals: adminWithdrawals, reminders: adminReminders, deals: adminDeals, promos: adminPromos, plans: adminPlans, services: adminServices, settings: adminSettings, admins: adminAdmins, audit: adminAudit })[tab](isStale);
+  await ({ overview: adminOverview, money: adminMoney, users: adminUsers, transactions: adminTxns, sales: adminSales, analytics: adminAnalytics, support: adminSupport, withdrawals: adminWithdrawals, sms: adminSms, reminders: adminReminders, deals: adminDeals, promos: adminPromos, plans: adminPlans, services: adminServices, settings: adminSettings, admins: adminAdmins, audit: adminAudit })[tab](isStale);
 }
 
 function adminUnlock(st) {
@@ -6046,6 +6209,8 @@ async function adminSettings(isStale) {
     ['electricityFee', 'Electricity service fee (₦)', 'Added to every electricity payment.'],
     ['cableFee', 'Cable TV service fee (₦)', 'Added to every cable subscription.'],
     ['bettingFee', 'Betting top-up service fee (₦)', 'Added to every betting top-up (your profit: the provider discount is only 0.05%).'],
+    ['smsPrice', 'Bulk SMS price per page (₦)', 'What customers pay for each SMS page sent to one number.'],
+    ['smsCost', 'Bulk SMS cost per page (₦)', 'What BulkSMSNigeria charges you (₦6.49 + VAT), for profit reports.'],
     ['minFunding', 'Minimum wallet top-up (₦)', ''], ['maxFunding', 'Maximum wallet top-up (₦)', ''],
     ['tariffPerKwh', 'Electricity tariff (₦ per kWh)', 'Used to estimate units on receipts.'],
     ['fundingFeePercent', 'Card/bank funding charge (%)', 'Added to Paystack payments to cover Paystack’s fee. Match your Paystack pricing.'],
@@ -6059,7 +6224,7 @@ async function adminSettings(isStale) {
     <div class="adm-grid">
       <form class="card pad" id="feeForm" novalidate>
         <div class="card-head"><h3>Fees & bonuses</h3><button type="button" class="btn btn-ghost btn-sm" data-reset="fees"><i class="fa-solid fa-rotate-left"></i> Defaults</button></div>
-        ${feeFields.map(([k, l, h]) => `<div class="field"><label>${esc(l)}</label><input class="input mono" name="${k}" value="${fv(k)}" inputmode="decimal">${h ? `<div class="hint">${esc(h)} Default: ${k === 'airtimeDiscount' ? (defaults.fees[k] * 100) + '%' : k === 'fundingFeePercent' ? defaults.fees[k] + '%' : k === 'welcomeReferrals' ? `${defaults.fees[k]} friends` : fmt(defaults.fees[k])}</div>` : ''}<div class="err"></div></div>`).join('')}
+        ${feeFields.map(([k, l, h]) => `<div class="field"><label>${esc(l)}</label><input class="input mono" name="${k}" value="${fv(k)}" inputmode="decimal">${h ? `<div class="hint">${esc(h)} Default: ${k === 'airtimeDiscount' ? (defaults.fees[k] * 100) + '%' : k === 'fundingFeePercent' ? defaults.fees[k] + '%' : k === 'welcomeReferrals' ? `${defaults.fees[k]} friends` : k.startsWith('sms') ? fmt2(defaults.fees[k]) : fmt(defaults.fees[k])}</div>` : ''}<div class="err"></div></div>`).join('')}
         <button class="btn btn-primary btn-block" type="submit">Save fees</button>
       </form>
       <div style="display:flex;flex-direction:column;gap:1.3rem">

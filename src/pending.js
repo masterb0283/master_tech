@@ -14,7 +14,8 @@ import { sendReceipt } from './alerts.js';
 import { notify } from './notify.js';
 import { tgAlert } from './telegram.js';
 
-const svcList = SERVICES.map(s => `'${s}'`).join(',');
+// Bulk SMS can't be looked up by our reference, so a pending SMS order waits for an admin (Mark delivered / Fail & refund).
+const svcList = SERVICES.filter(s => s !== 'sms').map(s => `'${s}'`).join(',');
 
 export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_400_000 } = {}) {
   if (typeof provider.checkOrder !== 'function') return { checked: 0, completed: 0, refunded: 0 };
