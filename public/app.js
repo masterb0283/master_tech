@@ -47,7 +47,7 @@ const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'bettin
    ===================================================================== */
 /* Bad or no internet: clear messages instead of "can't connect".
    A request that takes too long is stopped, and a slow one shows "still trying". */
-const API_TIMEOUT_MS = 30_000, SLOW_NOTICE_MS = 10_000;
+const API_TIMEOUT_MS = 30_000, API_TIMEOUT_WRITE_MS = 150_000, SLOW_NOTICE_MS = 10_000;
 let lastSlowNotice = 0;
 function networkError(path, method, timedOut) {
   let msg;
@@ -58,14 +58,15 @@ function networkError(path, method, timedOut) {
   else msg = 'Your network is weak or unstable, so we couldn’t load this. Check your data or Wi-Fi and try again.';
   const e = new Error(msg); e.code = 'NETWORK'; e.timedOut = !!timedOut; return e;
 }
-async function api(path, { method = 'GET', body } = {}) {
+async function api(path, { method = 'GET', body, quiet = false } = {}) {
   let res, timedOut = false;
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const stopTimer = setTimeout(() => { timedOut = true; ctrl?.abort(); }, API_TIMEOUT_MS);
-  const slowTimer = setTimeout(() => {
+  const stopTimer = setTimeout(() => { timedOut = true; ctrl?.abort(); }, method === 'GET' ? API_TIMEOUT_MS : API_TIMEOUT_WRITE_MS);
+  // Background checks (quiet) never show the notice.
+  const slowTimer = quiet ? null : setTimeout(() => {
     if (Date.now() - lastSlowNotice < 20_000) return;
     lastSlowNotice = Date.now();
-    toast('Your network seems slow. Still trying…', 'info');
+    toast(method === 'GET' ? 'Your network seems slow. Still trying…' : 'This is taking longer than usual. Please wait — don’t pay again.', 'info');
   }, SLOW_NOTICE_MS);
   try {
     res = await fetch('/api' + path, {
@@ -317,6 +318,15 @@ const I18N_ROWS = {
   'Phone number': ['Phone number', 'Nọ́mbà fóònù', 'Lambar waya', 'Nọmba ekwentị'],
   'Amount': ['Amount', 'Iye owó', 'Adadin kuɗi', 'Ego ole'],
   'Network': ['Network', 'Nẹ́tíwọ̀ọ̀kì', 'Layin sadarwa', 'Netwọk'],
+  // network messages (exact text)
+  "No internet connection": ["Internet no dey","Kò sí íntánẹ́ẹ̀tì","Babu intanet","Enweghị ịntanetị"],
+  "Your network is weak or unstable": ["Your network weak or no dey steady","Nẹ́tíwọ̀ọ̀kì rẹ kò lágbára tàbí kò dúró","Layin sadarwarka ba shi da ƙarfi","Netwọk gị adịghị ike"],
+  "You can’t log in right now because your network is weak or unstable. Check your data or Wi-Fi and try again.": ["You no fit login now because your network weak or no dey steady. Check your data or Wi-Fi come try again.","O ò lè wọlé báyìí nítorí pé nẹ́tíwọ̀ọ̀kì rẹ kò lágbára tàbí kò dúró ṣinṣin. Ṣàyẹ̀wò dátà tàbí Wi-Fi rẹ kí o sì tún gbìyànjú.","Ba za ka iya shiga yanzu ba saboda layin sadarwarka ba shi da ƙarfi ko ba ya tsayawa. Duba data ko Wi-Fi ɗinka sannan ka sake gwadawa.","Ị nweghị ike ịbanye ugbu a n’ihi na netwọk gị adịghị ike ma ọ bụ na ọ naghị akwụsi ike. Lelee data ma ọ bụ Wi-Fi gị wee nwaa ọzọ."],
+  "You’re not connected to the internet. Turn on your mobile data or Wi-Fi, then try again.": ["Your phone no dey connect to internet. On your data or Wi-Fi, then try again.","O kò sí lórí íntánẹ́ẹ̀tì. Tan dátà tàbí Wi-Fi rẹ, lẹ́yìn náà tún gbìyànjú.","Ba ka da haɗin intanet. Kunna data ko Wi-Fi ɗinka, sannan ka sake gwadawa.","Ị jikọghị n’ịntanetị. Gbanye data ma ọ bụ Wi-Fi gị, wee nwaa ọzọ."],
+  "No internet connection. Turn on your data or Wi-Fi — we’ll reconnect by ourselves.": ["Internet no dey. On your data or Wi-Fi — we go reconnect by ourself.","Kò sí íntánẹ́ẹ̀tì. Tan dátà tàbí Wi-Fi rẹ — a ó tún so pọ̀ fúnra wa.","Babu intanet. Kunna data ko Wi-Fi — za mu sake haɗawa da kanmu.","Enweghị ịntanetị. Gbanye data ma ọ bụ Wi-Fi — anyị ga-ejikọ ọzọ n’onwe anyị."],
+  "Your network seems slow. Still trying…": ["Your network dey slow. We still dey try…","Nẹ́tíwọ̀ọ̀kì rẹ dàbí pé ó lọ́ra. À ń gbìyànjú síbẹ̀…","Layin sadarwarka kamar yana da jinkiri. Muna ci gaba da ƙoƙari…","Netwọk gị dị ka ọ na-adị nwayọ. Anyị ka na-anwa…"],
+  "This is taking longer than usual. Please wait — don’t pay again.": ["E dey take time pass as e suppose. Abeg wait — no pay again.","Èyí ń pẹ́ ju ti tẹ́lẹ̀ lọ. Jọ̀wọ́ dúró — má ṣe sanwó lẹ́ẹ̀kan sí i.","Wannan yana ɗaukar lokaci fiye da yadda aka saba. Don Allah ka jira — kada ka sake biya.","Nke a na-ewe oge karịa ka ọ na-adị. Biko chere — akwụla ụgwọ ọzọ."],
+  "Owe your network borrowed airtime or data? Pay it back first — the network may take your new data to clear the debt.": ["You owe your network borrow airtime or data? Pay am back first — network fit collect your new data take clear the debt.","Ṣé o jẹ nẹ́tíwọ̀ọ̀kì rẹ ní gbèsè káàdì tàbí dátà? Kọ́kọ́ san án padà — nẹ́tíwọ̀ọ̀kì lè gba dátà tuntun rẹ láti san gbèsè náà.","Kana da bashin kati ko data na layinka? Ka fara biya — layin zai iya ɗaukar sabuwar data ɗinka don biyan bashin.","Ị ji netwọk gị ụgwọ airtime ma ọ bụ data i gbaziri? Buru ụzọ kwụọ ya — netwọk nwere ike were data ọhụrụ gị kwụọ ụgwọ ahụ."],
 };
 const LANG = (() => { const c = pref.get('lang', 'en'); return LANGS.some(l => l.code === c) ? c : 'en'; })();
 const I18N = (() => {
@@ -334,7 +344,7 @@ function translateNode(root) {
   for (let n = walk.nextNode(); n; n = walk.nextNode()) swapText(n);
 }
 function swapText(n) {
-  const raw = n.nodeValue; if (!raw || raw.length > 60) return;
+  const raw = n.nodeValue; if (!raw || raw.length > 200) return;
   const key = raw.trim(); if (!key) return;
   const to = I18N.get(key); if (to == null) return;
   if (n.parentElement?.closest('[data-no-i18n]')) return;
@@ -1361,7 +1371,7 @@ function startBellPolling() {
   if (bellTimer) return;
   bellTimer = setInterval(async () => {
     if (!me || document.hidden) return;
-    try { const r = await api('/me'); if (r.user) { me = { ...me, unread: r.user.unread, wallet: r.user.wallet }; refreshChrome(); } } catch { /* offline */ }
+    try { const r = await api('/me', { quiet: true }); if (r.user) { me = { ...me, unread: r.user.unread, wallet: r.user.wallet }; refreshChrome(); } } catch { /* offline */ }
   }, 60_000);
 }
 
@@ -2398,7 +2408,7 @@ async function bulkProgress(id, isStale) {
   while (j.status !== 'done') {
     await delay(2000);
     if (isStale()) return;
-    try { j = (await api('/bulk/' + encodeURIComponent(id))).job; } catch { continue; }
+    try { j = (await api('/bulk/' + encodeURIComponent(id), { quiet: true })).job; } catch { continue; }
     if (isStale()) return;
     draw(j);
   }
@@ -4201,7 +4211,7 @@ function pageVerify() {
     const watch = setInterval(async () => {
       if (!document.body.contains(form)) return clearInterval(watch);
       try {
-        const st = await api('/auth/signup/pending');
+        const st = await api('/auth/signup/pending', { quiet: true });
         if (!st.completed) return;
         clearInterval(watch); pendingVerification = null;
         try { me = (await api('/me')).user; } catch { me = null; } // st.signedIn: this tab has just been signed in
@@ -4427,7 +4437,7 @@ async function aiSend(text) {
     }
     if (!reply && !failed) failed = 'No reply came back. Please try again.';
   } catch (err) {
-    failed = err.message === 'Failed to fetch' ? 'Can’t reach the server. Check your connection and try again.' : err.message;
+    failed = err instanceof TypeError ? networkError('/assistant/chat', 'GET').message.replace('couldn’t load this', 'couldn’t get a reply') : err.message;
   }
   if (reply) AI.msgs.push({ role: 'assistant', content: reply });
   if (failed && !reply) AI.msgs.push({ role: 'assistant', content: failed, error: true });
