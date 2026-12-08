@@ -45,19 +45,45 @@ const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'bettin
 /* =====================================================================
    API CLIENT
    ===================================================================== */
+/* Bad or no internet: clear messages instead of "can't connect".
+   A request that takes too long is stopped, and a slow one shows "still trying". */
+const API_TIMEOUT_MS = 30_000, SLOW_NOTICE_MS = 10_000;
+let lastSlowNotice = 0;
+function networkError(path, method, timedOut) {
+  let msg;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) msg = 'You’re not connected to the internet. Turn on your mobile data or Wi-Fi, then try again.';
+  else if (path.startsWith('/auth/login') || path.startsWith('/auth/passkey/')) msg = 'You can’t log in right now because your network is weak or unstable. Check your data or Wi-Fi and try again.';
+  else if (path.startsWith('/auth/')) msg = 'We couldn’t reach Master VTU because your network is weak or unstable. Check your data or Wi-Fi and try again.';
+  else if (method !== 'GET') msg = `Your network is weak or unstable, so we couldn’t confirm this${timedOut ? ' in time' : ''}. Please check Transactions or your balance before trying again, so you don’t pay twice.`;
+  else msg = 'Your network is weak or unstable, so we couldn’t load this. Check your data or Wi-Fi and try again.';
+  const e = new Error(msg); e.code = 'NETWORK'; e.timedOut = !!timedOut; return e;
+}
 async function api(path, { method = 'GET', body } = {}) {
-  let res;
+  let res, timedOut = false;
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const stopTimer = setTimeout(() => { timedOut = true; ctrl?.abort(); }, API_TIMEOUT_MS);
+  const slowTimer = setTimeout(() => {
+    if (Date.now() - lastSlowNotice < 20_000) return;
+    lastSlowNotice = Date.now();
+    toast('Your network seems slow. Still trying…', 'info');
+  }, SLOW_NOTICE_MS);
   try {
     res = await fetch('/api' + path, {
-      method, credentials: 'same-origin',
+      method, credentials: 'same-origin', signal: ctrl?.signal,
       headers: { 'X-MT-Client': 'web', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
-    const e = new Error('Can’t reach the server. Check your connection and try again.'); e.code = 'NETWORK'; throw e;
+    throw networkError(path, method, timedOut);
+  } finally {
+    clearTimeout(stopTimer); clearTimeout(slowTimer);
   }
   let data = null;
   try { data = await res.json(); } catch { /* non-JSON */ }
+  // The server is restarting (a new update going live) or briefly unreachable behind the host.
+  if (!data && [502, 503, 504].includes(res.status)) {
+    const e = new Error('Master VTU is updating or busy right now. Please try again in a minute.'); e.code = 'NETWORK'; e.status = res.status; throw e;
+  }
   const adminUntil = res.headers.get('X-Admin-Until');
   if (adminUntil) ADMIN_UNTIL = adminUntil;
   if (!res.ok) {
@@ -159,7 +185,8 @@ function clearErrors(form) { $$('.field.invalid', form).forEach(f => f.classList
 function downloadFile(url) { const a = document.createElement('a'); a.href = url; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); }
 function loadingView() { return `<div class="loading-page" aria-busy="true"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>`; }
 function errorView(err, retryRoute) {
-  return emptyState('fa-triangle-exclamation', 'Couldn’t load this page', err.message, `<button class="btn btn-primary btn-sm" data-go="${esc(retryRoute)}">Try again</button>`);
+  const net = err.code === 'NETWORK';
+  return emptyState(net ? 'fa-signal' : 'fa-triangle-exclamation', net ? (navigator.onLine === false ? 'No internet connection' : 'Your network is weak or unstable') : 'Couldn’t load this page', err.message, `<button class="btn btn-primary btn-sm" data-go="${esc(retryRoute)}">Try again</button>`);
 }
 function cacheTxns(list) { for (const t of list) TXN_CACHE.set(t.id, t); return list; }
 
@@ -1955,7 +1982,8 @@ function pageData(params) {
         <div class="card tip-card"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>Good to know</h4><ul>
           <li><i class="fa-solid fa-check"></i>SME & Corporate data roll over when you renew before expiry.</li>
           <li><i class="fa-solid fa-check"></i>Check your data balance with *323# on most networks.</li>
-          <li><i class="fa-solid fa-check"></i>Data is delivered to the number entered — double-check it.</li></ul></div>
+          <li><i class="fa-solid fa-check"></i>Data is delivered to the number entered — double-check it.</li>
+          <li><i class="fa-solid fa-triangle-exclamation" style="color:var(--warn)"></i>Owe your network borrowed airtime or data? Pay it back first — the network may take your new data to clear the debt.</li></ul></div>
       </aside>
     </div>`;
   const form = $('#svcForm');
@@ -6218,7 +6246,9 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
     const b = await api('/bootstrap');
     CFG = b.config; CAT = b.catalog; me = b.user; CFG._for = pricingKey();
   } catch (err) {
-    $('#boot').innerHTML = `<div class="empty"><div class="em-ic"><i class="fa-solid fa-plug-circle-exclamation"></i></div><h4>Can’t connect to Master VTU</h4><p>${esc(err.message)}</p><button class="btn btn-primary btn-sm" id="retryBoot">Retry</button></div>`;
+    const offline = navigator.onLine === false;
+    $('#boot').innerHTML = `<div class="empty"><div class="em-ic"><i class="fa-solid ${offline ? 'fa-wifi' : 'fa-signal'}"></i></div><h4>${offline ? 'No internet connection' : err.code === 'NETWORK' ? 'Your network is weak or unstable' : 'Can’t open Master VTU right now'}</h4><p>${esc(err.message)}</p><button class="btn btn-primary btn-sm" id="retryBoot">Try again</button><p class="faint" style="font-size:.8rem;margin-top:.6rem">We’ll try again by ourselves when your connection comes back.</p></div>`;
+    window.addEventListener('online', () => location.reload(), { once: true });
     $('#retryBoot').addEventListener('click', () => location.reload());
     return;
   }
