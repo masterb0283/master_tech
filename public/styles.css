@@ -1418,7 +1418,8 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .sms-stats > div{ padding:.8rem .75rem; display:flex; flex-direction:column; gap:.18rem; min-width:0; }
 .sms-stats > div + div{ border-left:1px solid rgba(255,255,255,.14); }
 .sms-stats small{ font-size:.68rem; color:rgba(255,255,255,.72); }
-.sms-stats b{ font-size:.92rem; overflow-wrap:anywhere; color:#fff; }
+.sms-stats b{ font-size:.92rem; overflow-wrap:normal; word-break:normal; hyphens:none; color:#fff; }
+@media (max-width: 400px){ .sms-stats > div{ padding:.7rem .55rem; } .sms-stats b{ font-size:.8rem; } .sms-stats small, .sms-stats span{ font-size:.64rem; } }
 .sms-stats span{ font-size:.68rem; color:#D9D2FF; }
 .sms-hero-btns{ display:flex; flex-wrap:wrap; gap:.7rem; margin-top:1.25rem; }
 .sms-hero-btns .btn{ flex:1 1 150px; border-radius:12px; font-weight:700; }
@@ -1438,7 +1439,15 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .sms-meter > div{ height:100%; background:var(--success); border-radius:inherit; }
 
 /* ---- Help button (top bar) instead of floating buttons inside the app on phones/tablets ---- */
-.help-btn{ display:none; }
+/* "Help?" pill: a soft glow pulses around it and the headset gives a small nudge every few seconds */
+.help-btn{ display:none; position:relative; align-items:center; gap:.4rem; height:36px; padding:0 .8rem 0 .7rem; border-radius:99px; flex-shrink:0;
+  background:var(--brand); color:#fff; font-weight:800; font-size:.8rem; border:0; box-shadow:0 6px 16px -8px var(--brand); }
+.help-btn i{ font-size:.9rem; transform-origin:50% 60%; animation:help-nudge 5s ease-in-out infinite; }
+.help-btn::after{ content:""; position:absolute; inset:0; border-radius:inherit; box-shadow:0 0 0 0 color-mix(in srgb, var(--brand) 55%, transparent); animation:help-glow 2.6s ease-out infinite; pointer-events:none; }
+.help-btn:hover{ background:var(--brand-600); }
+@keyframes help-nudge{ 0%,78%,100%{ transform:rotate(0) } 82%{ transform:rotate(-16deg) } 86%{ transform:rotate(14deg) } 90%{ transform:rotate(-10deg) } 94%{ transform:rotate(6deg) } }
+@keyframes help-glow{ 0%{ box-shadow:0 0 0 0 color-mix(in srgb, var(--brand) 50%, transparent) } 70%,100%{ box-shadow:0 0 0 9px transparent } }
+@media (prefers-reduced-motion: reduce){ .help-btn i, .help-btn::after{ animation:none; } }
 .wa-fab, .ai-fab{ transition:transform .25s ease, opacity .25s ease; }
 body.fab-away .wa-fab, body.fab-away .ai-fab{ transform:translateY(160%); opacity:0; pointer-events:none; }
 @media (max-width: 960px){

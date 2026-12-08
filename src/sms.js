@@ -43,7 +43,7 @@ export const smsPages = s => { const n = smsLength(s); return n <= 160 ? 1 : Mat
 const SCAM = [
   [/\b(bvn|otp|cvv|pin|pins|password|passcode|passwords)\b/i, 'Messages can’t mention BVN, PIN, OTP, CVV or passwords. This keeps people safe from scams.'],
   [/\b(atm|debit|credit)\s*card\s*(number|details|no)\b|\bcard\s*(number|details)\b/i, 'Messages can’t ask for card details.'],
-  [/\b(account|wallet|card|line|sim|bvn|nin)\b.{0,30}\b(blocked|block|suspended|suspend|restricted|deactivated|frozen|closed|barred)\b/i, 'Messages saying an account or line is blocked are not allowed, because scammers use them.'],
+  [/\b(account|wallet|card|line|sim|bvn|nin)\b.{0,30}\b(blocked|suspended|restricted|deactivated|frozen|barred)\b/i, 'Messages saying an account or line is blocked are not allowed, because scammers use them.'],
   [/\b(bit\.ly|tinyurl\.com|t\.co|cutt\.ly|is\.gd|shorturl\.at|rb\.gy|tiny\.cc|ow\.ly|rebrand\.ly)\b/i, 'Short links (like bit.ly) are not allowed. Use your full website address.'],
 ];
 export function checkMessage(text) {

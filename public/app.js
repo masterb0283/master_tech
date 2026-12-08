@@ -435,6 +435,7 @@ const I18N_ROWS = {
   "Report a problem": ["Report problem","Sọ ìṣòro kan","Bayar da rahoton matsala","Kọọ nsogbu"],
   "Open a support request about an order": ["Tell us about order wey get problem","Ṣí ìbéèrè ìrànlọ́wọ́ nípa àṣẹ kan","Buɗe buƙatar tallafi game da odar","Mepee arịrịọ enyemaka maka ọda"],
   "How to buy, fund, withdraw and more": ["How to buy, fund, withdraw and more","Bí o ṣe lè rà, fowó sí, gba owó jáde àti bẹ́ẹ̀ bẹ́ẹ̀ lọ","Yadda ake saya, saka kuɗi, cire kuɗi da sauransu","Otu esi azụ, tinye ego, wepụ ego na ndị ọzọ"],
+  "Help?": ["Help?", "Ìrànlọ́wọ́?", "Taimako?", "Enyemaka?"],
 };
 const LANG = (() => { const c = pref.get('lang', 'en'); return LANGS.some(l => l.code === c) ? c : 'en'; })();
 const I18N = (() => {
@@ -2733,10 +2734,22 @@ async function adminSms(isStale) {
     const card = e.target.closest('[data-sid]'); if (!card) return;
     const ok = !!e.target.closest('[data-approve]'), no = !!e.target.closest('[data-reject]');
     if (!ok && !no) return;
-    let note = '';
-    if (no) { note = (prompt('Reason (shown to the customer):') || '').trim(); if (note.length < 3) return toast('Tell the customer why.', 'error'); }
-    try { await api(`/admin/sms/senders/${encodeURIComponent(card.dataset.sid)}/${ok ? 'approve' : 'reject'}`, { method: 'POST', body: { note } }); toast(ok ? 'Approved. The customer has been told.' : 'Rejected. The customer has been told.'); render(); }
-    catch (err) { toast(err.message, 'error'); }
+    const r = d.senders.find(x => x.id === card.dataset.sid); if (!r) return;
+    const box = openModal(`<h3>${ok ? 'Approve' : 'Reject'} ${esc(r.sender)}?</h3><p class="faint" style="font-size:.85rem;margin:.3rem 0 1rem">${esc(r.userName)} · For: ${esc(r.purpose)}</p>
+      <form id="sidAct" novalidate>
+        ${ok ? '<p style="font-size:.88rem;margin:0 0 1rem">Only approve after BulkSMSNigeria has approved this name on your dashboard (Sender IDs).</p>'
+          : '<div class="field"><label>Reason (shown to the customer)</label><input class="input" name="note" maxlength="200" autocomplete="off" placeholder="e.g. The name looks like a bank. Please use your business name."><div class="err"></div></div>'}
+        <button class="btn ${ok ? 'btn-primary' : 'btn-danger'} btn-block" type="submit">${ok ? 'Approve' : 'Reject'}</button></form>`);
+    const f = $('#sidAct', box);
+    f.elements.note?.focus();
+    f.addEventListener('submit', async ev => {
+      ev.preventDefault(); clearErrors(f);
+      const note = f.elements.note ? f.elements.note.value.trim() : '';
+      if (no && note.length < 3) return fieldError(f, 'note', 'Tell the customer why.');
+      const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+      try { await api(`/admin/sms/senders/${encodeURIComponent(r.id)}/${ok ? 'approve' : 'reject'}`, { method: 'POST', body: { note } }); closeModal(); toast(ok ? 'Approved. The customer has been told.' : 'Rejected. The customer has been told.'); render(); }
+      catch (err) { setBusy(btn, false); toast(err.message, 'error'); }
+    });
   });
 }
 

@@ -61,6 +61,8 @@ test('scam messages and fake sender names are refused', () => {
     assert.throws(() => sms.checkMessage(m), { field: 'message' }, m);
   }
   assert.ok(sms.checkMessage('Church meeting holds on Sunday by 4pm.'));
+  assert.ok(sms.checkMessage('Our office line will be closed on Sunday. Block B, room 4.'), 'normal notices are fine');
+  assert.throws(() => sms.checkMessage('Your SIM has been barred, call 0803...'), { field: 'message' });
   for (const s of ['GTBank', 'MTN NG', 'Opay', 'CBN', 'Master VTU', 'ab', '12345', 'TooLongName1', 'bad-name!']) {
     assert.throws(() => sms.checkSender(s), { field: 'sender' }, s);
   }
