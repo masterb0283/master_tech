@@ -3062,12 +3062,12 @@ const senderPill = st => `<span class="pill ${st === 'approved' ? 'success' : st
 
 // Bulk SMS has its own small dashboard: #app/sms, then ?v=compose | groups | templates | drafts | sent | senders.
 const SMS_VIEWS = {
-  compose:   ['Compose SMS', 'fa-pen-to-square', '#2563EB'],
-  groups:    ['Phone groups', 'fa-users', '#059669'],
-  templates: ['Templates', 'fa-file-lines', '#D97706'],
-  sent:      ['Sent & delivery reports', 'fa-chart-column', '#4F46E5'],
-  senders:   ['Sender names', 'fa-id-badge', '#DB2777'],
-  drafts:    ['Saved drafts', 'fa-floppy-disk', '#0891B2'],
+  compose:   ['Compose SMS', 'fa-pen-to-square', '#4F2BD9'],
+  groups:    ['Phone groups', 'fa-users', '#0F766E'],
+  templates: ['Templates', 'fa-file-lines', '#B45309'],
+  sent:      ['Sent & delivery reports', 'fa-chart-column', '#1D4ED8'],
+  senders:   ['Sender names', 'fa-id-badge', '#7C3AED'],
+  drafts:    ['Saved drafts', 'fa-floppy-disk', '#475569'],
 };
 const smsHead = (title, sub = '') => `<div class="page-head"><div><button class="sms-back" data-go="app/sms"><i class="fa-solid fa-arrow-left"></i> Bulk SMS</button><h1>${esc(title)}</h1>${sub ? `<p>${sub}</p>` : ''}</div></div>`;
 const smsPreview = (s, n = 60) => (s.length > n ? s.slice(0, n - 2) + '…' : s);

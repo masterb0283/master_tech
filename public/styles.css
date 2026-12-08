@@ -1399,34 +1399,39 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .wa-band .wa-btn{ background:#fff; color:#075E54; font-weight:800; flex-shrink:0; }
 @media(max-width:560px){ .wa-band{ flex-wrap:wrap; } .wa-band .wa-btn{ width:100%; justify-content:center; } }
 
-/* ---- Bulk SMS dashboard ---- */
+/* ---- Bulk SMS dashboard (Master VTU brand: purple, white, soft lavender) ---- */
 .sms-top{ display:grid; gap:1.2rem; }
 @media (min-width: 960px){ .sms-top{ grid-template-columns: 1.45fr 1fr; align-items:stretch; } }
-.sms-hero{ position:relative; overflow:hidden; border-radius:var(--r-xl); padding:1.5rem 1.4rem; color:#fff;
-  background: radial-gradient(120% 90% at 85% 0%, rgba(255,106,61,.38), transparent 55%), linear-gradient(135deg, #1B1446 0%, #0B0D17 70%); box-shadow:var(--shadow-md); }
-.sms-hero-row{ display:flex; justify-content:space-between; align-items:center; gap:.6rem; font-size:.82rem; color:rgba(255,255,255,.72); }
-.sms-chip{ display:inline-flex; gap:.4rem; align-items:center; padding:.3rem .65rem; border-radius:99px; background:rgba(255,255,255,.1); font-weight:700; font-size:.72rem; }
-.sms-hero h2{ margin:.5rem 0 1.1rem; font-size:clamp(1.35rem, 4.5vw, 1.9rem); font-weight:800; letter-spacing:-.02em; color:#fff; }
-.sms-bal-l{ font-size:.7rem; font-weight:800; letter-spacing:.14em; text-transform:uppercase; color:rgba(255,255,255,.6); }
-.sms-bal{ font-size:clamp(2rem, 8vw, 2.8rem); font-weight:800; letter-spacing:-.03em; margin:.1rem 0 1rem; }
-.sms-stats{ display:grid; grid-template-columns:repeat(3, 1fr); border-radius:var(--r); background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.08); }
-.sms-stats > div{ padding:.75rem .7rem; display:flex; flex-direction:column; gap:.15rem; min-width:0; }
-.sms-stats > div + div{ border-left:1px solid rgba(255,255,255,.08); }
-.sms-stats small{ font-size:.68rem; color:rgba(255,255,255,.6); }
-.sms-stats b{ font-size:.92rem; overflow-wrap:anywhere; }
-.sms-stats span{ font-size:.68rem; color:#FDBA74; }
-.sms-hero-btns{ display:flex; flex-wrap:wrap; gap:.7rem; margin-top:1.2rem; }
-.sms-hero-btns .btn{ flex:1 1 150px; border-radius:99px; }
-.sms-send{ background:#F59E0B; color:#1B1446; border:0; font-weight:800; }
-.sms-send:hover{ background:#FBBF24; }
-.sms-fund{ background:transparent; color:#fff; border:1px solid rgba(255,255,255,.25); }
-.sms-fund:hover{ background:rgba(255,255,255,.08); }
+.sms-hero{ position:relative; overflow:hidden; isolation:isolate; border-radius:var(--r-xl); padding:1.5rem 1.4rem; color:#fff;
+  background: linear-gradient(140deg, #5B35F0 0%, #4122BC 45%, #2A1680 100%); box-shadow:0 18px 40px -18px rgba(65,34,188,.55); }
+.sms-hero::before{ content:""; position:absolute; inset:0; z-index:-1; opacity:.5;
+  background-image: radial-gradient(rgba(255,255,255,.14) 1px, transparent 1px); background-size:18px 18px;
+  -webkit-mask-image: linear-gradient(200deg, #000 0%, transparent 60%); mask-image: linear-gradient(200deg, #000 0%, transparent 60%); }
+.sms-hero::after{ content:""; position:absolute; z-index:-1; width:280px; height:280px; right:-90px; top:-120px; border-radius:50%;
+  background: radial-gradient(circle, rgba(167,150,255,.45), transparent 70%); }
+.sms-hero-row{ display:flex; justify-content:space-between; align-items:center; gap:.6rem; font-size:.82rem; color:rgba(255,255,255,.78); }
+.sms-chip{ display:inline-flex; gap:.4rem; align-items:center; padding:.32rem .7rem; border-radius:99px; background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.18); font-weight:700; font-size:.72rem; color:#fff; }
+.sms-hero h2{ margin:.55rem 0 1.15rem; font-size:clamp(1.35rem, 4.5vw, 1.85rem); font-weight:800; letter-spacing:-.02em; color:#fff; }
+.sms-bal-l{ font-size:.7rem; font-weight:700; letter-spacing:.14em; text-transform:uppercase; color:rgba(255,255,255,.7); }
+.sms-bal{ font-size:clamp(2rem, 8vw, 2.7rem); font-weight:800; letter-spacing:-.03em; margin:.15rem 0 1.1rem; }
+.sms-stats{ display:grid; grid-template-columns:repeat(3, 1fr); border-radius:var(--r); background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.16); backdrop-filter:blur(6px); }
+.sms-stats > div{ padding:.8rem .75rem; display:flex; flex-direction:column; gap:.18rem; min-width:0; }
+.sms-stats > div + div{ border-left:1px solid rgba(255,255,255,.14); }
+.sms-stats small{ font-size:.68rem; color:rgba(255,255,255,.72); }
+.sms-stats b{ font-size:.92rem; overflow-wrap:anywhere; color:#fff; }
+.sms-stats span{ font-size:.68rem; color:#D9D2FF; }
+.sms-hero-btns{ display:flex; flex-wrap:wrap; gap:.7rem; margin-top:1.25rem; }
+.sms-hero-btns .btn{ flex:1 1 150px; border-radius:12px; font-weight:700; }
+.sms-send{ background:#fff; color:#3A1FB0; border:0; box-shadow:0 8px 20px -10px rgba(0,0,0,.45); }
+.sms-send:hover{ background:#F4F1FF; }
+.sms-fund{ background:rgba(255,255,255,.12); color:#fff; border:1px solid rgba(255,255,255,.28); }
+.sms-fund:hover{ background:rgba(255,255,255,.2); }
 .sms-quick{ border-radius:var(--r-xl); }
 .sms-acts{ display:grid; grid-template-columns:repeat(3, 1fr); gap:.7rem; }
-.sms-act{ position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:.6rem; padding:.9rem .75rem; border-radius:var(--r); border:1px solid var(--border); background:var(--surface); text-align:left; font-weight:700; font-size:.8rem; line-height:1.25; color:var(--text); transition:.15s; }
-.sms-act:hover{ border-color:var(--c); transform:translateY(-2px); box-shadow:var(--shadow-sm); }
-.sms-act i{ width:42px; height:42px; border-radius:12px; display:flex; align-items:center; justify-content:center; font-size:1.05rem; color:#fff; background:var(--c); box-shadow:0 6px 14px -6px var(--c); }
-.sms-act small{ position:absolute; top:.6rem; right:.65rem; font-size:.68rem; font-weight:800; color:var(--text-3); }
+.sms-act{ position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:.65rem; padding:.95rem .8rem; border-radius:var(--r); border:1px solid var(--border); background:var(--surface); text-align:left; font-weight:700; font-size:.8rem; line-height:1.25; color:var(--text); transition:border-color .15s, box-shadow .15s, transform .15s; }
+.sms-act:hover{ border-color:color-mix(in srgb, var(--c) 45%, var(--border)); transform:translateY(-2px); box-shadow:var(--shadow-sm); }
+.sms-act i{ width:40px; height:40px; border-radius:11px; display:flex; align-items:center; justify-content:center; font-size:1rem; color:var(--c); background:color-mix(in srgb, var(--c) 12%, transparent); }
+.sms-act small{ position:absolute; top:.65rem; right:.7rem; min-width:1.4rem; padding:.05rem .4rem; border-radius:99px; text-align:center; font-size:.66rem; font-weight:800; color:var(--text-2); background:var(--surface-2); }
 @media (max-width: 380px){ .sms-acts{ grid-template-columns:repeat(2, 1fr); } }
 .sms-back{ display:inline-flex; align-items:center; gap:.4rem; font-size:.8rem; font-weight:700; color:var(--brand); margin-bottom:.35rem; }
 .sms-meter{ height:8px; border-radius:99px; background:var(--surface-3); overflow:hidden; }
