@@ -200,6 +200,49 @@ export async function smsBalance() {
   return Number.isFinite(v) ? v : null;
 }
 
+/* ---------------- Phone groups, templates, drafts ---------------- */
+export const SAVED_KINDS = ['group', 'template', 'draft'];
+export const SAVED_MAX = 50; // of each kind per customer
+export const publicSaved = r => r && ({
+  id: r.id, kind: r.kind, name: r.name, sender: r.sender || '', body: r.body || '',
+  numbers: r.numbers ? JSON.parse(r.numbers) : [], updatedAt: r.updated_at, createdAt: r.created_at,
+});
+/** Checks a group / template / draft and returns the columns to store. */
+export function cleanSaved(kind, b) {
+  if (!SAVED_KINDS.includes(kind)) throw bad('Unknown type.', 'kind');
+  const name = String(b.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  const out = { name, sender: null, numbers: null, body: null };
+  if (kind !== 'draft' && name.length < 2) throw bad('Give it a name (at least 2 characters).', 'name');
+  if (kind === 'group' || kind === 'draft') {
+    const { numbers, invalid } = parseNumbers(b.numbers);
+    if (invalid.length) throw bad(`These don’t look like Nigerian phone numbers: ${invalid.slice(0, 5).join(', ')}${invalid.length > 5 ? '…' : ''}`, 'numbers');
+    if (kind === 'group' && !numbers.length) throw bad('Add at least one phone number.', 'numbers');
+    if (numbers.length > SMS_MAX_NUMBERS) throw bad(`Up to ${SMS_MAX_NUMBERS} numbers per ${kind}.`, 'numbers');
+    out.numbers = JSON.stringify(numbers.map(n => n.phone));
+  }
+  if (kind === 'template' || kind === 'draft') {
+    const body = cleanMessage(b.body);
+    if (kind === 'template' && smsLength(body) < 2) throw bad('Type the message.', 'body');
+    if (smsPages(body) > SMS_MAX_PAGES) throw bad(`Keep it under ${153 * SMS_MAX_PAGES} characters.`, 'body');
+    out.body = body;
+  }
+  if (kind === 'draft') {
+    out.sender = String(b.sender ?? '').trim().slice(0, 11) || null;
+    if (!out.body && out.numbers === '[]') throw bad('There is nothing to save yet.', 'body');
+    if (!out.name) out.name = (out.body || 'Draft').slice(0, 40);
+  }
+  return out;
+}
+
+/** This month's Bulk SMS totals for the dashboard (refunded messages don't count). */
+export function monthStats(userId) {
+  const d = new Date(); const start = new Date(d.getFullYear(), d.getMonth(), 1).toISOString();
+  const r = get(`SELECT COUNT(*) AS messages, COALESCE(SUM(m.recipients), 0) AS numbers, COALESCE(SUM(m.recipients * m.pages), 0) AS pages, COALESCE(SUM(t.total_kobo), 0) AS spent
+                FROM sms_messages m JOIN transactions t ON t.ref = m.ref WHERE m.user_id = ? AND m.created_at >= ? AND t.status <> 'failed'`, userId, start);
+  const all_ = get(`SELECT COUNT(*) AS messages FROM sms_messages m JOIN transactions t ON t.ref = m.ref WHERE m.user_id = ? AND t.status <> 'failed'`, userId);
+  return { messages: r.messages, numbers: r.numbers, pages: r.pages, spent: r.spent / 100, allTime: all_.messages };
+}
+
 export const publicSms = r => r && ({
   ref: r.ref, sender: r.sender, message: r.body, pages: r.pages, recipients: r.recipients, status: r.status, total: r.total_kobo / 100, createdAt: r.created_at,
 });

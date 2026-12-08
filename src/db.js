@@ -304,6 +304,19 @@ db.exec(`CREATE TABLE IF NOT EXISTS sms_messages (
   created_at  TEXT NOT NULL
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_sms_messages_user ON sms_messages(user_id, created_at)');
+// Bulk SMS phone groups, message templates and saved drafts (one table, told apart by kind).
+db.exec(`CREATE TABLE IF NOT EXISTS sms_saved (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL CHECK (kind IN ('group','template','draft')),
+  name        TEXT NOT NULL,
+  sender      TEXT,
+  numbers     TEXT,
+  body        TEXT,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_sms_saved_user ON sms_saved(user_id, kind, updated_at)');
 db.exec(`CREATE TABLE IF NOT EXISTS bulk_jobs (
   id           TEXT PRIMARY KEY,
   user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -409,6 +409,21 @@ const I18N_ROWS = {
   "Delivery report": ["Delivery report","Ìròyìn ìfijíṣẹ́","Rahoton isarwa","Akụkọ nnyefe"],
   "Ask for a sender name": ["Ask for sender name","Béèrè fún orúkọ olùfiránṣẹ́","Nemi sunan mai aikawa","Rịọ maka aha onye na-eziga"],
   "Send request": ["Send request","Fi ìbéèrè ránṣẹ́","Aika buƙata","Ziga arịrịọ"],
+  // Bulk SMS dashboard
+  "Compose SMS": ["Write SMS","Kọ SMS","Rubuta SMS","Dee SMS"],
+  "Phone groups": ["Phone groups","Àwọn ẹgbẹ́ nọ́ńbà","Rukunin lambobi","Otu nọmba"],
+  "Templates": ["Templates","Àwọn àpẹẹrẹ ọ̀rọ̀","Samfura","Ụdị ozi"],
+  "Sent & delivery reports": ["Sent & delivery report","Èyí tí a fi ránṣẹ́ àti ìròyìn","Aikakku da rahoto","Ndị e zigara na akụkọ"],
+  "Sender names": ["Sender names","Orúkọ olùfiránṣẹ́","Sunayen mai aikawa","Aha onye na-eziga"],
+  "Saved drafts": ["Saved drafts","Àwọn àkọsílẹ̀ tí a fi pamọ́","Rubuce-rubucen da aka ajiye","Ozi echekwara"],
+  "Quick actions": ["Quick actions","Àwọn ìgbésẹ̀ kíákíá","Ayyuka cikin sauri","Omume ngwa ngwa"],
+  "Send SMS": ["Send SMS","Fi SMS ránṣẹ́","Aika SMS","Ziga SMS"],
+  "Wallet balance": ["Wallet balance","Owó inú àpò","Kuɗin walat","Ego dị na walet"],
+  "Sent this month": ["Sent this month","Tí a fi ránṣẹ́ lóṣù yìí","Aikakku a wannan wata","E zigara n’ọnwa a"],
+  "Spent this month": ["Spent this month","Owó tí a ná lóṣù yìí","Kashewa a wannan wata","Ego e mefuru n’ọnwa a"],
+  "Price per page": ["Price per page","Owó fún ojú ewé kan","Farashin kowane shafi","Ọnụahịa otu peeji"],
+  "Sent messages": ["Sent messages","Àwọn ìfiránṣẹ́ tí a fi ránṣẹ́","Saƙonnin da aka aika","Ozi e zigara"],
+  "See all": ["See all","Wo gbogbo rẹ̀","Duba duka","Lee ha niile"],
 };
 const LANG = (() => { const c = pref.get('lang', 'en'); return LANGS.some(l => l.code === c) ? c : 'en'; })();
 const I18N = (() => {
@@ -3045,6 +3060,19 @@ const smsLen = s => [...s].reduce((n, ch) => n + (SMS_EXT.includes(ch) ? 2 : 1),
 const smsPagesOf = s => { const n = smsLen(s); return n <= 160 ? 1 : Math.ceil(n / 153); };
 const senderPill = st => `<span class="pill ${st === 'approved' ? 'success' : st === 'rejected' ? 'failed' : 'pending'}">${st === 'approved' ? 'Approved' : st === 'rejected' ? 'Not approved' : 'Waiting'}</span>`;
 
+// Bulk SMS has its own small dashboard: #app/sms, then ?v=compose | groups | templates | drafts | sent | senders.
+const SMS_VIEWS = {
+  compose:   ['Compose SMS', 'fa-pen-to-square', '#2563EB'],
+  groups:    ['Phone groups', 'fa-users', '#059669'],
+  templates: ['Templates', 'fa-file-lines', '#D97706'],
+  sent:      ['Sent & delivery reports', 'fa-chart-column', '#4F46E5'],
+  senders:   ['Sender names', 'fa-id-badge', '#DB2777'],
+  drafts:    ['Saved drafts', 'fa-floppy-disk', '#0891B2'],
+};
+const smsHead = (title, sub = '') => `<div class="page-head"><div><button class="sms-back" data-go="app/sms"><i class="fa-solid fa-arrow-left"></i> Bulk SMS</button><h1>${esc(title)}</h1>${sub ? `<p>${sub}</p>` : ''}</div></div>`;
+const smsPreview = (s, n = 60) => (s.length > n ? s.slice(0, n - 2) + '…' : s);
+const smsRow = m => `<button class="txn" data-sms="${esc(m.ref)}">${svcIcon('sms', 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${esc(smsPreview(m.message, 40))}</span><span class="txn-sub">${m.recipients} number${m.recipients === 1 ? '' : 's'} · ${esc(m.sender)} · ${esc(timeAgo(m.createdAt))}</span></span><span class="pill ${esc(m.status)}">${esc(statusLabel(m.status))}</span></button>`;
+
 async function pageSms(params, isStale) {
   const d = await api('/sms');
   if (isStale()) return;
@@ -3052,33 +3080,73 @@ async function pageSms(params, isStale) {
     $('#appMain').innerHTML = `<div class="page-head"><div><h1>Bulk SMS</h1></div></div><div class="card pad">${emptyState('fa-comment-sms', 'Bulk SMS is not available right now', 'Please check back later.')}</div>`;
     return;
   }
-  const maxChars = 153 * d.maxPages;
+  const v = params.get('v') || '';
+  const view = { compose: smsCompose, groups: smsSavedList, templates: smsSavedList, drafts: smsSavedList, sent: smsSent, senders: smsSenders }[v];
+  if (view) return view(d, params, isStale, v);
+  smsHome(d);
+}
+
+function smsHome(d) {
+  const h = new Date().getHours();
+  const greet = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  const today = new Date().toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
+  const m = d.month, count = { groups: d.counts.group, templates: d.counts.template, drafts: d.counts.draft, sent: m.allTime, senders: d.senders.length };
   $('#appMain').innerHTML = `
-    <div class="page-head"><div><h1>Bulk SMS</h1><p>Send one text message to up to ${d.maxNumbers} numbers: church and school notices, shop promos, reminders. ${fmt2(d.price)} per page per number.</p></div></div>
     ${needPinBanner()}
-    ${d.mode === 'sandbox' ? '<div class="notice"><i class="fa-solid fa-flask"></i> Test mode: messages are not really sent and nobody is charged by the SMS company.</div>' : ''}
+    ${d.mode === 'sandbox' ? '<div class="notice"><i class="fa-solid fa-flask"></i> Test mode: messages are not really sent.</div>' : ''}
+    <div class="sms-top">
+      <section class="sms-hero">
+        <div class="sms-hero-row"><span>${esc(today)}</span><span class="sms-chip"><i class="fa-solid fa-comment-sms"></i> Bulk SMS</span></div>
+        <h2>${esc(greet)}, ${esc(firstNameOf(me.name))}!</h2>
+        <div class="sms-bal-l">Wallet balance</div>
+        <div class="sms-bal mono">${fmt2(me.wallet)}</div>
+        <div class="sms-stats">
+          <div><small>Sent this month</small><b>${m.messages.toLocaleString()} message${m.messages === 1 ? '' : 's'}</b><span>to ${m.numbers.toLocaleString()} number${m.numbers === 1 ? '' : 's'}</span></div>
+          <div><small>Spent this month</small><b class="mono">${fmt2(m.spent)}</b><span>${m.pages.toLocaleString()} page${m.pages === 1 ? '' : 's'}</span></div>
+          <div><small>Price per page</small><b class="mono">${fmt2(d.price)}</b><span>${d.dailyLeft.toLocaleString()} numbers left today</span></div>
+        </div>
+        <div class="sms-hero-btns"><button class="btn btn-lg sms-send" data-go="app/sms?v=compose"><i class="fa-solid fa-paper-plane"></i> Send SMS</button><button class="btn btn-lg sms-fund" data-go="app/fund"><i class="fa-solid fa-plus"></i> Fund wallet</button></div>
+      </section>
+      <section class="card pad sms-quick"><div class="card-head"><h3>Quick actions</h3></div>
+        <div class="sms-acts">${Object.entries(SMS_VIEWS).map(([k, [label, icon, c]]) => `<button class="sms-act" data-go="app/sms?v=${k}" style="--c:${c}"><i class="fa-solid ${icon}"></i><span>${esc(label)}</span>${count[k] != null ? `<small>${count[k].toLocaleString()}</small>` : ''}</button>`).join('')}</div>
+      </section>
+    </div>
+    <div class="card pad" id="smsRecent" style="margin-top:1.2rem"><div class="card-head"><h3>Recent messages</h3>${d.history.length ? '<button class="btn btn-ghost btn-sm" data-go="app/sms?v=sent">See all</button>' : ''}</div>
+      ${d.history.length ? d.history.slice(0, 5).map(smsRow).join('') : emptyState('fa-comment-sms', 'No messages yet', 'Send your first message to your customers, members or parents.', '<button class="btn btn-primary" data-go="app/sms?v=compose">Send SMS</button>')}
+    </div>`;
+  $('#smsRecent').addEventListener('click', e => { const b = e.target.closest('[data-sms]'); if (b) smsReport(d.history.find(x => x.ref === b.dataset.sms)); });
+}
+const firstNameOf = n => String(n || '').trim().split(/\s+/)[0] || '';
+
+/* ---- Compose ---- */
+async function smsCompose(d, params, isStale) {
+  const [groups, templates, drafts] = await Promise.all(['group', 'template', 'draft'].map(k => api('/sms/saved?kind=' + k).then(r => r.items).catch(() => [])));
+  if (isStale()) return;
+  const draft = drafts.find(x => x.id === params.get('draft'));
+  const group = groups.find(x => x.id === params.get('group'));
+  const tpl = templates.find(x => x.id === params.get('template'));
+  const maxChars = 153 * d.maxPages;
+  const startNumbers = draft ? draft.numbers.join('\n') : group ? group.numbers.join('\n') : (params.get('to') || '');
+  const startBody = draft ? draft.body : tpl ? tpl.body : '';
+  $('#appMain').innerHTML = `
+    ${smsHead('Compose SMS', `One message to up to ${d.maxNumbers} numbers. ${fmt2(d.price)} per page per number.`)}
+    ${needPinBanner()}
     <div class="two-col">
       <form class="card pad" id="smsForm" novalidate>
         <div class="step-label"><span>1</span>Sender name</div>
-        <div class="field"><select class="select input" name="sender">${d.senders.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select><div class="err"></div>
-          <div class="hint">What people see as the sender. <button type="button" class="promo-link" id="smsAsk">Ask for your own name</button></div></div>
+        <div class="field"><select class="select input" name="sender">${d.senders.map(x => `<option value="${esc(x)}" ${draft?.sender === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><div class="err"></div>
+          <div class="hint">What people see as the sender. <button type="button" class="promo-link" data-go="app/sms?v=senders">Get your own name</button></div></div>
         <div class="step-label"><span>2</span>Phone numbers</div>
-        <div class="field"><textarea class="input mono" name="numbers" rows="6" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="One per line, or separated by commas&#10;08031234567&#10;08051234567">${esc(params.get('to') || '')}</textarea><div class="err"></div><div class="hint" id="smsCount">0 numbers</div></div>
+        ${groups.length ? `<div class="field" style="margin-bottom:.5rem"><select class="select input" id="smsAddGroup"><option value="">+ Add numbers from a group…</option>${groups.map(g => `<option value="${esc(g.id)}">${esc(g.name)} (${g.numbers.length})</option>`).join('')}</select></div>` : ''}
+        <div class="field"><textarea class="input mono" name="numbers" rows="6" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="One per line, or separated by commas&#10;08031234567&#10;08051234567">${esc(startNumbers)}</textarea><div class="err"></div><div class="hint" id="smsCount">0 numbers</div></div>
         <div class="step-label"><span>3</span>Message</div>
-        <div class="field"><textarea class="input" name="message" rows="6" maxlength="${maxChars + 200}" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="e.g. Dear parent, school resumes on Monday 8th by 7:30am. Thank you."></textarea><div class="err"></div><div class="hint" id="smsChars">0 characters · 1 page</div></div>
+        ${templates.length ? `<div class="field" style="margin-bottom:.5rem"><select class="select input" id="smsUseTpl"><option value="">Use a template…</option>${templates.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></div>` : ''}
+        <div class="field"><textarea class="input" name="message" rows="6" maxlength="${maxChars + 200}" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="e.g. Dear parent, school resumes on Monday 8th by 7:30am. Thank you.">${esc(startBody)}</textarea><div class="err"></div><div class="hint" id="smsChars">0 characters · 1 page</div></div>
         <p class="faint" style="font-size:.78rem;margin:-.2rem 0 1rem"><i class="fa-solid fa-shield-halved"></i> To stop scams, messages can’t ask for BVN, PIN, OTP, passwords or card details, or say an account is blocked. Numbers on Do-Not-Disturb (DND) may not receive promo messages.</p>
         <button class="btn btn-primary btn-lg btn-block" type="submit" id="smsBtn">Continue</button>
+        <button class="btn btn-ghost btn-block" type="button" id="smsDraft" style="margin-top:.5rem"><i class="fa-regular fa-floppy-disk"></i> ${draft ? 'Update draft' : 'Save as draft'}</button>
       </form>
-      <aside class="sticky-side">
-        <div class="card pad summary"><div class="card-head"><h3>Summary</h3></div><div id="smsSum"></div></div>
-        <div class="card pad" style="margin-top:1rem"><div class="card-head"><h3>My sender names</h3></div>
-          ${d.defaultSender ? `<div class="kv"><div><span>${esc(d.defaultSender)}</span><strong>${senderPill('approved')}</strong></div></div>` : ''}
-          ${d.requests.length ? `<div class="kv">${d.requests.map(r => `<div><span>${esc(r.sender)}${r.status === 'rejected' && r.note ? `<small class="faint" style="display:block;font-size:.75rem">${esc(r.note)}</small>` : ''}</span><strong>${senderPill(r.status)}</strong></div>`).join('')}</div>` : '<p class="faint" style="font-size:.82rem;margin:.4rem 0 0">Want your business name as the sender? Tap <b>Ask for your own name</b>. Approval takes 1 to 7 days.</p>'}
-        </div>
-        <div class="card pad" style="margin-top:1rem" id="smsRecent"><div class="card-head"><h3>Recent messages</h3></div>
-          ${d.history.length ? d.history.map(m => `<button class="txn" data-sms="${esc(m.ref)}">${svcIcon('sms', 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${esc(m.message.length > 40 ? m.message.slice(0, 38) + '…' : m.message)}</span><span class="txn-sub">${m.recipients} number${m.recipients === 1 ? '' : 's'} · ${esc(m.sender)} · ${esc(timeAgo(m.createdAt))}</span></span><span class="pill ${esc(m.status)}">${esc(statusLabel(m.status))}</span></button>`).join('') : '<p class="faint" style="font-size:.85rem">None yet.</p>'}
-        </div>
-      </aside>
+      <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>Summary</h3></div><div id="smsSum"></div></div></aside>
     </div>`;
   const form = $('#smsForm');
   const st = {};
@@ -3091,13 +3159,30 @@ async function pageSms(params, isStale) {
     const total = round2(d.price * (pages || 0) * ok.length);
     $('#smsSum').innerHTML = `<div class="kv"><div><span>Sender</span><strong>${esc(form.elements.sender.value || '—')}</strong></div><div><span>Numbers</span><strong>${ok.length}</strong></div><div><span>Pages</span><strong>${pages || '—'}</strong></div><div><span>Price per page</span><strong class="mono">${fmt2(d.price)}</strong></div></div>
       <div class="total-row"><span>Total</span><strong>${fmt2(total)}</strong></div>
-      <p class="faint" style="font-size:.78rem;margin-top:.6rem">You can send to ${d.dailyLeft.toLocaleString()} more number${d.dailyLeft === 1 ? '' : 's'} today.</p>`;
+      <p class="faint" style="font-size:.78rem;margin-top:.6rem">Wallet: ${fmt2(me.wallet)} · You can send to ${d.dailyLeft.toLocaleString()} more number${d.dailyLeft === 1 ? '' : 's'} today.</p>`;
     $('#smsBtn').innerHTML = total ? `Send to ${ok.length} number${ok.length === 1 ? '' : 's'} · ${fmt2(total)}` : 'Continue';
     Object.assign(st, { ok, bad, msg, len, pages, total });
   };
   form.addEventListener('input', draw);
-  form.addEventListener('change', draw);
+  form.addEventListener('change', e => {
+    if (e.target.id === 'smsAddGroup' && e.target.value) {
+      const g = groups.find(x => x.id === e.target.value);
+      const cur = form.elements.numbers.value.trim();
+      form.elements.numbers.value = (cur ? cur + '\n' : '') + g.numbers.join('\n');
+      e.target.value = ''; toast(`Added ${g.name}.`);
+    }
+    if (e.target.id === 'smsUseTpl' && e.target.value) {
+      form.elements.message.value = templates.find(x => x.id === e.target.value).body; e.target.value = '';
+    }
+    draw();
+  });
   draw();
+  $('#smsDraft').addEventListener('click', async ev => {
+    const btn = ev.currentTarget; setBusy(btn, true, 'Saving…');
+    const body = { kind: 'draft', name: smsPreview(st.msg || 'Draft', 40), sender: form.elements.sender.value, numbers: st.ok.map(n => n.phone).join('\n'), body: form.elements.message.value };
+    try { await api(draft ? '/sms/saved/' + encodeURIComponent(draft.id) : '/sms/saved', { method: draft ? 'PUT' : 'POST', body }); toast('Draft saved.'); location.hash = 'app/sms?v=drafts'; }
+    catch (err) { setBusy(btn, false); toast(err.message, 'error'); }
+  });
   form.addEventListener('submit', e => {
     e.preventDefault(); clearErrors(form);
     if (st.bad.length) return fieldError(form, 'numbers', `Fix or remove these numbers: ${st.bad.slice(0, 5).join(', ')}`);
@@ -3113,8 +3198,122 @@ async function pageSms(params, isStale) {
       payload: { sender: form.elements.sender.value, numbers: form.elements.numbers.value, message: st.msg },
     });
   });
+}
+
+/* ---- Groups, templates, drafts ---- */
+const SAVED_TEXT = {
+  groups:    { kind: 'group', title: 'Phone groups', sub: 'Save lists of numbers (members, parents, customers) and send to them in one tap.', add: 'New group', empty: ['No groups yet', 'Create a group so you don’t have to paste the numbers every time.'] },
+  templates: { kind: 'template', title: 'Templates', sub: 'Messages you send often, ready to use.', add: 'New template', empty: ['No templates yet', 'Save a message you send often, like a meeting reminder.'] },
+  drafts:    { kind: 'draft', title: 'Saved drafts', sub: 'Messages you started and saved for later.', add: 'Write a message', empty: ['No drafts', 'Tap “Save as draft” while writing a message to finish it later.'] },
+};
+async function smsSavedList(d, params, isStale, v) {
+  const T = SAVED_TEXT[v];
+  const items = (await api('/sms/saved?kind=' + T.kind)).items;
+  if (isStale()) return;
+  $('#appMain').innerHTML = `
+    ${smsHead(T.title, T.sub)}
+    <div class="card pad" id="savedBox">
+      <div class="card-head"><h3>${items.length} saved</h3><button class="btn btn-primary btn-sm" id="savedAdd"><i class="fa-solid fa-plus"></i> ${esc(T.add)}</button></div>
+      ${items.length ? `<div class="ticket-list">${items.map(x => `<div class="ticket" data-id="${esc(x.id)}">
+        <div class="ticket-top"><div><strong>${esc(x.name)}</strong><small>${T.kind !== 'template' ? `${x.numbers.length} number${x.numbers.length === 1 ? '' : 's'} · ` : ''}${x.body ? `${smsPagesOf(x.body)} page${smsPagesOf(x.body) === 1 ? '' : 's'} · ` : ''}${esc(timeAgo(x.updatedAt))}</small></div></div>
+        ${x.body ? `<div class="ticket-txn" style="white-space:pre-wrap">${esc(smsPreview(x.body, 160))}</div>` : ''}
+        <div class="ticket-actions">
+          <button class="btn btn-primary btn-sm" data-use><i class="fa-solid fa-paper-plane"></i> ${T.kind === 'draft' ? 'Open' : T.kind === 'group' ? 'Send to group' : 'Use'}</button>
+          ${T.kind !== 'draft' ? '<button class="btn btn-ghost btn-sm" data-edit>Edit</button>' : ''}
+          <button class="btn btn-ghost btn-sm" data-del>Delete</button></div></div>`).join('')}</div>`
+      : emptyState(SMS_VIEWS[v][1], T.empty[0], T.empty[1])}
+    </div>`;
+  $('#savedAdd').addEventListener('click', () => (T.kind === 'draft' ? (location.hash = 'app/sms?v=compose') : smsSavedEditor(T.kind)));
+  $('#savedBox').addEventListener('click', async e => {
+    const card = e.target.closest('[data-id]'); if (!card) return;
+    const x = items.find(i => i.id === card.dataset.id); if (!x) return;
+    if (e.target.closest('[data-use]')) location.hash = `app/sms?v=compose&${T.kind}=${encodeURIComponent(x.id)}`;
+    else if (e.target.closest('[data-edit]')) smsSavedEditor(T.kind, x);
+    else if (e.target.closest('[data-del]') && await confirmDialog({ title: `Delete “${x.name}”?`, message: 'This can’t be undone.', okText: 'Delete', danger: true })) {
+      try { await api('/sms/saved/' + encodeURIComponent(x.id), { method: 'DELETE' }); toast('Deleted.'); render(); } catch (err) { toast(err.message, 'error'); }
+    }
+  });
+}
+function smsSavedEditor(kind, x = null) {
+  const isGroup = kind === 'group';
+  const box = openModal(`<h3>${x ? 'Edit' : 'New'} ${isGroup ? 'group' : 'template'}</h3>
+    <form id="svForm" novalidate style="margin-top:1rem">
+      <div class="field"><label>Name</label><input class="input" name="name" maxlength="60" autocomplete="off" value="${esc(x?.name || '')}" placeholder="${isGroup ? 'e.g. Choir members' : 'e.g. Sunday reminder'}"><div class="err"></div></div>
+      ${isGroup
+        ? `<div class="field"><label>Phone numbers</label><textarea class="input mono" name="numbers" rows="8" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="One per line, or separated by commas">${esc((x?.numbers || []).join('\n'))}</textarea><div class="err"></div><div class="hint" id="svHint"></div>
+           <label class="btn btn-ghost btn-sm" style="margin-top:.5rem;cursor:pointer"><i class="fa-solid fa-file-import"></i> Add from a file (.txt or .csv)<input type="file" id="svFile" accept=".txt,.csv,text/plain,text/csv" hidden></label></div>`
+        : `<div class="field"><label>Message</label><textarea class="input" name="body" rows="6" style="height:auto;padding:.8rem .95rem;resize:vertical">${esc(x?.body || '')}</textarea><div class="err"></div><div class="hint" id="svHint"></div></div>`}
+      <button class="btn btn-primary btn-block" type="submit">Save</button></form>`);
+  const f = $('#svForm', box);
+  const hint = () => {
+    if (isGroup) { const { ok, bad } = parseBulk(f.elements.numbers.value); $('#svHint', box).innerHTML = `${ok.length} number${ok.length === 1 ? '' : 's'}${bad.length ? ` · <span style="color:var(--danger)">${bad.length} invalid: ${esc(bad.slice(0, 3).join(', '))}</span>` : ''}`; }
+    else { const m = smsClean(f.elements.body.value); $('#svHint', box).textContent = `${smsLen(m)} characters · ${m ? smsPagesOf(m) : 1} page${smsPagesOf(m) > 1 ? 's' : ''}`; }
+  };
+  f.addEventListener('input', hint); hint();
+  $('#svFile', box)?.addEventListener('change', async e => {
+    const file = e.target.files[0]; if (!file) return;
+    if (file.size > 500_000) return toast('That file is too big.', 'error');
+    const found = (await file.text()).match(/(?:\+?234|0)[789][01]\d{8}/g) || [];
+    const cur = f.elements.numbers.value.trim();
+    f.elements.numbers.value = (cur ? cur + '\n' : '') + found.join('\n');
+    toast(`Found ${found.length} number${found.length === 1 ? '' : 's'} in the file.`); hint();
+  });
+  f.addEventListener('submit', async ev => {
+    ev.preventDefault(); clearErrors(f);
+    const body = { kind, name: f.elements.name.value, ...(isGroup ? { numbers: f.elements.numbers.value } : { body: f.elements.body.value }) };
+    const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+    try { await api(x ? '/sms/saved/' + encodeURIComponent(x.id) : '/sms/saved', { method: x ? 'PUT' : 'POST', body }); closeModal(); toast('Saved.'); render(); }
+    catch (err) { setBusy(btn, false); if (err.field && f.elements[err.field]) fieldError(f, err.field, err.message); else toast(err.message, 'error'); }
+  });
+}
+
+/* ---- Sent messages and delivery reports ---- */
+async function smsSent(d, params, isStale) {
+  const page = Math.max(1, parseInt(params.get('page'), 10) || 1);
+  const r = await api('/sms/history?page=' + page);
+  if (isStale()) return;
+  $('#appMain').innerHTML = `
+    ${smsHead('Sent messages', 'Tap a message to see which numbers received it.')}
+    <div class="card pad" id="smsRecent">${r.messages.length ? r.messages.map(smsRow).join('') : emptyState('fa-comment-sms', 'No messages yet', 'Messages you send will show here with their delivery report.', '<button class="btn btn-primary" data-go="app/sms?v=compose">Send SMS</button>')}
+      ${page > 1 || r.more ? `<div style="display:flex;justify-content:space-between;margin-top:1rem">${page > 1 ? `<button class="btn btn-ghost btn-sm" data-go="app/sms?v=sent&page=${page - 1}">Newer</button>` : '<span></span>'}${r.more ? `<button class="btn btn-ghost btn-sm" data-go="app/sms?v=sent&page=${page + 1}">Older</button>` : ''}</div>` : ''}</div>`;
+  $('#smsRecent').addEventListener('click', e => { const b = e.target.closest('[data-sms]'); if (b) smsReport(r.messages.find(x => x.ref === b.dataset.sms)); });
+}
+async function smsReport(m) {
+  if (!m) return;
+  const box = openModal(`<div class="sheet-head">${svcIcon('sms')}<div><h3>Delivery report</h3><p>${esc(m.sender)} · ${esc(timeAgo(m.createdAt))} · ${fmt2(m.total)}</p></div></div>
+    <div class="secret-box" style="white-space:pre-wrap;font-size:.88rem">${esc(m.message)}</div><div id="smsRep">${loadingView()}</div>
+    <button class="btn btn-ghost btn-block" style="margin-top:1rem" id="smsAgain"><i class="fa-solid fa-rotate-right"></i> Send this message again</button>`);
+  $('#smsAgain', box).addEventListener('click', async () => {
+    try { const r = await api('/sms/saved', { method: 'POST', body: { kind: 'draft', name: smsPreview(m.message, 40), sender: m.sender, numbers: '', body: m.message } }); closeModal(); location.hash = `app/sms?v=compose&draft=${encodeURIComponent(r.item.id)}`; }
+    catch (err) { toast(err.message, 'error'); }
+  });
+  try {
+    const r = await api('/sms/report/' + encodeURIComponent(m.ref));
+    const el = $('#smsRep', box); if (!el) return;
+    if (r.refunded) { el.innerHTML = '<p class="faint" style="margin-top:1rem">This message was not sent, and the money went back to your wallet.</p>'; return; }
+    const sm = r.report.summary, lbl = { delivered: 'Delivered', pending: 'Waiting', failed: 'Not delivered' }, cls = { delivered: 'success', pending: 'pending', failed: 'failed' };
+    const pct = sm.total ? Math.round(sm.delivered / sm.total * 100) : 0;
+    el.innerHTML = `<div class="sms-meter" style="margin-top:1rem"><div style="width:${pct}%"></div></div>
+      <div class="kv" style="margin-top:.6rem"><div><span>Delivered</span><strong>${sm.delivered} of ${sm.total} (${pct}%)</strong></div><div><span>Waiting</span><strong>${sm.pending}</strong></div><div><span>Not delivered</span><strong>${sm.failed}</strong></div></div>
+      <div class="kv" style="margin-top:.8rem;max-height:40vh;overflow:auto">${r.report.items.slice(0, 500).map(i => `<div><span class="mono">${esc(i.phone)}</span><strong><span class="pill ${cls[i.state]}">${lbl[i.state]}</span></strong></div>`).join('')}</div>
+      ${sm.pending ? '<p class="faint" style="font-size:.78rem;margin-top:.6rem">Reports can take a few minutes. Phones that are off get the message when they come back on.</p>' : ''}`;
+  } catch (err) { const el = $('#smsRep', box); if (el) el.innerHTML = `<p class="faint" style="margin-top:1rem">${esc(err.message)}</p>`; }
+}
+
+/* ---- Sender names ---- */
+function smsSenders(d) {
+  $('#appMain').innerHTML = `
+    ${smsHead('Sender names', 'The name people see instead of a phone number. Use your business, church or school name.')}
+    <div class="card pad">
+      <div class="card-head"><h3>My sender names</h3><button class="btn btn-primary btn-sm" id="smsAsk"><i class="fa-solid fa-plus"></i> Ask for a name</button></div>
+      <div class="kv">
+        ${d.defaultSender ? `<div><span>${esc(d.defaultSender)} <small class="faint" style="display:block;font-size:.75rem">Ready for everyone</small></span><strong>${senderPill('approved')}</strong></div>` : ''}
+        ${d.requests.map(r => `<div><span>${esc(r.sender)}<small class="faint" style="display:block;font-size:.75rem">${r.status === 'rejected' && r.note ? esc(r.note) : esc(smsPreview(r.purpose, 50))}</small></span><strong>${senderPill(r.status)}</strong></div>`).join('')}
+      </div>
+      <p class="faint" style="font-size:.8rem;margin-top:1rem"><i class="fa-solid fa-circle-info"></i> Names are 3 to 11 letters or numbers. Names that look like a bank, network, government office or another company are not allowed. Approval takes 1 to 7 days; we’ll notify you.</p>
+    </div>`;
   $('#smsAsk').addEventListener('click', () => {
-    const box = openModal(`<h3>Ask for a sender name</h3><p class="faint" style="font-size:.85rem;margin:.3rem 0 1rem">Use your business, church or school name. Names that look like a bank, network or government office are not allowed. Approval takes 1 to 7 days.</p>
+    const box = openModal(`<h3>Ask for a sender name</h3><p class="faint" style="font-size:.85rem;margin:.3rem 0 1rem">Use your business, church or school name. Approval takes 1 to 7 days.</p>
       <form id="sidForm" novalidate>
         <div class="field"><label>Sender name (3 to 11 letters or numbers)</label><input class="input" name="sender" maxlength="11" autocomplete="off" placeholder="e.g. ADASHOP"><div class="err"></div></div>
         <div class="field"><label>What will you send?</label><input class="input" name="purpose" maxlength="200" autocomplete="off" placeholder="e.g. Price updates for my shop customers"><div class="err"></div></div>
@@ -3129,21 +3328,6 @@ async function pageSms(params, isStale) {
       try { await api('/sms/senders', { method: 'POST', body: { sender, purpose } }); closeModal(); toast('Request sent. We’ll tell you when it’s approved.'); render(); }
       catch (err) { setBusy(btn, false); if (err.field) fieldError(f, err.field, err.message); else toast(err.message, 'error'); }
     });
-  });
-  $('#smsRecent').addEventListener('click', async e => {
-    const b = e.target.closest('[data-sms]'); if (!b) return;
-    const m = d.history.find(x => x.ref === b.dataset.sms); if (!m) return;
-    const box = openModal(`<div class="sheet-head">${svcIcon('sms')}<div><h3>Delivery report</h3><p>${esc(m.sender)} · ${esc(timeAgo(m.createdAt))} · ${fmt2(m.total)}</p></div></div>
-      <div class="secret-box" style="white-space:pre-wrap;font-size:.88rem">${esc(m.message)}</div><div id="smsRep">${loadingView()}</div>`);
-    try {
-      const r = await api('/sms/report/' + encodeURIComponent(m.ref));
-      const el = $('#smsRep', box); if (!el) return;
-      if (r.refunded) { el.innerHTML = '<p class="faint" style="margin-top:1rem">This message was not sent, and the money went back to your wallet.</p>'; return; }
-      const sm = r.report.summary, lbl = { delivered: 'Delivered', pending: 'Waiting', failed: 'Not delivered' }, cls = { delivered: 'success', pending: 'pending', failed: 'failed' };
-      el.innerHTML = `<div class="kv" style="margin-top:1rem"><div><span>Delivered</span><strong>${sm.delivered} of ${sm.total}</strong></div><div><span>Waiting</span><strong>${sm.pending}</strong></div><div><span>Not delivered</span><strong>${sm.failed}</strong></div></div>
-        <div class="kv" style="margin-top:.8rem;max-height:40vh;overflow:auto">${r.report.items.slice(0, 500).map(i => `<div><span class="mono">${esc(i.phone)}</span><strong><span class="pill ${cls[i.state]}">${lbl[i.state]}</span></strong></div>`).join('')}</div>
-        ${sm.pending ? '<p class="faint" style="font-size:.78rem;margin-top:.6rem">Reports can take a few minutes. Phones that are off get the message when they come back on.</p>' : ''}`;
-    } catch (err) { const el = $('#smsRep', box); if (el) el.innerHTML = `<p class="faint" style="margin-top:1rem">${esc(err.message)}</p>`; }
   });
 }
 

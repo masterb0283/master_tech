@@ -184,3 +184,42 @@ test('BulkSMSNigeria client: sends in international format, and reads success, e
   } finally { config.sms.token = ''; config.sms.sandbox = false; sms.setSmsFetch(null); }
   await assert.rejects(() => { config.sms.token = 'real'; return sms.smsBalance().finally(() => { config.sms.token = ''; }); }, /tests must never call/);
 });
+
+test('phone groups, templates and drafts: saved per customer, checked, editable and private', async () => {
+  const g = await ada('/sms/saved', { method: 'POST', body: { kind: 'group', name: 'Choir', numbers: '08031234567, 0805 123 4567\n08031234567' } });
+  assert.equal(g.status, 201);
+  assert.deepEqual(g.data.item.numbers, ['08031234567', '08051234567'], 'cleaned and de-duplicated');
+  assert.equal((await ada('/sms/saved', { method: 'POST', body: { kind: 'group', name: 'Bad', numbers: '123' } })).data.field, 'numbers');
+  assert.equal((await ada('/sms/saved', { method: 'POST', body: { kind: 'group', name: 'X', numbers: '08031234567' } })).data.field, 'name');
+  assert.equal((await ada('/sms/saved', { method: 'POST', body: { kind: 'group', name: 'Big', numbers: nums(sms.SMS_MAX_NUMBERS + 1) } })).data.field, 'numbers');
+  const t = await ada('/sms/saved', { method: 'POST', body: { kind: 'template', name: 'Sunday', body: 'Service starts by 8am – see you! 🙏' } });
+  assert.equal(t.data.item.body, 'Service starts by 8am - see you!');
+  const dr = await ada('/sms/saved', { method: 'POST', body: { kind: 'draft', sender: 'MasterVTU', numbers: '08031234567', body: 'Half-written note' } });
+  assert.equal(dr.status, 201);
+  assert.equal(dr.data.item.name, 'Half-written note');
+  const up = await ada('/sms/saved/' + g.data.item.id, { method: 'PUT', body: { name: 'Choir members', numbers: '08031234567' } });
+  assert.equal(up.data.item.name, 'Choir members');
+  assert.equal(up.data.item.numbers.length, 1);
+  assert.equal((await ada('/sms/saved?kind=group')).data.items.length, 1);
+  assert.equal((await ada('/sms/saved?kind=nope')).status, 400);
+  // another customer can't see, change or delete them
+  assert.equal((await owner('/sms/saved?kind=group')).data.items.length, 0);
+  assert.equal((await owner('/sms/saved/' + g.data.item.id, { method: 'PUT', body: { name: 'Hacked', numbers: '08031234567' } })).status, 404);
+  await owner('/sms/saved/' + g.data.item.id, { method: 'DELETE' });
+  assert.equal((await ada('/sms/saved?kind=group')).data.items.length, 1);
+  const page = (await ada('/sms')).data;
+  assert.deepEqual(page.counts, { group: 1, template: 1, draft: 1 });
+  await ada('/sms/saved/' + dr.data.item.id, { method: 'DELETE' });
+  assert.equal((await ada('/sms')).data.counts.draft, 0);
+});
+
+test('dashboard figures and full history count sent messages, not refunded ones', async () => {
+  const page = (await ada('/sms')).data;
+  const h = (await ada('/sms/history?page=1')).data;
+  const sent = h.messages.filter(m => m.status !== 'failed');
+  assert.equal(page.month.messages, sent.length);
+  assert.equal(page.month.numbers, sent.reduce((n, m) => n + m.recipients, 0));
+  assert.equal(page.month.spent, sent.reduce((n, m) => n + m.total, 0));
+  assert.equal(page.month.allTime, sent.length);
+  assert.equal(h.more, false);
+});
