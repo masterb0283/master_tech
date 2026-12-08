@@ -37,6 +37,19 @@ export function publicCatalog(user = null) {
   };
 }
 
+/** Real totals for the home page. Hidden (null) until they pass a minimum, so we never show tiny numbers. Cached 10 min. */
+export const STATS_MIN = { orders: 100, customers: 25 };
+let statsCache = { at: 0, value: null };
+export function publicStats(now = Date.now()) {
+  if (now - statsCache.at < 10 * 60_000) return statsCache.value;
+  const r = get(`SELECT COUNT(*) AS orders, COUNT(DISTINCT user_id) AS customers FROM transactions
+    WHERE direction = 'debit' AND status = 'success' AND service IN ('data','airtime','electricity','cable','exam','recharge','betting')`) || { orders: 0, customers: 0 };
+  const value = { orders: r.orders >= STATS_MIN.orders ? r.orders : null, customers: r.customers >= STATS_MIN.customers ? r.customers : null };
+  statsCache = { at: now, value };
+  return value;
+}
+export function resetStatsCache() { statsCache = { at: 0, value: null }; }
+
 export function publicConfig(user = null) {
   return {
     pricing: isAgent(user) ? 'agent' : 'customer',
@@ -48,6 +61,7 @@ export function publicConfig(user = null) {
     announcement: config.announcement, requireEmailVerification: config.requireEmailVerification,
     assistant: assistantAvailable(),
     rewards: publicRewardsConfig(),
+    stats: publicStats(),
     paystack: paystackEnabled(),
     airtimeMin: provider.minAirtime || 50,
     savings: { enabled: config.savings.enabled, bestRate: Math.max(0, ...config.savings.plans.map(p => p.rate)) },

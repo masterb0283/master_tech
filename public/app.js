@@ -389,6 +389,14 @@ const I18N_ROWS = {
   "Listen": ["Hear am","Gbọ́","Saurara","Gee ntị"],
   "Read aloud is on.": ["Read am out don on.","Kíkà sókè ti tàn.","An kunna karantawa da murya.","Ịgụpụta n’olu agbanyela."],
   "Read aloud is off.": ["Read am out don off.","Kíkà sókè ti pa.","An kashe karantawa da murya.","Ịgụpụta n’olu agbanyụọla."],
+  // WhatsApp channel and home figures
+  "Orders delivered": ["Orders wey we don deliver","Àwọn àṣẹ tí a ti fi ránṣẹ́","Odar da aka kai","Ọda ezitere"],
+  "Happy customers": ["Happy customers","Àwọn oníbàárà aláyọ̀","Abokan ciniki masu farin ciki","Ndị ahịa nwere obi ụtọ"],
+  "Get deals first on WhatsApp": ["Hear about deals first for WhatsApp","Gbọ́ nípa àwọn ìpèsè kọ́kọ́ lórí WhatsApp","Samu tayi da farko a WhatsApp","Nụrụ maka onyinye mbụ na WhatsApp"],
+  "Join our channel for price drops, giveaways and service updates.": ["Join our channel for price drop, giveaway and update.","Darapọ̀ mọ́ ikanni wa fún ìdínkù owó, ẹ̀bùn àti ìròyìn iṣẹ́.","Shiga tasharmu don rangwamen farashi, kyaututtuka da sabbin labarai.","Sonye na ọwa anyị maka mbelata ọnụahịa, onyinye na mmelite ọrụ."],
+  "Join channel": ["Join channel","Darapọ̀","Shiga","Sonye"],
+  "WhatsApp channel": ["WhatsApp channel","Ikanni WhatsApp","Tashar WhatsApp","Ọwa WhatsApp"],
+  "Deals, giveaways and updates": ["Deals, giveaway and update","Ìpèsè, ẹ̀bùn àti ìròyìn","Tayi, kyaututtuka da labarai","Onyinye, ihe nrite na mmelite"],
 };
 const LANG = (() => { const c = pref.get('lang', 'en'); return LANGS.some(l => l.code === c) ? c : 'en'; })();
 const I18N = (() => {
@@ -793,8 +801,8 @@ function pageHome() {
   <div class="container">
     <div class="stat-strip reveal">
       <div class="ss"><b data-count="${CAT.plans.length}">${CAT.plans.length}</b><span>Data plans, priced live</span></div>
-      <div class="ss"><b data-count="${NET_KEYS.length}">${NET_KEYS.length}</b><span>Mobile networks</span></div>
-      <div class="ss"><b data-count="${CAT.discos.length}">${CAT.discos.length}</b><span>Electricity DisCos</span></div>
+      ${CFG.stats?.orders ? `<div class="ss"><b data-count="${CFG.stats.orders}" data-suf="+">${CFG.stats.orders.toLocaleString()}+</b><span>Orders delivered</span></div>` : `<div class="ss"><b data-count="${NET_KEYS.length}">${NET_KEYS.length}</b><span>Mobile networks</span></div>`}
+      ${CFG.stats?.customers ? `<div class="ss"><b data-count="${CFG.stats.customers}" data-suf="+">${CFG.stats.customers.toLocaleString()}+</b><span>Happy customers</span></div>` : `<div class="ss"><b data-count="${CAT.discos.length}">${CAT.discos.length}</b><span>Electricity DisCos</span></div>`}
       <div class="ss"><b data-count="${lowestGB}" data-pre="₦">${fmt(lowestGB)}</b><span>Lowest price per GB</span></div>
     </div>
   </div>
@@ -951,6 +959,9 @@ function pageHome() {
     <div class="faq-list reveal">${faqs().map(([q, a], i) => `<details class="faq" ${i === 0 ? 'open' : ''}><summary>${esc(q)}<i class="fa-solid fa-chevron-down"></i></summary><p>${esc(a)}</p></details>`).join('')}</div>
   </div></section>
 
+  ${CFG.support.waChannel ? `<section class="section" style="padding-top:0"><div class="container">
+    <a class="wa-band reveal" href="${esc(CFG.support.waChannel)}" target="_blank" rel="noopener"><span class="wa-ic"><i class="fa-brands fa-whatsapp"></i></span><span class="wa-txt"><strong>Get deals first on WhatsApp</strong><small>Join our channel for price drops, giveaways and service updates.</small></span><span class="btn btn-sm wa-btn">Join channel <i class="fa-solid fa-arrow-right"></i></span></a>
+  </div></section>` : ''}
   <section class="section" style="padding-top:0"><div class="container">
     <div class="cta-band reveal"><div style="position:relative"><h2>Ready to stop overpaying?</h2><p>Join ${brandHTML()} in seconds${CFG.fees.welcomeBonus > 0 ? ' and get a welcome gift' : ''}. Install it on your phone too.</p></div>
       <div class="cta-actions">
@@ -4088,6 +4099,7 @@ function pageProfile() {
           ${row('fa-solid fa-circle-info', `What is ${esc(CFG.brand || 'Master VTU')}`, '', null, 'data-go="app/about"')}
           ${row('fa-regular fa-circle-question', 'Help centre', 'Answers to common questions', null, 'data-go="app/support"')}
           ${row('fa-regular fa-comment-dots', 'Contact us', 'WhatsApp, email or call', null, 'id="pfContact"')}
+          ${CFG.support.waChannel ? row('fa-brands fa-whatsapp', 'WhatsApp channel', 'Deals, giveaways and updates', null, `href="${esc(CFG.support.waChannel)}" target="_blank" rel="noopener"`) : ''}
           ${row('fa-solid fa-user-shield', 'Privacy notice', '', null, 'href="#privacy" data-legal="privacy"')}
         </div>
 
@@ -6059,7 +6071,7 @@ async function adminSettings(isStale) {
           <div class="field"><label>WhatsApp number (digits with country code)</label><input class="input mono" name="whatsapp" value="${esc(s.support.whatsapp)}" placeholder="2348012345678"><div class="err"></div></div>
           <div class="field"><label>Address</label><input class="input" name="address" value="${esc(s.support.address)}"><div class="err"></div></div>
           <div class="field"><label>CAC registration (e.g. RC 1234567 or BN 3456789)</label><input class="input" name="cac" value="${esc(s.support.cac || '')}" placeholder="Leave empty to hide"><div class="err"></div></div>
-          ${[['instagram', 'Instagram'], ['facebook', 'Facebook'], ['twitter', 'X (Twitter)'], ['tiktok', 'TikTok']].map(([k, l]) => `<div class="field"><label>${l} link</label><input class="input" name="${k}" value="${esc(s.support[k] || '')}" placeholder="https://…  (leave empty to hide)"><div class="err"></div></div>`).join('')}
+          ${[['waChannel', 'WhatsApp channel or community'], ['instagram', 'Instagram'], ['facebook', 'Facebook'], ['twitter', 'X (Twitter)'], ['tiktok', 'TikTok']].map(([k, l]) => `<div class="field"><label>${l} link</label><input class="input" name="${k}" value="${esc(s.support[k] || '')}" placeholder="https://…  (leave empty to hide)"><div class="err"></div></div>`).join('')}
           <button class="btn btn-primary btn-block" type="submit">Save contacts</button>
         </form>
         <div class="card pad">
@@ -6159,7 +6171,7 @@ async function adminSettings(isStale) {
   const sup = $('#supForm');
   sup.addEventListener('submit', async e => {
     e.preventDefault(); clearErrors(sup);
-    const support = Object.fromEntries(['phone', 'phone2', 'email', 'whatsapp', 'address', 'cac', 'instagram', 'facebook', 'twitter', 'tiktok'].map(k => [k, sup.elements[k].value.trim()]));
+    const support = Object.fromEntries(['phone', 'phone2', 'email', 'whatsapp', 'address', 'cac', 'waChannel', 'instagram', 'facebook', 'twitter', 'tiktok'].map(k => [k, sup.elements[k].value.trim()]));
     const btn = sup.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
     try { await api('/admin/settings', { method: 'PATCH', body: { support } }); await refreshConfig(); $('#waFab').href = `https://wa.me/${encodeURIComponent(CFG.support.whatsapp)}`; toast('Contacts saved.'); }
     catch (err) { const k = String(err.field || '').replace('support.', ''); if (sup.elements[k]) fieldError(sup, k, err.message); else toast(err.message, 'error'); }
@@ -6351,7 +6363,7 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
     <a href="https://wa.me/${esc(CFG.support.whatsapp)}" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i>WhatsApp support</a>
     <div class="fi"><i class="fa-solid fa-location-dot"></i>${esc(CFG.support.address)}</div>
     ${CFG.support.cac ? `<div class="fi"><i class="fa-solid fa-building-columns"></i>Registered business · ${esc(CFG.support.cac)}</div>` : ''}
-    <div class="socials">${[['instagram', 'fa-instagram'], ['facebook', 'fa-facebook'], ['twitter', 'fa-x-twitter'], ['tiktok', 'fa-tiktok']].filter(([k]) => CFG.support[k]).map(([k, ic]) => `<a href="${esc(CFG.support[k])}" target="_blank" rel="noopener" aria-label="${k}"><i class="fa-brands ${ic}"></i></a>`).join('')}</div>
+    <div class="socials">${[['waChannel', 'fa-whatsapp'], ['instagram', 'fa-instagram'], ['facebook', 'fa-facebook'], ['twitter', 'fa-x-twitter'], ['tiktok', 'fa-tiktok']].filter(([k]) => CFG.support[k]).map(([k, ic]) => `<a href="${esc(CFG.support[k])}" target="_blank" rel="noopener" aria-label="${k}"><i class="fa-brands ${ic}"></i></a>`).join('')}</div>
     <div class="paystack-badge"><i class="fa-solid fa-lock"></i> Payments secured by <strong>Paystack</strong></div>`;
   $('#waFab').href = `https://wa.me/${encodeURIComponent(CFG.support.whatsapp)}`;
   if (!navigator.onLine) $('#offlineBar').hidden = false;

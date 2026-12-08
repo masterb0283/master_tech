@@ -1,7 +1,10 @@
 {
+  "id": "/",
   "name": "Master VTU — Data, Airtime & Bills",
   "short_name": "Master VTU",
   "description": "Buy cheap data and airtime, pay electricity and cable TV bills, and get exam PINs instantly.",
+  "lang": "en-NG",
+  "dir": "ltr",
   "start_url": "/#app",
   "scope": "/",
   "display": "standalone",
@@ -9,9 +12,17 @@
   "background_color": "#0B0D17",
   "theme_color": "#4F2BD9",
   "categories": ["finance", "utilities", "shopping"],
+  "prefer_related_applications": false,
   "icons": [
-    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
-    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "screenshots": [
+    { "src": "/screenshots/screen-home.png", "sizes": "1080x1920", "type": "image/png", "form_factor": "narrow", "label": "Cheap data, airtime and bills in one place" },
+    { "src": "/screenshots/screen-dashboard.png", "sizes": "1080x1920", "type": "image/png", "form_factor": "narrow", "label": "Your wallet and rewards at a glance" },
+    { "src": "/screenshots/screen-data.png", "sizes": "1080x1920", "type": "image/png", "form_factor": "narrow", "label": "Buy data for any network in seconds" }
   ],
   "shortcuts": [
     { "name": "Buy data", "url": "/#app/data", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },

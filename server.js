@@ -119,6 +119,14 @@ function renderPage() {
 const sendPage = (_req, res) => res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }).send(renderPage());
 app.get('/', sendPage);
 app.get('/index.html', sendPage);
+app.get('/.well-known/assetlinks.json', (_req, res) => {
+  const { package: pkg, sha256 } = config.android;
+  if (!pkg || !sha256.length) return res.status(404).type('application/json').send('[]');
+  res.type('application/json').set('Cache-Control', 'public, max-age=3600').send(JSON.stringify([{
+    relation: ['delegate_permission/common.handle_all_urls'],
+    target: { namespace: 'android_app', package_name: pkg, sha256_cert_fingerprints: sha256 },
+  }]));
+});
 app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${config.publicUrl}/sitemap.xml\n`));
 app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${escAttr(config.publicUrl)}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`
   + seoSlugs().map(p => `<url><loc>${escAttr(config.publicUrl)}/${p}</loc><lastmod>${new Date().toISOString().slice(0, 10)}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`).join('')

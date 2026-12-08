@@ -1390,3 +1390,11 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 /* Read aloud */
 .sheet-head .speak-btn{ margin-left:auto; margin-right:2.4rem; color:var(--brand); }
 .speak-btn:active{ transform:scale(.94); }
+
+/* WhatsApp channel band (home) */
+.wa-band{ display:flex; align-items:center; gap:1rem; padding:1.1rem 1.3rem; border-radius:var(--r-xl); background:linear-gradient(120deg,#075E54,#128C7E 60%,#25D366); color:#fff; text-decoration:none; box-shadow:0 10px 30px rgba(7,94,84,.25); }
+.wa-band .wa-ic{ width:52px; height:52px; border-radius:16px; background:rgba(255,255,255,.18); display:grid; place-items:center; font-size:1.7rem; flex-shrink:0; }
+.wa-band .wa-txt{ display:flex; flex-direction:column; gap:.2rem; flex:1; min-width:0; }
+.wa-band strong{ font-size:1.08rem; } .wa-band small{ opacity:.9; font-size:.86rem; line-height:1.35; }
+.wa-band .wa-btn{ background:#fff; color:#075E54; font-weight:800; flex-shrink:0; }
+@media(max-width:560px){ .wa-band{ flex-wrap:wrap; } .wa-band .wa-btn{ width:100%; justify-content:center; } }

@@ -38,8 +38,10 @@ const config = {
     address: str(env.SUPPORT_ADDRESS, 'Lagos, Nigeria'),
     // Optional trust details shown in the footer / About us (empty = hidden)
     cac: str(env.CAC_NUMBER, ''), instagram: str(env.SOCIAL_INSTAGRAM, ''), facebook: str(env.SOCIAL_FACEBOOK, ''),
-    twitter: str(env.SOCIAL_X, ''), tiktok: str(env.SOCIAL_TIKTOK, ''),
+    twitter: str(env.SOCIAL_X, ''), tiktok: str(env.SOCIAL_TIKTOK, ''), waChannel: str(env.SOCIAL_WHATSAPP_CHANNEL, ''),
   },
+  // Play Store app: package name and the SHA-256 signing fingerprint(s) from Play Console (comma-separated). Empty = off.
+  android: { package: str(env.ANDROID_PACKAGE, ''), sha256: str(env.ANDROID_SHA256, '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean) },
   fees: {
     welcomeBonus: num(env.WELCOME_BONUS, 1000),
     // The welcome gift stays locked until the customer has referred this many friends who each bought at least
