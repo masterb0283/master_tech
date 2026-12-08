@@ -6,12 +6,13 @@ export default defineRailway(() => {
     // Follows the main branch (no pinned commit), so every push can deploy.
     source: github("masterb0283/master_tech", { branch: "main", upstreamUrl: "https://github.com/masterb0283/master_tech" }),
     replicas: { "iad": 1 },
-    // A new version only goes live once /api/health answers; a crashed server restarts by itself.
+    // A new version only goes live once /api/health answers.
     deploy: {
       startCommand: "npm start",
       healthcheckPath: "/api/health",
       healthcheckTimeout: 120,
-      restartPolicyType: "ALWAYS",
+      // Restart policy is left to Railway's default: restart on failure, up to 10 times.
+      // ("ALWAYS" isn't available on the free/trial plan, and an explicit value isn't kept.)
     },
     domains: ["mastervtu.com"],
     networking: { privateNetworkEndpoint: "mastertech" },
