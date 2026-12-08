@@ -424,6 +424,17 @@ const I18N_ROWS = {
   "Price per page": ["Price per page","Owó fún ojú ewé kan","Farashin kowane shafi","Ọnụahịa otu peeji"],
   "Sent messages": ["Sent messages","Àwọn ìfiránṣẹ́ tí a fi ránṣẹ́","Saƙonnin da aka aika","Ozi e zigara"],
   "See all": ["See all","Wo gbogbo rẹ̀","Duba duka","Lee ha niile"],
+  // Help sheet
+  "How can we help?": ["How we fit help you?","Báwo la ṣe lè ràn ọ́ lọ́wọ́?","Ta yaya za mu taimaka?","Kedu ka anyị ga-esi nyere gị aka?"],
+  "We usually reply within minutes.": ["We dey reply within few minutes.","A sábà máa ń dáhùn láàrin ìṣẹ́jú díẹ̀.","Yawanci muna amsawa cikin mintuna.","Anyị na-azakarị n’ime nkeji ole na ole."],
+  "Chat on WhatsApp": ["Chat us for WhatsApp","Bá wa sọ̀rọ̀ lórí WhatsApp","Yi hira a WhatsApp","Kparịta ụka na WhatsApp"],
+  "Fastest for failed orders and payments": ["Fastest for order or payment wey fail","Ó yára jù fún àṣẹ tàbí ìsanwó tí kò lọ","Mafi sauri don odar ko biyan da ya kasa","Ọ kachasị ọsọ maka ọda ma ọ bụ ịkwụ ụgwọ dara ada"],
+  "Ask our assistant": ["Ask our assistant","Béèrè lọ́wọ́ olùrànlọ́wọ́ wa","Tambayi mataimakinmu","Jụọ onye inyeaka anyị"],
+  "Instant answers, any time": ["Quick answer, any time","Ìdáhùn kíákíá, nígbàkúgbà","Amsa nan take, kowane lokaci","Azịza ozugbo, oge ọ bụla"],
+  "Call us": ["Call us","Pè wá","Kira mu","Kpọọ anyị"],
+  "Report a problem": ["Report problem","Sọ ìṣòro kan","Bayar da rahoton matsala","Kọọ nsogbu"],
+  "Open a support request about an order": ["Tell us about order wey get problem","Ṣí ìbéèrè ìrànlọ́wọ́ nípa àṣẹ kan","Buɗe buƙatar tallafi game da odar","Mepee arịrịọ enyemaka maka ọda"],
+  "How to buy, fund, withdraw and more": ["How to buy, fund, withdraw and more","Bí o ṣe lè rà, fowó sí, gba owó jáde àti bẹ́ẹ̀ bẹ́ẹ̀ lọ","Yadda ake saya, saka kuɗi, cire kuɗi da sauransu","Otu esi azụ, tinye ego, wepụ ego na ndị ọzọ"],
 };
 const LANG = (() => { const c = pref.get('lang', 'en'); return LANGS.some(l => l.code === c) ? c : 'en'; })();
 const I18N = (() => {
@@ -4762,6 +4773,35 @@ function aiFormat(text) {
 }
 
 $('#aiFab')?.addEventListener('click', () => aiToggle(true));
+
+/* Help button in the app's top bar (phones and tablets use it instead of the floating buttons, which covered the page). */
+$('#helpBtn')?.addEventListener('click', () => {
+  const s = CFG.support || {};
+  const tel = String(s.phone || '').replace(/[^\d+]/g, '');
+  const row = (icon, c, title, sub, attrs) => `<${attrs.startsWith('href') ? 'a' : 'button'} class="help-opt" ${attrs} style="--c:${c}"><i class="${icon}"></i><span><strong>${esc(title)}</strong><small>${esc(sub)}</small></span><i class="fa-solid fa-chevron-right go"></i></${attrs.startsWith('href') ? 'a' : 'button'}>`;
+  const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-headset"></i></span><div><h3>How can we help?</h3><p>We usually reply within minutes.</p></div></div>
+    <div class="help-opts">
+      ${s.whatsapp ? row('fa-brands fa-whatsapp', '#16A34A', 'Chat on WhatsApp', 'Fastest for failed orders and payments', `href="https://wa.me/${encodeURIComponent(s.whatsapp)}" target="_blank" rel="noopener" data-close`) : ''}
+      ${CFG.assistant ? row('fa-solid fa-comment-dots', '#4F2BD9', 'Ask our assistant', 'Instant answers, any time', 'type="button" id="helpAi"') : ''}
+      ${tel ? row('fa-solid fa-phone', '#2563EB', 'Call us', s.phone, `href="tel:${esc(tel)}" data-close`) : ''}
+      ${row('fa-solid fa-ticket', '#D97706', 'Report a problem', 'Open a support request about an order', 'type="button" data-go="app/support" data-close')}
+      ${row('fa-solid fa-book-open', '#475569', 'Help articles', 'How to buy, fund, withdraw and more', 'href="/help" data-close')}
+    </div>`);
+  $('#helpAi', box)?.addEventListener('click', () => { closeModal(); aiToggle(true); });
+});
+
+/* On the public pages the floating help buttons slide away while you scroll down, and come back when you scroll up. */
+{
+  let lastY = window.scrollY, ticking = false;
+  window.addEventListener('scroll', () => {
+    if (ticking) return; ticking = true;
+    requestAnimationFrame(() => {
+      const y = window.scrollY, d = y - lastY;
+      if (Math.abs(d) > 6) { document.body.classList.toggle('fab-away', d > 0 && y > 120); lastY = y; }
+      ticking = false;
+    });
+  }, { passive: true });
+}
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && AI.open && !document.body.classList.contains('modal-open')) aiToggle(false); });
 
 function aiSuggestions() {
