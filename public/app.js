@@ -181,6 +181,7 @@ function fieldError(form, name, msg) {
   const input = form.elements[name]; const f = (input?.closest ? input : input?.[0])?.closest('.field'); if (!f) return;
   f.classList.toggle('invalid', !!msg);
   const e = f.querySelector('.err'); if (e) e.textContent = msg || '';
+  if (msg && readAloudOn()) speak(msg);
 }
 function clearErrors(form) { $$('.field.invalid', form).forEach(f => f.classList.remove('invalid')); }
 function downloadFile(url) { const a = document.createElement('a'); a.href = url; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); }
@@ -200,6 +201,7 @@ function toast(msg, type = 'success') {
   el.className = 'toast ' + type;
   el.setAttribute('role', type === 'error' ? 'alert' : 'status');
   el.innerHTML = `<i class="fa-solid ${icons[type] || icons.info}"></i><span>${esc(msg)}</span>`;
+  if (type === 'error' && readAloudOn()) speak(msg);
   $('#toasts').appendChild(el);
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, 4000);
 }
@@ -219,6 +221,7 @@ function openModal(html, { onClose = null, wide = false } = {}) {
 function closeModal() {
   if ($('#modalRoot').hidden) return;
   $('#modalRoot').hidden = true;
+  stopSpeaking();
   $('#modalBox').innerHTML = '';
   document.body.classList.remove('modal-open');
   const cb = modalOnClose; modalOnClose = null;
@@ -242,6 +245,59 @@ const pref = {
   get(k, d) { try { const v = localStorage.getItem('mt:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('mt:' + k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
+
+/* ---------------- Read aloud ----------------
+   Off by default (Profile → Preferences). Uses the phone's own voice: free, no data.
+   Prefers a Nigerian English voice. Never reads the balance. */
+const speechOK = typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+const readAloudOn = () => speechOK && pref.get('readAloud', false) === true;
+if (speechOK) { try { speechSynthesis.getVoices(); speechSynthesis.addEventListener?.('voiceschanged', () => speechSynthesis.getVoices()); } catch { /* ignore */ } }
+function pickVoice() {
+  const vs = speechSynthesis.getVoices() || [];
+  const by = re => vs.find(v => re.test(v.lang));
+  return by(/^en[-_]NG/i) || by(/^en[-_]GB/i) || by(/^en[-_]US/i) || by(/^en/i) || null;
+}
+/** Money for the ear: "1175 naira 50 kobo". */
+function sayMoney(n) {
+  const v = Math.round(Math.abs(Number(n) || 0) * 100);
+  const naira = Math.floor(v / 100), kobo = v % 100;
+  return naira + ' naira' + (kobo ? ' ' + kobo + ' kobo' : '');
+}
+/** Long numbers one digit at a time, in small groups, so they can be typed while listening. */
+function sayDigits(str) {
+  const d = String(str).replace(/[^0-9]/g, '');
+  const sizes = d.length === 11 ? [4, 3, 4] : [];
+  const groups = []; let i = 0;
+  for (const n of sizes) { groups.push(d.slice(i, i + n)); i += n; }
+  for (; i < d.length; i += 4) groups.push(d.slice(i, i + 4));
+  return groups.map(g => g.split('').join(' ')).join(', ');
+}
+/** A label value for the ear: naira amounts, long numbers digit by digit, GB/MB in words. */
+function sayValue(v) {
+  const t = String(v ?? '').trim();
+  if (/^[-−+]?₦/.test(t)) return sayMoney(t.replace(/[^0-9.]/g, ''));
+  if (/^[0-9][0-9 -]{5,}$/.test(t)) return sayDigits(t);
+  return t.replace(/(\d+(?:\.\d+)?)\s?GB\b/gi, '$1 gigabyte').replace(/(\d+(?:\.\d+)?)\s?MB\b/gi, '$1 megabyte').replace(/\bkWh\b/g, 'kilowatt hours').replace(/₦\s?([0-9,]+(?:\.\d+)?)/g, (m, x) => sayMoney(x.replace(/,/g, '')));
+}
+/** Speaks text sentence by sentence (long single utterances get cut off on some Android phones). */
+function speak(text, { slow = false } = {}) {
+  if (!speechOK || !text) return;
+  try {
+    speechSynthesis.cancel();
+    const voice = pickVoice();
+    const pieces = Array.isArray(text) ? text : [[text, slow]];
+    for (const [chunk, isSlow] of pieces) {
+      for (const part of String(chunk || '').split(/(?<=[.!?:])\s+/).filter(Boolean)) {
+        const u = new SpeechSynthesisUtterance(part);
+        if (voice) u.voice = voice;
+        u.lang = voice?.lang || 'en-NG';
+        u.rate = isSlow ? 0.75 : 0.95;
+        speechSynthesis.speak(u);
+      }
+    }
+  } catch { /* the phone has no voice: stay quiet */ }
+}
+function stopSpeaking() { if (speechOK) { try { speechSynthesis.cancel(); } catch { /* ignore */ } } }
 
 /* ---------------- Language ----------------
    The app is written in English. When the customer picks another language, the labels on the main screens
@@ -327,6 +383,12 @@ const I18N_ROWS = {
   "Your network seems slow. Still trying…": ["Your network dey slow. We still dey try…","Nẹ́tíwọ̀ọ̀kì rẹ dàbí pé ó lọ́ra. À ń gbìyànjú síbẹ̀…","Layin sadarwarka kamar yana da jinkiri. Muna ci gaba da ƙoƙari…","Netwọk gị dị ka ọ na-adị nwayọ. Anyị ka na-anwa…"],
   "This is taking longer than usual. Please wait — don’t pay again.": ["E dey take time pass as e suppose. Abeg wait — no pay again.","Èyí ń pẹ́ ju ti tẹ́lẹ̀ lọ. Jọ̀wọ́ dúró — má ṣe sanwó lẹ́ẹ̀kan sí i.","Wannan yana ɗaukar lokaci fiye da yadda aka saba. Don Allah ka jira — kada ka sake biya.","Nke a na-ewe oge karịa ka ọ na-adị. Biko chere — akwụla ụgwọ ọzọ."],
   "Owe your network borrowed airtime or data? Pay it back first — the network may take your new data to clear the debt.": ["You owe your network borrow airtime or data? Pay am back first — network fit collect your new data take clear the debt.","Ṣé o jẹ nẹ́tíwọ̀ọ̀kì rẹ ní gbèsè káàdì tàbí dátà? Kọ́kọ́ san án padà — nẹ́tíwọ̀ọ̀kì lè gba dátà tuntun rẹ láti san gbèsè náà.","Kana da bashin kati ko data na layinka? Ka fara biya — layin zai iya ɗaukar sabuwar data ɗinka don biyan bashin.","Ị ji netwọk gị ụgwọ airtime ma ọ bụ data i gbaziri? Buru ụzọ kwụọ ya — netwọk nwere ike were data ọhụrụ gị kwụọ ụgwọ ahụ."],
+  // read aloud
+  "Read aloud": ["Read am out","Kà á sókè","Karanta da murya","Gụpụta ya n’olu"],
+  "A speaker button reads your order, receipt and token out loud (in English)": ["Speaker button go read your order, receipt and token out loud (for English)","Bọ́tìnì agbóhùnsókè yóò ka àṣẹ, ìwé-ẹ̀rí àti tókìnì rẹ sókè (ní èdè Gẹ̀ẹ́sì)","Maɓallin lasifika zai karanta odarka, rasit da token da murya (da Turanci)","Bọtịnụ ọkà okwu ga-agụpụta ọda gị, rịsịtị na tokin n’olu (n’asụsụ Bekee)"],
+  "Listen": ["Hear am","Gbọ́","Saurara","Gee ntị"],
+  "Read aloud is on.": ["Read am out don on.","Kíkà sókè ti tàn.","An kunna karantawa da murya.","Ịgụpụta n’olu agbanyela."],
+  "Read aloud is off.": ["Read am out don off.","Kíkà sókè ti pa.","An kashe karantawa da murya.","Ịgụpụta n’olu agbanyụọla."],
 };
 const LANG = (() => { const c = pref.get('lang', 'en'); return LANGS.some(l => l.code === c) ? c : 'en'; })();
 const I18N = (() => {
@@ -1474,7 +1536,7 @@ async function checkout(order) {
   if (!me.hasPin) { const ok = await createPinFlow(); if (!ok) return; }
   const s = SVC[order.service];
   const box = openModal(`
-    <div class="sheet-head">${svcIcon(order.service)}<div><h3>Confirm ${esc(s.label.toLowerCase())}</h3><p>${esc(order.title)}</p></div></div>
+    <div class="sheet-head">${svcIcon(order.service)}<div><h3>Confirm ${esc(s.label.toLowerCase())}</h3><p>${esc(order.title)}</p></div>${readAloudOn() ? '<button type="button" class="icon-btn speak-btn" id="coSpeak" aria-label="Read this order aloud"><i class="fa-solid fa-volume-high"></i></button>' : ''}</div>
     <div class="kv">${order.fields.map(([k, v]) => `<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('')}
       <div><span>Amount</span><strong class="mono">${fmt2(order.amount)}</strong></div>
       ${order.fee ? `<div><span>Service fee</span><strong class="mono">${fmt2(order.fee)}</strong></div>` : ''}
@@ -1493,6 +1555,9 @@ async function checkout(order) {
     </form>`);
   const form = $('#payForm', box);
   const pinInput = form.elements.pin;
+  $('#coSpeak', box)?.addEventListener('click', () => speak(['Please check your order.', `${s.label}: ${sayValue(order.title)}.`,
+    ...order.fields.map(([k, v]) => `${k}: ${sayValue(v)}.`),
+    `Total to pay: ${sayMoney(($('#coTotal', box)?.textContent || '').replace(/[^0-9.]/g, ''))}.`, 'If this is correct, enter your PIN.'].join(' ')));
   let busy = false;
   // Promo code: preview the discount, then send the code with the order (the server re-checks it).
   let promo = null;
@@ -1609,6 +1674,7 @@ function showReceipt(t, fresh = false) {
       </div>
     </div>
     <div class="rc3-actions no-print">
+      ${readAloudOn() ? '<button class="rc3-act" id="rcSpeak"><span><i class="fa-solid fa-volume-high"></i></span>Listen</button>' : ''}
       <button class="rc3-act" id="rcPrint"><span><i class="fa-solid fa-image"></i></span>Save picture</button>
       ${t.again && owner ? `<button class="rc3-act" data-go="${esc(t.again)}"><span><i class="fa-solid fa-rotate-right"></i></span>${t.status === 'failed' ? 'Try again' : 'Buy again'}</button>` : ''}
       ${owner && !credit ? `<button class="rc3-act" id="rcHelp"><span><i class="fa-solid fa-headset"></i></span>Report</button>` : `<button class="rc3-act" data-close><span><i class="fa-solid fa-xmark"></i></span>Close</button>`}
@@ -1635,6 +1701,14 @@ function showReceipt(t, fresh = false) {
     b.disabled = false;
   });
   $('#rcCards', box)?.addEventListener('click', () => printRechargeCards(t));
+  $('#rcSpeak', box)?.addEventListener('click', () => {
+    const parts = [`${head[0]}.`, head[1], `${sayValue(t.title)}.`, `Amount: ${sayMoney(t.total)}.`,
+      ...(t.fields || []).filter(([k]) => k !== 'Note' && !/ref/i.test(k)).map(([k, v]) => `${k}: ${sayValue(v)}.`)];
+    // Tokens and PINs: slowly, then once more, so they can be typed in while listening.
+    const secret = t.secret?.values?.length ? t.secret.values.slice(0, 5).map((v, i) => `${t.secret.values.length > 1 ? 'Number ' + (i + 1) + ': ' : ''}${sayDigits(v)}.`).join(' ') : '';
+    if (secret) speak([[parts.join(' '), false], [`${t.secret.label}: ${secret}`, true], ['Again.', false], [`${t.secret.label}: ${secret}`, true]]);
+    else speak(parts.join(' '));
+  });
   $('#rcHelp', box)?.addEventListener('click', () => reportProblem({ txn: t }));
   $('#rcShare', box).addEventListener('click', async () => {
     const text = `Master VTU receipt\n${t.title}\n${credit ? '+' : '-'}${fmt2(t.total)} · ${statusLabel(t.status)}\n` + (t.fields || []).map(([k, v]) => `${k}: ${v}`).join('\n') + (t.secret ? `\n${t.secret.label}: ${t.secret.values.join(', ')}` : '') + `\nRef: ${t.ref}\n${fmtDate(t.createdAt)}`;
@@ -4006,6 +4080,7 @@ function pageProfile() {
           ${toggle('fa-regular fa-clock', 'Reminder emails', 'A gentle reminder if you’ve been away', 'reminderSwitch', me.emailReminders !== false)}
           ${toggle('fa-regular fa-moon', 'Dark mode', 'Easier on the eyes at night', 'themeSwitch', document.documentElement.dataset.theme === 'dark')}
           ${toggle('fa-regular fa-eye-slash', 'Hide balance', 'Mask your balance on this device', 'hideSwitch', pref.get('hideBal', false))}
+          ${speechOK ? toggle('fa-solid fa-volume-high', 'Read aloud', 'A speaker button reads your order, receipt and token out loud (in English)', 'speakSwitch', pref.get('readAloud', false) === true) : ''}
         </div>
 
         <h2 class="pf-label">Customer support</h2>
@@ -4124,6 +4199,11 @@ function pageProfile() {
   });
   $('#themeSwitch').addEventListener('change', toggleTheme);
   $('#hideSwitch').addEventListener('change', e => { pref.set('hideBal', e.target.checked); refreshChrome(); });
+  $('#speakSwitch')?.addEventListener('change', e => {
+    pref.set('readAloud', e.target.checked);
+    if (e.target.checked) { toast('Read aloud is on.'); speak('Read aloud is on. Tap the speaker button to hear your order before you pay, and your receipt after.'); }
+    else { stopSpeaking(); toast('Read aloud is off.'); }
+  });
 }
 
 /* =====================================================================

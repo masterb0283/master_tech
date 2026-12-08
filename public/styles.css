@@ -1386,3 +1386,7 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .acct-pick{ flex:1; min-width:0; text-align:left; background:none; border:0; padding:0; font:inherit; color:inherit; cursor:pointer; }
 .acct-pick strong{ display:block; font-size:.95rem; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .acct-pick small{ display:block; color:var(--text-2); font-size:.8rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+/* Read aloud */
+.sheet-head .speak-btn{ margin-left:auto; margin-right:2.4rem; color:var(--brand); }
+.speak-btn:active{ transform:scale(.94); }
