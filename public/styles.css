@@ -1272,6 +1272,17 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .wallet.wcard{ border-radius:26px; padding:1.25rem 1.35rem 1.35rem; background:linear-gradient(135deg, #9B3CF0 0%, #8A2BE2 55%, #7A22D6 100%); box-shadow:0 18px 40px -22px rgba(122,34,214,.75); min-height:12.5rem; }
 .wallet.wcard::before{ right:-70px; bottom:-120px; width:260px; height:260px; border-width:40px; opacity:.55; }
 .wcard .w-top{ margin-bottom:.9rem; }
+/* Refresh button on the balance card: a thin ring with the two-arrow icon; spins while the dashboard reloads. */
+.w-top-r{ display:inline-flex; align-items:center; gap:.5rem; }
+.w-refresh{ width:36px; height:36px; border-radius:50%; display:inline-grid; place-items:center; flex:none;
+  background:rgba(255,255,255,.08); border:1.5px solid rgba(255,255,255,.35); color:#fff; font-size:.95rem; cursor:pointer;
+  transition:background .15s, border-color .15s, transform .15s; }
+.w-refresh:hover{ background:rgba(255,255,255,.16); border-color:rgba(255,255,255,.6); }
+.w-refresh:active{ transform:scale(.92); }
+.w-refresh:focus-visible{ outline:2px solid #fff; outline-offset:2px; }
+.w-refresh.spinning i{ animation:w-spin .8s linear infinite; }
+@keyframes w-spin{ to{ transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce){ .w-refresh.spinning i{ animation-duration:2s; } }
 .wcard .wc-logo{ width:30px; height:30px; border-radius:50%; background:#fff; color:#8A2BE2; display:grid; place-items:center; font-size:.85rem; }
 .wcard .wc-num{ font-size:.92rem; opacity:.9; letter-spacing:.06em; }
 .wcard .w-lbl{ opacity:.85; }

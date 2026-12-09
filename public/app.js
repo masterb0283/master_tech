@@ -436,6 +436,9 @@ const I18N_ROWS = {
   "Open a support request about an order": ["Tell us about order wey get problem","Ṣí ìbéèrè ìrànlọ́wọ́ nípa àṣẹ kan","Buɗe buƙatar tallafi game da odar","Mepee arịrịọ enyemaka maka ọda"],
   "How to buy, fund, withdraw and more": ["How to buy, fund, withdraw and more","Bí o ṣe lè rà, fowó sí, gba owó jáde àti bẹ́ẹ̀ bẹ́ẹ̀ lọ","Yadda ake saya, saka kuɗi, cire kuɗi da sauransu","Otu esi azụ, tinye ego, wepụ ego na ndị ọzọ"],
   "Help?": ["Help?", "Ìrànlọ́wọ́?", "Taimako?", "Enyemaka?"],
+  'Refresh balance': ['Refresh balance', 'Sọ ìwọ̀ntúnwọ̀nsì dọ̀tun', 'Sabunta ma’auni', 'Mee ka ego dị ọhụrụ'],
+  'Balance updated': ['Balance don update', 'A ti ṣe ìwọ̀ntúnwọ̀nsì dọ̀tun', 'An sabunta ma’auni', 'Emelitere ego'],
+  'You are up to date': ['Everything dey up to date', 'Ohun gbogbo ti wà ní ìbámu', 'Komai ya dace', 'Ihe niile dị ọhụrụ'],
   'Follow us': ['Follow us', 'Tẹ̀lé wa', 'Bi mu', 'Soro anyị'],
   'Follow us for deals and updates': ['Follow us for deals and updates', 'Tẹ̀lé wa fún ẹ̀dínwó àti ìròyìn tuntun', 'Bi mu don samun rangwame da sabbin labarai', 'Soro anyị maka mbelata ọnụ ahịa na ozi ọhụrụ'],
 };
@@ -1962,9 +1965,12 @@ function giftCard() {
   </div>`;
 }
 
+let dashQuiet = false; // set by the refresh button: reload the dashboard without the loading screen
 async function pageDashboard(_params, isStale) {
-  $('#appMain').innerHTML = loadingView();
-  const d = await api('/dashboard');
+  const quiet = dashQuiet; dashQuiet = false;
+  if (!quiet) $('#appMain').innerHTML = loadingView();
+  let d;
+  try { d = await api('/dashboard'); } catch (err) { if (quiet) { $('#dashRefresh')?.classList.remove('spinning'); toast(err.message || 'Could not refresh. Check your connection.', 'error'); return; } throw err; }
   if (isStale()) return;
   me = d.user; refreshChrome();
   const hidden = pref.get('hideBal', false);
@@ -1992,7 +1998,7 @@ async function pageDashboard(_params, isStale) {
             <span class="wb-txt">${hidden ? '••' : `${(me.points || 0).toLocaleString()} point${me.points === 1 ? '' : 's'}`}${me.rewards ? ` · ${hidden ? '₦ ••' : fmt2(me.rewards)} rewards` : ''}</span>
           </button>
           <div class="wallet wcard">
-            <div class="w-top"><span class="wc-logo"><i class="fa-solid fa-bolt"></i></span><span class="pill" style="background:rgba(255,255,255,.18);color:#fff">${me.role === 'admin' ? 'Admin' : me.tier === 'agent' ? 'Agent' : 'Personal'}</span></div>
+            <div class="w-top"><span class="wc-logo"><i class="fa-solid fa-bolt"></i></span><span class="w-top-r"><span class="pill" style="background:rgba(255,255,255,.18);color:#fff">${me.role === 'admin' ? 'Admin' : me.tier === 'agent' ? 'Agent' : 'Personal'}</span><button type="button" class="w-refresh" id="dashRefresh" aria-label="Refresh balance" title="Refresh balance"><i class="fa-solid fa-arrows-rotate"></i></button></span></div>
             <div class="w-lbl">Balance <button id="eyeBtn" aria-label="${hidden ? 'Show' : 'Hide'} balance"><i class="fa-solid ${hidden ? 'fa-eye-slash' : 'fa-eye'}"></i></button></div>
             <div class="w-amt">${hidden ? '₦ ••••••' : fmt2(me.wallet)}</div>
             ${me.gift?.locked ? `<button class="w-gift" data-go="app/referrals" title="Not part of your spendable balance yet. Invite friends to unlock it."><i class="fa-solid fa-gift"></i><span>Welcome bonus <strong class="mono">${hidden ? '₦ ••••' : fmt2(me.gift.amount || CFG.fees.welcomeBonus)}</strong></span><span class="w-gift-tag"><i class="fa-solid fa-lock"></i> ${me.gift.friends}/${me.gift.needed} friends</span></button>` : ''}
@@ -2049,6 +2055,13 @@ async function pageDashboard(_params, isStale) {
     </div>`;
   $('#payAct').addEventListener('click', () => openModal(`<h3 style="margin-top:0">What do you want to pay for?</h3><div class="quick pay-quick">${quick}</div><button class="btn btn-ghost btn-block" data-go="app/services" style="margin-top:.6rem">See all services</button>`));
   $('#eyeBtn').addEventListener('click', () => { pref.set('hideBal', !pref.get('hideBal', false)); refreshChrome(); render(); });
+  $('#dashRefresh').addEventListener('click', e => {
+    const b = e.currentTarget; if (b.classList.contains('spinning')) return;
+    b.classList.add('spinning'); b.setAttribute('aria-busy', 'true');
+    const before = me.wallet;
+    // Keep the spin visible for a moment even when the server answers instantly.
+    setTimeout(async () => { dashQuiet = true; await render(); if (location.hash === '#app' || location.hash === '#app/') toast(me.wallet !== before ? 'Balance updated' : 'You are up to date'); }, 600);
+  });
   $$('[data-loan]').forEach(b => b.addEventListener('click', loanModal));
 }
 
