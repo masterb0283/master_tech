@@ -40,7 +40,7 @@ import { unsubscribeRoutes } from './src/winback.js';
 
 export const app = express();
 app.disable('x-powered-by');
-if (config.trustProxy) app.set('trust proxy', 1);
+if (config.trustProxy) app.set('trust proxy', config.proxyHops);
 // TEMPORARY diagnostic (remove after use): shows which address headers the host's proxy sends, only for a request
 // carrying the secret X-MT-Probe header. Off unless IP_PROBE_TOKEN (32+ chars) is set.
 app.use((req, _res, next) => {

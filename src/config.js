@@ -28,6 +28,10 @@ const config = {
   // Hosts like Render/Railway/Heroku put a proxy in front of the app; without this every visitor would share
   // the proxy's IP (one rate limit for everybody). On by default in production.
   trustProxy: bool(env.TRUST_PROXY, isProd),
+  // How many proxies sit in front of the app. Railway has two (its edge server, then its internal network), measured
+  // 2026-12-09: with 1, every visitor looked like the edge server and shared one rate limit. Railway replaces any
+  // X-Forwarded-For a visitor sends, so the address it passes on can't be faked.
+  proxyHops: Math.max(1, Math.floor(num(env.TRUST_PROXY_HOPS, 2))),
   sessionDays: num(env.SESSION_DAYS, 30),
   backupKeep: Math.max(0, Math.floor(num(env.BACKUP_KEEP, 7))),
   support: {
