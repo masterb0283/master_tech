@@ -11,6 +11,7 @@ Object.assign(process.env, {
   DB_FILE: path.join(tmp, 'g.db'), DEMO_MODE: 'true', ADMIN_EMAIL: 'owner@gr.test', BACKUP_KEEP: '0', PUBLIC_URL: 'https://shop.example.test',
   REQUIRE_EMAIL_VERIFICATION: 'false', MAIL_PROVIDER: 'console', BREVO_API_KEY: '', RESEND_API_KEY: '', TELEGRAM_BOT_TOKEN: '', VAPID_PUBLIC_KEY: '', VAPID_PRIVATE_KEY: '',
   WELCOME_BONUS: '0', REFERRAL_BONUS: '0', GEMINI_API_KEY: '', GROQ_API_KEY: '', ANTHROPIC_API_KEY: '',
+  SUPPORT_ADDRESS: 'Osun , Nigeria', SOCIAL_X: 'https://x.com/mastervtu?s=11', SOCIAL_TIKTOK: 'https://www.tiktok.com/@mastervtu?',
 });
 const mails = [];
 const realLog = console.log, realErr = console.error;
@@ -56,6 +57,17 @@ test('SEO: share-preview tags with the real address, robots.txt, sitemap.xml, fa
   assert.match((await ada('/sitemap.xml', { raw: true })).text, /<loc>https:\/\/shop\.example\.test\/<\/loc>/);
   assert.equal((await ada('/favicon.ico', { raw: true })).type, 'image/png');
   assert.match((await ada('/app/anything', { raw: true })).text, /og:title/, 'deep links get the page too');
+});
+
+test('SEO: business details for Google (social pages, region), one main heading, a real favicon', async () => {
+  const page = (await ada('/', { raw: true })).text;
+  const org = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(page)[1]);
+  assert.deepEqual(org.sameAs, ['https://x.com/mastervtu', 'https://www.tiktok.com/@mastervtu']); // share junk removed
+  assert.deepEqual(org.address, { '@type': 'PostalAddress', addressRegion: 'Osun', addressCountry: 'NG' });
+  assert.match(page, /<meta name="twitter:site" content="@mastervtu">/);
+  assert.equal((page.match(/<h1[ >]/g) || []).length, 1);
+  assert.match(page, /<link rel="icon" type="image\/png" sizes="192x192" href="\/icons\/icon-192\.png">/);
+  assert.doesNotMatch(page, /rel="icon" href="data:/);
 });
 
 test('promo codes: admin creates, customers preview and use them, limits hold, failures don’t count', async () => {

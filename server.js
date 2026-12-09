@@ -97,8 +97,17 @@ function renderPage() {
   const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
   const url = config.publicUrl, title = `${config.brand} — Cheap Data, Airtime, Electricity & Cable TV in Nigeria`;
   const desc = 'Buy cheap data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity and DStv/GOtv bills, get exam PINs and fund betting in seconds. Instant delivery, automatic refunds.';
+  const sup = config.support;
+  // Social pages set in Admin: Google links them to the business ("sameAs") in its search panel.
+  const sameAs = ['twitter', 'tiktok', 'instagram', 'facebook', 'waChannel'].map(k => sup[k]).filter(v => /^https:\/\/\S+$/.test(v || ''))
+    .map(v => { try { const u = new URL(v); u.search = ''; u.hash = ''; return u.href; } catch { return v; } }); // drop share junk like ?s=11
+  const region = String(sup.address || '').replace(/\s+,/g, ',').replace(/,?\s*Nigeria\s*$/i, '').trim();
   const org = { '@context': 'https://schema.org', '@type': 'Organization', name: config.brand, url, logo: `${url}/icons/icon-512.png`,
-    contactPoint: [config.support.phone, config.support.phone2].filter(Boolean).map(telephone => ({ '@type': 'ContactPoint', telephone, email: config.support.email, contactType: 'customer support', areaServed: 'NG' })) };
+    description: 'Nigerian online platform for cheap data, airtime, electricity, cable TV, exam PINs and betting top-ups.',
+    ...(sameAs.length ? { sameAs } : {}),
+    address: { '@type': 'PostalAddress', ...(region ? { addressRegion: region } : {}), addressCountry: 'NG' },
+    contactPoint: [sup.phone, sup.phone2].filter(Boolean).map(telephone => ({ '@type': 'ContactPoint', telephone, email: sup.email, contactType: 'customer support', areaServed: 'NG', availableLanguage: ['English', 'Yoruba', 'Hausa', 'Igbo'] })) };
+  const xHandle = /^https:\/\/(?:www\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})(?:[/?#]|$)/.exec(sup.twitter || '')?.[1];
   const tags = [
     `<link rel="canonical" href="${escAttr(url)}/">`,
     '<meta property="og:type" content="website">', `<meta property="og:site_name" content="${escAttr(config.brand)}">`,
@@ -107,6 +116,7 @@ function renderPage() {
     '<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">', '<meta property="og:locale" content="en_NG">',
     '<meta name="twitter:card" content="summary_large_image">', `<meta name="twitter:title" content="${escAttr(title)}">`,
     `<meta name="twitter:description" content="${escAttr(desc)}">`, `<meta name="twitter:image" content="${escAttr(url)}/images/og-image.jpg">`,
+    ...(xHandle ? [`<meta name="twitter:site" content="@${escAttr(xHandle)}">`] : []),
     `<script type="application/ld+json">${JSON.stringify(org).replace(/</g, '\\u003c')}</script>`,
     `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'WebSite', name: config.brand, url: url + '/' }).replace(/</g, '\\u003c')}</script>`,
   ].join('\n');
@@ -115,7 +125,7 @@ function renderPage() {
   pageCache = html
     .replace(/<title>[^<]*<\/title>/, `<title>${escAttr(title)}</title>`)
     .replace(/<meta name="description" content="[^"]*">/, `<meta name="description" content="${escAttr(desc)}">`)
-    .replace('<main id="siteMain"></main>', `<main id="siteMain">${seoLinksHTML()}</main>`)
+    .replace('<main id="siteMain"></main>', `<main id="siteMain">${seoLinksHTML().replace(/<h2>([\s\S]*?)<\/h2>/, '<h1>$1</h1>')}</main>`)
     .replace('</head>', `${tags}\n</head>`);
   return pageCache;
 }
