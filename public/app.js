@@ -436,6 +436,8 @@ const I18N_ROWS = {
   "Open a support request about an order": ["Tell us about order wey get problem","Ṣí ìbéèrè ìrànlọ́wọ́ nípa àṣẹ kan","Buɗe buƙatar tallafi game da odar","Mepee arịrịọ enyemaka maka ọda"],
   "How to buy, fund, withdraw and more": ["How to buy, fund, withdraw and more","Bí o ṣe lè rà, fowó sí, gba owó jáde àti bẹ́ẹ̀ bẹ́ẹ̀ lọ","Yadda ake saya, saka kuɗi, cire kuɗi da sauransu","Otu esi azụ, tinye ego, wepụ ego na ndị ọzọ"],
   "Help?": ["Help?", "Ìrànlọ́wọ́?", "Taimako?", "Enyemaka?"],
+  'Follow us': ['Follow us', 'Tẹ̀lé wa', 'Bi mu', 'Soro anyị'],
+  'Follow us for deals and updates': ['Follow us for deals and updates', 'Tẹ̀lé wa fún ẹ̀dínwó àti ìròyìn tuntun', 'Bi mu don samun rangwame da sabbin labarai', 'Soro anyị maka mbelata ọnụ ahịa na ozi ọhụrụ'],
 };
 const LANG = (() => { const c = pref.get('lang', 'en'); return LANGS.some(l => l.code === c) ? c : 'en'; })();
 const I18N = (() => {
@@ -1908,6 +1910,15 @@ function emptyState(icon, title, text, action = '') {
 /* =====================================================================
    DASHBOARD
    ===================================================================== */
+/** Labelled "Follow us" buttons for the social pages set in Admin → Settings → Support. Empty when none are set. */
+const SOCIALS = [['waChannel', 'fa-whatsapp', 'WhatsApp channel', '#16A34A'], ['instagram', 'fa-instagram', 'Instagram', '#D6249F'], ['facebook', 'fa-facebook', 'Facebook', '#1877F2'], ['twitter', 'fa-x-twitter', 'X (Twitter)', 'var(--text)'], ['tiktok', 'fa-tiktok', 'TikTok', 'var(--text)']];
+function followLinks(title = 'Follow us') {
+  const s = CFG.support || {};
+  const list = SOCIALS.filter(([k]) => /^https:\/\//.test(s[k] || ''));
+  if (!list.length) return '';
+  return `<div class="follow-us"><div class="follow-title">${esc(title)}</div><div class="follow-links">${list.map(([k, ic, label, c]) => `<a class="follow-link" href="${esc(s[k])}" target="_blank" rel="noopener" style="--c:${c}"><i class="fa-brands ${ic}"></i>${esc(label)}</a>`).join('')}</div></div>`;
+}
+
 /** About us: shown on the website (section #about) and inside the app (#app/about). */
 function aboutContent() {
   return `
@@ -1924,6 +1935,7 @@ function aboutContent() {
       ${CFG.support.address ? `<p class="faint" style="font-size:.85rem;margin-top:.9rem"><i class="fa-solid fa-location-dot"></i> ${esc(CFG.support.address)}</p>` : ''}
       ${CFG.support.cac ? `<p class="faint" style="font-size:.85rem;margin-top:.3rem"><i class="fa-solid fa-building-columns"></i> Registered with the Corporate Affairs Commission · ${esc(CFG.support.cac)}</p>` : ''}
       <p class="faint" style="font-size:.85rem;margin-top:.3rem"><i class="fa-solid fa-lock"></i> Card and bank payments are processed securely by Paystack.</p>
+      ${followLinks()}
     </div>
     <div class="about-values">
       <div class="card feat reveal"><i class="fa-solid fa-bullseye"></i><h4>Our mission</h4><p>Affordable, instant data, airtime and bill payments for every Nigerian, wherever they are.</p></div>
@@ -4800,7 +4812,8 @@ $('#helpBtn')?.addEventListener('click', () => {
       ${s.whatsapp ? row('fa-brands fa-whatsapp', '#16A34A', 'Chat on WhatsApp', 'Fastest for failed orders and payments', `href="https://wa.me/${encodeURIComponent(s.whatsapp)}" target="_blank" rel="noopener" data-close`) : ''}
       ${tel ? row('fa-solid fa-phone', '#2563EB', 'Call us', s.phone, `href="tel:${esc(tel)}" data-close`) : ''}
       ${s.phone2 ? row('fa-solid fa-phone', '#2563EB', 'Call us (second line)', s.phone2, `href="tel:${esc(String(s.phone2).replace(/[^\d+]/g, ''))}" data-close`) : ''}
-    </div>`);
+    </div>
+    ${followLinks('Follow us for deals and updates')}`);
   $('#helpAi', box)?.addEventListener('click', () => { closeModal(); aiToggle(true); });
 });
 

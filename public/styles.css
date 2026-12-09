@@ -1112,6 +1112,15 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .socials a{ width:34px; height:34px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; background:var(--surface-2); color:var(--text-2); }
 .socials a:hover{ color:var(--brand); }
 .socials:empty{ display:none; }
+/* "Follow us" buttons (About us, Help sheet) */
+.follow-us{ margin-top:1.1rem; }
+.follow-title{ font-size:.78rem; font-weight:700; color:var(--text-3,var(--text-2)); text-transform:uppercase; letter-spacing:.06em; margin-bottom:.5rem; }
+.follow-links{ display:flex; flex-wrap:wrap; gap:.5rem; }
+.follow-link{ display:inline-flex; align-items:center; gap:.45rem; padding:.5rem .85rem; border-radius:999px; border:1px solid var(--border); background:var(--surface); color:var(--text); font-weight:600; font-size:.88rem; text-decoration:none; transition:border-color .15s, transform .15s; }
+.follow-link i{ color:var(--c); font-size:1rem; }
+.follow-link:hover{ border-color:var(--c); transform:translateY(-1px); }
+.help-opts + .follow-us{ border-top:1px solid var(--border); padding-top:1rem; }
+.socials a{ width:38px; height:38px; font-size:1.05rem; }
 .paystack-badge{ margin-top:.7rem; display:inline-flex; align-items:center; gap:.4rem; font-size:.78rem; color:var(--text-2); padding:.35rem .7rem; border:1px solid var(--border); border-radius:999px; }
 .paystack-badge strong{ color:#0BA4DB; }
 
