@@ -17,6 +17,8 @@ import { afterLogin } from '../devices.js';
 const router = Router();
 const authLimit = rateLimit({ name: 'auth', windowMs: 15 * 60_000, max: 25 });
 const resetLimit = rateLimit({ name: 'reset', windowMs: 60 * 60_000, max: 8 });
+// Site-wide cap on "Forgot password" lookups (it says when no account matches), so nobody can test a long list of emails.
+const resetLookupCap = rateLimit({ name: 'reset-all', windowMs: 60 * 60_000, max: 150, perIp: false });
 
 function uniqueAccountNumber() {
   for (;;) {
@@ -342,7 +344,7 @@ router.post('/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-router.post('/forgot', resetLimit, async (req, res) => {
+router.post('/forgot', resetLimit, resetLookupCap, async (req, res) => {
   // Accepts the account email or phone number. The reset link always goes to the account's email.
   const id = String(req.body?.id ?? req.body?.email ?? '').trim();
   if (!isEmail(id.toLowerCase()) && !isPhone(normalizePhone(id))) throw bad('Enter your account email or phone number.', 'id');

@@ -161,6 +161,12 @@ test('password reset flow (demo link) signs out old sessions', async () => {
   assert.equal((await client()('/auth/login', { method: 'POST', body: { id: 'bola@test.com', password: 'NewSecret456!' } })).status, 200);
 });
 
+test('a malformed address is a plain 404 page, and never a server error on the API', async () => {
+  const page = await fetch(base.replace(/\/api$/, '') + '/%ZZ');
+  assert.equal(page.status, 404); assert.match(page.headers.get('content-type'), /text\/html/);
+  assert.ok((await fetch(base + '/%ZZ')).status < 500);
+});
+
 test('password reset says plainly when no account matches, and where the link went when one does', async () => {
   const c = client();
   const noEmail = await c('/auth/forgot', { method: 'POST', body: { id: 'nobody-here@test.com' } });

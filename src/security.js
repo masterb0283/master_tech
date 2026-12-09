@@ -146,11 +146,12 @@ export function csrfGuard(req, _res, next) {
 }
 
 /* ---------------- Rate limiting (in-memory, per IP) ---------------- */
-export function rateLimit({ windowMs, max, name }) {
+/** perIp: false counts every visitor together: a site-wide cap that still holds if visitor addresses can't be told apart. */
+export function rateLimit({ windowMs, max, name, perIp = true }) {
   const hits = new Map();
   setInterval(() => { const t = Date.now(); for (const [k, v] of hits) if (v.reset < t) hits.delete(k); }, windowMs).unref();
   return (req, _res, next) => {
-    const key = `${name}:${req.ip}`;
+    const key = perIp ? `${name}:${req.ip}` : name;
     const t = Date.now();
     let h = hits.get(key);
     if (!h || h.reset < t) { h = { count: 0, reset: t + windowMs }; hits.set(key, h); }

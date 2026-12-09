@@ -172,6 +172,11 @@ app.use((req, res, next) => (req.method === 'GET' && !req.path.startsWith('/api/
 app.use((err, req, res, _next) => {
   if (err.type === 'entity.parse.failed') err = new HttpError(400, 'Invalid JSON body.');
   if (err.type === 'entity.too.large') err = new HttpError(413, 'Request body too large.');
+  // A malformed address such as /%ZZ (bots send these): a plain "not found", not a server error with a stack trace.
+  if (err instanceof URIError) {
+    if (req.method === 'GET' && !req.path.startsWith('/api/') && !res.headersSent) return sendPage(req, res.status(404));
+    err = new HttpError(400, 'Bad address.');
+  }
   if (err instanceof HttpError) {
     return res.status(err.status).json({ error: err.message, code: err.code, field: err.field, ...(err.extra || {}) });
   }
