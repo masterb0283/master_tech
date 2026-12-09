@@ -439,6 +439,8 @@ const I18N_ROWS = {
   'Refresh balance': ['Refresh balance', 'Sọ ìwọ̀ntúnwọ̀nsì dọ̀tun', 'Sabunta ma’auni', 'Mee ka ego dị ọhụrụ'],
   'Balance updated': ['Balance don update', 'A ti ṣe ìwọ̀ntúnwọ̀nsì dọ̀tun', 'An sabunta ma’auni', 'Emelitere ego'],
   'You are up to date': ['Everything dey up to date', 'Ohun gbogbo ti wà ní ìbámu', 'Komai ya dace', 'Ihe niile dị ọhụrụ'],
+  'Create a new account': ['Create new account', 'Ṣí àkọọ́lẹ̀ tuntun', 'Bude sabon asusu', 'Mepụta akaụntụ ọhụrụ'],
+  'Contact support': ['Contact support', 'Kàn sí ìrànlọ́wọ́', 'Tuntuɓi tallafi', 'Kpọtụrụ ndị nkwado'],
   'Follow us': ['Follow us', 'Tẹ̀lé wa', 'Bi mu', 'Soro anyị'],
   'Follow us for deals and updates': ['Follow us for deals and updates', 'Tẹ̀lé wa fún ẹ̀dínwó àti ìròyìn tuntun', 'Bi mu don samun rangwame da sabbin labarai', 'Soro anyị maka mbelata ọnụ ahịa na ozi ọhụrụ'],
 };
@@ -1154,6 +1156,8 @@ function pageAuth(mode, params) {
     b.innerHTML = `<i class="fa-solid ${inp.type === 'password' ? 'fa-eye' : 'fa-eye-slash'}"></i>`;
   }));
   if (mode === 'signup') {
+    // Coming from "Reset password" with an email/phone we couldn't find: carry it over so they don't type it twice.
+    if (signupPrefill) { const k = signupPrefill.includes('@') ? 'email' : 'phone'; form.elements[k].value = signupPrefill; signupPrefill = null; }
     form.elements.password.addEventListener('input', e => {
       const v = e.target.value; let s = 0;
       if (v.length >= 8) s++; if (/[A-Z]/.test(v) && /[a-z]/.test(v)) s++; if (/\d/.test(v)) s++; if (/[^A-Za-z0-9]/.test(v)) s++;
@@ -1205,7 +1209,18 @@ function pageAuth(mode, params) {
         const id = f.id.value.trim();
         if (!isEmail(id.toLowerCase()) && !isPhone(normalizePhone(id))) return fieldError(form, 'id', 'Enter your account email or phone number.');
         setBusy(btn, true, 'Sending…');
-        const r = await api('/auth/forgot', { method: 'POST', body: { id } });
+        $('#resetNotice').innerHTML = '';
+        let r;
+        try { r = await api('/auth/forgot', { method: 'POST', body: { id } }); }
+        catch (err) {
+          if (err.code !== 'NO_ACCOUNT' && err.code !== 'ACCOUNT_HOLD') throw err;
+          setBusy(btn, false);
+          const none = err.code === 'NO_ACCOUNT';
+          $('#resetNotice').innerHTML = `<div class="notice notice-warn"><strong>${esc(err.message)}</strong>
+            <div class="notice-acts">${none ? '<button type="button" class="btn btn-primary btn-sm" id="fgSignup"><i class="fa-solid fa-user-plus"></i> Create a new account</button>' : ''}${CFG.support?.whatsapp ? `<a class="btn btn-soft btn-sm" href="https://wa.me/${esc(CFG.support.whatsapp)}" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i> Contact support</a>` : ''}</div></div>`;
+          $('#fgSignup')?.addEventListener('click', () => { signupPrefill = isEmail(id.toLowerCase()) ? id.toLowerCase() : normalizePhone(id); go('signup'); });
+          return;
+        }
         setBusy(btn, false);
         $('#resetNotice').innerHTML = `<div class="notice"><strong>${esc(r.message)}</strong>${r.devResetLink ? `<br><span class="faint">Demo mode — no email is sent. Use this link:</span><br><a href="${esc(r.devResetLink)}">${esc(r.devResetLink)}</a>` : ''}</div>`;
       } else {
@@ -1227,6 +1242,7 @@ function pageAuth(mode, params) {
 /* ---------------- Switch account ----------------
    Remembers the accounts used on this phone (name and email only, never passwords or sessions).
    Switching signs out of the current account and opens the login with the other account filled in. */
+let signupPrefill = null; // email or phone carried from "Reset password" to "Create account"
 const MAX_ACCOUNTS = 5;
 const savedAccounts = () => (pref.get('accounts', []) || []).filter(a => a && a.email);
 function rememberAccount(u) {

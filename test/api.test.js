@@ -160,3 +160,13 @@ test('password reset flow (demo link) signs out old sessions', async () => {
   assert.equal((await bola('/me')).status, 401);
   assert.equal((await client()('/auth/login', { method: 'POST', body: { id: 'bola@test.com', password: 'NewSecret456!' } })).status, 200);
 });
+
+test('password reset says plainly when no account matches, and where the link went when one does', async () => {
+  const c = client();
+  const noEmail = await c('/auth/forgot', { method: 'POST', body: { id: 'nobody-here@test.com' } });
+  assert.equal(noEmail.status, 404); assert.equal(noEmail.data.code, 'NO_ACCOUNT'); assert.match(noEmail.data.error, /email address.*create a new account/);
+  const noPhone = await c('/auth/forgot', { method: 'POST', body: { id: '0809 999 8877' } });
+  assert.equal(noPhone.status, 404); assert.match(noPhone.data.error, /phone number/);
+  const ok = await c('/auth/forgot', { method: 'POST', body: { id: 'BOLA@test.com' } });
+  assert.equal(ok.status, 200); assert.equal(ok.data.sentTo, 'bo••@test.com'); assert.match(ok.data.message, /bo••@test\.com/);
+});

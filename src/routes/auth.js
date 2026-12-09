@@ -291,6 +291,8 @@ router.post('/verify/email', codeLimit, optionalAuth, async (req, res) => {
 });
 
 /** Finds an account by email (any letter case) or phone number (any common Nigerian format). */
+/** bola@gmail.com → bo••@gmail.com: enough for the customer to recognise, not enough for a stranger to read. */
+const maskEmail = e => { const [u, d] = String(e).split('@'); return `${u.slice(0, 2)}${'•'.repeat(Math.max(1, Math.min(6, u.length - 2)))}@${d}`; };
 function findAccount(raw) {
   const id = String(raw || '').trim();
   if (!id) return null;
@@ -344,17 +346,25 @@ router.post('/forgot', resetLimit, async (req, res) => {
   // Accepts the account email or phone number. The reset link always goes to the account's email.
   const id = String(req.body?.id ?? req.body?.email ?? '').trim();
   if (!isEmail(id.toLowerCase()) && !isPhone(normalizePhone(id))) throw bad('Enter your account email or phone number.', 'id');
-  const found = findAccount(id);
-  const user = found?.status === 'active' ? found : null;
-  const email = user?.email;
-  const out = { ok: true, message: 'If that account exists, a reset link has been sent to its email address.' };
-  if (user) {
-    const token = randomToken();
-    run('INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?,?,?)', sha256(token), user.id, new Date(Date.now() + 30 * 60_000).toISOString());
-    const link = `${config.publicUrl}/#reset?token=${token}`;
-    await mailResetLink(email, firstName(user.name), link);
-    if (config.demoMode && !mailIsLive()) out.devResetLink = link;
+  // The owner chose to tell customers plainly when no account matches (sign-up already says "already registered",
+  // so this reveals nothing new). The rate limit above stops anyone from checking many emails or numbers.
+  const byEmail = id.includes('@');
+  const user = findAccount(id);
+  if (!user || user.status === 'deleted') {
+    throw new HttpError(404, `We couldn’t find an account with this ${byEmail ? 'email address' : 'phone number'}. Check it for typos, or create a new account.`, { code: 'NO_ACCOUNT', field: 'id' });
   }
+  if (user.status !== 'active') {
+    throw new HttpError(403, 'This account is on hold, so its password can’t be reset here. Please contact support and we’ll help you.', { code: 'ACCOUNT_HOLD', field: 'id' });
+  }
+  const token = randomToken();
+  run('INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?,?,?)', sha256(token), user.id, new Date(Date.now() + 30 * 60_000).toISOString());
+  const link = `${config.publicUrl}/#reset?token=${token}`;
+  const sent = await mailResetLink(user.email, firstName(user.name), link);
+  if (mailIsLive() && !sent.delivered) {
+    throw new HttpError(502, 'We couldn’t send the email just now. Please try again in a minute, or contact support.', { code: 'MAIL_FAILED' });
+  }
+  const out = { ok: true, sentTo: maskEmail(user.email), message: `We’ve sent a reset link to ${maskEmail(user.email)}. It’s valid for 30 minutes. Check your spam folder if you don’t see it.` };
+  if (config.demoMode && !mailIsLive()) out.devResetLink = link;
   res.json(out);
 });
 

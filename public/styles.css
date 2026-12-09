@@ -479,7 +479,9 @@ details.faq p{ padding:0 0 1.1rem; color:var(--text-2); font-size:.92rem; }
 .loading-page .skeleton:nth-child(1){ height:56px; width:40%; }
 .loading-page .skeleton:nth-child(2){ height:220px; }
 .loading-page .skeleton:nth-child(3){ height:320px; }
-.notice{ padding:.9rem 1rem; border-radius:var(--r); background:var(--info-50); border:1px solid color-mix(in srgb, var(--info) 25%, transparent); font-size:.86rem; margin-bottom:1rem; word-break:break-all; }
+.notice{ padding:.9rem 1rem; border-radius:var(--r); background:var(--info-50); border:1px solid color-mix(in srgb, var(--info) 25%, transparent); font-size:.86rem; margin-bottom:1rem; word-break:normal; overflow-wrap:anywhere; }
+.notice-warn{ background:var(--warn-50); border-color:color-mix(in srgb, var(--warn) 30%, transparent); word-break:normal; overflow-wrap:anywhere; }
+.notice-acts{ display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.7rem; }
 .offline-bar{ position:fixed; left:50%; bottom:1rem; transform:translateX(-50%); z-index:1300; background:var(--text); color:var(--bg); padding:.6rem 1rem; border-radius:999px; font-size:.84rem; font-weight:700; box-shadow:var(--shadow-lg); }
 @media(max-width:960px){ .offline-bar{ bottom:90px; } }
 .tabs{ overflow-y:hidden; scrollbar-width:none; }
