@@ -41,6 +41,15 @@ import { unsubscribeRoutes } from './src/winback.js';
 export const app = express();
 app.disable('x-powered-by');
 if (config.trustProxy) app.set('trust proxy', 1);
+// TEMPORARY diagnostic (remove after use): shows which address headers the host's proxy sends, only for a request
+// carrying the secret X-MT-Probe header. Off unless IP_PROBE_TOKEN (32+ chars) is set.
+app.use((req, _res, next) => {
+  const t = process.env.IP_PROBE_TOKEN || '';
+  if (t.length >= 32 && req.get('X-MT-Probe') === t) {
+    console.log('[ip-probe]', JSON.stringify({ xff: req.get('X-Forwarded-For'), xri: req.get('X-Real-IP'), envoy: req.get('X-Envoy-External-Address'), ip: req.ip, ips: req.ips, remote: req.socket.remoteAddress }));
+  }
+  next();
+});
 
 // Moved to your own domain (PUBLIC_URL)? Pages opened on the old Railway address are sent there. The API (/api, /v1)
 // is never redirected, so Paystack webhooks and reseller calls to the old address keep working.
