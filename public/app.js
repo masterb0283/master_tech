@@ -442,6 +442,10 @@ const I18N_ROWS = {
   'Create a new account': ['Create new account', 'Ṣí àkọọ́lẹ̀ tuntun', 'Bude sabon asusu', 'Mepụta akaụntụ ọhụrụ'],
   'Contact support': ['Contact support', 'Kàn sí ìrànlọ́wọ́', 'Tuntuɓi tallafi', 'Kpọtụrụ ndị nkwado'],
   'Try again': ['Try again', 'Gbìyànjú lẹ́ẹ̀kan sí i', 'Sake gwadawa', 'Nwaa ọzọ'],
+  'Become an agent and buy cheaper': ['Become agent make you dey buy cheaper', 'Di aṣojú kí o máa rà ní owó pọ́ọ́kú', 'Zama wakili ka riƙa saye da araha', 'Bụrụ onye nnọchi ka ị na-azụ ọnụ ala'],
+  'Resell to your customers and keep the profit': ['Sell am to your customers, keep the gain', 'Tà á fún àwọn oníbàárà rẹ kí o jẹ èrè', 'Sayar wa abokan cinikinka ka ci riba', 'Ree ndị ahịa gị ma debe uru ya'],
+  'Free upgrade': ['Upgrade na free', 'Ìgbéga ọ̀fẹ́', 'Haɓakawa kyauta', 'Nkwalite n’efu'],
+  'Upgrade': ['Upgrade', 'Gbéga', 'Haɓaka', 'Kwalite'],
   'Follow us': ['Follow us', 'Tẹ̀lé wa', 'Bi mu', 'Soro anyị'],
   'Follow us for deals and updates': ['Follow us for deals and updates', 'Tẹ̀lé wa fún ẹ̀dínwó àti ìròyìn tuntun', 'Bi mu don samun rangwame da sabbin labarai', 'Soro anyị maka mbelata ọnụ ahịa na ozi ọhụrụ'],
 };
@@ -1983,6 +1987,25 @@ function giftCard() {
 }
 
 let dashQuiet = false; // set by the refresh button: reload the dashboard without the loading screen
+/** Moving "Become an agent" strip on the dashboard, for customers who aren't agents yet. */
+function agentTicker() {
+  const a = CFG.rewards?.enabled && CFG.rewards.agent;
+  if (!a?.enabled || me.tier === 'agent') return '';
+  const items = [
+    'Become an agent and buy cheaper',
+    ...Object.entries(a.discounts || {}).filter(([, v]) => v > 0).map(([k, v]) => `${SVC_NAMES[k] || k}: ${pctTxt(v)} off`),
+    ...(a.waiveElectricityFee ? ['Electricity: no service fee'] : []),
+    'Resell to your customers and keep the profit',
+    a.fee ? `One-off ${fmt(a.fee)} upgrade` : 'Free upgrade',
+  ];
+  const run = items.map(t => `<span class="at-item"><i class="fa-solid fa-star"></i>${esc(t)}</span>`).join('');
+  return `<button type="button" class="agent-ticker" data-go="app/earn" aria-label="Become an agent: ${esc(items.join('. '))}">
+    <span class="at-badge"><i class="fa-solid fa-crown"></i><span class="at-btxt">Agent</span></span>
+    <span class="at-view" aria-hidden="true"><span class="at-track">${run}${run}</span></span>
+    <span class="at-go">Upgrade <i class="fa-solid fa-arrow-right"></i></span>
+  </button>`;
+}
+
 async function pageDashboard(_params, isStale) {
   const quiet = dashQuiet; dashQuiet = false;
   if (!quiet) $('#appMain').innerHTML = loadingView();
@@ -2006,6 +2029,7 @@ async function pageDashboard(_params, isStale) {
   }
   $('#appMain').innerHTML = `
     ${needPinBanner()}
+    ${agentTicker()}
     <div class="dash">
       <div class="dash-left">
         <div class="hello"><h1 title="${esc(me.name)}">Hello <span>${esc(firstName(me.name))}</span>!</h1><p>What would you like to pay for today?</p></div>

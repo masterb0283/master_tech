@@ -1497,3 +1497,17 @@ body.fab-away .wa-fab, body.fab-away .ai-fab{ transform:translateY(160%); opacit
 .help-opt strong{ font-size:.9rem; }
 .help-opt small{ font-size:.76rem; color:var(--text-3); }
 .help-opt .go{ color:var(--text-3); font-size:.8rem; }
+
+/* Dashboard: moving "Become an agent" strip (pauses on hover/focus; still for people who prefer less motion) */
+.agent-ticker{ display:flex; align-items:center; gap:.6rem; width:100%; margin:0 0 1rem; padding:.45rem .5rem; border-radius:999px; border:1px solid color-mix(in srgb, #F59E0B 40%, var(--border)); background:linear-gradient(90deg, #FFF7E6, #FFFBF2); color:#5A3A00; text-align:left; cursor:pointer; overflow:hidden; }
+[data-theme="dark"] .agent-ticker{ background:linear-gradient(90deg, #2A1F0A, #221A0B); color:#FCD34D; border-color:color-mix(in srgb, #F59E0B 35%, transparent); }
+.agent-ticker .at-badge{ flex:none; display:inline-flex; align-items:center; gap:.35rem; padding:.3rem .7rem; border-radius:999px; background:#1F1600; color:#FFD15C; font-size:.72rem; font-weight:800; text-transform:uppercase; letter-spacing:.04em; }
+.agent-ticker .at-view{ flex:1; min-width:0; overflow:hidden; mask-image:linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent); }
+.agent-ticker .at-track{ display:inline-flex; white-space:nowrap; animation:at-move 28s linear infinite; }
+.agent-ticker .at-item{ display:inline-flex; align-items:center; gap:.4rem; padding-right:2rem; font-size:.84rem; font-weight:700; }
+.agent-ticker .at-item i{ color:#F59E0B; font-size:.7rem; }
+.agent-ticker .at-go{ flex:none; display:inline-flex; align-items:center; gap:.35rem; padding:.35rem .8rem; border-radius:999px; background:var(--brand); color:#fff; font-size:.78rem; font-weight:800; }
+.agent-ticker:hover .at-track, .agent-ticker:focus-visible .at-track{ animation-play-state:paused; }
+@keyframes at-move{ from{ transform:translateX(0); } to{ transform:translateX(-50%); } }
+@media (prefers-reduced-motion: reduce){ .agent-ticker .at-track{ animation:none; } }
+@media (max-width:600px){ .agent-ticker .at-btxt{ display:none; } .agent-ticker .at-badge{ padding:.35rem .5rem; } .agent-ticker .at-go{ font-size:.74rem; padding:.35rem .7rem; } .agent-ticker .at-track{ animation-duration:24s; } }

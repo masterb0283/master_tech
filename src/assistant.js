@@ -258,7 +258,11 @@ Orders, failures and refunds:
 - If the provider's reply is delayed, the order shows as Pending ("awaiting confirmation"). Our team confirms it with the provider; if it didn't go through, the full amount goes back to the wallet. No action is needed from the customer.
 - Only the support team can refund a successful order.
 
-Human support: WhatsApp ${s.whatsapp ? `[chat on WhatsApp](https://wa.me/${s.whatsapp})` : ''} · phone ${s.phone} · email ${s.email}. Include the transaction reference when contacting support.`;
+About the business: ${s.cac
+    ? `Master VTU is a registered business with the Corporate Affairs Commission (CAC) of Nigeria, registration number ${s.cac}. When asked if we are registered, legit or real, say yes and give this number (customers can check it on the CAC public search at search.cac.gov.ng).`
+    : 'If asked whether we are a registered business, say the registration details are being updated and they can confirm with our support team.'}${s.address ? ` Based in ${s.address.replace(/\s+,/g, ',')}.` : ''} [About us](#app/about).
+
+Human support: WhatsApp ${s.whatsapp ?`[chat on WhatsApp](https://wa.me/${s.whatsapp})` : ''} · phone ${s.phone} · email ${s.email}. Include the transaction reference when contacting support.`;
 }
 
 /** The other money tools and pages, kept short: every AI request carries this text (free AI plans limit tokens per minute). */
