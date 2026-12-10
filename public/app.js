@@ -448,6 +448,10 @@ const I18N_ROWS = {
   'Share your price list from My Business': ['Share your price list from My Business', 'Pín àtòjọ iye rẹ láti My Business', 'Raba jerin farashinka daga My Business', 'Kekọrịta ndepụta ọnụ ahịa gị site na My Business'],
   'Free upgrade': ['Upgrade na free', 'Ìgbéga ọ̀fẹ́', 'Haɓakawa kyauta', 'Nkwalite n’efu'],
   'Upgrade': ['Upgrade', 'Gbéga', 'Haɓaka', 'Kwalite'],
+  'My groups': ['My groups', 'Àwọn ẹgbẹ́ mi', 'Ƙungiyoyina', 'Otu m'],
+  'Save as group': ['Save am as group', 'Fi pamọ́ bí ẹgbẹ́', 'Ajiye a matsayin ƙungiya', 'Chekwaa dị ka otu'],
+  'My phone groups': ['My phone groups', 'Àwọn ẹgbẹ́ nọ́mbà mi', 'Ƙungiyoyin lambobina', 'Otu nọmba m'],
+  'New group': ['New group', 'Ẹgbẹ́ tuntun', 'Sabuwar ƙungiya', 'Otu ọhụrụ'],
   'Follow us': ['Follow us', 'Tẹ̀lé wa', 'Bi mu', 'Soro anyị'],
   'Follow us for deals and updates': ['Follow us for deals and updates', 'Tẹ̀lé wa fún ẹ̀dínwó àti ìròyìn tuntun', 'Bi mu don samun rangwame da sabbin labarai', 'Soro anyị maka mbelata ọnụ ahịa na ozi ọhụrụ'],
 };
@@ -2526,7 +2530,8 @@ async function pageBulk(params, isStale) {
       <form class="card pad" id="bulkForm" novalidate>
         <div class="seg" id="bulkSvc"><button type="button" data-s="data">Data</button><button type="button" data-s="airtime">Airtime</button></div>
         <div class="step-label" style="margin-top:1rem"><span>1</span>Phone numbers</div>
-        <div class="field"><textarea class="input mono" name="numbers" rows="6" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="One per line, or separated by commas&#10;08031234567&#10;08051234567"></textarea><div class="err"></div><div class="hint" id="bulkCount">0 numbers</div></div>
+        <div class="field"><textarea class="input mono" name="numbers" rows="6" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="One per line, or separated by commas&#10;08031234567&#10;08051234567"></textarea><div class="err"></div><div class="hint" id="bulkCount">0 numbers</div>
+          <div class="bulk-groups"><button type="button" class="btn btn-outline btn-sm" id="bulkGroups"><i class="fa-solid fa-users"></i> My groups</button><button type="button" class="btn btn-ghost btn-sm" id="bulkSaveGroup"><i class="fa-solid fa-floppy-disk"></i> Save as group</button></div></div>
         <div id="bulkWhat"></div>
         <button class="btn btn-primary btn-lg btn-block" type="submit" id="bulkBtn">Continue</button>
       </form>
@@ -2565,8 +2570,47 @@ async function pageBulk(params, isStale) {
   $('#bulkSvc').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; st.service = b.dataset.s; drawWhat(); });
   form.addEventListener('click', e => { const b = e.target.closest('[data-net]'); if (!b) return; st.net = b.dataset.net; st.planId = null; drawWhat(); });
   form.addEventListener('change', e => { if (e.target.id === 'bulkPlan') { st.planId = e.target.value || null; drawSum(); } });
-  form.addEventListener('input', drawSum);
+  form.addEventListener('input', e => { if (e.target.name === 'numbers') e.target.closest('.field')?.classList.remove('invalid'); drawSum(); });
   drawWhat();
+
+  // Saved phone groups (the same groups as Bulk SMS): create, view, use, edit, delete.
+  const fillFrom = g => {
+    form.elements.numbers.value = g.numbers.join('\n'); clearErrors(form); drawSum();
+    toast(g.numbers.length > 100 ? `“${g.name}” has ${g.numbers.length} numbers. Bulk buy takes up to 100 at a time, so remove some first.` : `Added “${g.name}” (${g.numbers.length} number${g.numbers.length === 1 ? '' : 's'}).`, g.numbers.length > 100 ? 'error' : 'success');
+  };
+  const openGroups = async () => {
+    const box = openModal(`<h3>My phone groups</h3><p class="m-sub">Saved lists of numbers. Tap <b>Use</b> to fill them in. The same groups appear in Bulk SMS.</p>
+      <div id="bgList" style="margin-top:.8rem">${loadingView()}</div>
+      <button class="btn btn-primary btn-block" id="bgNew" style="margin-top:1rem"><i class="fa-solid fa-plus"></i> New group</button>`);
+    $('#bgNew', box).addEventListener('click', () => smsSavedEditor('group', null, { onSaved: fillFrom }));
+    let items;
+    try { items = (await api('/sms/saved?kind=group')).items; } catch (err) { if ($('#bgList', box)) $('#bgList', box).innerHTML = `<p class="faint">${esc(err.message)}</p>`; return; }
+    const list = $('#bgList', box); if (!list) return; // closed meanwhile
+    list.innerHTML = items.length ? `<div class="ticket-list">${items.map(x => `<div class="ticket" data-id="${esc(x.id)}">
+        <div class="ticket-top"><div><strong>${esc(x.name)}</strong><small>${x.numbers.length} number${x.numbers.length === 1 ? '' : 's'} · ${esc(timeAgo(x.updatedAt))}</small></div></div>
+        <div class="ticket-actions"><button class="btn btn-primary btn-sm" data-use><i class="fa-solid fa-check"></i> Use</button><button class="btn btn-ghost btn-sm" data-edit>Edit</button><button class="btn btn-ghost btn-sm" data-del>Delete</button></div></div>`).join('')}</div>`
+      : emptyState('fa-users', 'No groups yet', 'Create a group (customers, staff, family) so you don’t have to type the numbers every time.');
+    list.addEventListener('click', async e => {
+      const card = e.target.closest('[data-id]'); if (!card) return;
+      const x = items.find(i => i.id === card.dataset.id); if (!x) return;
+      if (e.target.closest('[data-use]')) { closeModal(); fillFrom(x); }
+      else if (e.target.closest('[data-edit]')) smsSavedEditor('group', x, { onSaved: () => { toast('Group updated.'); openGroups(); } });
+      else if (e.target.closest('[data-del]')) {
+        if (await confirmDialog({ title: `Delete “${x.name}”?`, message: 'The numbers in this group will be removed. This can’t be undone.', okText: 'Delete', danger: true })) {
+          try { await api('/sms/saved/' + encodeURIComponent(x.id), { method: 'DELETE' }); toast('Group deleted.'); } catch (err) { toast(err.message, 'error'); }
+        }
+        openGroups();
+      }
+    });
+  };
+  $('#bulkGroups').addEventListener('click', openGroups);
+  $('#bulkSaveGroup').addEventListener('click', () => {
+    const { ok } = parseBulk(form.elements.numbers.value);
+    if (!ok.length) return fieldError(form, 'numbers', 'Type or paste the numbers first, then save them as a group.');
+    clearErrors(form);
+    smsSavedEditor('group', null, { prefill: ok.map(n => n.phone).join('\n'), onSaved: g => toast(`Saved as “${g.name}”. Find it under My groups.`) });
+  });
+  if (params.get('group')) api('/sms/saved?kind=group').then(r => { const g = r.items.find(i => i.id === params.get('group')); if (g && !isStale()) fillFrom(g); }).catch(() => {});
   api('/bulk').then(d => { const box = $('#bulkRecent'); if (!box) return; box.innerHTML = `<div class="card-head"><h3>Recent bulk orders</h3></div>${d.jobs.length ? d.jobs.map(j => `<button class="txn" data-go="app/bulk?job=${esc(j.id)}">${svcIcon(j.service, 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${esc(j.title)}</span><span class="txn-sub">${j.ok} done${j.failed ? ` · ${j.failed} failed` : ''} · ${esc(timeAgo(j.createdAt))}</span></span></button>`).join('') : '<p class="faint" style="font-size:.85rem">None yet.</p>'}`; }).catch(() => {});
   form.addEventListener('submit', async e => {
     e.preventDefault(); clearErrors(form);
@@ -3313,6 +3357,7 @@ async function smsSavedList(d, params, isStale, v) {
         ${x.body ? `<div class="ticket-txn" style="white-space:pre-wrap">${esc(smsPreview(x.body, 160))}</div>` : ''}
         <div class="ticket-actions">
           <button class="btn btn-primary btn-sm" data-use><i class="fa-solid fa-paper-plane"></i> ${T.kind === 'draft' ? 'Open' : T.kind === 'group' ? 'Send to group' : 'Use'}</button>
+          ${T.kind === 'group' ? '<button class="btn btn-outline btn-sm" data-bulk><i class="fa-solid fa-layer-group"></i> Bulk buy</button>' : ''}
           ${T.kind !== 'draft' ? '<button class="btn btn-ghost btn-sm" data-edit>Edit</button>' : ''}
           <button class="btn btn-ghost btn-sm" data-del>Delete</button></div></div>`).join('')}</div>`
       : emptyState(SMS_VIEWS[v][1], T.empty[0], T.empty[1])}
@@ -3321,20 +3366,21 @@ async function smsSavedList(d, params, isStale, v) {
   $('#savedBox').addEventListener('click', async e => {
     const card = e.target.closest('[data-id]'); if (!card) return;
     const x = items.find(i => i.id === card.dataset.id); if (!x) return;
-    if (e.target.closest('[data-use]')) location.hash = `app/sms?v=compose&${T.kind}=${encodeURIComponent(x.id)}`;
+    if (e.target.closest('[data-bulk]')) location.hash = `app/bulk?group=${encodeURIComponent(x.id)}`;
+    else if (e.target.closest('[data-use]')) location.hash = `app/sms?v=compose&${T.kind}=${encodeURIComponent(x.id)}`;
     else if (e.target.closest('[data-edit]')) smsSavedEditor(T.kind, x);
     else if (e.target.closest('[data-del]') && await confirmDialog({ title: `Delete “${x.name}”?`, message: 'This can’t be undone.', okText: 'Delete', danger: true })) {
       try { await api('/sms/saved/' + encodeURIComponent(x.id), { method: 'DELETE' }); toast('Deleted.'); render(); } catch (err) { toast(err.message, 'error'); }
     }
   });
 }
-function smsSavedEditor(kind, x = null) {
+function smsSavedEditor(kind, x = null, { onSaved = null, prefill = '' } = {}) {
   const isGroup = kind === 'group';
   const box = openModal(`<h3>${x ? 'Edit' : 'New'} ${isGroup ? 'group' : 'template'}</h3>
     <form id="svForm" novalidate style="margin-top:1rem">
       <div class="field"><label>Name</label><input class="input" name="name" maxlength="60" autocomplete="off" value="${esc(x?.name || '')}" placeholder="${isGroup ? 'e.g. Choir members' : 'e.g. Sunday reminder'}"><div class="err"></div></div>
       ${isGroup
-        ? `<div class="field"><label>Phone numbers</label><textarea class="input mono" name="numbers" rows="8" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="One per line, or separated by commas">${esc((x?.numbers || []).join('\n'))}</textarea><div class="err"></div><div class="hint" id="svHint"></div>
+        ? `<div class="field"><label>Phone numbers</label><textarea class="input mono" name="numbers" rows="8" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="One per line, or separated by commas">${esc(x ? x.numbers.join('\n') : prefill)}</textarea><div class="err"></div><div class="hint" id="svHint"></div>
            <label class="btn btn-ghost btn-sm" style="margin-top:.5rem;cursor:pointer"><i class="fa-solid fa-file-import"></i> Add from a file (.txt or .csv)<input type="file" id="svFile" accept=".txt,.csv,text/plain,text/csv" hidden></label></div>`
         : `<div class="field"><label>Message</label><textarea class="input" name="body" rows="6" style="height:auto;padding:.8rem .95rem;resize:vertical">${esc(x?.body || '')}</textarea><div class="err"></div><div class="hint" id="svHint"></div></div>`}
       <button class="btn btn-primary btn-block" type="submit">Save</button></form>`);
@@ -3356,7 +3402,7 @@ function smsSavedEditor(kind, x = null) {
     ev.preventDefault(); clearErrors(f);
     const body = { kind, name: f.elements.name.value, ...(isGroup ? { numbers: f.elements.numbers.value } : { body: f.elements.body.value }) };
     const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
-    try { await api(x ? '/sms/saved/' + encodeURIComponent(x.id) : '/sms/saved', { method: x ? 'PUT' : 'POST', body }); closeModal(); toast('Saved.'); render(); }
+    try { const r = await api(x ? '/sms/saved/' + encodeURIComponent(x.id) : '/sms/saved', { method: x ? 'PUT' : 'POST', body }); closeModal(); if (onSaved) onSaved(r.item); else { toast('Saved.'); render(); } }
     catch (err) { setBusy(btn, false); if (err.field && f.elements[err.field]) fieldError(f, err.field, err.message); else toast(err.message, 'error'); }
   });
 }
