@@ -6217,6 +6217,36 @@ async function providerCard(onSynced) {
   });
 }
 
+/** Admin › Data plans: Pairgate, the second (cheaper) supplier for data, with ClubKonnect as the backup. */
+async function pairgateCard() {
+  const box = $('#pairgateCard'); if (!box) return;
+  let p;
+  try { p = await api('/admin/pairgate'); } catch { box.innerHTML = ''; return; }
+  if (!$('#pairgateCard') || !p.configured) { box.innerHTML = ''; return; }
+  const ls = p.lastSync, n = p.plans.length;
+  const save = x => (x.ckCost != null ? x.ckCost - x.pgCost : null);
+  box.innerHTML = `<div class="card pad provider-card">
+    <div class="card-head"><h3><i class="fa-solid fa-code-branch" style="color:var(--brand);margin-right:.4rem"></i>Pairgate (cheaper data)</h3>
+      <span class="pill ${p.enabled ? 'success' : 'pending'}">${p.enabled ? `On: ${esc(p.networks.join(', '))} data` : 'Off: ClubKonnect handles all orders'}</span></div>
+    <div class="pv-stats">
+      <div><small>Pairgate balance</small><strong class="mono">${p.balance != null ? fmt2(p.balance) : '—'}</strong>${p.balanceError ? `<span class="faint">${esc(p.balanceError)}</span>` : p.balance != null && p.balance < 1000 ? '<span style="color:var(--danger)">Low: orders fall back to ClubKonnect</span>' : ''}</div>
+      <div><small>Last plan match</small><strong>${ls ? esc(timeAgo(ls.at)) : 'Never'}</strong></div>
+      <div><small>Plans linked</small><strong>${n}</strong></div>
+      <div><small>Backup</small><strong>ClubKonnect</strong></div>
+    </div>
+    ${n ? `<div class="table-wrap" style="max-height:320px;overflow:auto"><table class="table"><thead><tr><th>Plan</th><th>You sell</th><th>ClubKonnect</th><th>Pairgate</th><th>Saved</th></tr></thead><tbody>
+      ${p.plans.map(x => `<tr><td>${esc(x.network)} ${esc(x.size)} <span class="faint">${esc(x.validity)}</span></td><td class="mono">${fmt2(x.price)}</td><td class="mono">${x.ckCost != null ? fmt2(x.ckCost) : '—'}</td><td class="mono">${fmt2(x.pgCost)}</td><td class="mono" style="color:var(--success)">${save(x) != null ? fmt2(save(x)) : '—'}</td></tr>`).join('')}
+    </tbody></table></div>` : ''}
+    <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.9rem"><button class="btn btn-primary" id="pgSync"><i class="fa-solid fa-rotate"></i> Match plans with Pairgate</button></div>
+    <p class="faint" style="font-size:.8rem;margin-top:.6rem">Links each of your plans to the Pairgate plan with the same size and days, only when Pairgate is cheaper. Your selling prices don’t change. When Pairgate is on, linked plans are bought there first; if Pairgate refuses (low balance, plan gone), ClubKonnect delivers instead. Runs by itself every morning.</p>
+  </div>`;
+  $('#pgSync')?.addEventListener('click', async e => {
+    setBusy(e.currentTarget, true, 'Loading from Pairgate…');
+    try { const r = await api('/admin/pairgate/sync', { method: 'POST', body: {} }); toast(`Matched: ${r.summary.linked} plans linked to Pairgate.`); pairgateCard(); }
+    catch (err) { setBusy(e.currentTarget, false); toast(err.message, 'error'); }
+  });
+}
+
 async function adminPlans(isStale) {
   let { plans } = await api('/admin/plans');
   if (isStale()) return;
@@ -6224,6 +6254,7 @@ async function adminPlans(isStale) {
   const refreshCatalog = async () => { try { CAT = await api('/catalog'); } catch { /* keep old */ } };
   $('#adminBody').innerHTML = `
     <div id="providerCard"></div>
+    <div id="pairgateCard"></div>
     <div class="filters"><select class="select" id="apNet"><option value="all">All networks</option>${NET_KEYS.map(n => `<option>${esc(n)}</option>`).join('')}</select>
       <select class="select" id="apType"><option value="all">All types</option>${CAT.planTypes.map(t => `<option>${esc(t)}</option>`).join('')}</select>
       <div style="flex:1"></div>
@@ -6247,6 +6278,7 @@ async function adminPlans(isStale) {
       : `<tr><td colspan="9">${emptyState('fa-wifi', 'No plans', 'Add a plan to start selling.')}</td></tr>`;
   };
   providerCard(async () => { plans = (await api('/admin/plans')).plans; draw(); await refreshCatalog(); });
+  pairgateCard();
   $('#apNet').addEventListener('change', e => { st.net = e.target.value; draw(); });
   $('#apType').addEventListener('change', e => { st.type = e.target.value; draw(); });
   $('#apBody').addEventListener('change', async e => {

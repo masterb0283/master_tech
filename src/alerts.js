@@ -13,6 +13,8 @@ import { mailLowBalance, mailDailyReport, mailReceipt } from './mailer.js';
 import { publicTxn } from './ledger.js';
 import { now } from './util.js';
 import { checkPrices } from './priceGuard.js';
+import { pairgateReady } from './providers/pairgate.js';
+import { syncPairgate } from './providers/pairgateSync.js';
 import { emailBackup } from './backupMail.js';
 import { tgAlert } from './telegram.js';
 import { inbox } from './inbox.js';
@@ -88,6 +90,7 @@ export async function dailyJobs() {
   if (config.alerts.priceGuard !== 'off' && hour >= 6 && state.priceDate !== today) {
     setState({ priceDate: today });
     await checkPrices().catch(err => console.error('[prices]', err.message));
+    if (pairgateReady()) await syncPairgate().catch(err => console.error('[pairgate]', err.message));
   }
   if (config.alerts.emailBackup && hour >= 1 && state.backupDate !== today) {
     setState({ backupDate: today });

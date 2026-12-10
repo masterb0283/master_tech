@@ -12,6 +12,8 @@ import { audit } from '../audit.js';
 import { loanStatus, savingsSummary, savingsTotals } from '../extras.js';
 import { awardForPurchase, reverseForTxn, rewardsSummary, rewardsTotals } from '../rewards.js';
 import provider from '../providers/index.js';
+import pairgate, { pairgateReady } from '../providers/pairgate.js';
+import { syncPairgate, lastPairgateSync, pairgatePlans } from '../providers/pairgateSync.js';
 import { syncFromClubKonnect, lastSync } from '../providers/clubkonnectSync.js';
 import { checkPendingOrders } from '../pending.js';
 import { moneyReport, moneyNow } from '../finance.js';
@@ -326,6 +328,24 @@ router.post('/provider/sync', async (req, res) => {
   catch (err) { throw new HttpError(502, `Couldn’t load from ClubKonnect: ${err.message}`); }
   audit(req, 'provider.sync', 'clubkonnect', { markupPercent, minProfit, updatePrices: !!b.updatePrices, ...summary });
   res.json({ summary, plans: all('SELECT * FROM plans').map(publicPlan) });
+});
+/* Pairgate: second supplier for data. Status, balance and the plan matching. */
+router.get('/pairgate', async (req, res) => {
+  let balance = null, balanceError = null;
+  if (pairgateReady()) { try { balance = await pairgate.balance(); } catch (err) { balanceError = err.message; } }
+  res.json({
+    configured: pairgateReady(), enabled: config.pairgate.enabled, networks: config.pairgate.networks,
+    balance, balanceError, lastSync: lastPairgateSync(),
+    plans: pairgatePlans().map(p => ({ id: p.id, network: p.network, size: p.size, type: p.type, validity: p.validity, price: toNaira(p.price_kobo),
+      ckCost: p.cost_kobo != null ? toNaira(p.cost_kobo) : null, pgCost: toNaira(p.pg_cost_kobo), pgName: p.pg_name })),
+  });
+});
+router.post('/pairgate/sync', async (req, res) => {
+  if (!pairgateReady()) throw new HttpError(400, 'Put PAIRGATE_API_KEY on the server first.');
+  let summary;
+  try { summary = await syncPairgate(); } catch (err) { throw new HttpError(502, `Couldn’t load from Pairgate: ${err.message}`); }
+  audit(req, 'pairgate.sync', 'pairgate', summary);
+  res.json({ summary });
 });
 router.post('/provider/check-pending', async (req, res) => {
   const r = await checkPendingOrders({ minAgeMs: 0 });

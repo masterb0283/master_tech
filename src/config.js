@@ -161,6 +161,13 @@ const config = {
     guestHourlyLimit: num(env.AI_GUEST_LIMIT, 15), // messages per visitor (IP) per hour
   },
   provider: str(env.VTU_PROVIDER, 'mock'),
+  // Pairgate: cheaper data for these networks, with the main provider (ClubKonnect) as the automatic backup.
+  // Off until PAIRGATE_ENABLED=true. The plan matching (Admin › Data plans › Pairgate) works while it is off.
+  pairgate: {
+    enabled: bool(env.PAIRGATE_ENABLED, false),
+    networks: str(env.PAIRGATE_NETWORKS, 'MTN,Glo,Airtel').split(',').map(s => s.trim()).filter(Boolean),
+    planTypes: str(env.PAIRGATE_PLAN_TYPES, 'CG,SME').split(',').map(s => s.trim()).filter(Boolean),
+  },
   mockFailureRate: num(env.MOCK_FAILURE_RATE, 0),
   paymentWebhookSecret: str(env.PAYMENT_WEBHOOK_SECRET, ''),
   paystack: { secretKey: str(env.PAYSTACK_SECRET_KEY, ''), publicKey: str(env.PAYSTACK_PUBLIC_KEY, ''), webhookSecret: str(env.PAYSTACK_WEBHOOK_SECRET, '') },

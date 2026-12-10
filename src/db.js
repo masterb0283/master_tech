@@ -194,7 +194,18 @@ CREATE INDEX IF NOT EXISTS idx_savings_due ON savings(status, matures_at);`);
 addColumn('plans', 'provider_code', 'TEXT'); // the VTU provider's product code for this plan (e.g. ClubKonnect DataPlan)
 addColumn('plans', 'cost_kobo', 'INTEGER'); // what the plan costs you at the provider (set by the provider sync)
 addColumn('transactions', 'cost_kobo', 'INTEGER'); // what a purchase cost you at the VTU provider (for the Money report)
-addColumn('plans', 'provider_name', 'TEXT'); // the provider's own name for the plan, e.g. "1GB - Monthly (SME Data)"
+addColumn('plans', 'provider_name', 'TEXT');
+// Second supplier (Pairgate) for data: the matching Pairgate plan and what it costs there (set by the Pairgate sync).
+addColumn('plans', 'pg_plan_id', 'TEXT');
+addColumn('plans', 'pg_cost_kobo', 'INTEGER');
+addColumn('plans', 'pg_name', 'TEXT');
+// Which supplier handled each order (so a pending order is checked with the right one).
+db.exec(`CREATE TABLE IF NOT EXISTS provider_orders (
+  ref          TEXT PRIMARY KEY,
+  provider     TEXT NOT NULL,
+  provider_ref TEXT,
+  created_at   TEXT NOT NULL
+);`); // the provider's own name for the plan, e.g. "1GB - Monthly (SME Data)"
 // Cable TV packages loaded from the VTU provider (replace the built-in list once synced).
 db.exec(`CREATE TABLE IF NOT EXISTS cable_packages (
   provider   TEXT NOT NULL,
