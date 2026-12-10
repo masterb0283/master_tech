@@ -26,9 +26,11 @@ async function call(method, path, body, { timeoutMs = 30_000, retry429 = true } 
   const k = key();
   if (!k) throw new ProviderError('Pairgate is not configured (PAIRGATE_API_KEY).', { definite: true });
   if (process.env.NODE_TEST_CONTEXT && !k.startsWith('PGTEST')) throw new ProviderError('Blocked: tests must never call the real Pairgate account.', { definite: true });
-  const wait = lastCall + MIN_GAP_MS - Date.now();
-  if (wait > 0) await sleep(wait);
-  lastCall = Date.now();
+  // One request at a time, spaced out: several customers ordering at once must not trip Pairgate's rate limit.
+  // Each caller reserves the next free slot before waiting, so simultaneous callers can't pick the same moment.
+  const slot = Math.max(Date.now(), lastCall + MIN_GAP_MS);
+  lastCall = slot;
+  if (slot > Date.now()) await sleep(slot - Date.now());
   const res = await fetch(BASE + path, {
     method,
     headers: { Authorization: `Bearer ${k}`, Accept: 'application/json', 'Cache-Control': 'no-cache', ...(body ? { 'Content-Type': 'application/json' } : {}) },

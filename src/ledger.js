@@ -36,7 +36,7 @@ export function publicTxn(t, { withUser = false } = {}) {
     out.userId = t.user_id;
     out.userName = t.user_name ?? get('SELECT name FROM users WHERE id = ?', t.user_id)?.name ?? 'Deleted user';
     // Admin only: which supplier delivered a purchase, what it cost there and what you made (never shown to customers).
-    if (t.direction === 'debit' && t.cost_kobo != null) {
+    if (t.direction === 'debit' && t.status === 'success' && t.cost_kobo != null) {
       const via = get('SELECT provider FROM provider_orders WHERE ref = ?', t.ref)?.provider || config.provider;
       out.supplier = SUPPLIER_NAMES[via] || via;
       out.cost = toNaira(t.cost_kobo);
