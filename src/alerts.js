@@ -14,7 +14,7 @@ import { publicTxn } from './ledger.js';
 import { now } from './util.js';
 import { checkPrices } from './priceGuard.js';
 import { pairgateReady } from './providers/pairgate.js';
-import { syncPairgate } from './providers/pairgateSync.js';
+import { syncPairgate, lastPairgateSync } from './providers/pairgateSync.js';
 import { emailBackup } from './backupMail.js';
 import { tgAlert } from './telegram.js';
 import { inbox } from './inbox.js';
@@ -87,6 +87,8 @@ export function sendReceipt(txnId) {
 /** Once a day: the price check (from 6am) and the encrypted backup email (from 1am). */
 export async function dailyJobs() {
   const today = new Date().toLocaleDateString('en-CA'), hour = new Date().getHours(), state = getState();
+  // Pairgate key added but plans never matched yet: match them now instead of waiting for the morning.
+  if (pairgateReady() && !lastPairgateSync()) await syncPairgate().catch(err => console.error('[pairgate]', err.message));
   if (config.alerts.priceGuard !== 'off' && hour >= 6 && state.priceDate !== today) {
     setState({ priceDate: today });
     await checkPrices().catch(err => console.error('[prices]', err.message));
