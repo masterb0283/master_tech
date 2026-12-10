@@ -185,3 +185,15 @@ test('a plan with no cheaper Pairgate match goes straight to ClubKonnect', async
   assert.equal(r.status, 200);
   assert.equal(pgBuys(), n); assert.equal(ckDataCalls(), ck0 + 1);
 });
+
+test('admin sees which supplier delivered each order, with cost and profit (customers never do)', async () => {
+  const list = (await owner('/admin/transactions?service=data')).data.transactions;
+  const viaPg = list.find(t => t.supplier === 'Pairgate' && t.status === 'success');
+  const viaCk = list.find(t => t.supplier === 'ClubKonnect' && t.status === 'success');
+  assert.ok(viaPg && viaCk, 'both suppliers appear');
+  assert.equal(viaPg.cost, 415);
+  assert.equal(viaPg.profit, viaPg.total - 415);
+  const mine = (await owner('/transactions')).data;
+  const rows = mine.transactions || mine.items || [];
+  assert.ok(rows.length && rows.every(t => t.supplier === undefined && t.cost === undefined), 'not in the customer view');
+});

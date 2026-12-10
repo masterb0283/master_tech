@@ -1715,6 +1715,7 @@ function showReceipt(t, fresh = false) {
     ...(t.fields || []).filter(([k]) => k !== 'Note'),
     ...(t.fee ? [['Service fee', fmt2(t.fee)]] : []),
     ...(!owner ? [['Customer', t.userName || '']] : []),
+    ...(!owner && t.supplier ? [['Supplier', t.supplier], ['Cost to you', fmt2(t.cost)], ['Your profit', fmt2(t.profit)]] : []),
     ['Date & time', fmtDate(t.createdAt)],
     ['Balance after', fmt2(t.balanceAfter)],
   ];
@@ -6010,7 +6011,7 @@ async function adminTxns(isStale) {
   const draw = () => {
     $('#atBody').innerHTML = txns.length ? txns.map(t => `<tr data-id="${esc(t.id)}" style="cursor:pointer">
       <td class="muted" style="white-space:nowrap">${esc(fmtDate(t.createdAt))}</td><td>${esc(t.userName || '')}</td>
-      <td><div style="display:flex;gap:.6rem;align-items:center">${svcIcon(t.service, 'txn-ic xs')}${esc(t.title)}</div></td>
+      <td><div style="display:flex;gap:.6rem;align-items:center">${svcIcon(t.service, 'txn-ic xs')}<span>${esc(t.title)}${t.supplier ? `<small class="faint" style="display:block;font-size:.74rem">via ${esc(t.supplier)} · cost ${fmt2(t.cost)} · profit <span style="color:${t.profit < 0 ? 'var(--danger)' : 'var(--success)'}">${fmt2(t.profit)}</span></small>` : ''}</span></div></td>
       <td class="mono muted" style="font-size:.8rem">${esc(t.ref)}</td>
       <td class="mono" style="text-align:right; white-space:nowrap; ${t.direction === 'credit' ? 'color:var(--success)' : ''}"><strong>${t.direction === 'credit' ? '+' : '−'}${fmt2(t.total)}</strong></td>
       <td><span class="pill ${esc(t.status)}">${esc(statusLabel(t.status))}</span></td>
