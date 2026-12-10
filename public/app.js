@@ -441,6 +441,7 @@ const I18N_ROWS = {
   'You are up to date': ['Everything dey up to date', 'Ohun gbogbo ti wà ní ìbámu', 'Komai ya dace', 'Ihe niile dị ọhụrụ'],
   'Create a new account': ['Create new account', 'Ṣí àkọọ́lẹ̀ tuntun', 'Bude sabon asusu', 'Mepụta akaụntụ ọhụrụ'],
   'Contact support': ['Contact support', 'Kàn sí ìrànlọ́wọ́', 'Tuntuɓi tallafi', 'Kpọtụrụ ndị nkwado'],
+  'Try again': ['Try again', 'Gbìyànjú lẹ́ẹ̀kan sí i', 'Sake gwadawa', 'Nwaa ọzọ'],
   'Follow us': ['Follow us', 'Tẹ̀lé wa', 'Bi mu', 'Soro anyị'],
   'Follow us for deals and updates': ['Follow us for deals and updates', 'Tẹ̀lé wa fún ẹ̀dínwó àti ìròyìn tuntun', 'Bi mu don samun rangwame da sabbin labarai', 'Soro anyị maka mbelata ọnụ ahịa na ozi ọhụrụ'],
 };
@@ -4889,6 +4890,7 @@ function aiBuild() {
   $('#aiNew').addEventListener('click', () => { if (AI.busy) return; AI.msgs = []; aiSave(); aiRender(); input.focus(); });
   $('#aiMsgs').addEventListener('click', e => {
     const chip = e.target.closest('[data-ai-q]'); if (chip) { aiSend(chip.dataset.aiQ); return; }
+    if (e.target.closest('[data-ai-retry]')) { aiSend(null); return; }
     if (e.target.closest('[data-ai-nav]') && window.matchMedia('(max-width: 600px)').matches) aiToggle(false);
   });
 }
@@ -4898,7 +4900,7 @@ function aiRender() {
   $('#aiHuman').href = `https://wa.me/${encodeURIComponent(CFG.support.whatsapp)}`;
   const hello = `<div class="ai-msg bot"><p>Hi${me ? ' ' + esc(firstName(me.name)) : ''}! 👋 I’m the Master VTU assistant. I can explain prices, guide you through buying data, airtime, bills and exam PINs, selling airtime${me ? ', and check your balance and recent orders' : ''}.</p><p>What do you need help with?</p></div>`;
   box.innerHTML = hello + (AI.msgs.length
-    ? AI.msgs.map(m => `<div class="ai-msg ${m.role === 'user' ? 'me' : 'bot'}${m.error ? ' err' : ''}">${m.role === 'user' ? `<p>${esc(m.content)}</p>` : aiFormat(m.content)}</div>`).join('')
+    ? AI.msgs.map((m, i) => `<div class="ai-msg ${m.role === 'user' ? 'me' : 'bot'}${m.error ? ' ai-err' : ''}">${m.role === 'user' ? `<p>${esc(m.content)}</p>` : aiFormat(m.content)}${m.error && i === AI.msgs.length - 1 ? '<button type="button" class="ai-retry" data-ai-retry><i class="fa-solid fa-rotate-right"></i> Try again</button>' : ''}</div>`).join('')
     : `<div class="ai-chips">${aiSuggestions().map(q => `<button type="button" class="chip" data-ai-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`);
   box.scrollTop = box.scrollHeight;
 }
@@ -4932,11 +4934,13 @@ function aiFitViewport() {
   AI.fit();
 }
 
+/** text = null: "Try again" (answer the messages already sent, after the last failed reply). */
 async function aiSend(text) {
   if (AI.busy) return;
   AI.busy = true;
-  AI.msgs = AI.msgs.filter(m => !m.error);
-  AI.msgs.push({ role: 'user', content: text.slice(0, 1000) });
+  // A failed reply stays on screen (so the customer sees what happened) but is never sent to the AI.
+  if (text === null) { while (AI.msgs.at(-1)?.error) AI.msgs.pop(); }
+  else AI.msgs.push({ role: 'user', content: text.slice(0, 1000) });
   aiRender();
   const box = $('#aiMsgs');
   const bubble = document.createElement('div');
@@ -4949,7 +4953,7 @@ async function aiSend(text) {
     const res = await fetch('/api/assistant/chat', {
       method: 'POST', credentials: 'same-origin',
       headers: { 'X-MT-Client': 'web', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: AI.msgs.map(({ role, content }) => ({ role, content })) }),
+      body: JSON.stringify({ messages: AI.msgs.filter(m => !m.error).map(({ role, content }) => ({ role, content })) }),
     });
     if (!res.ok || !res.body) {
       let data = null; try { data = await res.json(); } catch { /* not JSON */ }

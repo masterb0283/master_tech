@@ -850,7 +850,10 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .ai-msg ul,.ai-msg ol{ margin:.2rem 0 .45rem; padding-left:1.15rem; } .ai-msg li{ margin:.15rem 0; }
 .ai-msg.bot{ align-self:flex-start; background:var(--surface); border:1px solid var(--border); border-bottom-left-radius:5px; }
 .ai-msg.me{ align-self:flex-end; background:var(--brand); color:#fff; border-bottom-right-radius:5px; }
-.ai-msg.err{ background:var(--danger-50); border-color:transparent; color:var(--danger); }
+/* Its own class: the form-error class .err is display:none, which made every assistant error invisible. */
+.ai-msg.ai-err{ background:var(--danger-50); border-color:transparent; color:var(--danger); }
+.ai-retry{ display:inline-flex; align-items:center; gap:.4rem; margin-top:.5rem; padding:.4rem .8rem; border-radius:999px; border:1px solid currentColor; background:transparent; color:inherit; font:inherit; font-size:.85rem; font-weight:600; cursor:pointer; }
+.ai-retry:hover{ background:color-mix(in srgb, currentColor 10%, transparent); }
 .ai-link{ color:var(--brand); font-weight:700; text-decoration:underline; text-underline-offset:2px; }
 .ai-chips{ display:flex; flex-wrap:wrap; gap:.45rem; }
 .ai-chips .chip{ height:auto; padding:.45rem .75rem; text-align:left; white-space:normal; }

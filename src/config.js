@@ -169,6 +169,7 @@ const config = {
 
 const AI_DEFAULT_MODELS = { gemini: 'gemini-3.5-flash-lite', groq: 'openai/gpt-oss-20b', anthropic: 'claude-opus-5-5' };
 config.ai.model = str(env.AI_MODEL, AI_DEFAULT_MODELS[config.ai.provider] || '');
+config.ai.defaultModels = AI_DEFAULT_MODELS; // a backup service (used when the main one is busy) runs on its default model
 config.ai.keyName = { gemini: 'GEMINI_API_KEY', groq: 'GROQ_API_KEY', anthropic: 'ANTHROPIC_API_KEY' }[config.ai.provider] || 'AI_PROVIDER';
 
 export default config;

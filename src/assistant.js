@@ -20,6 +20,8 @@ import provider from './providers/index.js';
 import { publicRecharge } from './recharge.js';
 import { publicBetting } from './betting.js';
 import { giftStatus } from './gift.js';
+import { smsReady, SMS_MAX_NUMBERS } from './sms.js';
+import { BULK_MAX } from './bulk.js';
 
 let client = null;
 /** The Anthropic client (created on first use). Tests replace it with setAssistantClient(). */
@@ -68,8 +70,8 @@ async function failIfBad(res, name) {
 
 const PROVIDERS = {
   /** Google Gemini, REST streamGenerateContent with server-sent events. */
-  async gemini({ system, history, onText, signal }) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.ai.model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(config.ai.keys.gemini)}`;
+  async gemini({ model, system, history, onText, signal }) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(config.ai.keys.gemini)}`;
     const res = await fetch(url, {
       method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -90,11 +92,11 @@ const PROVIDERS = {
   },
 
   /** Groq, OpenAI-compatible chat completions with server-sent events. */
-  async groq({ system, history, onText, signal }) {
+  async groq({ model, system, history, onText, signal }) {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST', signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.ai.keys.groq}` },
-      body: JSON.stringify({ model: config.ai.model, stream: true, messages: [{ role: 'system', content: system }, ...history] }),
+      body: JSON.stringify({ model, stream: true, messages: [{ role: 'system', content: system }, ...history] }),
     });
     await failIfBad(res, 'Groq');
     let refused = false;
@@ -107,9 +109,9 @@ const PROVIDERS = {
   },
 
   /** Claude (Anthropic SDK). The store knowledge is cached between requests. */
-  async anthropic({ rules, user, history, onText, signal }) {
+  async anthropic({ model, rules, user, history, onText, signal }) {
     const stream = getClient().beta.messages.stream({
-      model: config.ai.model,
+      model,
       max_tokens: 8000,
       output_config: { effort: 'low' }, // chat replies: quick and inexpensive
       // If the model declines for policy reasons, the API retries on a fallback model in the same call.
@@ -201,7 +203,7 @@ export function storeKnowledge() {
 Status: ${config.maintenance ? 'MAINTENANCE: purchases are paused for a few minutes.' : 'open.'}${off.length ? ` Temporarily paused services: ${off.join(', ')}.` : ''}${config.announcement ? `\nCurrent announcement: ${config.announcement}` : ''}
 
 App links (use only these):
-- [Dashboard](#app), [Wallet / fund wallet](#app/fund), [Transactions](#app/history), [Buy data](#app/data), [Buy airtime](#app/airtime), [Electricity](#app/electricity), [Cable TV](#app/cable), [Exam PINs](#app/exam), [Fund betting](#app/betting), [Print recharge card](#app/recharge), [Sell airtime](#app/sell), [Earn & rewards](#app/earn), [Refer & earn](#app/referrals), [Settings (profile, password, PIN)](#app/profile), [Help & support](#app/support) (customers report a problem there, or from an order's receipt with "Problem with this order? Report it"; replies come by email and on that page), [About us](#app/about)
+- [Dashboard](#app), [Wallet / fund wallet](#app/fund), [Transactions](#app/history), [Buy data](#app/data), [Buy airtime](#app/airtime), [Electricity](#app/electricity), [Cable TV](#app/cable), [Exam PINs](#app/exam), [Fund betting](#app/betting), [Print recharge card](#app/recharge), [Sell airtime](#app/sell), [Earn & rewards](#app/earn), [Refer & earn](#app/referrals), [Bulk buy](#app/bulk), [Send money](#app/send), [Withdraw](#app/withdraw), [Auto top-ups](#app/auto), [Today’s deals](#app/deals), [My Business](#app/business),${smsReady() && config.services.sms !== false ? ' [Bulk SMS](#app/sms),' : ''} [Settings (profile, password, PIN)](#app/profile), [Help & support](#app/support) (customers report a problem there, or from an order's receipt with "Problem with this order? Report it"; replies come by email and on that page), [About us](#app/about)
 - For visitors who are not signed in: [Create account](#signup), [Log in](#login), [Forgot password](#forgot), [Prices](#pricing)
 
 Accounts:
@@ -240,6 +242,8 @@ ${config.savings.enabled ? `Invest & Earn ([Invest & Earn](#app/savings)): ${sav
 
 Earn ([Earn & rewards](#app/earn)): ${rewardsKnowledge()}
 
+${moreFeatures()}
+
 Orders, failures and refunds:
 - Successful orders show a receipt with the reference; everything is in Transactions.
 - If a provider rejects an order, the money goes back to the wallet automatically and the order shows as Failed.
@@ -247,6 +251,19 @@ Orders, failures and refunds:
 - Only the support team can refund a successful order.
 
 Human support: WhatsApp ${s.whatsapp ? `[chat on WhatsApp](https://wa.me/${s.whatsapp})` : ''} · phone ${s.phone} · email ${s.email}. Include the transaction reference when contacting support.`;
+}
+
+/** The other money tools and pages, kept short: every AI request carries this text (free AI plans limit tokens per minute). */
+function moreFeatures() {
+  const w = config.withdraw, t = config.transfer, f = config.fees;
+  return `More features:
+- [Bulk buy](#app/bulk): data or airtime to up to ${BULK_MAX} numbers in one order (offices, families, agents). Type or paste the numbers (one per line or separated by commas), pick the plan or amount, confirm once with the PIN. Each number gets its own receipt; any that fail are refunded automatically.
+- ${t.enabled ? `[Send money](#app/send): free, instant transfer from your wallet to another Master VTU customer by their phone, email or Customer ID. The recipient's name shows before you confirm with your PIN. ${naira(t.min)} to ${naira(t.max)} per transfer, up to ${naira(t.daily)} a day.` : 'Send money between customers is switched off right now.'}
+- ${w.enabled ? `[Withdraw](#app/withdraw): cash out the wallet to your own bank account (the account name must match yours). Fee ${naira(w.fee)}; ${naira(w.min)} to ${naira(w.max)} per withdrawal, up to ${naira(w.daily)} a day. Money added in the last ${w.holdHours} hours can't be withdrawn yet. Our team then pays it to the bank account; a rejected request is refunded in full.` : 'Withdrawals to bank are switched off right now.'}
+- [Auto top-ups](#app/auto): repeat a data, airtime, cable TV or electricity purchase every week or month. Tick "Repeat automatically" when confirming an order with the PIN. If the wallet is short, that run is skipped and tried at the next date. Manage or stop them on the Auto top-ups page.
+- [Today’s deals](#app/deals): limited-time discounts applied automatically at checkout, no code needed. Not for bulk orders or auto top-ups.
+- [My Business](#app/business): for agents who resell. Set your selling prices, share your price list, see sales, estimated profit and customers to follow up.${smsReady() && config.services.sms !== false ? `
+- [Bulk SMS](#app/sms): send a text to up to ${SMS_MAX_NUMBERS} numbers at once, ${naira(f.smsPrice)} per page per number (160 characters is one page). Sender name MasterVTU, or your own name after our team approves it. Messages asking for PINs, OTPs, BVN or passwords, or pretending to be a bank or network, are blocked.` : ''}`;
 }
 
 function bettingKnowledge() {
@@ -292,9 +309,27 @@ Current time: ${when(new Date().toISOString())}`;
  * Calls onText(chunk) as text arrives. Resolves to { refused: boolean }.
  */
 export async function streamReply({ user, history, onText, signal }) {
-  const provider = PROVIDERS[config.ai.provider];
-  if (!provider) throw new AIError(`Unknown AI_PROVIDER "${config.ai.provider}"`, 500);
+  const main = config.ai.provider;
+  if (!PROVIDERS[main]) throw new AIError(`Unknown AI_PROVIDER "${main}"`, 500);
   const rules = RULES + '\n\n' + storeKnowledge();
-  return provider({ rules, user, system: rules + '\n\n' + customerContext(user), history, onText, signal });
+  const args = { rules, user, system: rules + '\n\n' + customerContext(user), history, signal };
+  // Backup services: any other one with a key. Free plans often answer "busy" when several messages come quickly.
+  const backups = ['gemini', 'groq', 'anthropic'].filter(p => p !== main && config.ai.keys[p] && PROVIDERS[p]);
+  let sent = false;
+  const track = t => { if (t) sent = true; onText(t); };
+  try {
+    return await PROVIDERS[main]({ ...args, model: config.ai.model, onText: track });
+  } catch (err) {
+    // Switch only if nothing was shown yet and the failure is "busy" (429), a server error, or the network.
+    const retryable = !err?.status || err.status === 429 || err.status >= 500;
+    if (sent || signal?.aborted || !retryable || !backups.length) throw err;
+    let last = err;
+    for (const p of backups) {
+      console.warn(`[assistant] ${main} failed (${err.status || 'network'}); answering with ${p} instead.`);
+      try { return await PROVIDERS[p]({ ...args, model: config.ai.defaultModels[p], onText: track }); }
+      catch (e) { last = e; if (sent || signal?.aborted) throw e; }
+    }
+    throw last;
+  }
 }
 export { AIError };

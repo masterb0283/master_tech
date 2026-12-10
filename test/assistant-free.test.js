@@ -23,10 +23,12 @@ console.error = (...a) => { if (String(a[0]).startsWith('[assistant]')) errLog.p
 const realFetch = globalThis.fetch;
 const outside = [];
 let reply = { status: 200, sse: [] };
+let busyHost = null; // this service answers 429 ("busy"); the other one uses `reply`
 globalThis.fetch = async (url, opts) => {
   const u = String(url);
   if (!u.startsWith('https://generativelanguage.googleapis.com') && !u.startsWith('https://api.groq.com')) return realFetch(url, opts);
   outside.push({ url: u, opts, body: JSON.parse(opts.body) });
+  if (busyHost && u.startsWith(busyHost)) return new Response(JSON.stringify({ error: { message: 'rate limit' } }), { status: 429 });
   if (reply.status !== 200) return new Response(JSON.stringify({ error: { message: 'quota' } }), { status: reply.status });
   const text = reply.sse.map(x => (typeof x === 'string' ? x : `data: ${JSON.stringify(x)}`) + '\n\n').join('');
   return new Response(new ReadableStream({ start(c) { for (let i = 0; i < text.length; i += 7) c.enqueue(new TextEncoder().encode(text.slice(i, i + 7))); c.close(); } }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
@@ -96,6 +98,21 @@ test('Gemini: a safety block ends politely; quota errors show "busy" and never l
   const r = await guest('/assistant/chat', { method: 'POST', body: { messages: [{ role: 'user', content: 'hello' }] } });
   assert.match(lines(r).at(-1).error, /busy/);
   assert.doesNotMatch(r.text + errLog.join('\n'), /gem-secret-123/, 'the key never appears in replies or logs');
+});
+
+test('when the main service is busy, the other free service answers instead (customer never sees "busy")', async () => {
+  busyHost = 'https://generativelanguage.googleapis.com'; // Gemini (main) is busy; Groq is the backup
+  reply = { status: 200, sse: [{ choices: [{ delta: { content: 'Use the Bulk buy page.' } }] }, 'data: [DONE]'] };
+  const before = outside.length;
+  const r = await ada('/assistant/chat', { method: 'POST', body: { messages: [{ role: 'user', content: 'bulk' }] } });
+  busyHost = null;
+  assert.equal(said(r), 'Use the Bulk buy page.');
+  assert.deepEqual(lines(r).at(-1), { done: true });
+  const calls = outside.slice(before);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].url, /generativelanguage/); assert.match(calls[1].url, /api\.groq\.com/);
+  assert.equal(calls[1].body.model, 'openai/gpt-oss-20b', 'the backup uses its own default model');
+  assert.match(calls[1].body.messages[0].content, /\[Bulk buy\]\(#app\/bulk\)/, 'the assistant knows the Bulk buy page');
 });
 
 test('Groq: OpenAI-style streaming works too', async () => {
