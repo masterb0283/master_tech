@@ -2,7 +2,7 @@
 :root{
   --bg:#F5F6F8; --surface:#FFFFFF; --surface-2:#F1F3F6; --surface-3:#E7EAEF;
   --border:#E2E5EA; --border-strong:#CDD2DA;
-  --text:#0B0D12; --text-2:#4A5261; --text-3:#7B8494;
+  --text:#0B0D12; --text-2:#4A5261; --text-3:#636B7A;
   --brand:#4F2BD9; --brand-600:#4122BC; --brand-700:#321A99; --brand-50:#EFECFD; --brand-100:#DFD8FB;
   --accent:#F25C2A; --accent-50:#FEEDE6;
   --success:#047857; --success-50:#E4F5EE;
@@ -702,7 +702,7 @@ details.faq p{ padding:0 0 1.1rem; color:var(--text-2); font-size:.92rem; }
 @media(max-width:520px){ .cta-actions .btn{ flex:1 1 100%; } }
 
 /* WhatsApp floating button */
-.wa-fab{ position:fixed; right:18px; bottom:calc(18px + env(safe-area-inset-bottom)); z-index:900; display:flex; align-items:center; gap:.55rem; height:54px; padding:0 1.15rem 0 1rem; border-radius:999px; background:#25D366; color:#fff; font-weight:800; font-size:.88rem; box-shadow:0 16px 32px -12px rgba(37,211,102,.8); transition:transform .2s; }
+.wa-fab{ position:fixed; right:18px; bottom:calc(18px + env(safe-area-inset-bottom)); z-index:900; display:flex; align-items:center; gap:.55rem; height:54px; padding:0 1.15rem 0 1rem; border-radius:999px; background:#0B7A4B; color:#fff; font-weight:800; font-size:.88rem; box-shadow:0 16px 32px -12px rgba(37,211,102,.8); transition:transform .2s; }
 .wa-fab:hover{ transform:translateY(-3px); color:#fff; }
 .wa-fab i{ font-size:1.5rem; }
 body[data-view="authView"] .wa-fab, body.modal-open .wa-fab, body:not([data-view]) .wa-fab{ display:none; }
@@ -1084,6 +1084,9 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .bell-btn{ position:relative; }
 .bell-count{ position:absolute; top:3px; right:2px; min-width:17px; height:17px; padding:0 4px; border-radius:999px; background:var(--danger); color:#fff; font-size:.62rem; font-weight:800; display:flex; align-items:center; justify-content:center; box-shadow:0 0 0 2px var(--surface); }
 .bell-count[hidden]{ display:none; }
+[data-theme="dark"] .bell-count{ background:#DC2626; }
+[data-theme="dark"] .plan .p-badge{ color:#052E1F; }
+[data-theme="dark"] .ck-day.big, [data-theme="dark"] .ck-day.big b{ color:#FB923C; }
 .note-list{ display:flex; flex-direction:column; gap:.2rem; max-height:60vh; overflow:auto; }
 .note{ display:flex; gap:.75rem; align-items:flex-start; text-align:left; padding:.7rem .6rem; border-radius:12px; width:100%; }
 .note:hover{ background:var(--surface-2); }
@@ -1127,7 +1130,8 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
 .help-opts + .follow-us{ border-top:1px solid var(--border); padding-top:1rem; }
 .socials a{ width:38px; height:38px; font-size:1.05rem; }
 .paystack-badge{ margin-top:.7rem; display:inline-flex; align-items:center; gap:.4rem; font-size:.78rem; color:var(--text-2); padding:.35rem .7rem; border:1px solid var(--border); border-radius:999px; }
-.paystack-badge strong{ color:#0BA4DB; }
+.paystack-badge strong{ color:#0679A8; }
+[data-theme="dark"] .paystack-badge strong{ color:#38BDF8; }
 
 /* Repeat automatically (checkout) */
 .repeat-row{ display:flex; align-items:center; gap:.6rem; margin:.8rem 0 0; font-size:.88rem; font-weight:600; }
@@ -1401,7 +1405,12 @@ body.modal-open .ai-fab, body.ai-open .wa-fab{ display:none; }
   .ai-form{ padding:.6rem .7rem calc(.5rem + env(safe-area-inset-bottom)); gap:.45rem; }
   .ai-form textarea{ min-width:0; }
   .ai-send{ width:46px; height:46px; }
-  .ai-foot{ display:none; }
+  /* Safety note + "Talk to a person" stay visible on phones in a compact line; hidden only while typing,
+     when the keyboard needs the room. */
+  .ai-form{ padding-bottom:.4rem; }
+  .ai-foot{ font-size:.66rem; padding:0 .7rem calc(.4rem + env(safe-area-inset-bottom)); line-height:1.35; }
+  .ai-panel:has(.ai-form textarea:focus) .ai-foot{ display:none; }
+  .ai-panel:has(.ai-form textarea:focus) .ai-form{ padding-bottom:calc(.5rem + env(safe-area-inset-bottom)); }
   body.ai-open{ overflow:hidden; }
 }
 

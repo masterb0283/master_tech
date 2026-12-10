@@ -19,7 +19,7 @@ const NET_STYLE = {
   '9mobile': { short: '9m',  color: 'var(--nine)',   ink: '#fff',           logo: '/images/networks/9mobile.svg' },
 };
 const NET_KEYS = Object.keys(NET_STYLE);
-const CABLE_COLOR = { DStv: '#0072CE', GOtv: '#00A859', StarTimes: '#F28C00' };
+const CABLE_COLOR = { DStv: '#0072CE', GOtv: '#00864A', StarTimes: '#B45F06' };
 const EXAM_COLOR = { waec: '#1D4ED8', neco: '#047857', nabteb: '#B45309', jamb: '#5B3BF0' };
 const SVC = {
   data:        { label: 'Data',           icon: 'fa-wifi',                 color: '#5B3BF0', route: 'app/data' },
@@ -5228,7 +5228,9 @@ async function dealStrip(svc, isStale) {
 }
 async function pageDeals(_params, isStale) {
   $('#appMain').innerHTML = loadingView();
-  await loadDeals(true);
+  // Load fresh. If that fails and deals were never loaded, show the error page rather than a
+  // misleading "No deals right now".
+  try { DEALS.list = (await api('/deals')).deals || []; DEALS.at = Date.now(); } catch (err) { if (!DEALS.at) throw err; }
   if (isStale()) return;
   const live = DEALS.list.filter(d => d.live), soon = DEALS.list.filter(d => !d.live);
   $('#appMain').innerHTML = `
@@ -6773,7 +6775,9 @@ document.addEventListener('input', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#modalRoot').hidden) closeModal(); else { closeDrawer(); closeSiteMenu(); } } });
 function closeSiteMenu() { $('.site-nav')?.classList.remove('menu-open'); $('#siteMenuBtn')?.setAttribute('aria-expanded', 'false'); }
 window.addEventListener('scroll', () => { $('.site-nav')?.classList.toggle('scrolled', window.scrollY > 8); }, { passive: true });
-window.addEventListener('hashchange', render);
+// Moving to another page (including the phone's Back button) closes any open dialog as "Cancel", so a
+// "Confirm purchase" box from one page can never be left sitting on top of a different page.
+window.addEventListener('hashchange', () => { if (!$('#modalRoot').hidden) closeModal(); render(); });
 window.addEventListener('offline', () => { $('#offlineBar').hidden = false; });
 window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
 
