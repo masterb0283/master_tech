@@ -77,7 +77,7 @@ router.post('/assistant/chat', optionalAuth, visitorLimits, async (req, res) => 
     const detail = String(err?.message || err).replace(/key=[^&\s"]+/g, 'key=…');
     if (status === 429) { message = 'The assistant is busy right now. Please try again in a minute.'; console.error(`[assistant] ${config.ai.provider} rate limit or quota reached (429).`); }
     else if ((status === 400 && /API[_ ]?KEY/i.test(detail)) || status === 401 || status === 403) {
-      console.error(`[assistant] the ${config.ai.provider} API key was rejected: check ${config.ai.keyName}. The chat is hidden until it's fixed.`);
+      console.error(`[assistant] the ${config.ai.provider} API key was rejected: check ${config.ai.keyName}. The chat is paused for 15 minutes, then tries again.`);
       Object.assign(aiKeyProblem, { rejected: true, at: new Date().toISOString(), message: detail.slice(0, 200) }); // hide the chat button
       message = 'The assistant is unavailable right now. Please contact support on WhatsApp.';
     }

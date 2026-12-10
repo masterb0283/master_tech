@@ -37,10 +37,16 @@ export const aiKey = () => config.ai.keys[config.ai.provider] || '';
 /** On when an admin hasn't switched it off and the chosen AI service has a key. */
 /** Set when the AI service rejects the key: the chat is hidden until the server restarts with a working key. */
 export const aiKeyProblem = { rejected: false, at: null, message: '' };
-export const assistantAvailable = () => config.assistantEnabled && !!aiKey() && !aiKeyProblem.rejected;
+// A refused key pauses the chat for 15 minutes, then it tries again by itself (a refusal can be temporary),
+// instead of staying off until someone restarts the server.
+const KEY_PAUSE_MS = 15 * 60_000;
+export const assistantAvailable = () => {
+  if (aiKeyProblem.rejected && Date.now() - Date.parse(aiKeyProblem.at) >= KEY_PAUSE_MS) aiKeyProblem.rejected = false;
+  return config.assistantEnabled && !!aiKey() && !aiKeyProblem.rejected;
+};
 
 /** An error from an AI service, with its HTTP status (429 = busy/limit, 401/403 = bad key). */
-class AIError extends Error { constructor(message, status) { super(message); this.status = status; } }
+class AIError extends Error { constructor(message, status, retryAfter = 0) { super(message); this.status = status; this.retryAfter = retryAfter; } }
 
 /** Reads a server-sent-events body and calls onData(parsedJson) for each `data:` line. */
 async function readSSE(res, onData, signal) {
@@ -65,7 +71,9 @@ async function readSSE(res, onData, signal) {
 async function failIfBad(res, name) {
   if (res.ok) return;
   let detail = ''; try { detail = (await res.text()).slice(0, 300); } catch { /* ignore */ }
-  throw new AIError(`${name} ${res.status}: ${detail}`, res.status);
+  // How long the service asks us to wait (seconds), e.g. Groq free plan per-minute limits: often only a few seconds.
+  const ra = parseFloat(res.headers.get('retry-after') || '') || 0;
+  throw new AIError(`${name} ${res.status}: ${detail}`, res.status, ra);
 }
 
 const PROVIDERS = {
@@ -308,28 +316,43 @@ Current time: ${when(new Date().toISOString())}`;
  * Streams a reply. `history` is [{role:'user'|'assistant', content:string}], ending with the customer's message.
  * Calls onText(chunk) as text arrives. Resolves to { refused: boolean }.
  */
+/** True when the service refused the key itself (not "busy"). */
+export const isKeyRejection = err => { const st = err?.status, d = String(err?.message || ''); return st === 401 || st === 403 || (st === 400 && /API[_ ]?KEY/i.test(d)); };
+// Backup services whose key was refused: skipped for a while (and logged once) instead of breaking the main one.
+const backupDown = new Map();
+const BACKUP_PAUSE_MS = 30 * 60_000;
+const pause = (ms, signal) => new Promise(r => { const t = setTimeout(r, ms); signal?.addEventListener?.('abort', () => { clearTimeout(t); r(); }, { once: true }); });
+
 export async function streamReply({ user, history, onText, signal }) {
   const main = config.ai.provider;
   if (!PROVIDERS[main]) throw new AIError(`Unknown AI_PROVIDER "${main}"`, 500);
   const rules = RULES + '\n\n' + storeKnowledge();
   const args = { rules, user, system: rules + '\n\n' + customerContext(user), history, signal };
-  // Backup services: any other one with a key. Free plans often answer "busy" when several messages come quickly.
-  const backups = ['gemini', 'groq', 'anthropic'].filter(p => p !== main && config.ai.keys[p] && PROVIDERS[p]);
   let sent = false;
   const track = t => { if (t) sent = true; onText(t); };
-  try {
-    return await PROVIDERS[main]({ ...args, model: config.ai.model, onText: track });
-  } catch (err) {
-    // Switch only if nothing was shown yet and the failure is "busy" (429), a server error, or the network.
-    const retryable = !err?.status || err.status === 429 || err.status >= 500;
-    if (sent || signal?.aborted || !retryable || !backups.length) throw err;
-    let last = err;
-    for (const p of backups) {
-      console.warn(`[assistant] ${main} failed (${err.status || 'network'}); answering with ${p} instead.`);
-      try { return await PROVIDERS[p]({ ...args, model: config.ai.defaultModels[p], onText: track }); }
-      catch (e) { last = e; if (sent || signal?.aborted) throw e; }
-    }
-    throw last;
+  const callMain = () => PROVIDERS[main]({ ...args, model: config.ai.model, onText: track });
+  let mainErr;
+  try { return await callMain(); } catch (err) { mainErr = err; }
+  const retryable = e => !e?.status || e.status === 429 || e.status >= 500;
+  if (sent || signal?.aborted || !retryable(mainErr)) throw mainErr;
+  // Busy for only a few seconds (free plans limit tokens per minute): wait and ask the main service again.
+  if (mainErr.status === 429 && mainErr.retryAfter > 0 && mainErr.retryAfter <= 12) {
+    await pause(Math.ceil(mainErr.retryAfter * 1000) + 300, signal);
+    if (signal?.aborted) throw mainErr;
+    try { return await callMain(); } catch (err) { if (sent || signal?.aborted || !retryable(err)) throw err; mainErr = err; }
   }
+  // Backup services: any other one with a key that hasn't been refused recently.
+  const backups = ['gemini', 'groq', 'anthropic'].filter(p => p !== main && config.ai.keys[p] && PROVIDERS[p] && !(backupDown.get(p) > Date.now()));
+  for (const p of backups) {
+    console.warn(`[assistant] ${main} failed (${mainErr.status || 'network'}); answering with ${p} instead.`);
+    try { return await PROVIDERS[p]({ ...args, model: config.ai.defaultModels[p], onText: track }); }
+    catch (e) {
+      if (sent || signal?.aborted) throw e;
+      if (isKeyRejection(e)) { backupDown.set(p, Date.now() + BACKUP_PAUSE_MS); console.error(`[assistant] backup ${p} refused its key (${e.status}): check ${p.toUpperCase()}_API_KEY. Skipping it for 30 minutes.`); }
+      else console.warn(`[assistant] backup ${p} also failed (${e.status || 'network'}).`);
+    }
+  }
+  // Report the main service's own problem ("busy"), never a backup's key problem, which would switch the chat off.
+  throw mainErr;
 }
 export { AIError };

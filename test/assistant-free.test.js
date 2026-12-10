@@ -23,11 +23,14 @@ console.error = (...a) => { if (String(a[0]).startsWith('[assistant]')) errLog.p
 const realFetch = globalThis.fetch;
 const outside = [];
 let reply = { status: 200, sse: [] };
+let queue = [];
 let busyHost = null; // this service answers 429 ("busy"); the other one uses `reply`
 globalThis.fetch = async (url, opts) => {
   const u = String(url);
   if (!u.startsWith('https://generativelanguage.googleapis.com') && !u.startsWith('https://api.groq.com')) return realFetch(url, opts);
   outside.push({ url: u, opts, body: JSON.parse(opts.body) });
+  const q = queue.shift(); // scripted answers, one per outside call: { status, retryAfter }
+  if (q && q.status !== 200) return new Response(JSON.stringify({ error: { message: q.status === 400 ? 'API key not valid. Please pass a valid API key.' : 'rate limit' } }), { status: q.status, headers: q.retryAfter ? { 'retry-after': String(q.retryAfter) } : {} });
   if (busyHost && u.startsWith(busyHost)) return new Response(JSON.stringify({ error: { message: 'rate limit' } }), { status: 429 });
   if (reply.status !== 200) return new Response(JSON.stringify({ error: { message: 'quota' } }), { status: reply.status });
   const text = reply.sse.map(x => (typeof x === 'string' ? x : `data: ${JSON.stringify(x)}`) + '\n\n').join('');
@@ -113,6 +116,34 @@ test('when the main service is busy, the other free service answers instead (cus
   assert.match(calls[0].url, /generativelanguage/); assert.match(calls[1].url, /api\.groq\.com/);
   assert.equal(calls[1].body.model, 'openai/gpt-oss-20b', 'the backup uses its own default model');
   assert.match(calls[1].body.messages[0].content, /\[Bulk buy\]\(#app\/bulk\)/, 'the assistant knows the Bulk buy page');
+});
+
+test('main busy + backup key refused: customer sees "busy", the chat stays on, the backup is skipped after', async () => {
+  // Exactly what happened live: Gemini (main here) said 429, the backup Groq refused its key.
+  queue = [{ status: 429 }, { status: 401 }];
+  const r = await ada('/assistant/chat', { method: 'POST', body: { messages: [{ role: 'user', content: 'bulk' }] } });
+  assert.match(lines(r).at(-1).error, /busy/, 'the main service’s "busy", not a key error');
+  assert.equal((await guest('/bootstrap')).data.config.assistant, true, 'the chat is not switched off');
+  // Next message: main answers; the refused backup is not even tried.
+  queue = [];
+  reply = { status: 200, sse: [{ candidates: [{ content: { role: 'model', parts: [{ text: 'Bulk buy is in the menu.' }] }, finishReason: 'STOP' }] }] };
+  const before = outside.length;
+  assert.equal(said(await ada('/assistant/chat', { method: 'POST', body: { messages: [{ role: 'user', content: 'bulk' }] } })), 'Bulk buy is in the menu.');
+  assert.equal(outside.length - before, 1);
+  queue = [{ status: 429 }];
+  const r2 = await ada('/assistant/chat', { method: 'POST', body: { messages: [{ role: 'user', content: 'x' }] } });
+  assert.match(lines(r2).at(-1).error, /busy/);
+  assert.equal(outside.length - before, 2, 'the refused backup was skipped');
+});
+
+test('main busy for a few seconds: waits and asks the main service again', async () => {
+  queue = [{ status: 429, retryAfter: 1 }];
+  reply = { status: 200, sse: [{ candidates: [{ content: { role: 'model', parts: [{ text: 'Hello again.' }] }, finishReason: 'STOP' }] }] };
+  const before = outside.length;
+  const r = await ada('/assistant/chat', { method: 'POST', body: { messages: [{ role: 'user', content: 'hi' }] } });
+  assert.equal(said(r), 'Hello again.');
+  const calls = outside.slice(before);
+  assert.equal(calls.length, 2); assert.match(calls[1].url, /generativelanguage/, 'retried the main service');
 });
 
 test('Groq: OpenAI-style streaming works too', async () => {

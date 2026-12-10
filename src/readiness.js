@@ -45,7 +45,7 @@ export function readinessChecks() {
     warnings.push('No email service is set up (MAIL_PROVIDER): verification codes, admin codes and reset links are only printed in the server log.');
   }
   if (aiKeyProblem.rejected) {
-    warnings.push(`The ${config.ai.provider} AI key was rejected (${aiKeyProblem.message.replace(/^w+ d+: /, '').slice(0, 120)}). The chat is hidden. Put a new key in ${config.ai.keyName} and restart.`);
+    warnings.push(`The ${config.ai.provider} AI key was rejected (${aiKeyProblem.message.replace(/^\w+ \d+: /, '').slice(0, 120)}). The chat is paused and retries by itself every 15 minutes. If this keeps showing, put a new key in ${config.ai.keyName}.`);
   }
   if (!config.ai.keys[config.ai.provider]) {
     warnings.push(`${config.ai.keyName} is not set: the AI assistant is hidden. For free AI, get a Gemini key at aistudio.google.com and set GEMINI_API_KEY.`);
