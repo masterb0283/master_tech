@@ -7,6 +7,7 @@ import config from './config.js';
 import { all, get } from './db.js';
 import { SERVICES } from './catalog.js';
 import provider from './providers/index.js';
+import pairgate, { pairgateReady } from './providers/pairgate.js';
 import { toNaira } from './util.js';
 
 const svcList = SERVICES.map(s => `'${s}'`).join(',');
@@ -112,6 +113,9 @@ export async function moneyNow() {
   };
   let providerBalance = null, providerError = null;
   if (typeof provider.balance === 'function') { try { providerBalance = await provider.balance(); } catch (err) { providerError = err.message; } }
+  // Second supplier (data): shown next to ClubKonnect when its key is set.
+  let pairgateBalance = null, pairgateError = null;
+  if (pairgateReady()) { try { pairgateBalance = await pairgate.balance(); } catch (err) { pairgateError = err.message; } }
   let paystackBalance = null, paystackError = null;
   if (config.paystack.secretKey && !(process.env.NODE_TEST_CONTEXT && !config.paystack.secretKey.startsWith('sk_test_'))) {
     try {
@@ -121,5 +125,5 @@ export async function moneyNow() {
       else paystackError = j.message || `Paystack ${res.status}`;
     } catch (err) { paystackError = err.message; }
   }
-  return { owed, provider: provider.name, providerBalance, providerError, paystackBalance, paystackError };
+  return { owed, provider: provider.name, providerBalance, providerError, pairgate: pairgateReady() ? { balance: pairgateBalance, error: pairgateError, enabled: config.pairgate.enabled } : null, paystackBalance, paystackError };
 }

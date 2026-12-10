@@ -13,7 +13,7 @@ import { mailLowBalance, mailDailyReport, mailReceipt } from './mailer.js';
 import { publicTxn } from './ledger.js';
 import { now } from './util.js';
 import { checkPrices } from './priceGuard.js';
-import { pairgateReady } from './providers/pairgate.js';
+import pairgate, { pairgateReady } from './providers/pairgate.js';
 import { syncPairgate, lastPairgateSync } from './providers/pairgateSync.js';
 import { emailBackup } from './backupMail.js';
 import { tgAlert } from './telegram.js';
@@ -41,6 +41,21 @@ export async function checkProviderBalance({ force = false } = {}) {
   await mailLowBalance(config.adminEmail, { balance, limit, provider: provider.name });
   tgAlert('lowBalance', `⚠️ Low ${provider.name} balance: ₦${Number(balance).toLocaleString('en-NG')}`, [`Below your alert level of ₦${Number(limit).toLocaleString('en-NG')}. Top it up soon or orders will fail.`], 'admin/money');
   setState({ lowAlertAt: now(), lowSince: state.lowSince || now() });
+  return { checked: true, balance, low: true, alerted: true };
+}
+
+/** Pairgate (data supplier): alerts the owner when its balance is low, at most every 6 hours. */
+export async function checkPairgateBalance() {
+  const limit = Math.min(Number(config.alerts.lowBalance) || 0, 2000) || 1000; // Pairgate holds less than ClubKonnect
+  if (!config.pairgate.enabled || !pairgateReady() || !config.adminEmail) return { checked: false };
+  let balance;
+  try { balance = await pairgate.balance(); } catch (err) { return { checked: false, error: err.message }; }
+  const state = getState();
+  if (balance >= limit) { if (state.pgLowAlertAt) setState({ pgLowAlertAt: null }); return { checked: true, balance, low: false }; }
+  if (state.pgLowAlertAt && Date.now() - Date.parse(state.pgLowAlertAt) < 6 * 3600_000) return { checked: true, balance, low: true, alerted: false };
+  await mailLowBalance(config.adminEmail, { balance, limit, provider: 'Pairgate' }).catch(() => {});
+  tgAlert('lowBalance', `⚠️ Low Pairgate balance: ₦${Number(balance).toLocaleString('en-NG')}`, ['Top up Pairgate. Until then, data orders go to ClubKonnect (they still work, but cost you more).'], 'admin/money');
+  setState({ pgLowAlertAt: now() });
   return { checked: true, balance, low: true, alerted: true };
 }
 
@@ -107,6 +122,7 @@ export function startAlerts() {
   if (timer) return;
   const tick = () => {
     checkProviderBalance().catch(() => {});
+    checkPairgateBalance().catch(() => {});
     sendDailyReport().catch(err => console.error('[alerts]', err.message));
     dailyJobs().catch(err => console.error('[daily]', err.message));
     sendWinbacks().catch(err => console.error('[winback]', err.message));

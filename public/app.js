@@ -5473,8 +5473,9 @@ async function adminMoney(isStale) {
   const draw = (r, now) => {
     const short = now.providerBalance != null && now.providerBalance < now.owed.wallets;
     $('#mnBody').innerHTML = `
-      <div class="metrics">
+      <div class="metrics${now.pairgate ? ' m5' : ''}">
         <div class="card stat" style="--c:var(--brand)"><div class="st-lbl"><i class="fa-solid fa-plug"></i>${esc(now.provider === 'clubkonnect' ? 'ClubKonnect balance' : 'Provider balance')}</div><div class="st-val">${now.providerBalance != null ? fmt2(now.providerBalance) : '—'}</div></div>
+        ${now.pairgate ? `<div class="card stat" style="--c:#0EA5E9"><div class="st-lbl"><i class="fa-solid fa-code-branch"></i>Pairgate balance${now.pairgate.enabled ? '' : ' (off)'}</div><div class="st-val">${now.pairgate.balance != null ? fmt2(now.pairgate.balance) : '—'}</div>${now.pairgate.balance != null && now.pairgate.balance < 1000 && now.pairgate.enabled ? '<small style="color:var(--danger);font-size:.74rem">Low: data orders will use ClubKonnect</small>' : ''}</div>` : ''}
         <div class="card stat" style="--c:var(--success)"><div class="st-lbl"><i class="fa-solid fa-building-columns"></i>Paystack (on its way to your bank)</div><div class="st-val">${now.paystackBalance != null ? fmt2(now.paystackBalance) : '—'}</div></div>
         <div class="card stat" style="--c:var(--warn)"><div class="st-lbl"><i class="fa-solid fa-wallet"></i>Customers’ wallets (you owe)</div><div class="st-val">${fmt2(now.owed.wallets)}</div></div>
         <div class="card stat" style="--c:var(--accent)"><div class="st-lbl"><i class="fa-solid fa-coins"></i>Rewards not yet claimed</div><div class="st-val">${fmt2(now.owed.rewards)}</div></div>

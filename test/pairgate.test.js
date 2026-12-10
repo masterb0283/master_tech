@@ -197,3 +197,10 @@ test('admin sees which supplier delivered each order, with cost and profit (cust
   const rows = mine.transactions || mine.items || [];
   assert.ok(rows.length && rows.every(t => t.supplier === undefined && t.cost === undefined), 'not in the customer view');
 });
+
+test('Admin › Money shows the Pairgate balance next to ClubKonnect', async () => {
+  const m = (await owner('/admin/money')).data;
+  const now = m.now || m;
+  assert.equal(now.providerBalance, 5000);
+  assert.deepEqual(now.pairgate, { balance: 2500, error: null, enabled: true });
+});

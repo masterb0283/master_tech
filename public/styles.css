@@ -1514,3 +1514,6 @@ body.fab-away .wa-fab, body.fab-away .ai-fab{ transform:translateY(160%); opacit
 
 /* Bulk buy: saved phone groups */
 .bulk-groups{ display:flex; gap:.5rem; flex-wrap:wrap; margin-top:.6rem; }
+.metrics.m5{ grid-template-columns:repeat(5,minmax(0,1fr)); }
+@media(max-width:1200px){ .metrics.m5{ grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media(max-width:900px){ .metrics.m5{ grid-template-columns:1fr 1fr; } }
