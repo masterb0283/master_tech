@@ -8,7 +8,10 @@ export default defineRailway(() => {
     replicas: { "iad": 1 },
     // A new version only goes live once /api/health answers.
     deploy: {
-      startCommand: "npm start",
+      // Node directly, not `npm start`: on every redeploy Railway sends the old container SIGTERM.
+      // server.js then saves and exits 0, but npm reports "signal SIGTERM" as a failure, so the old
+      // deployment was marked CRASHED and an alert email went out each time.
+      startCommand: "node --disable-warning=ExperimentalWarning server.js",
       healthcheckPath: "/api/health",
       healthcheckTimeout: 120,
       // Restart policy is left to Railway's default: restart on failure, up to 10 times.
