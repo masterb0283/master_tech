@@ -67,40 +67,56 @@ async function status(referenceCode) {
   return { state: 'waiting', reason: `Pairgate: ${s || 'unknown'}` };
 }
 
+/** Places an order, then asks its status a few times. Same safety rules as described at the top. */
+async function placeAndWait(path, body) {
+  let r;
+  try {
+    r = await call('POST', path, body, { timeoutMs: 45_000 });
+  } catch (err) {
+    if (err instanceof ProviderError) throw err;
+    throw new ProviderError(`Pairgate didn’t answer (${err.message}).`, { definite: false }); // may have been placed
+  }
+  const d = r.body?.data;
+  if (r.http === 200 && r.body?.status === 'success' && d && d.status !== false && d.reference_code) {
+    const code = String(d.reference_code);
+    for (const wait of (process.env.PAIRGATE_POLL_MS || '3000,4000,6000,10000').split(',').map(Number)) {
+      await sleep(wait);
+      let s; try { s = await status(code); } catch { continue; }
+      if (s.state === 'done') return { providerRef: code, cost: s.cost ?? (Number(d.amount) || undefined) };
+      if (s.state === 'failed') throw new ProviderError(s.reason, { definite: true });
+    }
+    const e = new ProviderError('Pairgate is still processing this order.', { definite: false });
+    e.providerRef = code;
+    throw e;
+  }
+  const m = msgOf(r);
+  if (/duplicate/i.test(m)) throw new ProviderError(`Pairgate: ${m}`, { definite: false }); // may be this very order
+  if (r.http >= 400 && r.http < 500) throw new ProviderError(`Pairgate: ${m}`, { definite: true });
+  if (r.http === 200 && r.body?.status === 'error') throw new ProviderError(`Pairgate: ${m}`, { definite: true });
+  throw new ProviderError(`Pairgate: unexpected reply (${m}).`, { definite: false });
+}
+
 export default {
   name: 'pairgate',
+
+  // Pairgate's airtime discount for API users (pairgate.com/price/airtime-rechargecards, Dec 2026): used to record
+  // what an airtime order really cost when Pairgate's reply doesn't say.
+  airtimeCashback: { MTN: 0.02, Glo: 0.04, Airtel: 0.02, '9mobile': 0.04 },
+  minAirtime: 50,
 
   /** Buys a data plan. plan.pgPlanId is Pairgate's plan_id (matched by syncPairgate). */
   async buyData({ network, phone, plan, ref }) {
     if (!plan.pgPlanId || !PG_NETWORKS[network]) throw new ProviderError(`No Pairgate plan for ${network} ${plan.size}.`, { definite: true });
-    let r;
-    try {
-      r = await call('POST', '/data/purchase', { provider_id: PG_NETWORKS[network], plan_id: String(plan.pgPlanId), recipient: phone, reference: ref }, { timeoutMs: 45_000 });
-    } catch (err) {
-      if (err instanceof ProviderError) throw err;
-      throw new ProviderError(`Pairgate didn’t answer (${err.message}).`, { definite: false }); // may have been placed
-    }
-    const d = r.body?.data;
-    if (r.http === 200 && r.body?.status === 'success' && d && d.status !== false && d.reference_code) {
-      const code = String(d.reference_code);
-      // Placed. Ask how it went a few times; if still processing, leave it pending for the background checker.
-      for (const wait of (process.env.PAIRGATE_POLL_MS || '3000,4000,6000,10000').split(',').map(Number)) {
-        await sleep(wait);
-        let s; try { s = await status(code); } catch { continue; }
-        if (s.state === 'done') return { providerRef: code, cost: s.cost ?? (Number(d.amount) || undefined) };
-        if (s.state === 'failed') throw new ProviderError(s.reason, { definite: true });
-      }
-      const e = new ProviderError('Pairgate is still processing this order.', { definite: false });
-      e.providerRef = code;
-      throw e;
-    }
-    const m = msgOf(r);
-    // A reused reference may mean this very order was already placed: never treat it as a clean refusal.
-    if (/duplicate/i.test(m)) throw new ProviderError(`Pairgate: ${m}`, { definite: false });
-    // Pairgate answered with a clear refusal (4xx, or its {"code":201,"status":"error"} format): nothing was bought.
-    if (r.http >= 400 && r.http < 500) throw new ProviderError(`Pairgate: ${m}`, { definite: true });
-    if (r.http === 200 && r.body?.status === 'error') throw new ProviderError(`Pairgate: ${m}`, { definite: true });
-    throw new ProviderError(`Pairgate: unexpected reply (${m}).`, { definite: false }); // 5xx or unreadable: unknown
+    return placeAndWait('/data/purchase', { provider_id: PG_NETWORKS[network], plan_id: String(plan.pgPlanId), recipient: phone, reference: ref });
+  },
+
+  /** Airtime (from ₦50). */
+  async buyAirtime({ network, phone, amount, ref }) {
+    if (!PG_NETWORKS[network]) throw new ProviderError(`Pairgate doesn't sell ${network} airtime.`, { definite: true });
+    const r = await placeAndWait('/airtime/purchase', { provider_id: PG_NETWORKS[network], amount: Number(amount), recipient: phone, reference: ref });
+    // Pairgate may report the face value as "amount": record the discounted cost unless it reported less.
+    const fair = Math.round(Number(amount) * (1 - (this.airtimeCashback[network] || 0)) * 100) / 100;
+    return { providerRef: r.providerRef, cost: r.cost && r.cost < Number(amount) ? r.cost : fair };
   },
 
   /** Status of an order Pairgate handled, by Pairgate's reference_code. */

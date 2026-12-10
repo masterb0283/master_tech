@@ -13,6 +13,8 @@ const base = providers[config.provider];
 if (!base) throw new Error(`Unknown VTU_PROVIDER "${config.provider}". Available: ${Object.keys(providers).join(', ')}`);
 
 /** Pairgate handles data for this network right now (switched on, has a key, network chosen). */
+/** Pairgate sells the small airtime top-ups (switched on and has a key). */
+export const pairgateAirtime = () => config.pairgate.enabled && pairgateReady();
 export const pairgateFor = network => config.pairgate.enabled && pairgateReady() && config.pairgate.networks.includes(network);
 const remember = (ref, who, providerRef) => run(
   `INSERT INTO provider_orders (ref, provider, provider_ref, created_at) VALUES (?,?,?,?)
@@ -43,6 +45,18 @@ const routes = {
     return base.buyData.call(this, args);
   } },
 
+  // Small airtime (below the main provider's minimum, e.g. ClubKonnect's ₦100) goes to Pairgate, which sells from ₦50.
+  // ₦100 and up stays on the main provider: its airtime discount is bigger. No backup here: the main provider
+  // can't sell such small amounts, so a Pairgate refusal is a normal failed order (refunded).
+  buyAirtime: { enumerable: true, value: async function buyAirtime(args) {
+    const { amount, ref } = args;
+    if (pairgateAirtime() && Number(amount) < (base.minAirtime || 0)) {
+      try { const r = await pairgate.buyAirtime(args); remember(ref, 'pairgate', r.providerRef); return r; }
+      catch (err) { remember(ref, 'pairgate', err?.providerRef); throw err; }
+    }
+    return base.buyAirtime.call(this, args);
+  } },
+
   checkOrder: { enumerable: true, value: async function checkOrder(ref) {
     const row = get('SELECT provider, provider_ref FROM provider_orders WHERE ref = ?', ref);
     if (row?.provider === 'pairgate') {
@@ -56,6 +70,8 @@ const routes = {
 };
 // Only wrap what the main provider has (the mock provider, for example, has no order check).
 for (const k of Object.keys(routes)) if (typeof base[k] !== 'function') delete routes[k];
+// The lowest airtime customers can buy: Pairgate's ₦50 while it is on, else the main provider's own minimum.
+routes.minAirtime = { enumerable: true, get: () => (pairgateAirtime() && typeof base.buyAirtime === 'function' ? Math.min(base.minAirtime || 50, pairgate.minAirtime) : base.minAirtime) };
 const provider = Object.create(base, routes);
 
 export default provider;

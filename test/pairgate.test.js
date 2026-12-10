@@ -48,7 +48,7 @@ globalThis.fetch = async (url, opts = {}) => {
     pgCalls.push({ path: u.pathname, q: Object.fromEntries(u.searchParams), body });
     if (u.pathname === '/api/v1/wallet/balance') return json({ code: 200, status: 'success', data: { balance: 2500, currency: 'NGN' } });
     if (u.pathname === '/api/v1/data-plans') return json({ code: 200, status: 'success', data: { MTN: PG_PLANS[u.searchParams.get('plan_type')] || [] } });
-    if (u.pathname === '/api/v1/data/purchase') {
+    if (u.pathname === '/api/v1/data/purchase' || u.pathname === '/api/v1/airtime/purchase') {
       if (pgMode === 'down') throw new TypeError('fetch failed');
       if (pgMode === 'busy-once') { pgMode = 'ok'; return json({ code: 429, status: 'error', message: 'Please wait 0 seconds before retrying.' }, 429); }
       if (pgMode === 'refuse') return json({ code: 422, status: 'error', message: 'Insufficient balance' }, 422);
@@ -203,4 +203,26 @@ test('Admin › Money shows the Pairgate balance next to ClubKonnect', async () 
   const now = m.now || m;
   assert.equal(now.providerBalance, 5000);
   assert.deepEqual(now.pairgate, { balance: 2500, error: null, enabled: true });
+});
+
+test('airtime: ₦50–₦99 goes to Pairgate (ClubKonnect’s minimum is ₦100); ₦100 and up stays on ClubKonnect', async () => {
+  pgMode = 'ok';
+  assert.equal((await owner('/bootstrap')).data.config.airtimeMin, 50, 'customers can now buy from ₦50');
+  const ck0 = ckCalls.filter(c => c.ep === 'APIAirtimeV1.asp').length;
+  const small = await owner('/purchase', { method: 'POST', body: { pin: '2580', service: 'airtime', network: 'MTN', phone: '08031112222', amount: '50' } });
+  assert.equal(small.status, 200, JSON.stringify(small.data));
+  const call = pgCalls.findLast(c => c.path === '/api/v1/airtime/purchase');
+  assert.deepEqual(call.body, { provider_id: 'mtn', amount: 50, recipient: '08031112222', reference: small.data.transaction.ref });
+  const t = get('SELECT status, cost_kobo FROM transactions WHERE ref = ?', small.data.transaction.ref);
+  assert.deepEqual([t.status, t.cost_kobo], ['success', 4900], '₦50 less Pairgate’s 2% = ₦49');
+  const big = await owner('/purchase', { method: 'POST', body: { pin: '2580', service: 'airtime', network: 'MTN', phone: '08031112222', amount: '100' } });
+  assert.equal(big.status, 200);
+  assert.equal(ckCalls.filter(c => c.ep === 'APIAirtimeV1.asp').length, ck0 + 1, '₦100 went to ClubKonnect');
+  assert.equal(pgCalls.filter(c => c.path === '/api/v1/airtime/purchase').length, 1);
+});
+
+test('airtime below ₦50 is still refused', async () => {
+  const r = await owner('/purchase', { method: 'POST', body: { pin: '2580', service: 'airtime', network: 'MTN', phone: '08031112222', amount: '40' } });
+  assert.equal(r.status, 400);
+  assert.match(r.data.error, /₦50/);
 });
