@@ -1509,5 +1509,5 @@ body.fab-away .wa-fab, body.fab-away .ai-fab{ transform:translateY(160%); opacit
 .agent-ticker .at-go{ flex:none; display:inline-flex; align-items:center; gap:.35rem; padding:.35rem .8rem; border-radius:999px; background:var(--brand); color:#fff; font-size:.78rem; font-weight:800; }
 .agent-ticker:hover .at-track, .agent-ticker:focus-visible .at-track{ animation-play-state:paused; }
 @keyframes at-move{ from{ transform:translateX(0); } to{ transform:translateX(-50%); } }
-@media (prefers-reduced-motion: reduce){ .agent-ticker .at-track{ animation:none; } }
+@media (prefers-reduced-motion: reduce){ .agent-ticker .at-track{ animation-duration:60s; } } /* slower, but still moving: the owner wants it to move */
 @media (max-width:600px){ .agent-ticker .at-btxt{ display:none; } .agent-ticker .at-badge{ padding:.35rem .5rem; } .agent-ticker .at-go{ font-size:.74rem; padding:.35rem .7rem; } .agent-ticker .at-track{ animation-duration:24s; } }

@@ -444,6 +444,8 @@ const I18N_ROWS = {
   'Try again': ['Try again', 'Gbìyànjú lẹ́ẹ̀kan sí i', 'Sake gwadawa', 'Nwaa ọzọ'],
   'Become an agent and buy cheaper': ['Become agent make you dey buy cheaper', 'Di aṣojú kí o máa rà ní owó pọ́ọ́kú', 'Zama wakili ka riƙa saye da araha', 'Bụrụ onye nnọchi ka ị na-azụ ọnụ ala'],
   'Resell to your customers and keep the profit': ['Sell am to your customers, keep the gain', 'Tà á fún àwọn oníbàárà rẹ kí o jẹ èrè', 'Sayar wa abokan cinikinka ka ci riba', 'Ree ndị ahịa gị ma debe uru ya'],
+  'You are an agent: you buy at agent prices': ['You be agent: you dey buy for agent price', 'Aṣojú ni ọ́: o ń rà ní iye aṣojú', 'Kai wakili ne: kana saye a farashin wakili', 'Ị bụ onye nnọchi: ị na-azụ n’ọnụ ahịa nnọchi'],
+  'Share your price list from My Business': ['Share your price list from My Business', 'Pín àtòjọ iye rẹ láti My Business', 'Raba jerin farashinka daga My Business', 'Kekọrịta ndepụta ọnụ ahịa gị site na My Business'],
   'Free upgrade': ['Upgrade na free', 'Ìgbéga ọ̀fẹ́', 'Haɓakawa kyauta', 'Nkwalite n’efu'],
   'Upgrade': ['Upgrade', 'Gbéga', 'Haɓaka', 'Kwalite'],
   'Follow us': ['Follow us', 'Tẹ̀lé wa', 'Bi mu', 'Soro anyị'],
@@ -1990,19 +1992,21 @@ let dashQuiet = false; // set by the refresh button: reload the dashboard withou
 /** Moving "Become an agent" strip on the dashboard, for customers who aren't agents yet. */
 function agentTicker() {
   const a = CFG.rewards?.enabled && CFG.rewards.agent;
-  if (!a?.enabled || me.tier === 'agent') return '';
-  const items = [
-    'Become an agent and buy cheaper',
+  if (!a?.enabled) return '';
+  const isAgent = me.tier === 'agent';
+  const perks = [
     ...Object.entries(a.discounts || {}).filter(([, v]) => v > 0).map(([k, v]) => `${SVC_NAMES[k] || k}: ${pctTxt(v)} off`),
     ...(a.waiveElectricityFee ? ['Electricity: no service fee'] : []),
-    'Resell to your customers and keep the profit',
-    a.fee ? `One-off ${fmt(a.fee)} upgrade` : 'Free upgrade',
   ];
+  // Agents see their own perks and where to share prices; everyone else is invited to upgrade.
+  const items = isAgent
+    ? ['You are an agent: you buy at agent prices', ...perks, 'Share your price list from My Business', 'Resell to your customers and keep the profit']
+    : ['Become an agent and buy cheaper', ...perks, 'Resell to your customers and keep the profit', a.fee ? `One-off ${fmt(a.fee)} upgrade` : 'Free upgrade'];
   const run = items.map(t => `<span class="at-item"><i class="fa-solid fa-star"></i>${esc(t)}</span>`).join('');
-  return `<button type="button" class="agent-ticker" data-go="app/earn" aria-label="Become an agent: ${esc(items.join('. '))}">
+  return `<button type="button" class="agent-ticker" data-go="${isAgent ? 'app/business' : 'app/earn'}" aria-label="${esc(items.join('. '))}">
     <span class="at-badge"><i class="fa-solid fa-crown"></i><span class="at-btxt">Agent</span></span>
     <span class="at-view" aria-hidden="true"><span class="at-track">${run}${run}</span></span>
-    <span class="at-go">Upgrade <i class="fa-solid fa-arrow-right"></i></span>
+    <span class="at-go">${isAgent ? 'My Business' : 'Upgrade'} <i class="fa-solid fa-arrow-right"></i></span>
   </button>`;
 }
 
