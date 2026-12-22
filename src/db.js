@@ -202,6 +202,11 @@ addColumn('plans', 'pg_name', 'TEXT');
 addColumn('plans', 'ck_cost_kobo', 'INTEGER'); // ClubKonnect's cost for a Pairgate plan (the backup), so a fallback never sells at a loss
 addColumn('plans', 'price_manual', 'INTEGER'); // 1 = the admin set this price; the Pairgate sync keeps it (only raising it if it would lose money)
 addColumn('plans', 'hidden_by_pg', 'INTEGER'); // 1 = hidden because Pairgate sells this network's data (shown again if Pairgate is switched off)
+// Third supplier (Husmodata): its matching plan, network id and cost (set by the Husmodata sync).
+addColumn('plans', 'hm_plan_id', 'TEXT');
+addColumn('plans', 'hm_network', 'INTEGER');
+addColumn('plans', 'hm_cost_kobo', 'INTEGER');
+addColumn('plans', 'hm_name', 'TEXT');
 // Which supplier handled each order (so a pending order is checked with the right one).
 db.exec(`CREATE TABLE IF NOT EXISTS provider_orders (
   ref          TEXT PRIMARY KEY,

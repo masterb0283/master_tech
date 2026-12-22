@@ -6704,17 +6704,18 @@ async function pairgateCard() {
       <div><small>Pairgate balance</small><strong class="mono">${p.balance != null ? fmt2(p.balance) : '—'}</strong>${p.balanceError ? `<span class="faint">${esc(p.balanceError)}</span>` : p.balance != null && p.balance < 1000 ? '<span style="color:var(--danger)">Low: orders fall back to ClubKonnect</span>' : ''}</div>
       <div><small>Last plan match</small><strong>${ls ? esc(timeAgo(ls.at)) : 'Never'}</strong></div>
       <div><small>Plans on sale</small><strong>${n}</strong></div>
-      <div><small>Backup</small><strong>ClubKonnect</strong></div>
+      <div><small>Backup</small><strong>${p.husmodata?.enabled ? 'Husmodata + ClubKonnect' : 'ClubKonnect'}</strong></div>
     </div>
-    ${n ? `<div class="table-wrap" style="max-height:320px;overflow:auto"><table class="table"><thead><tr><th>Plan</th><th>You sell</th><th>Pairgate cost</th><th>Profit</th><th>ClubKonnect (backup)</th></tr></thead><tbody>
-      ${p.plans.map(x => `<tr><td>${esc(x.network)} ${esc(x.pgName || x.size)} <span class="faint">${esc(x.type)} · ${esc(x.validity)}</span></td><td class="mono">${fmt2(x.price)}</td><td class="mono">${fmt2(x.pgCost)}</td><td class="mono" style="color:var(--success)">${fmt2(x.price - x.pgCost)}</td><td class="mono">${x.ckCost != null ? fmt2(x.ckCost) : '—'}</td></tr>`).join('')}
+    ${p.husmodata ? `<p class="faint" style="font-size:.82rem;margin:.2rem 0 .6rem"><i class="fa-solid fa-bolt" style="color:var(--brand)"></i> Husmodata: ${p.husmodata.enabled ? `on — each order goes to the cheaper of Husmodata and Pairgate${p.husmodata.lastSync?.offers ? ` (${p.husmodata.lastSync.cheaper} plans cheaper on Husmodata, ${p.husmodata.lastSync.added} Husmodata-only added)` : ''}` : 'off (set HUSMODATA_ENABLED=true on the server to use it)'}</p>` : ''}
+    ${n ? `<div class="table-wrap" style="max-height:320px;overflow:auto"><table class="table"><thead><tr><th>Plan</th><th>You sell</th><th>Pairgate cost</th>${p.husmodata ? '<th>Husmodata cost</th>' : ''}<th>Profit</th><th>ClubKonnect (backup)</th></tr></thead><tbody>
+      ${p.plans.map(x => `<tr><td>${esc(x.network)} ${esc(x.pgName || x.size)} <span class="faint">${esc(x.type)} · ${esc(x.validity)}</span></td><td class="mono">${fmt2(x.price)}</td><td class="mono">${x.pgCost != null ? fmt2(x.pgCost) : '—'}</td>${p.husmodata ? `<td class="mono"${x.hmCost != null && x.hmCost < (x.pgCost ?? Infinity) ? ' style="color:var(--success);font-weight:600"' : ''}>${x.hmCost != null ? fmt2(x.hmCost) : '—'}</td>` : ''}<td class="mono" style="color:var(--success)">${fmt2(x.price - x.cost)}</td><td class="mono">${x.ckCost != null ? fmt2(x.ckCost) : '—'}</td></tr>`).join('')}
     </tbody></table></div>` : ''}
     <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.9rem"><button class="btn btn-primary" id="pgSync"><i class="fa-solid fa-rotate"></i> Load prices from Pairgate</button></div>
     <p class="faint" style="font-size:.8rem;margin-top:.6rem">Every Pairgate data plan is put on sale at Pairgate’s cost plus your markup (at least ₦${esc(String(p.minProfit ?? 10))} profit). Prices you set yourself are kept unless they would lose money. ClubKonnect plans Pairgate doesn’t sell are hidden; when ClubKonnect sells the same plan, it delivers if Pairgate refuses an order, but only without a loss. Runs by itself every morning.</p>
   </div>`;
   $('#pgSync')?.addEventListener('click', async e => {
     setBusy(e.currentTarget, true, 'Loading from Pairgate…');
-    try { const r = await api('/admin/pairgate/sync', { method: 'POST', body: {} }); toast(`${r.summary.plans} Pairgate plans on sale (${r.summary.added} new, ${r.summary.repriced} re-priced, ${r.summary.hidden} ClubKonnect plans hidden).`); pairgateCard(); }
+    try { const r = await api('/admin/pairgate/sync', { method: 'POST', body: {} }); toast(`${r.summary.plans} Pairgate plans on sale (${r.summary.added} new, ${r.summary.repriced} re-priced, ${r.summary.hidden} ClubKonnect plans hidden)${r.summary.husmodata?.offers ? `; Husmodata cheaper on ${r.summary.husmodata.cheaper}, ${r.summary.husmodata.added} added` : ''}.`); pairgateCard(); }
     catch (err) { setBusy(e.currentTarget, false); toast(err.message, 'error'); }
   });
 }

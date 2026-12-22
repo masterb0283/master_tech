@@ -11,7 +11,7 @@ import pairgate, { pairgateReady } from './providers/pairgate.js';
 import { toNaira } from './util.js';
 import { bigisubReady, bigisubBalance } from './providers/bigisub.js';
 import { peyflexReady, peyflexBalance } from './providers/peyflex.js';
-import { husmodataReady, husmodataBalance } from './providers/husmodata.js';
+import { husmodataReady, husmodataOn, husmodataBalance } from './providers/husmodata.js';
 import { smsVia, smsBalance } from './sms.js';
 
 /** Every other supplier with a key on the server: name, what it's used for, and its live balance (₦). */
@@ -20,7 +20,7 @@ async function otherSuppliers() {
     bigisubReady() && ['Bigisub', 'Social Boost' + (smsVia() === 'bigisub' ? ' · Bulk SMS' : ''), bigisubBalance],
     peyflexReady() && ['Peyflex', 'Virtual numbers', peyflexBalance],
     smsVia() === 'bulksmsnigeria' && ['BulkSMSNigeria', 'Bulk SMS', smsBalance],
-    husmodataReady() && ['Husmodata', 'Not used for orders yet', husmodataBalance],
+    husmodataReady() && ['Husmodata', husmodataOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (HUSMODATA_ENABLED)', husmodataBalance],
   ].filter(Boolean);
   return Promise.all(list.map(async ([name, use, fn]) => {
     try { return { name, use, balance: await fn(), error: null }; } catch (err) { return { name, use, balance: null, error: String(err.message || err).slice(0, 160) }; }

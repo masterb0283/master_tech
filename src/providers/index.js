@@ -6,6 +6,8 @@ import pairgate, { pairgateReady } from './pairgate.js';
 import { get, run } from '../db.js';
 import { now } from '../util.js';
 import { tgAlert } from '../telegram.js';
+import { ProviderError } from '../util.js';
+import { husmodataOn, husmodataBuyData, husmodataStatus } from './husmodata.js';
 
 const providers = { mock, template, clubkonnect };
 
@@ -21,34 +23,51 @@ const remember = (ref, who, providerRef) => run(
    ON CONFLICT(ref) DO UPDATE SET provider = excluded.provider, provider_ref = COALESCE(excluded.provider_ref, provider_orders.provider_ref)`,
   ref, who, providerRef ? String(providerRef) : null, now());
 
-// The main provider, with data orders for Pairgate's networks sent to Pairgate (ClubKonnect is the backup).
+// The main provider, with data orders sent to the cheapest linked supplier first (Husmodata or Pairgate), the other one
+// and then ClubKonnect as backups — a backup only when it costs no more than the customer paid.
 // Object.create keeps the main provider's methods and `this` (e.g. ClubKonnect's airtimeCashback) unchanged.
 const routes = {
   buyData: { enumerable: true, writable: true, configurable: true, value: async function buyData(args) {
     const { network, plan, ref } = args;
-    if (pairgateFor(network) && plan.pgPlanId) {
+    // The suppliers that sell this plan, cheapest first. Husmodata wins a tie (it's usually the cheaper one).
+    const paid = plan.paidKobo;
+    const chain = [];
+    if (husmodataOn() && plan.hmPlanId && plan.hmNetwork) chain.push({ who: 'husmodata', name: 'Husmodata', cost: plan.hmCostKobo ?? null, buy: () => husmodataBuyData(args) });
+    if (pairgateFor(network) && plan.pgPlanId) chain.push({ who: 'pairgate', name: 'Pairgate', cost: plan.pgCostKobo ?? null, buy: () => pairgate.buyData(args) });
+    chain.sort((a, b) => (a.cost ?? 1e12) - (b.cost ?? 1e12) || (a.who === 'husmodata' ? -1 : 1));
+    let lastErr = null, lastWho = null;
+    for (const [i, s] of chain.entries()) {
+      // A backup is used only if it costs no more than the customer paid (never sell at a loss).
+      if (i > 0 && (s.cost == null || paid == null || s.cost > paid)) {
+        console.warn(`[data] ${ref}: not sent to ${s.name}: it costs ₦${(s.cost ?? 0) / 100} there, the customer paid ₦${(paid ?? 0) / 100}.`);
+        continue;
+      }
       try {
-        const r = await pairgate.buyData(args);
-        remember(ref, 'pairgate', r.providerRef);
+        const r = await s.buy();
+        remember(ref, s.who, r.providerRef);
+        if (i > 0) tgAlert('failedOrders', `↪️ ${lastWho.name} refused a data order; ${s.name} delivered it instead`, [`${network} ${plan.size} · Ref ${ref}`, String(lastErr?.message).slice(0, 160)], 'admin/plans');
         return r;
       } catch (err) {
         if (err?.definite !== true) {
-          // Unknown outcome: Pairgate may deliver it. Never send the same order to ClubKonnect too.
-          remember(ref, 'pairgate', err?.providerRef);
+          // Unknown outcome: this supplier may still deliver it. Never send the same order anywhere else.
+          remember(ref, s.who, err?.providerRef);
           throw err;
         }
-        // Pairgate clearly refused (low balance, plan gone, busy…): nothing was bought there, so use the backup, but
-        // only if ClubKonnect sells the same plan for no more than the customer paid. Otherwise it's a failed order (refunded).
-        const ckCost = plan.ckCostKobo, paid = plan.paidKobo;
-        if (!plan.code || (ckCost != null && paid != null && ckCost > paid)) {
-          remember(ref, 'pairgate', err?.providerRef);
-          if (plan.code) console.warn(`[pairgate] ${ref} refused (${err.message}); not sent to ${base.name}: it costs ₦${ckCost / 100} there, the customer paid ₦${paid / 100}.`);
-          throw err;
-        }
-        console.warn(`[pairgate] ${ref} refused (${err.message}); sending it to ${base.name} instead.`);
-        tgAlert('failedOrders', `↪️ Pairgate refused a data order; ${base.name} delivered it instead`, [`${network} ${plan.size} · Ref ${ref}`, String(err.message).slice(0, 160)], 'admin/plans');
+        console.warn(`[${s.who}] ${ref} refused (${err.message}).`);
+        lastErr = err; lastWho = s;
       }
     }
+    if (!chain.length) return base.buyData.call(this, args);
+    // Every linked supplier clearly refused: nothing was bought anywhere, so try the main provider (ClubKonnect), but
+    // only if it sells the same plan for no more than the customer paid. Otherwise it's a failed order (refunded).
+    const ckCost = plan.ckCostKobo;
+    if (!lastErr || !plan.code || (ckCost != null && paid != null && ckCost > paid)) {
+      remember(ref, (lastWho || chain[0]).who, lastErr?.providerRef);
+      if (plan.code && lastErr) console.warn(`[data] ${ref} not sent to ${base.name}: it costs ₦${ckCost / 100} there, the customer paid ₦${paid / 100}.`);
+      throw lastErr || new ProviderError('No supplier can deliver this plan for the price paid. You were not charged.', { definite: true });
+    }
+    console.warn(`[data] ${ref} refused by ${lastWho.name} (${lastErr.message}); sending it to ${base.name} instead.`);
+    tgAlert('failedOrders', `↪️ ${lastWho.name} refused a data order; ${base.name} delivered it instead`, [`${network} ${plan.size} · Ref ${ref}`, String(lastErr.message).slice(0, 160)], 'admin/plans');
     return base.buyData.call(this, args);
   } },
 
@@ -72,6 +91,10 @@ const routes = {
       if (!row.provider_ref) return { state: 'waiting', reason: 'Pairgate order without a reference: check it on Pairgate' };
       const r = await pairgate.checkOrder(row.provider_ref);
       return r.state === 'notfound' ? { state: 'waiting', reason: r.reason } : r; // Pairgate gave us this reference, so "not found" is not proof of failure
+    }
+    if (row?.provider === 'husmodata') {
+      if (!row.provider_ref) return { state: 'waiting', reason: 'Husmodata order without a reference: check it on Husmodata' };
+      return husmodataStatus(row.provider_ref);
     }
     return base.checkOrder.call(this, ref);
   } },

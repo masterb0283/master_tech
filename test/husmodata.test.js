@@ -1,0 +1,253 @@
+// Husmodata as the third data supplier: matched to Pairgate's plans, the cheaper supplier tried first, backups only
+// without a loss, unknown outcomes never sent twice. Husmodata, Pairgate and ClubKonnect are all faked.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-hm-'));
+Object.assign(process.env, {
+  DB_FILE: path.join(tmp, 'hm.db'), DEMO_MODE: 'true', ADMIN_EMAIL: 'owner@hm.test', BACKUP_KEEP: '0',
+  REQUIRE_EMAIL_VERIFICATION: 'true', MAIL_PROVIDER: 'console', BREVO_API_KEY: '', RESEND_API_KEY: '', WELCOME_BONUS: '0',
+  VTU_PROVIDER: 'clubkonnect', CLUBKONNECT_USER_ID: 'CKTEST1', CLUBKONNECT_API_KEY: 'test-ck-key', CLUBKONNECT_POLL_MS: '5,5,5',
+  PAIRGATE_API_KEY: 'PGTEST-key', PAIRGATE_ENABLED: 'true', PAIRGATE_NETWORKS: 'MTN', PAIRGATE_MIN_GAP_MS: '0', PAIRGATE_SYNC_GAP_MS: '0', PAIRGATE_POLL_MS: '5,5,5',
+  HUSMODATA_API_KEY: 'HMTEST-key', HUSMODATA_ENABLED: 'true', HUSMODATA_POLL_MS: '5,5,5',
+  GEMINI_API_KEY: '', GROQ_API_KEY: '', ANTHROPIC_API_KEY: '', TELEGRAM_BOT_TOKEN: '',
+});
+const realLog = console.log, realErr = console.error, realWarn = console.warn;
+console.log = (...a) => { if (!String(a[0]).includes('[mail]')) realLog(...a); };
+console.error = (...a) => { if (!/^\[(purchase|pending)\]/.test(String(a[0]))) realErr(...a); };
+console.warn = (...a) => { if (!/^\[(pairgate|husmodata|data)\]/.test(String(a[0]))) realWarn(...a); };
+
+/* ---------- Fakes ---------- */
+const realFetch = globalThis.fetch;
+const ckCalls = [], pgCalls = [], hmCalls = [];
+const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } });
+const CK_PLANS = { MOBILE_NETWORK: { MTN: [{ ID: '01', PRODUCT: [
+  { PRODUCT_CODE: '10', PRODUCT_ID: '1000.00', PRODUCT_NAME: '1GB - Monthly (SME Data)', PRODUCT_AMOUNT: '563.00', DATA_TYPE: 'SME' },
+] }] } };
+const PG_PLANS = { SME: [{ plan_id: '15', name: '1GB (SME)', price: 415, duration: 30 }], CG: [{ plan_id: '99', name: '2GB (CG)', price: 800, duration: 30 }], GIFTING: [], AWOOF: [] };
+const hmPlan = (id, type, size, days, amount) => ({ id: id + 1000, dataplan_id: String(id), network: 1, plan_type: type, plan_network: 'MTN', month_validate: `--- ${days}`, plan: size, plan_amount: amount });
+const HM_PLANS = {
+  MTN_PLAN: [
+    hmPlan(201, 'SME', '1.0GB', '30 days', '380.0'),             // cheaper than Pairgate's ₦415 → orders go here
+    hmPlan(204, 'SME2', '1.0GB', '30 days', '395.0'),            // same plan, dearer → ignored
+    hmPlan(202, 'CORPORATE GIFTING', '2.0GB', '30 days', '900.0'), // dearer than Pairgate's ₦800 → Pairgate first
+    hmPlan(203, 'AWOOF GIFTING', '500.0MB', '1 days', '100.0'),   // Pairgate doesn't sell it → added
+  ],
+  GLO_PLAN: [{ ...hmPlan(301, 'GIFTING', '1.0GB', '30 days', '200.0'), network: 2 }], // Glo isn't on Pairgate here → ignored
+};
+let hmMode = 'ok'; // ok | refuse | down | processing
+const hmStatus = new Map();
+let seq = 0;
+async function hmFetch(url, opts = {}) {
+  const u = new URL(String(url));
+  assert.equal(u.hostname, 'husmodata.com');
+  assert.equal(opts.headers.Authorization, 'Token HMTEST-key');
+  const body = opts.body ? JSON.parse(opts.body) : null;
+  hmCalls.push({ method: opts.method, path: u.pathname, body });
+  if (u.pathname === '/api/user/') return json({ user: { wallet_balance: 4321, user_type: 'API' }, Dataplans: HM_PLANS });
+  if (opts.method === 'POST' && u.pathname === '/api/data/') {
+    if (hmMode === 'down') throw new TypeError('fetch failed');
+    if (hmMode === 'refuse') return json({ error: ['Insufficient balance'] }, 400);
+    const id = 5000 + (++seq);
+    hmStatus.set(String(id), hmMode === 'processing' ? 'processing' : 'successful');
+    return json({ id, network: body.network, mobile_number: body.mobile_number, plan: body.plan, Status: hmStatus.get(String(id)), plan_amount: '380.0', Ported_number: true });
+  }
+  const m = /^\/api\/data\/(\d+)$/.exec(u.pathname);
+  if (m) return hmStatus.has(m[1]) ? json({ id: Number(m[1]), Status: hmStatus.get(m[1]), plan_amount: '380.0' }) : json({ detail: 'Not found.' }, 404);
+  return json({ detail: 'unknown' }, 404);
+}
+globalThis.fetch = async (url, opts = {}) => {
+  const u = new URL(String(url));
+  if (u.hostname === 'husmodata.com') throw new Error('Husmodata must be reached only through its replaceable fetch');
+  if (u.hostname === 'www.nellobytesystems.com') {
+    const p = Object.fromEntries(u.searchParams), ep = u.pathname.slice(1);
+    ckCalls.push({ ep, p });
+    if (ep === 'APIDatabundlePlansV2.asp') return json(CK_PLANS);
+    if (ep === 'APICableTVPackagesV2.asp') return json({ TV_ID: {} });
+    if (/Packages|Discount|Companies/.test(ep)) return json({});
+    if (ep === 'APIWalletBalanceV1.asp') return json({ balance: '5000' });
+    if (ep === 'APIQueryV1.asp') return json({ status: 'INVALID_REQUESTID' });
+    return json({ orderid: 'CK' + p.RequestID, statuscode: '200', status: 'ORDER_COMPLETED', amountcharged: '563' });
+  }
+  if (u.hostname === 'pairgate.com') {
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    pgCalls.push({ path: u.pathname, body });
+    if (u.pathname === '/api/v1/wallet/balance') return json({ code: 200, status: 'success', data: { balance: 2500, currency: 'NGN' } });
+    if (u.pathname === '/api/v1/data-plans') return json({ code: 200, status: 'success', data: { MTN: PG_PLANS[u.searchParams.get('plan_type')] || [] } });
+    if (u.pathname === '/api/v1/data/purchase') return json({ code: 200, status: 'success', data: { status: true, reference_code: 'TRXHM' + (++seq), amount: 415 } });
+    if (u.pathname === '/api/v1/transaction/status') return json({ code: 200, status: 'success', data: { status: 'successful', amount: 415 } });
+  }
+  return realFetch(url, opts);
+};
+
+const { setHusmodataFetch } = await import('../src/providers/husmodata.js');
+setHusmodataFetch(hmFetch);
+const { app } = await import('../server.js');
+const { checkPendingOrders } = await import('../src/pending.js');
+const { get } = await import('../src/db.js');
+const { default: config } = await import('../src/config.js');
+
+let server, base;
+after(() => { server.close(); setHusmodataFetch(null); globalThis.fetch = realFetch; console.log = realLog; console.error = realErr; console.warn = realWarn; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows */ } });
+
+function client() {
+  let cookie = '';
+  return async (pth, { method = 'GET', body } = {}) => {
+    const res = await realFetch(base + pth, {
+      method,
+      headers: { 'X-MT-Client': 'web', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const set = res.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    let data = null; try { data = await res.json(); } catch { /* empty */ }
+    return { status: res.status, data };
+  };
+}
+const owner = client();
+let monthly;
+const plan = id => get('SELECT * FROM plans WHERE id = ?', id);
+const byHm = id => get('SELECT * FROM plans WHERE hm_plan_id = ?', id);
+const sync = async () => (await owner('/admin/pairgate/sync', { method: 'POST', body: {} })).data.summary;
+const buy = planId => owner('/purchase', { method: 'POST', body: { pin: '2580', service: 'data', planId, phone: '08031112222' } });
+const hmBuys = () => hmCalls.filter(c => c.method === 'POST').length;
+const pgBuys = () => pgCalls.filter(c => c.path === '/api/v1/data/purchase').length;
+const ckBuys = () => ckCalls.filter(c => c.ep === 'APIDatabundleV1.asp').length;
+const wallet = () => get("SELECT wallet_kobo FROM users WHERE email = 'owner@hm.test'").wallet_kobo;
+const via = ref => get('SELECT provider, provider_ref FROM provider_orders WHERE ref = ?', ref);
+
+before(async () => {
+  await new Promise(r => { server = app.listen(0, () => { base = `http://127.0.0.1:${server.address().port}/api`; r(); }); });
+  const s = await owner('/auth/signup', { method: 'POST', body: { name: 'Shop Owner', email: 'owner@hm.test', phone: '08031234567', password: 'Secret123!', agree: true } });
+  const u = (await owner('/auth/verify', { method: 'POST', body: { code: s.data.verification.devCode } })).data.user;
+  await owner('/me/pin', { method: 'POST', body: { pin: '2580' } });
+  const a = await owner('/admin-auth/start', { method: 'POST', body: { password: 'Secret123!' } });
+  await owner('/admin-auth/confirm', { method: 'POST', body: { code: a.data.devCode } });
+  await owner(`/admin/users/${u.id}/wallet`, { method: 'POST', body: { direction: 'credit', amount: '20000', note: 'Test float' } });
+  await owner('/admin/provider/sync', { method: 'POST', body: { markupPercent: 5, minProfit: 10 } });
+  monthly = (await owner('/admin/plans')).data.plans.find(p => p.code === '10').id;
+});
+
+test('Husmodata is matched to Pairgate’s plans: the cheaper cost sets the price; Husmodata-only plans are added', async () => {
+  const s = await sync();
+  assert.deepEqual([s.husmodata.linked, s.husmodata.cheaper, s.husmodata.added], [2, 1, 1], JSON.stringify(s.husmodata));
+  const m = plan(monthly);
+  assert.deepEqual([m.pg_plan_id, m.hm_plan_id, m.hm_network, m.hm_cost_kobo, m.pg_cost_kobo, m.cost_kobo, m.price_kobo], ['15', '201', 1, 38000, 41500, 38000, 40000],
+    'the cheaper SME 1GB (₦380, not SME2 ₦395) is linked; ₦380 + 5% → ₦400');
+  const cg = byHm('202');
+  assert.deepEqual([cg.pg_plan_id, cg.cost_kobo, cg.price_kobo], ['99', 80000, 84000], 'Pairgate is cheaper here: its cost stays');
+  const aw = byHm('203');
+  assert.deepEqual([aw.network, aw.type, aw.size, aw.validity, aw.cost_kobo, aw.price_kobo, aw.active, aw.pg_plan_id, aw.provider_code], ['MTN', 'Awoof', '500MB', '1 day', 10000, 11000, 1, null, null]);
+  assert.equal(byHm('204'), undefined);
+  assert.equal(byHm('301'), undefined, 'Glo isn’t on Pairgate: Husmodata isn’t matched there');
+  const cat = (await owner('/catalog')).data.plans.filter(p => p.network === 'MTN');
+  assert.equal(cat.length, 3, 'customers see one plan per offer, no duplicates');
+  const again = await sync();
+  assert.deepEqual([again.husmodata.linked, again.husmodata.added], [0, 0], 'a second run changes nothing');
+});
+
+test('admin sees both suppliers’ costs and the profit on the cheaper one', async () => {
+  const p = (await owner('/admin/pairgate')).data;
+  assert.equal(p.husmodata.enabled, true);
+  const m = p.plans.find(x => x.id === monthly);
+  assert.deepEqual([m.pgCost, m.hmCost, m.cost, m.price], [415, 380, 380, 400]);
+  assert.ok(p.plans.some(x => x.hmCost === 100 && x.pgCost == null), 'the Husmodata-only plan is listed');
+  const money = (await owner('/admin/money')).data;
+  const hm = (money.suppliers || []).find(x => x.name === 'Husmodata');
+  if (hm) assert.equal(hm.balance, 4321);
+});
+
+test('an order goes to the cheapest supplier: Husmodata for the SME 1GB, with the real cost recorded', async () => {
+  hmMode = 'ok';
+  const pg0 = pgBuys(), ck0 = ckBuys();
+  const r = await buy(monthly);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const call = hmCalls.findLast(c => c.method === 'POST');
+  assert.deepEqual(call.body, { network: 1, mobile_number: '08031112222', plan: 201, Ported_number: true });
+  assert.deepEqual([pgBuys(), ckBuys()], [pg0, ck0], 'nobody else was asked');
+  assert.equal(via(r.data.transaction.ref).provider, 'husmodata');
+  const t = get('SELECT status, cost_kobo FROM transactions WHERE ref = ?', r.data.transaction.ref);
+  assert.deepEqual([t.status, t.cost_kobo], ['success', 38000]);
+});
+
+test('…and Pairgate for the CG 2GB, where Pairgate is cheaper', async () => {
+  const hm0 = hmBuys();
+  const r = await buy(byHm('202').id);
+  assert.equal(r.status, 200);
+  assert.equal(hmBuys(), hm0);
+  assert.equal(via(r.data.transaction.ref).provider, 'pairgate');
+});
+
+test('Husmodata refuses and every backup costs more than the customer paid: refunded, never sold at a loss', async () => {
+  hmMode = 'refuse';
+  const pg0 = pgBuys(), ck0 = ckBuys(), w0 = wallet();
+  const r = await buy(monthly); // paid ₦400; Pairgate ₦415, ClubKonnect ₦563
+  assert.ok(r.status >= 400 || r.data?.transaction?.status === 'failed', JSON.stringify(r.data));
+  assert.deepEqual([pgBuys(), ckBuys()], [pg0, ck0]);
+  assert.equal(wallet(), w0, 'refunded');
+});
+
+test('Husmodata refuses and Pairgate costs no more than the customer paid: Pairgate delivers', async () => {
+  await owner(`/admin/plans/${monthly}`, { method: 'PATCH', body: { price: 500 } });
+  hmMode = 'refuse';
+  const pg0 = pgBuys();
+  const r = await buy(monthly);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(pgBuys(), pg0 + 1);
+  assert.equal(via(r.data.transaction.ref).provider, 'pairgate');
+});
+
+test('Husmodata unreachable: pending, and NOT sent to Pairgate or ClubKonnect too', async () => {
+  hmMode = 'down';
+  const pg0 = pgBuys(), ck0 = ckBuys();
+  const r = await buy(monthly);
+  assert.equal(r.status, 202);
+  assert.deepEqual([pgBuys(), ckBuys()], [pg0, ck0], 'no double delivery');
+  assert.equal(via(r.data.transaction.ref).provider, 'husmodata');
+  const res = await checkPendingOrders({ minAgeMs: 0 });
+  assert.equal(get('SELECT status FROM transactions WHERE ref = ?', r.data.transaction.ref).status, 'pending', 'never refunded blindly');
+  assert.equal(res.refunded, 0);
+});
+
+test('Husmodata still processing: pending, then finished (or refunded) by the background check', async () => {
+  hmMode = 'processing';
+  const a = await buy(monthly), b = await buy(monthly);
+  assert.deepEqual([a.status, b.status], [202, 202]);
+  hmStatus.set(via(a.data.transaction.ref).provider_ref, 'successful');
+  hmStatus.set(via(b.data.transaction.ref).provider_ref, 'failed');
+  await checkPendingOrders({ minAgeMs: 0 });
+  assert.equal(get('SELECT status FROM transactions WHERE ref = ?', a.data.transaction.ref).status, 'success');
+  assert.equal(get('SELECT status FROM transactions WHERE ref = ?', b.data.transaction.ref).status, 'failed');
+});
+
+test('a Husmodata-only plan that Husmodata refuses is refunded (nobody else sells it)', async () => {
+  hmMode = 'refuse';
+  const pg0 = pgBuys(), ck0 = ckBuys(), w0 = wallet();
+  const r = await buy(byHm('203').id);
+  assert.ok(r.status >= 400, JSON.stringify(r.data));
+  assert.deepEqual([pgBuys(), ckBuys(), wallet()], [pg0, ck0, w0]);
+});
+
+test('Husmodata switched off: links undone, its own plans hidden, orders back on Pairgate; on again restores', async () => {
+  hmMode = 'ok';
+  config.husmodata.enabled = false;
+  try {
+    const s = await sync();
+    assert.equal(s.husmodata.off, true);
+    const m = plan(monthly);
+    assert.deepEqual([m.hm_plan_id, m.cost_kobo], [null, 41500]);
+    assert.equal(get("SELECT active FROM plans WHERE hm_plan_id = '203'").active, 0);
+    const hm0 = hmBuys();
+    const r = await buy(monthly);
+    assert.equal(r.status, 200);
+    assert.equal(hmBuys(), hm0, 'Husmodata is never used while switched off');
+    assert.equal(via(r.data.transaction.ref).provider, 'pairgate');
+  } finally { config.husmodata.enabled = true; }
+  const s = await sync();
+  assert.equal(s.husmodata.added, 0, 'the same Husmodata-only plan comes back (no duplicate)');
+  assert.equal(byHm('203').active, 1);
+  assert.equal(plan(monthly).hm_plan_id, '201');
+});

@@ -15,6 +15,9 @@ import { now } from './util.js';
 import { checkPrices } from './priceGuard.js';
 import pairgate, { pairgateReady } from './providers/pairgate.js';
 import { syncPairgate, lastPairgateSync } from './providers/pairgateSync.js';
+import { husmodataOn } from './providers/husmodata.js';
+import { syncHusmodata, lastHusmodataSync } from './providers/husmodataSync.js';
+let hmTriedAt = 0;
 import { emailBackup } from './backupMail.js';
 import { tgAlert } from './telegram.js';
 import { inbox } from './inbox.js';
@@ -107,6 +110,12 @@ export async function dailyJobs() {
   const today = new Date().toLocaleDateString('en-CA'), hour = new Date().getHours(), state = getState();
   // Pairgate key added but plans never matched yet: match them now instead of waiting for the morning.
   if (pairgateReady() && !(lastPairgateSync()?.version >= 5)) await syncPairgate().catch(err => console.error('[pairgate]', err.message));
+  // Husmodata just switched on (or off): link (or unlink) its plans now, at most once an hour if Husmodata can't be reached.
+  const hs = lastHusmodataSync();
+  if (pairgateReady() && (husmodataOn() ? !hs?.offers : hs && !hs.off) && Date.now() - hmTriedAt > 3600_000) {
+    hmTriedAt = Date.now();
+    await syncHusmodata().catch(err => console.error('[husmodata]', err.message));
+  }
   if (config.alerts.priceGuard !== 'off' && hour >= 6 && state.priceDate !== today) {
     setState({ priceDate: today });
     await checkPrices().catch(err => console.error('[prices]', err.message));

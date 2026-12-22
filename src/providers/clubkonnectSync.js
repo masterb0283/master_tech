@@ -91,10 +91,10 @@ export async function syncFromClubKonnect({ markupPercent = 5, minProfit = 10, u
       }
     }
     // Plans ClubKonnect no longer sells, and your own plans without a code, can't be delivered: hide them.
-    for (const p of all('SELECT id, network, provider_code, pg_plan_id, active FROM plans')) {
+    for (const p of all('SELECT id, network, provider_code, pg_plan_id, hm_plan_id, active FROM plans')) {
       const gone = p.provider_code && !seen.has(`${p.network}|${p.provider_code}`);
       if (gone && p.pg_plan_id) { run('UPDATE plans SET provider_code = NULL, ck_cost_kobo = NULL WHERE id = ?', p.id); continue; } // Pairgate still sells it: just no backup
-      if ((!p.provider_code && !p.pg_plan_id || gone) && p.active) {
+      if ((!p.provider_code && !p.pg_plan_id && !p.hm_plan_id || gone) && p.active) {
         run('UPDATE plans SET active = 0 WHERE id = ?', p.id); summary.plansHidden++;
       }
     }

@@ -76,7 +76,7 @@ const builders = {
       beneficiary: { kind: 'phone', number: phone, network: plan.network, provider: plan.network, label: maskPhone(phone) },
       costKobo: plan.cost_kobo ?? null, // what the plan costs you at the provider
       dealKey: { target: plan.network, planId: plan.id },
-      fulfil: async ref => { const r = await provider.buyData({ network: plan.network, phone, plan: { id: plan.id, size: plan.size, type: plan.type, code: plan.provider_code, pgPlanId: plan.pg_plan_id, ckCostKobo: plan.ck_cost_kobo ?? null, paidKobo }, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
+      fulfil: async ref => { const r = await provider.buyData({ network: plan.network, phone, plan: { id: plan.id, size: plan.size, type: plan.type, code: plan.provider_code, pgPlanId: plan.pg_plan_id, pgCostKobo: plan.pg_cost_kobo ?? null, hmPlanId: plan.hm_plan_id, hmNetwork: plan.hm_network, hmCostKobo: plan.hm_cost_kobo ?? null, ckCostKobo: plan.ck_cost_kobo ?? null, paidKobo }, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
     };
   },
 

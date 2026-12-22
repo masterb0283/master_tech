@@ -7,10 +7,12 @@ import { newId, now } from '../util.js';
 import { NETWORKS } from '../catalog.js';
 import { listPlans, pairgateReady } from './pairgate.js';
 import { sellingPrice, lastSync } from './clubkonnectSync.js';
+import { husmodataOn } from './husmodata.js';
+import { syncHusmodata } from './husmodataSync.js';
 
-const sizeOf = name => { const m = /([\d.]+)\s*(MB|GB|TB)/i.exec(String(name)); return m ? `${+m[1]}${m[2].toUpperCase()}` : null; };
+export const sizeOf = name => { const m = /([\d.]+)\s*(MB|GB|TB)/i.exec(String(name)); return m ? `${+m[1]}${m[2].toUpperCase()}` : null; };
 const sizeLabel = name => sizeOf(name) || String(name || '').trim().slice(0, 40);
-const daysOf = v => {
+export const daysOf = v => {
   if (typeof v === 'number' || /^\s*\d+\s*$/.test(String(v ?? ''))) return Number(v) > 0 ? Number(v) : null; // Pairgate: duration 30
   const s = String(v || '').toLowerCase(), m = /(\d+)\s*day/.exec(s);
   if (m) return +m[1];
@@ -26,8 +28,8 @@ const appType = type => {
 // ClubKonnect calls corporate gifting "Corporate"; Pairgate calls it "CG".
 // "300MB (AWOOF)" → "300MB": the plan type is shown separately.
 const cleanName = name => String(name || '').replace(/\s*\((?:SME|GIFTING|CG|AWOOF|CORPORATE[^)]*|CG[ _]LITE)\)\s*$/i, '').trim().slice(0, 60);
-const sameType = (a, b) => (a === 'Corporate' ? 'CG' : a) === (b === 'Corporate' ? 'CG' : b);
-const validityOf = d => d ? `${d} day${d === 1 ? '' : 's'}` : '—';
+export const sameType = (a, b) => (a === 'Corporate' ? 'CG' : a) === (b === 'Corporate' ? 'CG' : b);
+export const validityOf = d => d ? `${d} day${d === 1 ? '' : 's'}` : '—';
 const save = value => run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('pairgateSync',?,?,'pairgate')
   ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, JSON.stringify(value), now());
 // Pairgate allows only a few plan lists a minute ("Too Many Attempts"). The sync runs in the background, so it goes
@@ -53,7 +55,7 @@ export const pairgateSells = network => config.pairgate.enabled && pairgateReady
 export const pricing = () => ({ markupPercent: lastSync()?.markupPercent ?? 5, minProfit: Number(config.alerts.priceMinProfit) || 10 });
 
 /** The selling price for a plan that costs costKobo: your markup, but an admin-set price is kept unless it would lose money. */
-function priceFor(row, costKobo, opts) {
+export function priceFor(row, costKobo, opts) {
   const auto = sellingPrice(costKobo / 100, opts), floor = costKobo + Math.round(opts.minProfit * 100);
   if (!row?.price_manual) return auto;
   return row.price_kobo >= floor ? row.price_kobo : Math.max(auto, Math.ceil(floor / 500) * 500);
@@ -72,7 +74,13 @@ function handBack(network) {
 /** Fetches Pairgate's plans and makes them the data catalog for the Pairgate networks. Takes a few minutes (Pairgate's
  * rate limit); a second call while one is running (morning job + admin button) waits for the same run. */
 let running = null;
-export const syncPairgate = () => (running ||= syncNow().finally(() => { running = null; }));
+export const syncPairgate = () => (running ||= syncNow().then(async summary => {
+  // Husmodata is matched against the fresh Pairgate catalog (or its links undone when it's switched off).
+  if (husmodataOn() || get('SELECT 1 FROM plans WHERE hm_plan_id IS NOT NULL LIMIT 1')) {
+    summary.husmodata = await syncHusmodata().catch(err => ({ error: err.message }));
+  }
+  return summary;
+}).finally(() => { running = null; }));
 async function syncNow() {
   if (!pairgateReady()) throw new Error('Pairgate is not set up: put PAIRGATE_API_KEY on the server.');
   const opts = pricing();
@@ -127,13 +135,15 @@ async function syncNow() {
           continue;
         }
         kept.add(row.id);
-        const price = priceFor(row, pgKobo, opts);
+        // A plan Husmodata sells for less costs Husmodata's price (that's where its orders go first).
+        const cost = husmodataOn() && row.hm_plan_id && row.hm_cost_kobo > 0 ? Math.min(pgKobo, row.hm_cost_kobo) : pgKobo;
+        const price = priceFor(row, cost, opts);
         if (price !== row.price_kobo) s.repriced++;
         // A Pairgate-only plan hidden when Pairgate was switched off comes back.
         const back = !row.provider_code && row.hidden_by_pg ? ', active = 1, hidden_by_pg = 0' : '';
         // Pairgate-only plans follow Pairgate's validity text; linked plans keep the ClubKonnect wording.
         const vText = row.provider_code ? row.validity : validityOf(offer.days);
-        run(`UPDATE plans SET pg_cost_kobo = ?, pg_name = ?, cost_kobo = ?, price_kobo = ?, validity = ?${back} WHERE id = ?`, pgKobo, offer.name, pgKobo, price, vText, row.id);
+        run(`UPDATE plans SET pg_cost_kobo = ?, pg_name = ?, cost_kobo = ?, price_kobo = ?, validity = ?${back} WHERE id = ?`, pgKobo, offer.name, cost, price, vText, row.id);
       }
       // Plans Pairgate doesn't sell (any more): ClubKonnect-only plans are hidden; Pairgate-only plans are switched off.
       if (complete) for (const p of all('SELECT * FROM plans WHERE network = ?', network)) {
@@ -156,5 +166,5 @@ async function syncNow() {
 }
 
 /** Pairgate plans for the admin panel. */
-export const pairgatePlans = () => all(`SELECT id, network, size, type, validity, price_kobo, cost_kobo, ck_cost_kobo, provider_code, pg_plan_id, pg_cost_kobo, pg_name
-  FROM plans WHERE active = 1 AND pg_plan_id IS NOT NULL ORDER BY network, pg_cost_kobo`);
+export const pairgatePlans = () => all(`SELECT id, network, size, type, validity, price_kobo, cost_kobo, ck_cost_kobo, provider_code, pg_plan_id, pg_cost_kobo, pg_name, hm_plan_id, hm_cost_kobo
+  FROM plans WHERE active = 1 AND (pg_plan_id IS NOT NULL OR hm_plan_id IS NOT NULL) ORDER BY network, cost_kobo`);

@@ -14,6 +14,8 @@ import { awardForPurchase, reverseForTxn, rewardsSummary, rewardsTotals } from '
 import provider from '../providers/index.js';
 import pairgate, { pairgateReady } from '../providers/pairgate.js';
 import { syncPairgate, lastPairgateSync, pairgatePlans, pricing as pairgatePricing } from '../providers/pairgateSync.js';
+import { husmodataReady, husmodataOn } from '../providers/husmodata.js';
+import { lastHusmodataSync } from '../providers/husmodataSync.js';
 import { syncFromClubKonnect, lastSync } from '../providers/clubkonnectSync.js';
 import { checkPendingOrders } from '../pending.js';
 import { moneyReport, moneyNow } from '../finance.js';
@@ -337,7 +339,9 @@ router.get('/pairgate', async (req, res) => {
     configured: pairgateReady(), enabled: config.pairgate.enabled, networks: config.pairgate.networks,
     balance, balanceError, lastSync: lastPairgateSync(), minProfit: pairgatePricing().minProfit,
     plans: pairgatePlans().map(p => ({ id: p.id, network: p.network, size: p.size, type: p.type, validity: p.validity, price: toNaira(p.price_kobo),
-      ckCost: p.provider_code && p.ck_cost_kobo != null ? toNaira(p.ck_cost_kobo) : null, pgCost: toNaira(p.pg_cost_kobo), pgName: p.pg_name })),
+      ckCost: p.provider_code && p.ck_cost_kobo != null ? toNaira(p.ck_cost_kobo) : null, pgCost: p.pg_cost_kobo != null ? toNaira(p.pg_cost_kobo) : null, pgName: p.pg_name,
+      hmCost: p.hm_plan_id && p.hm_cost_kobo != null ? toNaira(p.hm_cost_kobo) : null, cost: toNaira(p.cost_kobo) })),
+    husmodata: husmodataReady() ? { enabled: husmodataOn(), lastSync: lastHusmodataSync() } : null,
   });
 });
 router.post('/pairgate/sync', async (req, res) => {

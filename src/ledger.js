@@ -4,7 +4,7 @@ import { newId, newRef, now, toNaira } from './util.js';
 import { giftStatus } from './gift.js';
 import config from './config.js';
 
-const SUPPLIER_NAMES = { pairgate: 'Pairgate', clubkonnect: 'ClubKonnect', mock: 'Demo (simulated)' };
+const SUPPLIER_NAMES = { pairgate: 'Pairgate', husmodata: 'Husmodata', clubkonnect: 'ClubKonnect', mock: 'Demo (simulated)' };
 
 export const getUser = id => get('SELECT * FROM users WHERE id = ?', id);
 export const getTxn = id => get('SELECT * FROM transactions WHERE id = ?', id);
