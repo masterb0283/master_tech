@@ -1541,3 +1541,20 @@ body.fab-away .wa-fab, body.fab-away .ai-fab{ transform:translateY(160%); opacit
 .bio-btn i{ font-size:1.15rem; }
 .bio-or{ display:flex; align-items:center; gap:.6rem; margin:.8rem 0 .2rem; font-size:.76rem; color:var(--text-3); }
 .bio-or::before, .bio-or::after{ content:''; flex:1; height:1px; background:var(--border); }
+
+/* Join bar: always on the public pages for visitors who aren't signed in */
+.join-bar{ position:fixed; left:0; right:0; bottom:0; z-index:950; display:flex; align-items:center; gap:.6rem; padding:.7rem max(1rem, calc((100vw - 1180px) / 2)) calc(.7rem + env(safe-area-inset-bottom));
+  background:color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter:blur(14px); border-top:1px solid var(--border); box-shadow:0 -10px 30px -18px rgba(15,23,42,.35); }
+.join-bar[hidden]{ display:none; }
+.jb-txt{ flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.25; }
+.jb-txt strong{ font-size:.92rem; }
+.jb-txt span{ font-size:.78rem; color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.join-bar .btn{ height:44px; white-space:nowrap; }
+body.has-joinbar #site{ padding-bottom:calc(76px + env(safe-area-inset-bottom)); }
+body.has-joinbar .wa-fab{ bottom:calc(86px + env(safe-area-inset-bottom)); }
+body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
+@media (max-width:520px){
+  .jb-txt{ display:none; }
+  .join-bar .btn{ flex:1; }
+  .join-bar .jb-go{ flex:1.6; }
+}

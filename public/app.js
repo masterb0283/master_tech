@@ -569,8 +569,14 @@ async function render() {
   $('#boot').hidden = true;
   if (CFG._for !== pricingKey()) { await refreshConfig(); if (seq !== renderSeq) return; } // prices depend on who is signed in (agents pay less)
 
+  if (me) localStorage.setItem('mt_known', '1'); // this phone has an account: next time, "Log in" rather than "Create account"
   if (r === 'app' || r === 'admin') {
-    if (!me) { nextRoute = location.hash.slice(1); toast('Log in to continue.', 'info'); location.replace('#login'); return; }
+    if (!me) {
+      nextRoute = location.hash.slice(1);
+      const known = localStorage.getItem('mt_known') === '1' || r === 'admin';
+      toast(known ? 'Log in to continue.' : 'Create a free account to continue. It takes less than a minute.', 'info');
+      location.replace(known ? '#login' : '#signup'); return;
+    }
     if (needsVerification()) { nextRoute = location.hash.slice(1); location.replace('#verify'); return; }
     if (r === 'admin' && me.role !== 'admin') { toast('Admin access only.', 'error'); location.replace('#app'); return; }
     show('shell');
@@ -641,13 +647,28 @@ async function render() {
   } else {
     show('site');
     renderSiteActions();
+    joinBar();
     if (r === 'pricing') pagePricing(); else pageHome();
     document.title = 'Master VTU — Data, Airtime & Bills';
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 }
+/** "Create free account / Log in" bar fixed at the bottom of the public pages, for visitors who aren't signed in. */
+function joinBar() {
+  let bar = $('#joinBar');
+  if (!bar) {
+    $('#site').insertAdjacentHTML('beforeend', '<div class="join-bar" id="joinBar" role="region" aria-label="Create an account"></div>');
+    bar = $('#joinBar');
+  }
+  const bonus = CFG.fees?.welcomeBonus > 0 && CFG.fees.welcomeReferrals === 0 ? ` · ${fmt(CFG.fees.welcomeBonus)} welcome gift` : '';
+  bar.innerHTML = `<div class="jb-txt"><strong>New here?</strong><span>Free account in 1 minute${esc(bonus)}</span></div>
+    <button class="btn btn-ghost jb-login" data-go="login">Log in</button><button class="btn btn-primary jb-go" data-go="signup">Create free account</button>`;
+  bar.hidden = !!me;
+  document.body.classList.toggle('has-joinbar', !me);
+}
 function show(which) {
   ['site', 'authView', 'shell'].forEach(id => { $('#' + id).hidden = id !== which; });
+  if (which !== 'site') document.body.classList.remove('has-joinbar');
   document.body.dataset.view = which;
   if (which !== 'site') closeSiteMenu();
   aiSync();
@@ -1155,9 +1176,10 @@ function pageAuth(mode, params) {
         <div class="field"><label>Phone number</label><input class="input" name="phone" type="tel" maxlength="18" inputmode="tel" placeholder="08012345678" autocomplete="tel"><div class="err"></div></div>
       </div>
       <div class="field"><label>Password</label>${pw('password', 'At least 8 characters', 'new-password')}<div class="hint" id="pwStrength"></div><div class="err"></div></div>
-      <div class="field"><label>Referral code <span class="faint">(optional)</span></label><div class="input-wrap"><i class="fa-solid fa-gift lead"></i><input class="input" name="ref" placeholder="e.g. ADA4K9" value="${esc((params.get('ref') || '').toUpperCase())}" style="text-transform:uppercase"></div><div class="err"></div></div>
-      <div class="field" style="margin-bottom:.4rem"><label class="check" style="margin:0"><input type="checkbox" name="agree"> <span>I agree to the <a href="#terms" data-legal="terms">Terms</a> and <a href="#privacy" data-legal="privacy">Privacy policy</a></span></label><div class="err"></div></div>
-      <button class="btn btn-primary btn-lg btn-block" type="submit" style="margin-top:.8rem">Create account</button>
+      ${params.get('ref') ? '' : '<button type="button" class="promo-link" id="refOpen" style="margin:-.2rem 0 .6rem"><i class="fa-solid fa-gift"></i> Have a referral code?</button>'}
+      <div class="field" id="refField" ${params.get('ref') ? '' : 'hidden'}><label>Referral code <span class="faint">(optional)</span></label><div class="input-wrap"><i class="fa-solid fa-gift lead"></i><input class="input" name="ref" placeholder="e.g. ADA4K9" value="${esc((params.get('ref') || '').toUpperCase())}" style="text-transform:uppercase"></div><div class="err"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit" style="margin-top:.6rem">Create free account</button>
+      <p class="faint" style="font-size:.78rem;text-align:center;margin:.7rem 0 0">By creating an account you agree to our <a href="#terms" data-legal="terms">Terms</a> and <a href="#privacy" data-legal="privacy">Privacy policy</a>.</p>
     </form>
     <p class="auth-alt">Already have an account? <a href="#login"><strong>Log in</strong></a></p>`;
   else if (mode === 'forgot') body = `
@@ -1179,6 +1201,7 @@ function pageAuth(mode, params) {
 
   $('#authView').innerHTML = `<div class="auth">${art}<div class="auth-form-side">${top}<div class="auth-box fade-in">${body}</div></div></div>`;
   document.title = { login: 'Log in', signup: 'Sign up', forgot: 'Reset password', reset: 'New password' }[mode] + ' · Master VTU';
+  $('#refOpen')?.addEventListener('click', e => { e.currentTarget.remove(); $('#refField').hidden = false; $('#authForm [name=ref]').focus(); });
   applyTheme(document.documentElement.dataset.theme);
   const form = $('#authForm');
   form.elements[0]?.focus();
@@ -1223,13 +1246,12 @@ function pageAuth(mode, params) {
         me = r.user; toast(`Welcome back, ${firstName(me.name)}!`);
         const dest = nextRoute || 'app'; nextRoute = null; go(dest);
       } else if (mode === 'signup') {
-        const body = { name: f.name.value.trim(), email: f.email.value.trim(), phone: normalizePhone(f.phone.value), password: f.password.value, ref: f.ref.value.trim(), agree: f.agree.checked };
+        const body = { name: f.name.value.trim(), email: f.email.value.trim(), phone: normalizePhone(f.phone.value), password: f.password.value, ref: f.ref.value.trim(), agree: true }; // agreeing = pressing "Create free account" (the line under it says so)
         let ok = true;
         if (body.name.split(/\s+/).length < 2) { fieldError(form, 'name', 'Enter your first and last name.'); ok = false; }
         if (!isEmail(body.email)) { fieldError(form, 'email', 'Enter a valid email address.'); ok = false; }
         if (!isPhone(body.phone)) { fieldError(form, 'phone', 'Enter a valid 11-digit number.'); ok = false; }
         if (body.password.length < 8) { fieldError(form, 'password', 'Use at least 8 characters.'); ok = false; }
-        if (!body.agree) { fieldError(form, 'agree', 'Please accept the terms to continue.'); ok = false; }
         if (!ok) return;
         setBusy(btn, true, 'Creating account…');
         const r = await api('/auth/signup', { method: 'POST', body });
