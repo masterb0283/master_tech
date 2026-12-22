@@ -68,6 +68,40 @@ export async function husmodataStatus(id) {
   return { state: 'waiting', reason: `Husmodata: ${r.body?.Status || 'processing'}` };
 }
 
+/**
+ * Finds an order Husmodata never gave us a reference for (no answer, server error) in its order history: the newest
+ * order to this phone number placed from 2 minutes before `since`, skipping orders already matched to another purchase
+ * (`taken`), the closest in time winning. Reads up to 5 pages, newest first.
+ * Returns { state, providerRef? } — 'missing' only when the history reaches back past that time without it.
+ */
+export async function husmodataFind(phone, since, taken = new Set(), rivals = []) {
+  const sinceMs = Date.parse(since), from = sinceMs - 120_000;
+  let best = null;
+  const digits = p => String(p || '').replace(/\D/g, '').slice(-10);
+  for (let page = 1; page <= 5; page++) {
+    const r = await call('GET', `/data/?page=${page}`, null, 15_000);
+    if (r.http !== 200 || !Array.isArray(r.body?.results)) throw new Error(`Husmodata history: ${msgOf(r)}`);
+    let older = false;
+    for (const d of r.body.results) {
+      const at = Date.parse(d.create_date || d.created_at || '');
+      if (Number.isFinite(at) && at < from) { older = true; continue; }
+      const id = d.id ?? d.ident;
+      if (id == null || taken.has(String(id)) || digits(d.mobile_number) !== digits(phone)) continue;
+      const gap = Math.abs((Number.isFinite(at) ? at : sinceMs) - sinceMs);
+      if (!best || gap < best.gap) best = { d, id: String(id), gap, at: Number.isFinite(at) ? at : sinceMs };
+    }
+    if (older || !r.body.next) break;
+    if (page === 5 && !best) return { state: 'waiting', reason: 'Husmodata: too many recent orders to check; check it on Husmodata' };
+  }
+  if (!best) return { state: 'missing' };
+  // Another unanswered order to the same number was placed closer to this one: it's that order's (it claims it next).
+  if (rivals.some(t => Math.abs(t - best.at) < best.gap)) return { state: 'waiting', reason: 'Husmodata: another order to this number matches better' };
+  const st = stateOf(best.d);
+  if (st === 'done') return { state: 'done', providerRef: best.id, cost: costOf(best.d), remark: '' };
+  if (st === 'failed') return { state: 'failed', providerRef: best.id, reason: `Husmodata: ${best.d.Status || 'failed'}` };
+  return { state: 'waiting', providerRef: best.id, reason: `Husmodata: ${best.d.Status || 'processing'}` };
+}
+
 /** Buys a data plan. plan.hmPlanId is Husmodata's dataplan_id and plan.hmNetwork its network id (set by the sync). */
 export async function husmodataBuyData({ phone, plan }) {
   if (!plan.hmPlanId || !plan.hmNetwork) throw new ProviderError(`No Husmodata plan for ${plan.size}.`, { definite: true });

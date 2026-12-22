@@ -14,6 +14,8 @@ import { sendReceipt } from './alerts.js';
 import { tgAlert, telegramSettings } from './telegram.js';
 
 export const dvaOn = () => !!config.dva.enabled && paystackEnabled();
+const alerted = new Set(); // transfers already reported (the sweep sees them again every few minutes)
+const alertOnce = (ref, title, lines) => { if (alerted.has(ref)) return; alerted.add(ref); tgAlert('system', title, lines, 'admin/transactions'); };
 const RETRY_MS = 6 * 3600_000;
 
 /** The charge taken from a transfer of amountKobo (whole naira, rounded up). */
@@ -101,8 +103,14 @@ export async function creditDvaTransfer(reference) {
   const u = (code && get('SELECT * FROM users WHERE dva_customer = ?', code)) || (acct && get('SELECT * FROM users WHERE dva_number = ?', String(acct)));
   if (!u) {
     console.error(`[dva] ${ref}: no customer for ${code || acct || '?'} — not credited.`);
-    tgAlert('system', '⚠️ Bank transfer to an unknown account', [`Paystack ref ${ref} · ₦${toNaira(Number(d.amount)).toLocaleString('en-NG')}`, 'Not credited: check it on Paystack.'], 'admin/transactions');
+    alertOnce(ref, '⚠️ Bank transfer to an unknown account', [`Paystack ref ${ref} · ₦${toNaira(Number(d.amount)).toLocaleString('en-NG')}`, 'Not credited: check it on Paystack.']);
     return { credited: false, reason: 'unknown customer' };
+  }
+  if (u.status === 'deleted') {
+    // Nobody can use a deleted account's wallet: hold the money for the admin to send back to the sender.
+    console.error(`[dva] ${ref}: transfer to deleted account ${u.id} — not credited.`);
+    alertOnce(ref, '⚠️ Bank transfer to a deleted account', [`Paystack ref ${ref} · ₦${toNaira(Number(d.amount)).toLocaleString('en-NG')}`, `From ${[d.authorization?.sender_name, d.authorization?.sender_bank].filter(Boolean).join(' · ') || 'unknown sender'}`, 'Not credited: refund the sender from Paystack.']);
+    return { credited: false, reason: 'deleted account' };
   }
   const amountKobo = Number(d.amount), feeKobo = dvaFeeKobo(amountKobo), creditKobo = amountKobo - feeKobo;
   const sender = [d.authorization?.sender_name, d.authorization?.sender_bank].filter(Boolean).join(' · ').slice(0, 120) || null;
@@ -131,14 +139,36 @@ export async function creditDvaTransfer(reference) {
 export async function sweepDvaTransfers() {
   if (!dvaOn() || !get('SELECT 1 FROM users WHERE dva_number IS NOT NULL LIMIT 1')) return { checked: 0, credited: 0 };
   const from = new Date(Date.now() - 2 * 86_400_000).toISOString();
-  const list = await paystackApi(`/transaction?status=success&perPage=100&from=${encodeURIComponent(from)}`);
+  const list = [];
+  for (let page = 1; page <= 5; page++) { // up to 500 payments in two days
+    const rows = await paystackApi(`/transaction?status=success&perPage=100&page=${page}&from=${encodeURIComponent(from)}`);
+    if (!Array.isArray(rows)) break;
+    list.push(...rows);
+    if (rows.length < 100) break;
+  }
   let checked = 0, credited = 0;
-  for (const t of Array.isArray(list) ? list : []) {
+  for (const t of list) {
     if (t.channel !== 'dedicated_nuban' || !t.reference || get('SELECT 1 FROM dva_payments WHERE reference = ?', String(t.reference))) continue;
     checked++;
     try { if ((await creditDvaTransfer(t.reference)).credited) credited++; } catch (err) { console.error('[dva] sweep:', err.message); }
   }
   return { checked, credited };
+}
+
+/** Closes a customer's bank account at Paystack (account deleted). Never throws. */
+export async function closeDva(user) {
+  if (!user?.dva_customer || !paystackEnabled()) return false;
+  try {
+    const c = await paystackApi(`/customer/${encodeURIComponent(user.dva_customer)}`);
+    const list = c?.id ? await paystackApi(`/dedicated_account?customer=${encodeURIComponent(c.id)}&active=true`) : [];
+    for (const a of Array.isArray(list) ? list : []) if (a.id) await paystackApi(`/dedicated_account/${encodeURIComponent(a.id)}`, { method: 'DELETE' });
+    run(`UPDATE users SET dva_status = 'closed', dva_at = ? WHERE id = ?`, now(), user.id);
+    return true;
+  } catch (err) {
+    console.error(`[dva] couldn’t close the account of ${user.id}: ${err.message}`);
+    tgAlert('system', '⚠️ Couldn’t close a deleted customer’s bank account', [`${user.dva_bank || ''} ${user.dva_number || ''}`, 'Deactivate it on Paystack › Dedicated accounts. Transfers to it are not credited.'], 'admin/users');
+    return false;
+  }
 }
 
 let timer = null;

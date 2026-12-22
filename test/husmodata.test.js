@@ -38,7 +38,8 @@ const HM_PLANS = {
   ],
   GLO_PLAN: [{ ...hmPlan(301, 'GIFTING', '1.0GB', '30 days', '200.0'), network: 2 }], // Glo isn't on Pairgate here → ignored
 };
-let hmMode = 'ok'; // ok | refuse | down | processing
+let hmMode = 'ok'; // ok | refuse | down | down-but-placed | processing
+const hmHistory = []; // newest first, like Husmodata's GET /api/data/
 const hmStatus = new Map();
 let seq = 0;
 async function hmFetch(url, opts = {}) {
@@ -50,11 +51,18 @@ async function hmFetch(url, opts = {}) {
   if (u.pathname === '/api/user/') return json({ user: { wallet_balance: 4321, user_type: 'API' }, Dataplans: HM_PLANS });
   if (opts.method === 'POST' && u.pathname === '/api/data/') {
     if (hmMode === 'down') throw new TypeError('fetch failed');
+    if (hmMode === 'down-but-placed') { // Husmodata took the order but its answer never arrived
+      const id = 5000 + (++seq);
+      hmStatus.set(String(id), 'successful');
+      hmHistory.unshift({ id, mobile_number: body.mobile_number, plan: body.plan, Status: 'successful', plan_amount: '380.0', create_date: new Date().toISOString() });
+      return new Response('Bad gateway', { status: 502 });
+    }
     if (hmMode === 'refuse') return json({ error: ['Insufficient balance'] }, 400);
     const id = 5000 + (++seq);
     hmStatus.set(String(id), hmMode === 'processing' ? 'processing' : 'successful');
     return json({ id, network: body.network, mobile_number: body.mobile_number, plan: body.plan, Status: hmStatus.get(String(id)), plan_amount: '380.0', Ported_number: true });
   }
+  if (opts.method === 'GET' && u.pathname === '/api/data/') return json({ count: hmHistory.length, next: null, previous: null, results: hmHistory });
   const m = /^\/api\/data\/(\d+)$/.exec(u.pathname);
   if (m) return hmStatus.has(m[1]) ? json({ id: Number(m[1]), Status: hmStatus.get(m[1]), plan_amount: '380.0' }) : json({ detail: 'Not found.' }, 404);
   return json({ detail: 'unknown' }, 404);
@@ -87,7 +95,7 @@ const { setHusmodataFetch } = await import('../src/providers/husmodata.js');
 setHusmodataFetch(hmFetch);
 const { app } = await import('../server.js');
 const { checkPendingOrders } = await import('../src/pending.js');
-const { get } = await import('../src/db.js');
+const { get, run } = await import('../src/db.js');
 const { default: config } = await import('../src/config.js');
 
 let server, base;
@@ -210,6 +218,28 @@ test('Husmodata unreachable: pending, and NOT sent to Pairgate or ClubKonnect to
   const res = await checkPendingOrders({ minAgeMs: 0 });
   assert.equal(get('SELECT status FROM transactions WHERE ref = ?', r.data.transaction.ref).status, 'pending', 'never refunded blindly');
   assert.equal(res.refunded, 0);
+});
+
+test('no answer from Husmodata but it took the order: found in its history and finished', async () => {
+  hmMode = 'down-but-placed';
+  const pg0 = pgBuys();
+  const r = await buy(monthly);
+  assert.equal(r.status, 202);
+  assert.equal(pgBuys(), pg0, 'not sent anywhere else');
+  await checkPendingOrders({ minAgeMs: 0 });
+  assert.equal(get('SELECT status FROM transactions WHERE ref = ?', r.data.transaction.ref).status, 'success');
+  assert.match(via(r.data.transaction.ref).provider_ref, /^50\d\d$/, 'the reference from the history is kept');
+});
+
+test('no answer and not in Husmodata’s history: waits 30 minutes, then refunds', async () => {
+  hmMode = 'down';
+  const r = await buy(monthly);
+  const ref = r.data.transaction.ref;
+  await checkPendingOrders({ minAgeMs: 0 });
+  assert.equal(get('SELECT status FROM transactions WHERE ref = ?', ref).status, 'pending', 'too early to tell');
+  run('UPDATE transactions SET created_at = ? WHERE ref = ?', new Date(Date.now() - 31 * 60_000).toISOString(), ref);
+  await checkPendingOrders({ minAgeMs: 0 });
+  assert.equal(get('SELECT status FROM transactions WHERE ref = ?', ref).status, 'failed', 'Husmodata never had it: refunded');
 });
 
 test('Husmodata still processing: pending, then finished (or refunded) by the background check', async () => {

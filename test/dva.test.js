@@ -43,11 +43,13 @@ globalThis.fetch = async (url, opts = {}) => {
     return ok(c);
   }
   if (u.pathname.startsWith('/customer/') && opts.method === 'PUT') return ok({});
+  if (u.pathname.startsWith('/customer/')) { const c = [...customers.values()].find(x => x.customer_code === decodeURIComponent(u.pathname.split('/')[2])); return c ? ok(c) : no('Customer not found', 404); }
+  if (u.pathname.startsWith('/dedicated_account/') && opts.method === 'DELETE') return ok({ active: false });
   if (u.pathname === '/dedicated_account' && opts.method === 'POST') {
     if (dvaMode === 'needs_id') return no('Customer needs to be validated before a dedicated account can be created');
     if (dvaMode === 'down-once') { dvaMode = 'ok'; return no('Service unavailable', 503); }
     const c = [...customers.values()].find(x => x.customer_code === body.customer);
-    const a = { bank: { name: 'Wema Bank', slug: body.preferred_bank }, account_name: `MASTERVTU/${c.first_name} ${c.last_name}`.toUpperCase(), account_number: String(9900000000 + seq * 7), active: true, customer: c };
+    const a = { id: 700 + seq, bank: { name: 'Wema Bank', slug: body.preferred_bank }, account_name: `MASTERVTU/${c.first_name} ${c.last_name}`.toUpperCase(), account_number: String(9900000000 + seq * 7), active: true, customer: c };
     accounts.set(c.customer_code, a);
     return ok(a);
   }
@@ -191,6 +193,20 @@ test('Paystack wants an identity check: marked, not retried in a loop, shown to 
   assert.equal(calls.length, n, 'not asked again automatically');
   assert.equal((await d('/wallet/dva')).data.bank.status, 'needs_id');
   dvaMode = 'ok';
+});
+
+test('a deleted customer’s account is closed at Paystack, and a late transfer to it is held, not credited', async () => {
+  const a = row('ada@dva.test');
+  const { run } = await import('../src/db.js');
+  const { closeDva, creditDvaTransfer } = await import('../src/dva.js');
+  run(`UPDATE users SET status = 'deleted' WHERE id = ?`, a.id);
+  transfer('DVA-LATE', a, 300_000);
+  const r = await creditDvaTransfer('DVA-LATE');
+  assert.deepEqual([r.credited, r.reason], [false, 'deleted account']);
+  assert.equal(get(`SELECT COUNT(*) AS n FROM transactions WHERE provider_ref = 'DVA-LATE'`).n, 0);
+  await closeDva(row('ada@dva.test'));
+  assert.ok(calls.some(c => c.method === 'DELETE' && c.path.startsWith('/dedicated_account/')), 'deactivated at Paystack');
+  assert.equal(row('ada@dva.test').dva_status, 'closed');
 });
 
 test('the bootstrap tells the app about bank transfers and the charge', async () => {

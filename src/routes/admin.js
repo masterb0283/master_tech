@@ -15,6 +15,7 @@ import provider from '../providers/index.js';
 import pairgate, { pairgateReady } from '../providers/pairgate.js';
 import { syncPairgate, lastPairgateSync, pairgatePlans, pricing as pairgatePricing } from '../providers/pairgateSync.js';
 import { husmodataReady, husmodataOn } from '../providers/husmodata.js';
+import { closeDva } from '../dva.js';
 import { lastHusmodataSync } from '../providers/husmodataSync.js';
 import { syncFromClubKonnect, lastSync } from '../providers/clubkonnectSync.js';
 import { checkPendingOrders } from '../pending.js';
@@ -625,6 +626,7 @@ router.post('/users/:id/delete', (req, res) => {
     destroyAllSessions(u.id);
   });
   audit(req, 'user.delete', `${before.name} <${before.email}>`, { ...before, note });
+  if (u.dva_customer) closeDva(u); // their bank account stops taking transfers (in the background)
   res.json({ ok: true });
 });
 

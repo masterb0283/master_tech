@@ -3,11 +3,11 @@ import mock from './mock.js';
 import template from './template.js';
 import clubkonnect from './clubkonnect.js';
 import pairgate, { pairgateReady } from './pairgate.js';
-import { get, run } from '../db.js';
+import { all, get, run } from '../db.js';
 import { now } from '../util.js';
 import { tgAlert } from '../telegram.js';
 import { ProviderError } from '../util.js';
-import { husmodataOn, husmodataBuyData, husmodataStatus } from './husmodata.js';
+import { husmodataOn, husmodataBuyData, husmodataStatus, husmodataFind } from './husmodata.js';
 
 const providers = { mock, template, clubkonnect };
 
@@ -93,7 +93,26 @@ const routes = {
       return r.state === 'notfound' ? { state: 'waiting', reason: r.reason } : r; // Pairgate gave us this reference, so "not found" is not proof of failure
     }
     if (row?.provider === 'husmodata') {
-      if (!row.provider_ref) return { state: 'waiting', reason: 'Husmodata order without a reference: check it on Husmodata' };
+      if (!row.provider_ref) {
+        // No reference (Husmodata didn't answer): look for the order in Husmodata's history by phone number and time.
+        const t = get('SELECT created_at, fields FROM transactions WHERE ref = ?', ref);
+        let phone = null; try { phone = (JSON.parse(t?.fields || '[]').find(f => f[0] === 'Phone number') || [])[1]; } catch { /* old row */ }
+        if (!t || !phone) return { state: 'waiting', reason: 'Husmodata order without a reference: check it on Husmodata' };
+        const taken = new Set(all(`SELECT provider_ref FROM provider_orders WHERE provider = 'husmodata' AND provider_ref IS NOT NULL`).map(r => r.provider_ref));
+        const phoneOf = fields => { try { return (JSON.parse(fields || '[]').find(x => x[0] === 'Phone number') || [])[1]; } catch { return null; } };
+        const rivals = all(`SELECT t.created_at, t.fields FROM provider_orders p JOIN transactions t ON t.ref = p.ref
+            WHERE p.provider = 'husmodata' AND p.provider_ref IS NULL AND t.status = 'pending' AND p.ref <> ?`, ref)
+          .filter(x => phoneOf(x.fields) === phone).map(x => Date.parse(x.created_at));
+        const f = await husmodataFind(phone, t.created_at, taken, rivals);
+        if (f.providerRef) run('UPDATE provider_orders SET provider_ref = ? WHERE ref = ?', f.providerRef, ref);
+        // Not in the history 30 minutes later: Husmodata never took the order, so the customer is refunded.
+        if (f.state === 'missing') {
+          return Date.now() - Date.parse(t.created_at) > 30 * 60_000
+            ? { state: 'failed', reason: 'Husmodata never received this order (not in its history)' }
+            : { state: 'waiting', reason: 'Husmodata: not in its history yet' };
+        }
+        return f;
+      }
       return husmodataStatus(row.provider_ref);
     }
     return base.checkOrder.call(this, ref);
