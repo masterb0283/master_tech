@@ -1517,3 +1517,8 @@ body.fab-away .wa-fab, body.fab-away .ai-fab{ transform:translateY(160%); opacit
 .metrics.m5{ grid-template-columns:repeat(5,minmax(0,1fr)); }
 @media(max-width:1200px){ .metrics.m5{ grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media(max-width:900px){ .metrics.m5{ grid-template-columns:1fr 1fr; } }
+
+/* A choice still to make (plan, package…): one soft red pulse after the customer tried to continue without it. */
+.need-pick{ animation:needPick .8s ease 2; border-radius:16px; }
+@keyframes needPick{ 0%,100%{ box-shadow:0 0 0 0 transparent; } 50%{ box-shadow:0 0 0 4px color-mix(in srgb, var(--danger) 45%, transparent); } }
+@media (prefers-reduced-motion: reduce){ .need-pick{ animation:none; outline:2px solid var(--danger); outline-offset:4px; } }

@@ -185,6 +185,35 @@ function fieldError(form, name, msg) {
   f.classList.toggle('invalid', !!msg);
   const e = f.querySelector('.err'); if (e) e.textContent = msg || '';
   if (msg && readAloudOn()) speak(msg);
+  if (msg) scrollToFirstError();
+}
+/* When a form is sent with a box empty or wrong, bring the first such box into view and put the cursor in it.
+   Only right after the customer pressed a button (Continue, Submit…), never while they are typing. */
+let submitIntent = 0, scrollQueued = false;
+document.addEventListener('submit', () => { submitIntent = Date.now(); }, true);
+document.addEventListener('click', e => { if (e.target.closest?.('button, [type=submit]')) submitIntent = Date.now(); }, true);
+document.addEventListener('input', () => { submitIntent = 0; }, true);
+const smoothScroll = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+function scrollToFirstError() {
+  if (scrollQueued || !submitIntent || Date.now() - submitIntent > 20_000) return;
+  scrollQueued = true;
+  requestAnimationFrame(() => {
+    scrollQueued = false;
+    const f = [...$$('.field.invalid')].find(x => x.offsetParent !== null); // the first one on the page, top to bottom
+    if (!f) return;
+    submitIntent = 0; // once per press
+    f.scrollIntoView({ behavior: smoothScroll(), block: 'center' });
+    const input = f.querySelector('input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])');
+    if (input && document.activeElement !== input) input.focus({ preventScroll: true });
+  });
+}
+/** A choice the customer hasn't made yet (a plan, a package…): bring it into view and make it blink once. */
+function pointTo(el, msg) {
+  if (msg) toast(msg, 'error');
+  if (!el) return;
+  el.scrollIntoView({ behavior: smoothScroll(), block: 'center' });
+  el.classList.remove('need-pick'); void el.offsetWidth; el.classList.add('need-pick');
+  setTimeout(() => el.classList.remove('need-pick'), 1600);
 }
 function clearErrors(form) { $$('.field.invalid', form).forEach(f => f.classList.remove('invalid')); }
 function downloadFile(url) { const a = document.createElement('a'); a.href = url; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); }
@@ -320,6 +349,7 @@ const I18N_ROWS = {
   'Wallet': ['Wallet', 'Àpò owó', 'Jaka', 'Akpa ego'],
   'Profile': ['Profile', 'Profaili', 'Bayananka', 'Profaịlụ'],
   'Pay': ['Pay', 'Sanwó', 'Biya', 'Kwụọ'],
+  'Bills': ['Bills', 'Owó ìsanwó', 'Kuɗaɗen biya', 'Ụgwọ'],
   'Transactions': ['Transactions', 'Àwọn ìsanwó', 'Ma’amaloli', 'Azụmahịa'],
   'Send money': ['Send money', 'Fi owó ránṣẹ́', 'Aika kuɗi', 'Zipu ego'],
   'Withdraw': ['Comot money', 'Gba owó jáde', 'Cire kuɗi', 'Wepụta ego'],
@@ -2060,7 +2090,7 @@ async function pageDashboard(_params, isStale) {
         <div class="card acts4">
           <button class="act" data-go="app/send"><span class="act-ic"><i class="fa-solid fa-arrow-up" style="transform:rotate(45deg)"></i></span>Send</button>
           <button class="act" data-loan><span class="act-ic"><i class="fa-solid fa-arrow-down" style="transform:rotate(45deg)"></i></span>Borrow</button>
-          <button class="act" id="payAct"><span class="act-ic"><i class="fa-solid fa-credit-card"></i></span>Pay</button>
+          <button class="act" id="payAct"><span class="act-ic"><i class="fa-solid fa-file-invoice"></i></span>Bills</button>
           <button class="act" data-go="app/services"><span class="act-ic"><i class="fa-solid fa-ellipsis"></i></span>More</button>
         </div>
         <div class="card quick-card"><div class="card-head"><h3>Services</h3><button class="btn btn-ghost btn-sm" data-go="app/services">View all</button></div><div class="quick">${quick}</div></div>
@@ -2104,7 +2134,7 @@ async function pageDashboard(_params, isStale) {
         </div>
       </div>
     </div>`;
-  $('#payAct').addEventListener('click', () => openModal(`<h3 style="margin-top:0">What do you want to pay for?</h3><div class="quick pay-quick">${quick}</div><button class="btn btn-ghost btn-block" data-go="app/services" style="margin-top:.6rem">See all services</button>`));
+  $('#payAct').addEventListener('click', () => openModal(`<h3 style="margin-top:0">Which bill do you want to pay?</h3><div class="quick pay-quick">${quick}</div><button class="btn btn-ghost btn-block" data-go="app/services" style="margin-top:.6rem">See all services</button>`));
   $('#eyeBtn').addEventListener('click', () => { pref.set('hideBal', !pref.get('hideBal', false)); refreshChrome(); render(); });
   $('#dashRefresh').addEventListener('click', e => {
     const b = e.currentTarget; if (b.classList.contains('spinning')) return;
@@ -2201,7 +2231,7 @@ function pageData(params) {
   const drawSummary = () => {
     $('#sum').innerHTML = `<div class="kv"><div><span>Network</span><strong>${esc(st.net)}</strong></div><div><span>Phone</span><strong class="mono">${esc(form.elements.phone.value || '—')}</strong></div><div><span>Plan</span><strong>${st.plan ? esc(planName(st.plan) + ' · ' + st.plan.type) : '—'}</strong></div><div><span>Validity</span><strong>${st.plan ? esc(st.plan.validity) : '—'}</strong></div></div>
       <div class="total-row"><span>Total</span><strong>${fmt2(st.plan?.price || 0)}</strong></div>`;
-    const btn = $('#payBtn'); btn.disabled = !st.plan; btn.innerHTML = st.plan ? `Continue · ${fmt2(st.plan.price)}` : 'Select a plan';
+    const btn = $('#payBtn'); btn.disabled = false; /* pressing it without a plan points to the plans */ btn.innerHTML = st.plan ? `Continue · ${fmt2(st.plan.price)}` : 'Select a plan';
   };
   const drawPlans = () => {
     $('#netRow').innerHTML = netOptions(st);
@@ -2239,7 +2269,7 @@ function pageData(params) {
       fieldError(form, 'phone', st.plan ? 'Enter the phone number to send this plan to, then tap Continue.' : 'Enter a valid 11-digit Nigerian number.');
       form.elements.phone.scrollIntoView({ behavior: 'smooth', block: 'center' }); form.elements.phone.focus({ preventScroll: true }); return;
     }
-    if (!st.plan) { toast('Choose a data plan.', 'error'); return; }
+    if (!st.plan) { pointTo($('#planGrid'), 'Choose a data plan.'); return; }
     const p = st.plan;
     checkout({
       service: 'data', title: `${p.network} ${planName(p)} ${p.type}`, amount: p.price, fee: 0,
@@ -2438,7 +2468,7 @@ function pageCable(params) {
   form.addEventListener('submit', async e => {
     e.preventDefault();
     if (!st.verified && !(await verify())) return;
-    if (!st.pkg) { toast('Choose a package.', 'error'); return; }
+    if (!st.pkg) { pointTo($('#pkgGrid'), 'Choose a package.'); return; }
     const iuc = form.elements.iuc.value, [pkgName, price] = st.pkg;
     checkout({
       service: 'cable', title: `${st.provider} ${pkgName}`, amount: price, fee,
@@ -4017,7 +4047,7 @@ async function pageSavings(params, isStale) {
     e.preventDefault(); clearErrors(form);
     const a = amt(), plan = cfg.plans.find(p => p.days === st.days);
     if (!(a >= cfg.minAmount && a <= cfg.maxAmount)) return fieldError(form, 'amount', `Save from ${fmt(cfg.minAmount)} to ${fmt(cfg.maxAmount)}.`);
-    if (!plan) return toast('Choose how long to save for.', 'error');
+    if (!plan) return pointTo($('#savePlans'), 'Choose how long to save for.');
     if (me.wallet < a) return insufficientModal(a);
     if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
     const profit = Math.floor(a * plan.rate * 100) / 100;
@@ -5526,7 +5556,7 @@ async function adminMoney(isStale) {
     load();
   });
   $('#mnApply').addEventListener('click', () => {
-    if (!$('#mnFrom').value) return toast('Choose a start date.', 'error');
+    if (!$('#mnFrom').value) { pointTo($('#mnFrom'), 'Choose a start date.'); $('#mnFrom').focus({ preventScroll: true }); return; }
     Object.assign(st, { period: 'custom', from: $('#mnFrom').value, to: $('#mnTo').value || $('#mnFrom').value });
     $$('#mnSeg button').forEach(x => x.classList.remove('active'));
     load();
