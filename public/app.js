@@ -5612,6 +5612,7 @@ function bindCheckin(onDone) {
 async function earnCheckin(isStale) {
   let c; try { c = await api('/checkin'); } catch { return; }
   if (isStale() || !$('#earnCk')) return;
+  let open = false; // the history list is folded away until the customer taps the points total
   const draw = c2 => {
     const h = c2.history || [];
     const row = p => {
@@ -5621,8 +5622,14 @@ async function earnCheckin(isStale) {
       return `<div class="txn"><span class="txn-ic xs" style="--c:${col}"><i class="fa-solid ${ic}"></i></span><span class="txn-main"><span class="txn-title">${esc(label)}</span><span class="txn-sub">${esc(p.title ? p.title + ' · ' : '')}${esc(fmtDate(p.at))}</span></span><span class="txn-amt mono ${p.points > 0 ? 'pos' : ''}">${p.points > 0 ? '+' : '−'}${Math.abs(p.points).toLocaleString()} pt${Math.abs(p.points) === 1 ? '' : 's'}</span></div>`;
     };
     $('#earnCk').innerHTML = `${checkinCard(c2)}
-      <div class="card pad-sm" style="margin-top:1rem"><div class="card-head" style="padding:.3rem .5rem 0"><h3><i class="fa-solid fa-star" style="color:#F59E0B"></i> Points history</h3>${h.length ? `<span class="pill neutral">${h.length}</span>` : ''}</div>
-        ${h.length ? `<div class="txn-list pts-history">${h.map(row).join('')}</div>` : `<p class="faint" style="padding:0 .5rem .6rem;font-size:.86rem">Your check-in points will show here, day by day.</p>`}</div>`;
+      <div class="card pad-sm pts-card" style="margin-top:1rem">
+        <button type="button" class="pts-toggle" id="ptsToggle" aria-expanded="${open}" aria-controls="ptsList">
+          <span class="txn-ic xs" style="--c:#F59E0B"><i class="fa-solid fa-star"></i></span>
+          <span class="pts-total"><strong>${(c2.points || 0).toLocaleString()} point${c2.points === 1 ? '' : 's'}</strong><small>${c2.worth ? `Worth ${fmt2(c2.worth)} at checkout · ` : ''}${open ? 'Hide history' : 'Tap to see your points history'}</small></span>
+          <i class="fa-solid fa-chevron-down pts-chev"></i>
+        </button>
+        <div id="ptsList" ${open ? '' : 'hidden'}>${h.length ? `<div class="txn-list pts-history">${h.map(row).join('')}</div>` : `<p class="faint" style="padding:0 .5rem .6rem;font-size:.86rem">Your check-in points will show here, day by day.</p>`}</div></div>`;
+    $('#ptsToggle').addEventListener('click', () => { open = !open; draw(c2); });
     bindCheckin(draw);
   };
   draw(c);

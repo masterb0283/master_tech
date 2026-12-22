@@ -1633,3 +1633,11 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 /* Earn: the agent card when opened from the dashboard's Upgrade button */
 .flash-card{ animation:flashCard 1.3s ease 2; }
 @keyframes flashCard{ 0%,100%{ box-shadow:0 0 0 0 transparent; } 40%{ box-shadow:0 0 0 4px color-mix(in srgb, var(--brand) 55%, transparent); } }
+/* Earn: points total; the history opens on tap */
+.pts-toggle{ display:flex; align-items:center; gap:.7rem; width:100%; padding:.45rem .5rem; background:none; border:0; font:inherit; color:inherit; text-align:left; cursor:pointer; border-radius:12px; }
+.pts-total{ flex:1; display:flex; flex-direction:column; gap:.1rem; min-width:0; }
+.pts-total strong{ font-size:1rem; }
+.pts-total small{ font-size:.78rem; color:var(--text-3); }
+.pts-chev{ color:var(--text-3); transition:transform .2s; }
+.pts-toggle[aria-expanded="true"] .pts-chev{ transform:rotate(180deg); }
+.pts-card #ptsList{ margin-top:.3rem; }
