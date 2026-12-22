@@ -1478,17 +1478,54 @@ async function loginWithPasskey() {
   return r.user;
 }
 
+/* ---------- Fingerprint / Face ID to approve payments (instead of the PIN) ---------- */
+const bioKey = () => 'mt_bio_pay:' + (me?.id || '');
+/** Shown when the customer has fingerprint login set up and hasn't switched it off for payments on this device. */
+const bioPayOn = () => passkeysSupported() && (me?.passkeys || 0) > 0 && localStorage.getItem(bioKey()) !== 'off';
+const BIO_PROOF = new WeakMap();
+/** Adds "Use fingerprint / Face ID" above a PIN form. On success the form is sent with the approval instead of the PIN. */
+function bioButton(form) {
+  if (!form || !bioPayOn()) return;
+  const field = form.querySelector('.field');
+  field.insertAdjacentHTML('beforebegin', `<button type="button" class="btn btn-soft btn-lg btn-block bio-btn"><i class="fa-solid fa-fingerprint"></i> Use fingerprint / Face ID</button><div class="bio-or"><span>or</span></div>`);
+  const b = form.querySelector('.bio-btn');
+  // Ask the server for the challenge now, so the tap goes straight to the fingerprint prompt (iPhones require that).
+  let pre = api('/passkeys/approve/options', { method: 'POST', body: {} }).catch(err => ({ error: err }));
+  b.addEventListener('click', async () => {
+    let o = await pre;
+    pre = api('/passkeys/approve/options', { method: 'POST', body: {} }).catch(err => ({ error: err })); // a fresh one for a retry
+    if (o?.error) { toast(o.error.code === 'NO_PASSKEY' ? 'Fingerprint isn’t set up on your account. Use your PIN.' : o.error.message, 'error'); return; }
+    let cred;
+    try {
+      cred = await navigator.credentials.get({ publicKey: { challenge: b64u.toBuf(o.challenge), rpId: o.rpId, timeout: o.timeout, userVerification: o.userVerification,
+        allowCredentials: (o.allowCredentials || []).map(c => ({ ...c, id: b64u.toBuf(c.id) })) } });
+    } catch (err) {
+      toast(err?.name === 'NotAllowedError' || err?.name === 'AbortError' ? 'Fingerprint cancelled. You can enter your PIN instead.' : 'This device couldn’t check your fingerprint. Use your PIN.', 'info');
+      return;
+    }
+    BIO_PROOF.set(form, { passkey: { challengeKey: o.challengeKey, response: {
+      id: cred.id, rawId: b64u.from(cred.rawId), type: cred.type, clientExtensionResults: cred.getClientExtensionResults?.() || {}, authenticatorAttachment: cred.authenticatorAttachment || undefined,
+      response: { clientDataJSON: b64u.from(cred.response.clientDataJSON), authenticatorData: b64u.from(cred.response.authenticatorData), signature: b64u.from(cred.response.signature), userHandle: cred.response.userHandle ? b64u.from(cred.response.userHandle) : undefined },
+    } } });
+    form.requestSubmit();
+  });
+}
+/** The fingerprint approval waiting to be sent with this form (once), or null. */
+function takeBio(form) { const p = BIO_PROOF.get(form) || null; BIO_PROOF.delete(form); return p; }
+
 async function passkeyModal() {
   const d = await api('/passkeys');
   const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-fingerprint"></i></span><div><h3>Fingerprint / Face ID login</h3><p>Log in with your fingerprint, face or phone screen lock instead of your password.</p></div></div>
     <div class="txn-list" style="margin:.6rem 0 1rem">${d.passkeys.length ? d.passkeys.map(p => `<div class="txn" style="cursor:default"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-mobile-screen"></i></span><span class="txn-main"><span class="txn-title">${esc(p.name || 'Device')}</span><span class="txn-sub">Added ${esc(timeAgo(p.createdAt))}${p.lastUsedAt ? ' · last used ' + esc(timeAgo(p.lastUsedAt)) : ''}</span></span><button class="btn btn-ghost btn-sm" data-rm="${esc(p.id)}">Remove</button></div>`).join('')
       : '<p class="muted" style="font-size:.88rem">Not set up on any device yet.</p>'}</div>
     <button class="btn btn-primary btn-block" id="pkAdd"><i class="fa-solid fa-plus"></i> Set up on this device</button>
-    <p class="faint" style="font-size:.78rem;margin-top:.7rem;text-align:center">Your fingerprint never leaves your phone. Purchases still need your 4-digit PIN.</p>`);
-  $('#pkAdd', box).addEventListener('click', async () => { if (await addPasskey()) { closeModal(); render(); } });
+    <p class="faint" style="font-size:.78rem;margin-top:.7rem;text-align:center">Your fingerprint never leaves your phone. You can also use it to approve payments instead of your PIN.</p>
+    ${d.passkeys.length && passkeysSupported() ? `<label class="check" style="justify-content:center;margin-top:.4rem"><input type="checkbox" id="pkPay" ${localStorage.getItem(bioKey()) !== 'off' ? 'checked' : ''}> Approve payments with fingerprint on this device</label>` : ''}`);
+  $('#pkPay', box)?.addEventListener('change', e => { localStorage.setItem(bioKey(), e.target.checked ? 'on' : 'off'); toast(e.target.checked ? 'Payments can be approved with your fingerprint.' : 'Payments will ask for your PIN.'); });
+  $('#pkAdd', box).addEventListener('click', async () => { if (await addPasskey()) { me.passkeys = (me.passkeys || 0) + 1; localStorage.setItem(bioKey(), 'on'); closeModal(); render(); } });
   box.addEventListener('click', async e => {
     const b = e.target.closest('[data-rm]'); if (!b) return;
-    await api('/passkeys/' + encodeURIComponent(b.dataset.rm), { method: 'DELETE' }); toast('Removed.'); closeModal(); render();
+    await api('/passkeys/' + encodeURIComponent(b.dataset.rm), { method: 'DELETE' }); me.passkeys = Math.max(0, (me.passkeys || 1) - 1); toast('Removed.'); closeModal(); render();
   });
 }
 
@@ -1669,6 +1706,7 @@ async function checkout(order) {
     </form>`);
   const form = $('#payForm', box);
   const pinInput = form.elements.pin;
+  bioButton(form);
   $('#coSpeak', box)?.addEventListener('click', () => speak(['Please check your order.', `${s.label}: ${sayValue(order.title)}.`,
     ...order.fields.map(([k, v]) => `${k}: ${sayValue(v)}.`),
     `Total to pay: ${sayMoney(($('#coTotal', box)?.textContent || '').replace(/[^0-9.]/g, ''))}.`, 'If this is correct, enter your PIN.'].join(' ')));
@@ -1703,8 +1741,8 @@ async function checkout(order) {
   pinInput.addEventListener('input', () => { if (pinInput.value.length === 4) form.requestSubmit(); });
   form.addEventListener('submit', async e => {
     e.preventDefault(); if (busy) return; clearErrors(form);
-    const pin = pinInput.value;
-    if (!/^\d{4}$/.test(pin)) return fieldError(form, 'pin', 'Enter your 4-digit PIN.');
+    const bio = takeBio(form), pin = bio || pinInput.value;
+    if (!bio && !/^\d{4}$/.test(pin)) return fieldError(form, 'pin', 'Enter your 4-digit PIN.');
     busy = true;
     const btn = form.querySelector('[type=submit]');
     setBusy(btn, true, 'Processing payment…'); pinInput.disabled = true;
@@ -1724,6 +1762,7 @@ async function checkout(order) {
         pinInput.classList.remove('shake'); void pinInput.offsetWidth; pinInput.classList.add('shake');
         return fieldError(form, 'pin', err.message);
       }
+      if (/^BIO_/.test(err.code || '')) return toast(err.message, 'error'); // try the fingerprint again, or the PIN
       if (err.code === 'PROVIDER_FAILED' && err.data?.transaction) {
         me = err.data.user; refreshChrome(); cacheTxns([err.data.transaction]);
         return showReceipt(err.data.transaction, true);
@@ -3801,14 +3840,16 @@ function sellConfirm(form, body, { net, a, pay }) {
       <button class="btn btn-primary btn-lg btn-block" type="submit"><i class="fa-solid fa-lock"></i> Submit request</button>
     </form>`);
   const pf = $('#sellPin', box), pin = pf.elements.pin;
+  bioButton(pf);
   let busy = false;
   pin.addEventListener('input', () => { if (pin.value.length === 4) pf.requestSubmit(); });
   pf.addEventListener('submit', async e => {
     e.preventDefault(); if (busy) return; clearErrors(pf);
-    if (!/^\d{4}$/.test(pin.value)) return fieldError(pf, 'pin', 'Enter your 4-digit PIN.');
+    const bio = takeBio(pf);
+    if (!bio && !/^\d{4}$/.test(pin.value)) return fieldError(pf, 'pin', 'Enter your 4-digit PIN.');
     busy = true; const btn = pf.querySelector('[type=submit]'); setBusy(btn, true, 'Submitting…'); pin.disabled = true;
     try {
-      const r = await api('/sell-airtime', { method: 'POST', body: { ...body, pin: pin.value } });
+      const r = await api('/sell-airtime', { method: 'POST', body: { ...body, pin: bio || pin.value } });
       closeModal();
       openModal(`<div class="receipt"><div class="rc-check pending"><i class="fa-solid fa-hourglass-half"></i></div><div class="rc-status">Request received</div>
         <div class="rc-amount mono">${fmt2(r.sale.payout)}</div><div class="rc-title">${esc(r.sale.network)} airtime ${fmt(r.sale.amount)}</div>
@@ -3818,6 +3859,7 @@ function sellConfirm(form, body, { net, a, pay }) {
     } catch (err) {
       busy = false; setBusy(btn, false); pin.disabled = false;
       if (err.code === 'BAD_PIN') { pin.value = ''; pin.focus(); pin.classList.remove('shake'); void pin.offsetWidth; pin.classList.add('shake'); return fieldError(pf, 'pin', err.message); }
+      if (/^BIO_/.test(err.code || '')) return toast(err.message, 'error');
       if (err.code === 'NO_PIN') { me.hasPin = false; closeModal(); return createPinFlow(); }
       closeModal();
       showFormError(form, err);
@@ -3833,16 +3875,19 @@ function askPin({ title, sub, icon = 'fa-fingerprint', button = 'Confirm', onPin
       <form id="askPinForm" novalidate><div class="field"><label style="text-align:center">Enter your 4-digit PIN</label><input class="pin-input" name="pin" type="password" inputmode="numeric" maxlength="4" data-digits autocomplete="off" autofocus><div class="err" style="text-align:center"></div></div>
         <button class="btn btn-primary btn-lg btn-block" type="submit"><i class="fa-solid fa-lock"></i> ${esc(button)}</button></form>`, { onClose: () => { if (!done) resolve(null); } });
     const f = $('#askPinForm', box), pin = f.elements.pin;
+    bioButton(f);
     let busy = false;
     pin.addEventListener('input', () => { if (pin.value.length === 4) f.requestSubmit(); });
     f.addEventListener('submit', async e => {
       e.preventDefault(); if (busy) return; clearErrors(f);
-      if (!/^\d{4}$/.test(pin.value)) return fieldError(f, 'pin', 'Enter your 4-digit PIN.');
+      const bio = takeBio(f);
+      if (!bio && !/^\d{4}$/.test(pin.value)) return fieldError(f, 'pin', 'Enter your 4-digit PIN.');
       busy = true; const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Please wait…'); pin.disabled = true;
-      try { const r = await onPin(pin.value); done = true; closeModal(); resolve(r); }
+      try { const r = await onPin(bio || pin.value); done = true; closeModal(); resolve(r); }
       catch (err) {
         busy = false; setBusy(btn, false); pin.disabled = false;
         if (err.code === 'BAD_PIN') { pin.value = ''; pin.focus(); pin.classList.remove('shake'); void pin.offsetWidth; pin.classList.add('shake'); return fieldError(f, 'pin', err.message); }
+        if (/^BIO_/.test(err.code || '')) return toast(err.message, 'error');
         done = true; closeModal(); toast(err.message, 'error'); resolve(null);
       }
     });
@@ -4617,7 +4662,7 @@ function pageProfile() {
 
         <h2 class="pf-label">Customer support</h2>
         <div class="pf-list">
-          ${row('fa-solid fa-circle-info', `What is ${esc(CFG.brand || 'Master VTU')}`, '', null, 'data-go="app/about"')}
+          ${row('fa-solid fa-circle-info', `About ${esc(CFG.brand || 'Master VTU')}`, '', null, 'data-go="app/about"')}
           ${row('fa-regular fa-circle-question', 'Help centre', 'Answers to common questions', null, 'data-go="app/support"')}
           ${row('fa-regular fa-comment-dots', 'Contact us', 'WhatsApp, email or call', null, 'id="pfContact"')}
           ${CFG.support.waChannel ? row('fa-brands fa-whatsapp', 'WhatsApp channel', 'Deals, giveaways and updates', null, `href="${esc(CFG.support.waChannel)}" target="_blank" rel="noopener"`) : ''}

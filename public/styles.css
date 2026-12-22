@@ -1535,3 +1535,9 @@ body.fab-away .wa-fab, body.fab-away .ai-fab{ transform:translateY(160%); opacit
 .ref-bar span{ display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg, var(--brand), var(--success)); }
 .ck-day span{ white-space:nowrap; }
 @media (max-width:380px){ .ck-day span{ font-size:.56rem; letter-spacing:-.01em; } }
+
+/* Fingerprint / Face ID button above the PIN box */
+.bio-btn{ margin-bottom:.2rem; }
+.bio-btn i{ font-size:1.15rem; }
+.bio-or{ display:flex; align-items:center; gap:.6rem; margin:.8rem 0 .2rem; font-size:.76rem; color:var(--text-3); }
+.bio-or::before, .bio-or::after{ content:''; flex:1; height:1px; background:var(--border); }

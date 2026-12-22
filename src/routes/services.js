@@ -18,6 +18,7 @@ import { pointsDiscount, spendPoints, returnPointsForTxn } from '../checkin.js';
 import { REPEATABLE, createSchedule, listSchedules } from '../schedules.js';
 import { BULK_MAX, parseNumbers, createJob, processJobs, publicJob } from '../bulk.js';
 import { planSms, sendSms } from '../sms.js';
+import { verifyPasskeyApproval } from './passkeys.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -227,6 +228,14 @@ function pinLockedError(until) {
   return new HttpError(423, `Too many wrong PIN attempts. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`, { code: 'PIN_LOCKED' });
 }
 export async function checkPin(user, pin) {
+  // Fingerprint / Face ID instead of the PIN. A PIN lock (too many wrong PINs) still applies; a failed fingerprint
+  // doesn't use up PIN attempts (the phone itself limits fingerprint tries).
+  if (pin && typeof pin === 'object' && pin.passkey) {
+    const lock = get('SELECT pin_locked_until FROM users WHERE id = ?', user.id)?.pin_locked_until;
+    if (lock && lock > now()) throw pinLockedError(lock);
+    await verifyPasskeyApproval(user, pin.passkey);
+    return;
+  }
   const fresh = get('SELECT pin_hash FROM users WHERE id = ?', user.id);
   if (!fresh.pin_hash) throw new HttpError(409, 'Set your transaction PIN first.', { code: 'NO_PIN' });
   // Reserve an attempt atomically BEFORE checking the PIN, so many parallel requests can't sneak past the limit.
