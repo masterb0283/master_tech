@@ -6,6 +6,7 @@ import { otpReady } from '../otp.js';
 import QRCode from 'qrcode';
 import { HttpError } from '../util.js';
 import config from '../config.js';
+import { dvaOn } from '../dva.js';
 import { all, get } from '../db.js';
 import { NETWORKS, PLAN_TYPES, DISCOS, CABLE, EXAMS } from '../catalog.js';
 import { optionalAuth } from '../security.js';
@@ -72,6 +73,7 @@ export function publicConfig(user = null) {
     boostReady: boostReady() && config.services.boost !== false, // Social Boost (Bigisub)
     otpReady: otpReady() && config.services.otp !== false, // Virtual numbers (Peyflex) // Bulk SMS has an API token (hidden from menus until it does)
     paystack: paystackEnabled(),
+    dva: dvaOn() ? { percent: config.dva.feePercent, cap: config.dva.feeCap, min: config.dva.feeMin } : null, // own bank account for transfers
     airtimeMin: provider.minAirtime || 50,
     savings: { enabled: config.savings.enabled, bestRate: Math.max(0, ...config.savings.plans.map(p => p.rate)) },
     sellAirtime: (() => { const s = publicSellConfig(); return { enabled: s.enabled, bestRate: Math.max(0, ...Object.values(s.networks).map(n => n.rate)) }; })(),

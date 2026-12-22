@@ -6,6 +6,7 @@ import { creditWallet, getTxn, getUser, publicTxn, publicUser } from '../ledger.
 import { ALL_TXN_SERVICES, SERVICES } from '../catalog.js';
 import { savingsSummary, payMaturedSavings } from '../extras.js';
 import { startFunding, confirmPayment } from '../paystack.js';
+import { dvaOn, ensureDva, publicDva } from '../dva.js';
 const PURCHASES = SERVICES.map(s => "'" + s + "'").join(','); // real purchases (not top-ups, reserves or adjustments)
 import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, newId, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
@@ -240,6 +241,15 @@ router.post('/wallet/paystack/verify', fundLimit, async (req, res) => {
   const r = await confirmPayment(reference);
   const t = r.payment?.txn_id ? getTxn(r.payment.txn_id) : null;
   res.json({ status: r.status, transaction: t ? publicTxn(t) : null, user: publicUser(getUser(req.user.id)) });
+});
+
+/** Your own bank account for transfers (created now if it isn't ready yet). */
+router.get('/wallet/dva', fundLimit, requireVerified, async (req, res) => {
+  if (!dvaOn()) throw new HttpError(404, 'Bank transfer funding is not available.');
+  const u = getUser(req.user.id);
+  // Try again now if the last attempt failed (not while Paystack needs the customer's identity).
+  const bank = !u.dva_number && u.dva_status !== 'needs_id' ? await ensureDva(u.id) : publicDva(u);
+  res.json({ bank, fee: { percent: config.dva.feePercent, cap: config.dva.feeCap, min: config.dva.feeMin } });
 });
 
 /* ---------------- Wallet funding (demo) ----------------

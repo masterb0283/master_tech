@@ -183,6 +183,9 @@ const config = {
   },
   mockFailureRate: num(env.MOCK_FAILURE_RATE, 0),
   paymentWebhookSecret: str(env.PAYMENT_WEBHOOK_SECRET, ''),
+  // Dedicated bank accounts (Paystack DVA): each customer gets their own account number; transfers to it fund the wallet.
+  // The charge is taken from the amount received (Paystack charges you about 1%, capped at ₦300).
+  dva: { enabled: bool(env.DVA_ENABLED, true), bank: str(env.DVA_BANK, 'wema-bank'), feePercent: num(env.DVA_FEE_PERCENT, 1), feeCap: num(env.DVA_FEE_CAP, 300), feeMin: num(env.DVA_FEE_MIN, 0) },
   paystack: { secretKey: str(env.PAYSTACK_SECRET_KEY, ''), publicKey: str(env.PAYSTACK_PUBLIC_KEY, ''), webhookSecret: str(env.PAYSTACK_WEBHOOK_SECRET, '') },
 };
 

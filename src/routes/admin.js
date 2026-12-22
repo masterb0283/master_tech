@@ -466,6 +466,7 @@ const adminUser = u => ({
   id: u.id, name: u.name, email: u.email, phone: u.phone, wallet: toNaira(u.wallet_kobo), role: u.role, status: u.status,
   orders: u.orders ?? 0, createdAt: u.created_at, lastLogin: u.last_login, emailVerified: !!u.email_verified_at,
   accountNumber: u.account_number, referralCode: u.referral_code, hasPin: !!u.pin_hash,
+  dva: u.dva_number ? { bank: u.dva_bank, number: u.dva_number } : u.dva_status ? { status: u.dva_status, error: u.dva_error } : null,
   pinLocked: !!(u.pin_locked_until && Date.parse(u.pin_locked_until) > Date.now()),
   isOwner: isOwner(u), tier: u.tier || 'customer', rewards: toNaira(u.rewards_kobo || 0),
   avatar: u.avatar_at ? `/api/avatar/${u.id}?v=${encodeURIComponent(u.avatar_at)}` : null,

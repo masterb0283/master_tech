@@ -202,6 +202,25 @@ addColumn('plans', 'pg_name', 'TEXT');
 addColumn('plans', 'ck_cost_kobo', 'INTEGER'); // ClubKonnect's cost for a Pairgate plan (the backup), so a fallback never sells at a loss
 addColumn('plans', 'price_manual', 'INTEGER'); // 1 = the admin set this price; the Pairgate sync keeps it (only raising it if it would lose money)
 addColumn('plans', 'hidden_by_pg', 'INTEGER'); // 1 = hidden because Pairgate sells this network's data (shown again if Pairgate is switched off)
+// Dedicated bank account (Paystack DVA) for wallet funding by transfer.
+addColumn('users', 'dva_customer', 'TEXT');   // Paystack customer_code
+addColumn('users', 'dva_bank', 'TEXT');
+addColumn('users', 'dva_number', 'TEXT');
+addColumn('users', 'dva_name', 'TEXT');
+addColumn('users', 'dva_status', 'TEXT');     // active | failed | needs_id
+addColumn('users', 'dva_error', 'TEXT');
+addColumn('users', 'dva_at', 'TEXT');
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_dva_number ON users(dva_number) WHERE dva_number IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_users_dva_customer ON users(dva_customer);
+CREATE TABLE IF NOT EXISTS dva_payments (
+  reference   TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id),
+  amount_kobo INTEGER NOT NULL,
+  fee_kobo    INTEGER NOT NULL,
+  txn_id      TEXT,
+  sender      TEXT,
+  created_at  TEXT NOT NULL
+);`);
 // Third supplier (Husmodata): its matching plan, network id and cost (set by the Husmodata sync).
 addColumn('plans', 'hm_plan_id', 'TEXT');
 addColumn('plans', 'hm_network', 'INTEGER');

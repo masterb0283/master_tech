@@ -11,6 +11,7 @@ import { get, run, tx } from '../db.js';
 import { creditWallet } from '../ledger.js';
 import { HttpError, toKobo } from '../util.js';
 import { validWebhook, confirmPayment } from '../paystack.js';
+import { creditDvaTransfer } from '../dva.js';
 import { tgAlert } from '../telegram.js';
 
 const router = Router();
@@ -39,7 +40,15 @@ router.post('/paystack', async (req, res) => {
   console.log(`[paystack] webhook ${event || '?'}${data?.reference ? ' ' + data.reference : ''}`);
   noteWebhook({ okAt: new Date().toISOString(), event: event || null });
   if (event === 'charge.success' && data?.reference) {
-    try { await confirmPayment(String(data.reference)); } catch (err) { console.error('[paystack] webhook confirm failed:', err.message); }
+    // A transfer into a customer's own bank account, or a checkout payment. Both are confirmed with Paystack first.
+    try {
+      if (data.channel === 'dedicated_nuban') await creditDvaTransfer(String(data.reference));
+      else await confirmPayment(String(data.reference));
+    } catch (err) { console.error('[paystack] webhook confirm failed:', err.message); }
+  }
+  if (event === 'dedicatedaccount.assign.success' || event === 'dedicated_account.assign.success') {
+    const a = data?.dedicated_account, code = data?.customer?.customer_code;
+    if (a?.account_number && code) run(`UPDATE users SET dva_bank = ?, dva_number = ?, dva_name = ?, dva_status = 'active', dva_error = NULL WHERE dva_customer = ? AND dva_number IS NULL`, a.bank?.name || null, String(a.account_number), a.account_name || null, code);
   }
   res.json({ ok: true });
 });

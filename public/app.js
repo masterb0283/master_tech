@@ -2190,7 +2190,7 @@ async function pageDashboard(_params, isStale) {
             <div class="w-lbl">Balance <button id="eyeBtn" aria-label="${hidden ? 'Show' : 'Hide'} balance"><i class="fa-solid ${hidden ? 'fa-eye-slash' : 'fa-eye'}"></i></button></div>
             <div class="w-amt">${hidden ? '₦ ••••••' : fmt2(me.wallet)}</div>
             ${me.gift?.locked ? `<button class="w-gift" data-go="app/referrals" title="Not part of your spendable balance yet. Invite friends to unlock it."><i class="fa-solid fa-gift"></i><span>Welcome bonus <strong class="mono">${hidden ? '₦ ••••' : fmt2(me.gift.amount || CFG.fees.welcomeBonus)}</strong></span><span class="w-gift-tag"><i class="fa-solid fa-lock"></i> ${me.gift.friends}/${me.gift.needed} friends</span></button>` : ''}
-            <div class="w-who"><strong>${esc(me.name)}</strong><button type="button" data-copy="${esc(me.accountNumber)}" title="Your Master VTU customer ID, for support. It is not a bank account: never transfer money to it.">ID <span class="mono">${esc(me.accountNumber)}</span> <i class="fa-regular fa-copy"></i></button></div>
+            <div class="w-who"><strong>${esc(me.name)}</strong>${me.bank?.status === 'active' ? `<button type="button" data-copy="${esc(me.bank.number)}" title="Your own bank account: transfer to it from any bank app and your wallet is funded automatically."><i class="fa-solid fa-building-columns"></i> ${esc(me.bank.bank || 'Bank')} <span class="mono">${esc(me.bank.number)}</span> <i class="fa-regular fa-copy"></i></button>` : `<button type="button" data-copy="${esc(me.accountNumber)}" title="Your Master VTU customer ID, for support. It is not a bank account: never transfer money to it.">ID <span class="mono">${esc(me.accountNumber)}</span> <i class="fa-regular fa-copy"></i></button>`}</div>
           </div>
           <button class="wfund" data-go="app/fund"><span><i class="fa-solid fa-plus"></i></span>Fund wallet</button>
         </div>
@@ -4451,6 +4451,27 @@ async function handlePaystackReturn(reference) {
   return true;
 }
 
+/** Wallet › your own bank account (Paystack dedicated account): transfers to it fund the wallet automatically. */
+function dvaFeeText() {
+  const d = CFG.dva || {};
+  if (!d.percent && !d.min) return 'Free: every naira you send is added.';
+  return `Charge: ${d.percent}%${d.cap ? ` (max ${fmt(d.cap)})` : ''}${d.min ? `, at least ${fmt(d.min)}` : ''}, taken from the amount you send.`;
+}
+function dvaCardHTML(b) {
+  const head = `<div class="card-head"><h3><i class="fa-solid fa-building-columns" style="color:var(--brand); margin-right:.4rem"></i>Bank transfer</h3><span class="pill success">Automatic</span></div>`;
+  if (b?.status === 'active') return `${head}
+    <p class="muted" style="font-size:.88rem; margin-bottom:1rem">Transfer any amount to your own account below from any bank app or USSD. Your wallet is funded automatically, usually within a minute.</p>
+    <div class="acct-box"><div class="kv">
+      <div><span>Bank</span><strong>${esc(b.bank || '—')}</strong></div>
+      <div><span>Account number</span><strong class="mono" style="font-size:1.25rem; display:flex; gap:.45rem; align-items:center">${esc(b.number)}<button class="icon-btn sm" data-copy="${esc(b.number)}" aria-label="Copy account number"><i class="fa-regular fa-copy"></i></button></strong></div>
+      <div><span>Account name</span><strong>${esc(b.name || me.name)}</strong></div>
+    </div></div>
+    <p class="faint" style="font-size:.78rem; margin-top:.7rem"><i class="fa-solid fa-circle-info"></i> ${esc(dvaFeeText())} This account is yours alone: save it as a beneficiary in your bank app.</p>`;
+  if (b?.status === 'needs_id') return `${head}<p class="muted" style="font-size:.88rem">We couldn’t create your bank account automatically yet. Please use card or transfer through Paystack below, or contact support.</p>`;
+  if (b?.status === 'error') return `${head}<p class="muted" style="font-size:.88rem">We couldn’t load your bank account just now. Refresh the page in a moment.</p>`;
+  return `${head}<p class="muted" style="font-size:.88rem"><i class="fa-solid fa-spinner fa-spin"></i> Creating your personal bank account… This takes a few seconds.</p>`;
+}
+
 async function pageFund(params, isStale) {
   $('#appMain').innerHTML = loadingView();
   const { transactions } = await api('/transactions?direction=credit&limit=6');
@@ -4461,6 +4482,7 @@ async function pageFund(params, isStale) {
     ${(w => w ? `<div class="banner" id="resumeBanner" style="margin-bottom:1.1rem"><span class="b-ic"><i class="fa-solid fa-cart-shopping"></i></span><div class="b-txt"><strong>Finishing an order: ${esc(w.title)} · ${fmt2(round2(w.amount + (w.fee || 0)))}</strong>After your payment is confirmed, we’ll take you straight back to confirm it with your PIN.</div><button class="btn btn-ghost btn-sm" id="resumeCancel">Cancel order</button></div>` : '')(resumeOrder.peek())}
     <div class="two-col">
       <div style="display:flex; flex-direction:column; gap:1.3rem">
+        ${CFG.dva && me.emailVerified ? `<div class="card pad" id="dvaCard">${dvaCardHTML(me.bank)}</div>` : ''}
         ${CFG.paystack ? `
         <form class="card pad" id="psForm" novalidate>
           <div class="card-head"><h3><i class="fa-solid fa-credit-card" style="color:var(--brand); margin-right:.4rem"></i>Fund wallet</h3><span class="pill brand">Card · Transfer · USSD</span></div>
@@ -4497,6 +4519,10 @@ async function pageFund(params, isStale) {
     </div>`;
   $('#resumeCancel')?.addEventListener('click', () => { resumeOrder.take(); $('#resumeBanner')?.remove(); toast('Order cancelled. You can still fund your wallet.', 'info'); });
   bindPaystackForm();
+  if ($('#dvaCard') && me.bank?.status !== 'active') {
+    api('/wallet/dva').then(r => { if (r.bank?.status === 'active') me.bank = r.bank; const c = $('#dvaCard'); if (c) c.innerHTML = dvaCardHTML(r.bank); })
+      .catch(() => { const c = $('#dvaCard'); if (c) c.innerHTML = dvaCardHTML({ status: 'error' }); });
+  }
   const form = $('#fundForm');
   if (!form) return;
   const sync = () => $$('#amtChips .chip').forEach(c => c.classList.toggle('active', c.dataset.amt === form.elements.amount.value));
@@ -5979,6 +6005,7 @@ async function userDetail(id, onChange) {
       <div><span>Referral code</span><strong class="mono">${esc(u.referralCode)} · ${d.stats.referrals} referred</strong></div>
       ${d.referredBy ? `<div><span>Referred by</span><strong>${esc(d.referredBy.name)}</strong></div>` : ''}
       <div><span>Transaction PIN</span><strong>${u.hasPin ? 'Set' : 'Not set'}</strong></div>
+      <div><span>Bank account</span><strong>${u.dva?.number ? `${esc(u.dva.bank || '')} <span class="mono">${esc(u.dva.number)}</span>` : u.dva ? `<span class="pill pending">${esc(u.dva.status === 'needs_id' ? 'Needs ID check' : 'Not created yet')}</span> <span class="faint" style="font-size:.78rem">${esc(u.dva.error || '')}</span>` : '—'}</strong></div>
       <div><span>Joined</span><strong>${esc(fmtDate(u.createdAt))}</strong></div>
       <div><span>Last login</span><strong>${u.lastLogin ? esc(fmtDate(u.lastLogin)) : '—'}</strong></div>
       <div><span>Active sessions</span><strong>${d.stats.sessions}</strong></div>

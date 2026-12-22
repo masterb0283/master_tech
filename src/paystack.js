@@ -26,7 +26,7 @@ export function fundingFeeKobo(amountKobo) {
   return Math.ceil(fee) * 100; // whole naira, rounded up
 }
 
-async function paystackApi(path, { method = 'GET', body } = {}) {
+export async function paystackApi(path, { method = 'GET', body } = {}) {
   if (!paystackEnabled()) throw new HttpError(503, 'Card and bank funding is not available yet.', { code: 'PAYSTACK_OFF' });
   if (process.env.NODE_TEST_CONTEXT && !config.paystack.secretKey.startsWith('sk_test_')) throw new HttpError(503, 'Blocked: tests must never use a live Paystack key.');
   let res, data;

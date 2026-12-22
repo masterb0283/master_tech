@@ -22,6 +22,7 @@ import provider from './src/providers/index.js';
 import { readinessChecks } from './src/readiness.js';
 import { startPendingChecker } from './src/pending.js';
 import { startPaymentReconciler } from './src/paystack.js';
+import { startDva } from './src/dva.js';
 import { startAlerts } from './src/alerts.js';
 import supportRoutes from './src/routes/support.js';
 import passkeyRoutes from './src/routes/passkeys.js';
@@ -219,6 +220,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(config.roo
   }
   startPendingChecker(); // finishes orders the provider confirms late
   startPaymentReconciler(); // confirms Paystack payments whose customer never came back to the site
+  startDva(); // own bank account for every verified customer; credits transfers missed by the webhook
   startAlerts(); // low provider balance alert + daily summary email to the owner
   startOtpChecker(); // virtual numbers: follow waiting numbers, refund those with no code in time
   setTimeout(async () => console.log('[indexnow] startup', JSON.stringify(await submitIndexNow()), `key file /${indexNowKey()}.txt`), 60_000).unref(); // tell Bing about the pages (at most once a day)

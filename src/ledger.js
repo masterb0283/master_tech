@@ -3,6 +3,7 @@ import { get, all, run } from './db.js';
 import { newId, newRef, now, toNaira } from './util.js';
 import { giftStatus } from './gift.js';
 import config from './config.js';
+import { publicDva } from './dva.js';
 
 const SUPPLIER_NAMES = { pairgate: 'Pairgate', husmodata: 'Husmodata', clubkonnect: 'ClubKonnect', mock: 'Demo (simulated)' };
 
@@ -13,7 +14,7 @@ export function publicUser(u) {
   if (!u) return null;
   return {
     id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, status: u.status,
-    wallet: toNaira(u.wallet_kobo), referralCode: u.referral_code, accountNumber: u.account_number,
+    wallet: toNaira(u.wallet_kobo), referralCode: u.referral_code, accountNumber: u.account_number, bank: publicDva(u),
     hasPin: !!u.pin_hash, passkeys: get('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?', u.id)?.n || 0, createdAt: u.created_at, emailVerified: !!u.email_verified_at,
     tier: u.tier || 'customer', rewards: toNaira(u.rewards_kobo || 0), points: u.points || 0, gift: giftStatus(u), emailReceipts: u.email_receipts !== 0, emailReminders: u.email_reminders !== 0, dailyNotice: u.daily_notice !== 0,
     unread: get('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL', u.id).n,
