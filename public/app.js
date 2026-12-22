@@ -2190,7 +2190,7 @@ async function pageDashboard(_params, isStale) {
             <div class="w-lbl">Balance <button id="eyeBtn" aria-label="${hidden ? 'Show' : 'Hide'} balance"><i class="fa-solid ${hidden ? 'fa-eye-slash' : 'fa-eye'}"></i></button></div>
             <div class="w-amt">${hidden ? '₦ ••••••' : fmt2(me.wallet)}</div>
             ${me.gift?.locked ? `<button class="w-gift" data-go="app/referrals" title="Not part of your spendable balance yet. Invite friends to unlock it."><i class="fa-solid fa-gift"></i><span>Welcome bonus <strong class="mono">${hidden ? '₦ ••••' : fmt2(me.gift.amount || CFG.fees.welcomeBonus)}</strong></span><span class="w-gift-tag"><i class="fa-solid fa-lock"></i> ${me.gift.friends}/${me.gift.needed} friends</span></button>` : ''}
-            <div class="w-who"><strong>${esc(me.name)}</strong>${me.bank?.status === 'active' ? `<button type="button" data-copy="${esc(me.bank.number)}" title="Your own bank account: transfer to it from any bank app and your wallet is funded automatically."><i class="fa-solid fa-building-columns"></i> ${esc(me.bank.bank || 'Bank')} <span class="mono">${esc(me.bank.number)}</span> <i class="fa-regular fa-copy"></i></button>` : `<button type="button" data-copy="${esc(me.accountNumber)}" title="Your Master VTU customer ID, for support. It is not a bank account: never transfer money to it.">ID <span class="mono">${esc(me.accountNumber)}</span> <i class="fa-regular fa-copy"></i></button>`}</div>
+            <div class="w-who"><strong>${esc(me.name)}</strong>${me.bank?.status === 'active' ? `<button type="button" class="w-bank" data-copy="${esc(me.bank.number)}" title="Your own ${esc(me.bank.bank || 'bank')} account: transfer to it from any bank app and your wallet is funded automatically."><i class="fa-solid fa-building-columns"></i><span>${esc(String(me.bank.bank || 'Bank').replace(/\s+bank$/i, ''))}</span><span class="mono">${esc(me.bank.number)}</span><i class="fa-regular fa-copy"></i></button>` : `<button type="button" data-copy="${esc(me.accountNumber)}" title="Your Master VTU customer ID, for support. It is not a bank account: never transfer money to it.">ID <span class="mono">${esc(me.accountNumber)}</span> <i class="fa-regular fa-copy"></i></button>`}</div>
           </div>
           <button class="wfund" data-go="app/fund"><span><i class="fa-solid fa-plus"></i></span>Fund wallet</button>
         </div>
@@ -2321,16 +2321,6 @@ function hotPlans(plans) {
   return out.slice(0, 10);
 }
 /** "Instant discount" cards above the tabs: today's data deals for this network, and the customer's points. */
-function voucherStrip(net) {
-  const cards = [];
-  for (const d of liveDeals('data')) {
-    const p = CAT.plans.find(x => x.id === d.planId && x.network === net);
-    if (!p || !(d.price > d.dealPrice)) continue;
-    cards.push(`<button type="button" class="vc-card" data-plan="${esc(p.id)}"><span class="vc-tag">Instant discount</span><span class="vc-ring"></span><span class="vc-main"><strong>${esc(planName(p))} · ${esc(p.validity)}</strong><small>${esc(p.type)} · today’s deal</small></span><span class="vc-off"><small>Use now</small><b>${fmt(d.price - d.dealPrice)} Off</b></span></button>`);
-  }
-  if ((me?.points || 0) > 0) cards.push(`<div class="vc-card vc-points"><span class="vc-tag">Points voucher</span><span class="vc-ring"></span><span class="vc-main"><strong>${(me.points).toLocaleString()} point${me.points === 1 ? '' : 's'}</strong><small>Tick “Use points” when you pay</small></span><span class="vc-off"><small>At checkout</small><b>Save</b></span></div>`);
-  return cards.length ? `<div class="vc-pack"><div class="vc-head">Super Value Pack</div><div class="vc-row">${cards.join('')}</div></div>` : '';
-}
 
 function pageData(params) {
   const pNet = params.get('net');
@@ -2351,7 +2341,6 @@ function pageData(params) {
         <div class="step-label"><span>2</span>Network</div>
         <div class="net-row" id="netRow"></div>
         <div class="step-label"><span>3</span>Choose a plan</div>
-        <div id="vcBox"></div>
         <div class="dtabs" id="tabRow" role="tablist"></div>
         <div class="chips type-chips" id="typeSeg"></div>
         <div class="plan-grid plan-grid2" id="planGrid"></div>
@@ -2376,7 +2365,6 @@ function pageData(params) {
   const drawPlans = () => {
     $('#netRow').innerHTML = netOptions(st);
     const plans = activePlans(st.net);
-    $('#vcBox').innerHTML = voucherStrip(st.net);
     // Tabs that have plans on this network (HOT always first).
     const tabs = DATA_TABS.filter(([k, , fn]) => k === 'hot' ? plans.length : plans.some(fn));
     if (!tabs.some(([k]) => k === st.tab)) st.tab = tabs[0]?.[0] || 'hot';
@@ -2397,7 +2385,6 @@ function pageData(params) {
   $('#netRow').addEventListener('click', e => { const b = e.target.closest('[data-net]'); if (!b) return; st.net = b.dataset.net; st.netManual = true; drawPlans(); updatePhone(); });
   $('#typeSeg').addEventListener('click', e => { const b = e.target.closest('[data-type]'); if (!b) return; st.type = b.dataset.type; drawPlans(); });
   $('#tabRow').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; st.tab = b.dataset.tab; st.type = 'All'; drawPlans(); });
-  $('#vcBox').addEventListener('click', e => { const b = e.target.closest('[data-plan]'); if (!b) return; st.plan = CAT.plans.find(p => p.id === b.dataset.plan); drawPlans(); form.requestSubmit(); });
   // Tapping a plan goes straight to payment (no scrolling down to Continue). If the number is missing or wrong,
   // the phone box is shown with a message instead, and the chosen plan stays selected.
   $('#planGrid').addEventListener('click', e => {
@@ -4461,11 +4448,11 @@ function dvaCardHTML(b) {
   const head = `<div class="card-head"><h3><i class="fa-solid fa-building-columns" style="color:var(--brand); margin-right:.4rem"></i>Bank transfer</h3><span class="pill success">Automatic</span></div>`;
   if (b?.status === 'active') return `${head}
     <p class="muted" style="font-size:.88rem; margin-bottom:1rem">Transfer any amount to your own account below from any bank app or USSD. Your wallet is funded automatically, usually within a minute.</p>
-    <div class="acct-box"><div class="kv">
-      <div><span>Bank</span><strong>${esc(b.bank || '—')}</strong></div>
-      <div><span>Account number</span><strong class="mono" style="font-size:1.25rem; display:flex; gap:.45rem; align-items:center">${esc(b.number)}<button class="icon-btn sm" data-copy="${esc(b.number)}" aria-label="Copy account number"><i class="fa-regular fa-copy"></i></button></strong></div>
-      <div><span>Account name</span><strong>${esc(b.name || me.name)}</strong></div>
-    </div></div>
+    <div class="acct-box dva-box">
+      <div class="dva-bank"><i class="fa-solid fa-building-columns"></i>${esc(b.bank || '—')}</div>
+      <div class="dva-num"><span class="mono">${esc(b.number)}</span><button class="btn btn-primary btn-sm" data-copy="${esc(b.number)}" aria-label="Copy account number"><i class="fa-regular fa-copy"></i> Copy</button></div>
+      <div class="dva-name"><small>Account name</small><strong>${esc(b.name || me.name)}</strong></div>
+    </div>
     <p class="faint" style="font-size:.78rem; margin-top:.7rem"><i class="fa-solid fa-circle-info"></i> ${esc(dvaFeeText())} This account is yours alone: save it as a beneficiary in your bank app.</p>`;
   if (b?.status === 'needs_id') return `${head}<p class="muted" style="font-size:.88rem">We couldn’t create your bank account automatically yet. Please use card or transfer through Paystack below, or contact support.</p>`;
   if (b?.status === 'error') return `${head}<p class="muted" style="font-size:.88rem">We couldn’t load your bank account just now. Refresh the page in a moment.</p>`;
