@@ -2245,15 +2245,15 @@ async function pageDashboard(_params, isStale) {
           </div>
           <button class="wfund" data-go="app/fund"><span><i class="fa-solid fa-plus"></i></span>Fund wallet</button>
         </div>
-        ${highlightsCard(d.highlights)}
         <div class="card acts4">
           <button class="act" data-go="app/send"><span class="act-ic"><i class="fa-solid fa-arrow-up" style="transform:rotate(45deg)"></i></span>Send</button>
           <button class="act" data-loan><span class="act-ic"><i class="fa-solid fa-arrow-down" style="transform:rotate(45deg)"></i></span>Borrow</button>
           <button class="act" id="payAct"><span class="act-ic"><i class="fa-solid fa-file-invoice"></i></span>Bills</button>
           <button class="act" data-go="app/services"><span class="act-ic"><i class="fa-solid fa-ellipsis"></i></span>More</button>
         </div>
-        ${installBanner()}
         <div class="card quick-card"><div class="card-head"><h3>Services</h3><button class="btn btn-ghost btn-sm" data-go="app/services">View all</button></div><div class="quick">${quick}</div></div>
+        ${highlightsCard(d.highlights)}
+        ${installBanner()}
         ${checkinCard(d.checkin)}
         ${giftCard()}
         ${again.length ? `<div class="card pad-sm"><div class="card-head" style="padding:.3rem .5rem 0;margin-bottom:.6rem"><h3>Buy again</h3><span class="faint" style="font-size:.8rem">One tap to repeat</span></div>
