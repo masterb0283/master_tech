@@ -127,7 +127,7 @@ test('Pairgate becomes the catalog: its plans at its cost + markup, ClubKonnect-
   assert.equal(plan(weekly).hidden_by_pg, 1);
   assert.deepEqual([pgRow('99').size, pgRow('99').type, pgRow('99').price_kobo, pgRow('99').active], ['2GB', 'CG', 84000, 1]);
   const yt = pgRow('77');
-  assert.deepEqual([yt.size, yt.type, yt.validity, yt.price_kobo], ['1GB', 'Gifting', '1 days', 52500]);
+  assert.deepEqual([yt.size, yt.type, yt.validity, yt.price_kobo], ['1GB', 'Gifting', '1 day', 52500]);
   const cat = (await owner('/catalog')).data.plans.filter(p => p.network === 'MTN');
   assert.deepEqual(cat.map(p => p.id).sort(), [monthly, pgRow('99').id, yt.id].sort(), 'customers see exactly Pairgate’s plans');
   assert.equal(cat.find(p => p.id === yt.id).providerName, '1GB + 1GB Youtube');

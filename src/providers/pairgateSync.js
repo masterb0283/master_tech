@@ -27,6 +27,7 @@ const appType = type => {
 // "300MB (AWOOF)" → "300MB": the plan type is shown separately.
 const cleanName = name => String(name || '').replace(/\s*\((?:SME|GIFTING|CG|AWOOF|CORPORATE[^)]*|CG[ _]LITE)\)\s*$/i, '').trim().slice(0, 60);
 const sameType = (a, b) => (a === 'Corporate' ? 'CG' : a) === (b === 'Corporate' ? 'CG' : b);
+const validityOf = d => d ? `${d} day${d === 1 ? '' : 's'}` : '—';
 const save = value => run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('pairgateSync',?,?,'pairgate')
   ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, JSON.stringify(value), now());
 // Pairgate allows only a few plan lists a minute ("Too Many Attempts"). The sync runs in the background, so it goes
@@ -75,7 +76,7 @@ export const syncPairgate = () => (running ||= syncNow().finally(() => { running
 async function syncNow() {
   if (!pairgateReady()) throw new Error('Pairgate is not set up: put PAIRGATE_API_KEY on the server.');
   const opts = pricing();
-  const at = now(), errors = [], summary = { version: 4, at, linked: 0, added: 0, repriced: 0, hidden: 0, unlinked: 0, plans: 0, networks: {} };
+  const at = now(), errors = [], summary = { version: 5, at, linked: 0, added: 0, repriced: 0, hidden: 0, unlinked: 0, plans: 0, networks: {} };
   for (const network of Object.keys(NETWORKS)) {
     if (!pairgateSells(network)) { const n = tx(() => handBack(network)); if (n) summary.networks[network] = { handedBack: n }; continue; }
     const offersById = new Map();
@@ -121,7 +122,7 @@ async function syncNow() {
           const id = newId('p');
           run(`INSERT INTO plans (id, network, type, size, price_kobo, validity, active, cost_kobo, pg_plan_id, pg_cost_kobo, pg_name)
             VALUES (?,?,?,?,?,?,1,?,?,?,?)`, id, network, offer.type, sizeLabel(offer.name), priceFor(null, pgKobo, opts),
-          offer.days ? `${offer.days} days` : '—', pgKobo, offer.planId, pgKobo, offer.name);
+          validityOf(offer.days), pgKobo, offer.planId, pgKobo, offer.name);
           kept.add(id); s.added++;
           continue;
         }
@@ -130,7 +131,9 @@ async function syncNow() {
         if (price !== row.price_kobo) s.repriced++;
         // A Pairgate-only plan hidden when Pairgate was switched off comes back.
         const back = !row.provider_code && row.hidden_by_pg ? ', active = 1, hidden_by_pg = 0' : '';
-        run(`UPDATE plans SET pg_cost_kobo = ?, pg_name = ?, cost_kobo = ?, price_kobo = ?${back} WHERE id = ?`, pgKobo, offer.name, pgKobo, price, row.id);
+        // Pairgate-only plans follow Pairgate's validity text; linked plans keep the ClubKonnect wording.
+        const vText = row.provider_code ? row.validity : validityOf(offer.days);
+        run(`UPDATE plans SET pg_cost_kobo = ?, pg_name = ?, cost_kobo = ?, price_kobo = ?, validity = ?${back} WHERE id = ?`, pgKobo, offer.name, pgKobo, price, vText, row.id);
       }
       // Plans Pairgate doesn't sell (any more): ClubKonnect-only plans are hidden; Pairgate-only plans are switched off.
       if (complete) for (const p of all('SELECT * FROM plans WHERE network = ?', network)) {
