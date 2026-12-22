@@ -29,6 +29,20 @@ const cleanName = name => String(name || '').replace(/\s*\((?:SME|GIFTING|CG|AWO
 const sameType = (a, b) => (a === 'Corporate' ? 'CG' : a) === (b === 'Corporate' ? 'CG' : b);
 const save = value => run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('pairgateSync',?,?,'pairgate')
   ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, JSON.stringify(value), now());
+// Pairgate allows only a few plan lists a minute ("Too Many Attempts"). The sync runs in the background, so it goes
+// slowly: a pause before each list, and a throttled list is retried after waiting out Pairgate's one-minute window.
+const GAP_MS = Number(process.env.PAIRGATE_SYNC_GAP_MS ?? 6000);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function patientList(network, type) {
+  for (let attempt = 0; ; attempt++) {
+    await sleep(GAP_MS);
+    try { return await listPlans(network, type); }
+    catch (err) {
+      if (attempt >= 3 || !/too many|wait|429/i.test(err.message)) throw err;
+      await sleep(GAP_MS * (attempt ? 10 : 5)); // 30 s, then 60 s, 60 s
+    }
+  }
+}
 export const lastPairgateSync = () => { try { return JSON.parse(get(`SELECT value FROM settings WHERE key = 'pairgateSync'`)?.value || 'null'); } catch { return null; } };
 
 /** Pairgate sells this network's data right now (switched on, has a key, network chosen). */
@@ -54,18 +68,21 @@ function handBack(network) {
   return n;
 }
 
-/** Fetches Pairgate's plans and makes them the data catalog for the Pairgate networks. */
-export async function syncPairgate() {
+/** Fetches Pairgate's plans and makes them the data catalog for the Pairgate networks. Takes a few minutes (Pairgate's
+ * rate limit); a second call while one is running (morning job + admin button) waits for the same run. */
+let running = null;
+export const syncPairgate = () => (running ||= syncNow().finally(() => { running = null; }));
+async function syncNow() {
   if (!pairgateReady()) throw new Error('Pairgate is not set up: put PAIRGATE_API_KEY on the server.');
   const opts = pricing();
-  const at = now(), errors = [], summary = { version: 2, at, linked: 0, added: 0, repriced: 0, hidden: 0, unlinked: 0, plans: 0, networks: {} };
+  const at = now(), errors = [], summary = { version: 3, at, linked: 0, added: 0, repriced: 0, hidden: 0, unlinked: 0, plans: 0, networks: {} };
   for (const network of Object.keys(NETWORKS)) {
     if (!pairgateSells(network)) { const n = tx(() => handBack(network)); if (n) summary.networks[network] = { handedBack: n }; continue; }
     const offersById = new Map();
     let ok = 0;
     for (const type of config.pairgate.planTypes) {
       try {
-        for (const p of await listPlans(network, type)) {
+        for (const p of await patientList(network, type)) {
           if (!(Number(p.price) > 0)) continue;
           offersById.set(String(p.planId), { ...p, name: cleanName(p.name), planId: String(p.planId), type: appType(type), size: sizeOf(p.name), days: daysOf(p.days) });
         }
