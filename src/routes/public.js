@@ -28,9 +28,10 @@ export function publicCatalog(user = null) {
   return {
     networks: NETWORKS,
     planTypes: PLAN_TYPES,
-    plans: all('SELECT id, network, type, size, price_kobo, cost_kobo, validity, pg_name, pg_plan_id FROM plans WHERE active = 1').map(p => ({
+    plans: all('SELECT id, network, type, size, price_kobo, cost_kobo, validity, pg_name, pg_plan_id, provider_code, hm_name FROM plans WHERE active = 1').map(p => ({
       id: p.id, network: p.network, type: p.type, size: p.size, price: toNaira(agentPrice(user, 'data', p.price_kobo, p.cost_kobo)), validity: String(p.validity ?? '').replace(/^1 days\b/i, '1 day'),
       ...(p.pg_plan_id && p.pg_name && p.pg_name !== p.size ? { providerName: p.pg_name } : {}), // e.g. "1GB + 1GB Youtube"
+      ...(!p.pg_plan_id && !p.provider_code && p.hm_name && /night|nite|weekend|social|bundle|airtime|youtube|tiktok|whatsapp|instagram|\+/i.test(p.hm_name) ? { providerName: p.hm_name } : {}), // Husmodata-only: "250MB Night Plan"
       ...(isAgent(user) ? { normalPrice: toNaira(p.price_kobo) } : {}),
     })),
     discos: DISCOS,

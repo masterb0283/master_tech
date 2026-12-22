@@ -29,14 +29,17 @@ const CK_PLANS = { MOBILE_NETWORK: { MTN: [{ ID: '01', PRODUCT: [
 ] }] } };
 const PG_PLANS = { SME: [{ plan_id: '15', name: '1GB (SME)', price: 415, duration: 30 }], CG: [{ plan_id: '99', name: '2GB (CG)', price: 800, duration: 30 }], GIFTING: [], AWOOF: [] };
 const hmPlan = (id, type, size, days, amount) => ({ id: id + 1000, dataplan_id: String(id), network: 1, plan_type: type, plan_network: 'MTN', month_validate: `--- ${days}`, plan: size, plan_amount: amount });
+// Husmodata's real shape: each network's plans grouped by type, with "ALL" repeating them.
+const MTN = [
+  hmPlan(201, 'SME', '1.0GB', '30days', '380.0'),               // cheaper than Pairgate's ₦415 → orders go here
+  hmPlan(204, 'SME2', '1.0GB', '30 days', '395.0'),             // same plan, dearer → ignored
+  hmPlan(202, 'CORPORATE GIFTING', '2.0GB', '30 days', '900.0'), // dearer than Pairgate's ₦800 → Pairgate first
+  hmPlan(203, 'AWOOF GIFTING', '500.0MB', '1 days', '100.0'),   // Pairgate doesn't sell it → added
+  { ...hmPlan(205, 'SME', '1.0GB', '30days Night Plan', '150.0') }, // a night plan: never stands in for the normal 1GB
+];
 const HM_PLANS = {
-  MTN_PLAN: [
-    hmPlan(201, 'SME', '1.0GB', '30 days', '380.0'),             // cheaper than Pairgate's ₦415 → orders go here
-    hmPlan(204, 'SME2', '1.0GB', '30 days', '395.0'),            // same plan, dearer → ignored
-    hmPlan(202, 'CORPORATE GIFTING', '2.0GB', '30 days', '900.0'), // dearer than Pairgate's ₦800 → Pairgate first
-    hmPlan(203, 'AWOOF GIFTING', '500.0MB', '1 days', '100.0'),   // Pairgate doesn't sell it → added
-  ],
-  GLO_PLAN: [{ ...hmPlan(301, 'GIFTING', '1.0GB', '30 days', '200.0'), network: 2 }], // Glo isn't on Pairgate here → ignored
+  MTN_PLAN: { SME: MTN.filter(p => /SME/.test(p.plan_type)), GIFTING: MTN.filter(p => /GIFTING/.test(p.plan_type)), ALL: MTN },
+  GLO_PLAN: { ALL: [{ ...hmPlan(301, 'GIFTING', '1.0GB', '30 days', '200.0'), network: 2 }] }, // Glo isn't on Pairgate here → ignored
 };
 let hmMode = 'ok'; // ok | refuse | down | down-but-placed | processing
 const hmHistory = []; // newest first, like Husmodata's GET /api/data/
@@ -141,7 +144,7 @@ before(async () => {
 
 test('Husmodata is matched to Pairgate’s plans: the cheaper cost sets the price; Husmodata-only plans are added', async () => {
   const s = await sync();
-  assert.deepEqual([s.husmodata.linked, s.husmodata.cheaper, s.husmodata.added], [2, 1, 1], JSON.stringify(s.husmodata));
+  assert.deepEqual([s.husmodata.linked, s.husmodata.cheaper, s.husmodata.added], [2, 1, 2], JSON.stringify(s.husmodata));
   const m = plan(monthly);
   assert.deepEqual([m.pg_plan_id, m.hm_plan_id, m.hm_network, m.hm_cost_kobo, m.pg_cost_kobo, m.cost_kobo, m.price_kobo], ['15', '201', 1, 38000, 41500, 38000, 40000],
     'the cheaper SME 1GB (₦380, not SME2 ₦395) is linked; ₦380 + 5% → ₦400');
@@ -150,9 +153,12 @@ test('Husmodata is matched to Pairgate’s plans: the cheaper cost sets the pric
   const aw = byHm('203');
   assert.deepEqual([aw.network, aw.type, aw.size, aw.validity, aw.cost_kobo, aw.price_kobo, aw.active, aw.pg_plan_id, aw.provider_code], ['MTN', 'Awoof', '500MB', '1 day', 10000, 11000, 1, null, null]);
   assert.equal(byHm('204'), undefined);
+  const night = byHm('205');
+  assert.deepEqual([night.size, night.hm_name, night.pg_plan_id, night.cost_kobo, night.active], ['1GB', '1GB Night Plan', null, 15000, 1], 'its own plan, not linked to the normal 1GB');
   assert.equal(byHm('301'), undefined, 'Glo isn’t on Pairgate: Husmodata isn’t matched there');
   const cat = (await owner('/catalog')).data.plans.filter(p => p.network === 'MTN');
-  assert.equal(cat.length, 3, 'customers see one plan per offer, no duplicates');
+  assert.equal(cat.length, 4, 'customers see one plan per offer, no duplicates');
+  assert.equal(cat.find(p => p.id === night.id).providerName, '1GB Night Plan', 'the app shows it under Night');
   const again = await sync();
   assert.deepEqual([again.husmodata.linked, again.husmodata.added], [0, 0], 'a second run changes nothing');
 });

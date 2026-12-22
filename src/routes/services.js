@@ -67,7 +67,7 @@ const builders = {
     const plan = get('SELECT * FROM plans WHERE id = ? AND active = 1', String(b.planId || ''));
     if (!plan) throw bad('That plan is no longer available. Please pick another.', 'plan');
     const phone = phoneOf(b.phone);
-    const planName = (plan.pg_plan_id ? plan.pg_name : plan.provider_name) || `${plan.size} ${plan.type}`;
+    const planName = (plan.pg_plan_id ? plan.pg_name : plan.provider_name || (plan.hm_plan_id && /night|nite|weekend|social|bundle|airtime|youtube|tiktok|whatsapp|instagram|\+/i.test(plan.hm_name || '') ? plan.hm_name : null)) || `${plan.size} ${plan.type}`;
     const paidKobo = agentPrice(user, 'data', plan.price_kobo, plan.cost_kobo);
     return {
       title: `${plan.network} ${planName}`, amountKobo: paidKobo, feeKobo: 0,

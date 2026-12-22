@@ -37,18 +37,31 @@ function unlink(p, opts) {
     cost, cost != null ? priceFor(p, cost, opts) : p.price_kobo, p.id);
 }
 
-/** Husmodata's plans as offers, the cheapest per network, size, days and type. */
+/** Extra words in a validity like "--1days Night Plan" ("Night Plan"): such plans are special and never stand in for a
+ * normal plan of the same size. */
+const rawNote = v => String(v || '').replace(/^[\s-]+/, '').replace(/\d+\s*(days?|weeks?|months?)\b/i, '').replace(/[()[\]\-–,]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30);
+// Plans that don't work on an ordinary prepaid phone line: never sold.
+export const hmUnsellable = v => /postpaid|router|mifi|modem|ultra/i.test(String(v || ''));
+// Notes that are only labels, not a different kind of plan.
+const LABEL = /^(weekly|monthly|daily|weekly plan|monthly plan|daily plan|c\.? ?g|direct data|xtra special tariff|special|data|plan)$/i;
+export const hmNote = v => { const n = rawNote(v); return !/[a-z]{2}/i.test(n) || LABEL.test(n.replace(/\.$/, '')) ? '' : n; };
+/** Husmodata's plans as offers, the cheapest per network, size, days, type and note. Husmodata groups each network's
+ * plans by type ({ SME: [...], GIFTING: [...], ALL: [...] }); a plain list works too. */
 export function offersFrom(dataplans) {
-  const best = new Map();
-  for (const [key, list] of Object.entries(dataplans || {})) {
+  const best = new Map(), seen = new Set();
+  for (const [key, groups] of Object.entries(dataplans || {})) {
     const network = NET_KEYS[String(key).toUpperCase()];
-    if (!network || !Array.isArray(list)) continue;
-    for (const p of list) {
+    if (!network || !groups) continue;
+    const lists = Array.isArray(groups) ? [groups] : Object.values(groups).filter(Array.isArray);
+    for (const p of lists.flat()) {
       const costKobo = Math.round(Number(p.plan_amount) * 100), size = sizeOf(p.plan), days = hmDays(p.month_validate);
       const planId = String(p.dataplan_id ?? p.id ?? '');
-      if (!(costKobo > 0) || !size || !days || !planId || !(Number(p.network) > 0)) continue;
-      const offer = { network, planId, hmNetwork: Number(p.network), size, days, type: hmType(p.plan_type), costKobo, name: `${size} ${String(p.plan_type || '').trim()}`.slice(0, 60) };
-      const k = `${network}|${size}|${days}|${offer.type}`;
+      if (!(costKobo > 0) || !size || !days || !planId || !(Number(p.network) > 0) || seen.has(planId) || hmUnsellable(`${p.month_validate} ${p.plan} ${p.plan_type}`)) continue;
+      seen.add(planId);
+      const note = hmNote(p.month_validate);
+      const offer = { network, planId, hmNetwork: Number(p.network), size, days, note, type: hmType(p.plan_type), costKobo,
+        name: (note ? `${size} ${note}` : `${size} ${String(p.plan_type || '').trim()}`).slice(0, 60) };
+      const k = `${network}|${size}|${days}|${offer.type}|${note.toLowerCase()}`;
       if (!best.has(k) || best.get(k).costKobo > costKobo) best.set(k, offer);
     }
   }
@@ -79,7 +92,8 @@ async function syncNow() {
       // Cheapest first, so the cheapest Husmodata plan gets the best-matching Pairgate plan.
       for (const o of mine.sort((a, b) => a.costKobo - b.costKobo)) {
         const fits = p => !kept.has(p.id) && o.size === sizeOf(p.size) && o.days === daysOf(p.validity) && sameType(p.type, o.type);
-        let row = all('SELECT * FROM plans WHERE network = ? AND active = 1 AND pg_plan_id IS NOT NULL', network).filter(fits)
+        // Special plans (night, weekend…) are only ever their own Husmodata plans.
+        let row = o.note ? null : all('SELECT * FROM plans WHERE network = ? AND active = 1 AND pg_plan_id IS NOT NULL', network).filter(fits)
           .sort((a, b) => (b.hm_plan_id === o.planId) - (a.hm_plan_id === o.planId) || (a.pg_cost_kobo ?? 1e12) - (b.pg_cost_kobo ?? 1e12))[0];
         if (row) {
           const cost = Math.min(o.costKobo, row.pg_cost_kobo ?? o.costKobo);
@@ -91,7 +105,8 @@ async function syncNow() {
           continue;
         }
         // Pairgate doesn't sell it: a Husmodata-only plan (the same one as last time if it exists).
-        row = all('SELECT * FROM plans WHERE network = ? AND provider_code IS NULL AND pg_plan_id IS NULL AND hm_plan_id IS NOT NULL', network).filter(fits)
+        row = all('SELECT * FROM plans WHERE network = ? AND provider_code IS NULL AND pg_plan_id IS NULL AND hm_plan_id IS NOT NULL', network)
+          .filter(p => fits(p) && (p.hm_name || '') === o.name)
           .sort((a, b) => (b.hm_plan_id === o.planId) - (a.hm_plan_id === o.planId) || b.active - a.active)[0];
         if (row) {
           run('UPDATE plans SET hm_plan_id = ?, hm_network = ?, hm_cost_kobo = ?, hm_name = ?, cost_kobo = ?, price_kobo = ?, validity = ?, active = 1 WHERE id = ?',
