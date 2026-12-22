@@ -64,6 +64,7 @@ export function publicConfig(user = null) {
     assistant: assistantAvailable(),
     rewards: publicRewardsConfig(),
     stats: publicStats(),
+    google: !!(config.google.clientId && config.google.clientSecret), // "Continue with Google" button
     smsReady: smsReady(), // Bulk SMS has an API token (hidden from menus until it does)
     paystack: paystackEnabled(),
     airtimeMin: provider.minAirtime || 50,

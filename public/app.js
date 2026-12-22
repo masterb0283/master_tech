@@ -639,6 +639,15 @@ async function render() {
     show('authView');
     pageVerify();
     window.scrollTo({ top: 0, behavior: 'instant' });
+  } else if (r === 'google-finish') {
+    if (me) { location.replace('#app'); return; }
+    let st = null;
+    try { st = await api('/auth/google/pending'); } catch { /* offline */ }
+    if (seq !== renderSeq) return;
+    if (!st?.pending) { toast('Your Google sign-in expired. Please try again.', 'info'); location.replace('#signup'); return; }
+    show('authView');
+    pageGoogleFinish(st.pending);
+    window.scrollTo({ top: 0, behavior: 'instant' });
   } else if (['login', 'signup', 'forgot', 'reset'].includes(r)) {
     if (me && r !== 'reset') { location.replace('#app'); return; }
     show('authView');
@@ -1147,6 +1156,49 @@ function openLegal(type) {
 /* =====================================================================
    AUTH
    ===================================================================== */
+/** New customer back from Google: just the phone number (and a referral code) to finish. */
+function pageGoogleFinish(p) {
+  const top = `<div class="auth-top"><button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name">${brandHTML()}</span></button></div>`;
+  $('#authView').innerHTML = `<div class="auth"><div class="auth-form-side" style="grid-column:1/-1">${top}<div class="auth-box fade-in">
+    <h1>One last step, ${esc(firstName(p.name))}</h1>
+    <p class="muted">You’re signing up with Google as <strong>${esc(p.email)}</strong>. Add your phone number to finish.</p>
+    <form id="authForm" novalidate>
+      <div class="field"><label>Phone number</label><div class="input-wrap"><i class="fa-solid fa-phone lead"></i><input class="input" name="phone" type="tel" maxlength="18" inputmode="tel" placeholder="08012345678" autocomplete="tel"></div><div class="err"></div></div>
+      ${p.ref ? '' : '<button type="button" class="promo-link" id="refOpen" style="margin:-.2rem 0 .6rem"><i class="fa-solid fa-gift"></i> Have a referral code?</button>'}
+      <div class="field" id="refField" ${p.ref ? '' : 'hidden'}><label>Referral code <span class="faint">(optional)</span></label><div class="input-wrap"><i class="fa-solid fa-gift lead"></i><input class="input" name="ref" placeholder="e.g. ADA4K9" value="${esc(p.ref)}" style="text-transform:uppercase"></div><div class="err"></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit" style="margin-top:.6rem">Create free account</button>
+      <p class="faint" style="font-size:.78rem;text-align:center;margin:.7rem 0 0">By creating an account you agree to our <a href="#terms" data-legal="terms">Terms</a> and <a href="#privacy" data-legal="privacy">Privacy policy</a>.</p>
+    </form>
+    <p class="auth-alt">Not you? <a href="#signup"><strong>Sign up another way</strong></a></p>
+  </div></div></div>`;
+  document.title = 'Finish sign-up · Master VTU';
+  applyTheme(document.documentElement.dataset.theme);
+  $('#refOpen')?.addEventListener('click', e => { e.currentTarget.remove(); $('#refField').hidden = false; $('#authForm [name=ref]').focus(); });
+  const form = $('#authForm');
+  form.elements.phone.focus();
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const btn = form.querySelector('[type=submit]');
+    const phone = normalizePhone(form.elements.phone.value), ref = form.elements.ref.value.trim();
+    if (!isPhone(phone)) return fieldError(form, 'phone', 'Enter a valid 11-digit number.');
+    setBusy(btn, true, 'Creating account…');
+    try {
+      const r = await api('/auth/google/finish', { method: 'POST', body: { phone, ref } });
+      me = r.user; localStorage.setItem('mt_known', '1');
+      toast(`Welcome to Master VTU, ${firstName(me.name)}!`);
+      go(nextRoute || 'app'); nextRoute = null;
+    } catch (err) {
+      setBusy(btn, false);
+      if (err.code === 'SIGNUP_EXPIRED') { toast(err.message, 'error'); go('signup'); return; }
+      showFormError(form, err);
+    }
+  });
+}
+
+/** "Continue with Google": a plain link to our server, which hands over to Google (no Google script on our pages). */
+const G_LOGO = '<svg class="g-logo" viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
+const googleButton = (ref = '') => CFG.google ? `<a class="btn btn-outline btn-lg btn-block g-btn" href="/api/auth/google/start${ref ? '?ref=' + encodeURIComponent(ref) : ''}" data-gstart>${G_LOGO} Continue with Google</a><div class="or-line"><span>or</span></div>` : '';
+
 function pageAuth(mode, params) {
   const bonus = CFG.fees.welcomeBonus;
   const art = `<div class="auth-art">
@@ -1159,6 +1211,7 @@ function pageAuth(mode, params) {
   let body = '';
   if (mode === 'login') body = `
     <h1>Welcome back</h1><p class="muted">Log in to your Master VTU wallet.</p>
+    ${googleButton()}
     <form id="authForm" novalidate>
       <div class="field"><label>Email or phone number</label><div class="input-wrap"><i class="fa-solid fa-user lead"></i><input class="input" name="id" placeholder="you@example.com or 080…" autocomplete="username" value="${esc(params?.get?.('as') || '')}"></div><div class="err"></div></div>
       <div class="field"><label style="display:flex;justify-content:space-between;">Password <a href="#forgot" style="font-weight:700">Forgot?</a></label>${pw('password', 'Your password', 'current-password')}<div class="err"></div></div>
@@ -1169,6 +1222,7 @@ function pageAuth(mode, params) {
   else if (mode === 'signup') body = `
     <h1>Create your account</h1><p class="muted">Get started free${bonus > 0 ? (CFG.fees.welcomeReferrals > 0 ? ' — plus a welcome gift you unlock by inviting friends' : ' — plus a welcome gift once you verify your email') : ''}.</p>
     ${CFG.signupsOpen === false ? '<div class="notice" style="background:var(--warn-50);border-color:color-mix(in srgb,var(--warn) 25%,transparent)"><strong>New sign-ups are paused right now.</strong> Please check back soon.</div>' : ''}
+    ${CFG.signupsOpen === false ? '' : googleButton(params.get('ref') || '')}
     <form id="authForm" novalidate>
       <div class="field"><label>Full name</label><div class="input-wrap"><i class="fa-solid fa-user lead"></i><input class="input" name="name" placeholder="Ada Okafor" autocomplete="name"></div><div class="err"></div></div>
       <div class="row2">
@@ -1201,6 +1255,8 @@ function pageAuth(mode, params) {
 
   $('#authView').innerHTML = `<div class="auth">${art}<div class="auth-form-side">${top}<div class="auth-box fade-in">${body}</div></div></div>`;
   document.title = { login: 'Log in', signup: 'Sign up', forgot: 'Reset password', reset: 'New password' }[mode] + ' · Master VTU';
+  if (params?.get?.('gerr')) { toast(params.get('gerr'), 'error'); history.replaceState(null, '', location.pathname + '#' + mode); }
+  $('[data-gstart]')?.addEventListener('click', e => { const ref = $('#authForm [name=ref]')?.value.trim(); if (ref) e.currentTarget.href = '/api/auth/google/start?ref=' + encodeURIComponent(ref); e.currentTarget.classList.add('busy'); });
   $('#refOpen')?.addEventListener('click', e => { e.currentTarget.remove(); $('#refField').hidden = false; $('#authForm [name=ref]').focus(); });
   applyTheme(document.documentElement.dataset.theme);
   const form = $('#authForm');

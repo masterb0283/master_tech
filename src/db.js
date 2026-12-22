@@ -540,6 +540,10 @@ CREATE INDEX IF NOT EXISTS idx_pending_phone ON pending_signups(phone);`);
 addColumn('pending_signups', 'completed_at', 'TEXT'); // finished by tapping the link in the email
 addColumn('pending_signups', 'completed_user_id', 'TEXT');
 addColumn('users', 'email_reminders', 'INTEGER NOT NULL DEFAULT 1');
+addColumn('users', 'google_sub', 'TEXT'); // Google account id, once the customer has used "Continue with Google"
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google ON users(google_sub) WHERE google_sub IS NOT NULL`);
+// A Google sign-in for a new customer, waiting for their phone number (the browser holds the token in a cookie).
+db.exec(`CREATE TABLE IF NOT EXISTS google_pending (token_hash TEXT PRIMARY KEY, sub TEXT NOT NULL, email TEXT NOT NULL, name TEXT NOT NULL, ref TEXT, expires_at TEXT NOT NULL)`);
 addColumn('users', 'daily_notice', 'INTEGER NOT NULL DEFAULT 1'); // 0 = customer turned the daily service notification off // 0 = customer turned "haven't bought in a while" reminders off
 addColumn('users', 'winback_at', 'TEXT');   // when the last reminder was sent
 addColumn('users', 'unsub_token', 'TEXT');  // secret in the unsubscribe link

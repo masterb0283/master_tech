@@ -46,6 +46,8 @@ const config = {
   },
   // Play Store app: package name and the SHA-256 signing fingerprint(s) from Play Console (comma-separated). Empty = off.
   // Bulk SMS through BulkSMSNigeria. No token = Bulk SMS is off. BULKSMS_SANDBOX=true uses their free test mode.
+  // Google sign-in ("Continue with Google"). Both from Google Cloud Console › Credentials › OAuth client (Web). Empty = off.
+  google: { clientId: str(env.GOOGLE_CLIENT_ID, ''), clientSecret: str(env.GOOGLE_CLIENT_SECRET, '') },
   sms: { token: str(env.BULKSMS_API_TOKEN, ''), sandbox: bool(env.BULKSMS_SANDBOX, false), defaultSender: str(env.SMS_DEFAULT_SENDER, 'MasterVTU') },
   android: { package: str(env.ANDROID_PACKAGE, ''), sha256: str(env.ANDROID_SHA256, '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean) },
   fees: {

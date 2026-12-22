@@ -391,4 +391,110 @@ router.post('/reset', resetLimit, async (req, res) => {
   res.json({ ok: true });
 });
 
+/* ---------------- Continue with Google ----------------
+   Standard Google sign-in (OAuth 2.0 "authorization code" flow), done on the server, so no Google script runs on
+   our pages. Google proves the customer owns the email, so:
+     - an account with that email (or already linked to that Google account) is signed in;
+     - a new customer only adds a phone number (#google-finish) and the account is created, email already verified.
+   Off until GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set. Redirect URI to register on Google:
+   <PUBLIC_URL>/api/auth/google/callback */
+export const googleOn = () => !!(config.google.clientId && config.google.clientSecret);
+const G_STATE = 'mt_gstate', G_PENDING = 'mt_gsignup', G_PENDING_MS = 30 * 60_000;
+const gRedirect = () => `${config.publicUrl}/api/auth/google/callback`;
+let gFetch = (...a) => fetch(...a), gFake = false; // replaceable in tests
+export const setGoogleFetch = fn => { gFake = !!fn; gFetch = fn || ((...a) => fetch(...a)); };
+const goHash = (res, hash) => res.redirect(302, `/#${hash}`);
+const gFail = (res, msg) => goHash(res, `login?gerr=${encodeURIComponent(msg)}`);
+
+router.get('/google/start', authLimit, (req, res) => {
+  if (!googleOn()) return gFail(res, 'Google sign-in is not available right now.');
+  const state = randomToken();
+  const ref = String(req.query.ref || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
+  setNamedCookie(res, G_STATE, `${state}.${ref}`, 10 * 60);
+  const q = new URLSearchParams({ client_id: config.google.clientId, redirect_uri: gRedirect(), response_type: 'code', scope: 'openid email profile', state, prompt: 'select_account' });
+  res.redirect(302, `https://accounts.google.com/o/oauth2/v2/auth?${q}`);
+});
+
+/** Swaps Google's one-time code for the customer's Google identity: { sub, email, name }. */
+async function googleIdentity(code) {
+  if (process.env.NODE_TEST_CONTEXT && !gFake) throw new Error('Blocked: tests must never call the real Google.');
+  const r = await gFetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', signal: AbortSignal.timeout(15_000),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ code, client_id: config.google.clientId, client_secret: config.google.clientSecret, redirect_uri: gRedirect(), grant_type: 'authorization_code' }).toString(),
+  });
+  const d = await r.json().catch(() => null);
+  if (!r.ok || !d?.id_token) throw new Error(`Google token exchange failed (${r.status} ${d?.error || ''})`);
+  // The token came straight from Google over HTTPS with our secret, so its contents can be trusted
+  // (Google's guidance); we still check it is for our app, from Google, fresh, and the email is verified.
+  const c = JSON.parse(Buffer.from(String(d.id_token).split('.')[1] || '', 'base64url').toString('utf8'));
+  if (c.aud !== config.google.clientId || !['https://accounts.google.com', 'accounts.google.com'].includes(c.iss) || !(c.exp * 1000 > Date.now()) || !c.sub) throw new Error('Google token is not valid for this app');
+  if (c.email_verified !== true || !isEmail(String(c.email || '').toLowerCase())) return { unverified: true };
+  return { sub: String(c.sub), email: String(c.email).toLowerCase(), name: cleanName(c.name || `${c.given_name || ''} ${c.family_name || ''}`) || firstName(c.email.split('@')[0]) };
+}
+
+router.get('/google/callback', authLimit, async (req, res) => {
+  const [state, ref = ''] = String(getCookie(req, G_STATE) || '').split('.');
+  setNamedCookie(res, G_STATE, '', 0);
+  if (!googleOn()) return gFail(res, 'Google sign-in is not available right now.');
+  if (req.query.error) return gFail(res, req.query.error === 'access_denied' ? 'Google sign-in was cancelled.' : 'Google sign-in didn’t finish. Please try again.');
+  // The state must match this browser's cookie, so nobody can sign you into their account with a forged link.
+  const a = Buffer.from(String(req.query.state || '')), b = Buffer.from(state || '');
+  if (!state || a.length !== b.length || !crypto.timingSafeEqual(a, b)) return gFail(res, 'That sign-in link expired. Please tap “Continue with Google” again.');
+  let g;
+  try { g = await googleIdentity(String(req.query.code || '')); }
+  catch (err) { console.error('[google]', err.message); return gFail(res, 'We couldn’t reach Google just now. Please try again.'); }
+  if (g.unverified) return gFail(res, 'Your Google email isn’t verified. Please use another way to sign in.');
+
+  const user = get('SELECT * FROM users WHERE google_sub = ?', g.sub) || get('SELECT * FROM users WHERE email = ?', g.email);
+  if (user) {
+    if (user.status === 'deleted') return gFail(res, 'This account was closed. Contact support if you’d like it back.');
+    if (user.status !== 'active') return gFail(res, 'This account has been suspended. Contact support.');
+    if (user.google_sub && user.google_sub !== g.sub) return gFail(res, 'This email is linked to a different Google account. Log in with your password.');
+    const wasUnverified = !user.email_verified_at;
+    run('UPDATE users SET google_sub = ?, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?', g.sub, now(), user.id);
+    if (wasUnverified) payBonuses(user.id); // Google just proved the email
+    createSession(res, user.id, req);
+    afterLogin(user, req, 'google', res);
+    return goHash(res, 'app');
+  }
+  if (!config.signupsOpen) return gFail(res, 'New sign-ups are paused right now. Please try again later.');
+  // New customer: remember who Google says they are, then ask for their phone number.
+  const token = randomToken();
+  run('DELETE FROM google_pending WHERE expires_at < ? OR sub = ?', now(), g.sub);
+  run('INSERT INTO google_pending (token_hash, sub, email, name, ref, expires_at) VALUES (?,?,?,?,?,?)',
+    sha256(token), g.sub, g.email, g.name, ref || null, new Date(Date.now() + G_PENDING_MS).toISOString());
+  setNamedCookie(res, G_PENDING, token, G_PENDING_MS / 1000);
+  goHash(res, 'google-finish');
+});
+
+const loadGooglePending = req => {
+  const t = getCookie(req, G_PENDING);
+  return t ? get('SELECT * FROM google_pending WHERE token_hash = ? AND expires_at > ?', sha256(t), now()) : null;
+};
+router.get('/google/pending', (req, res) => {
+  const p = loadGooglePending(req);
+  res.json({ pending: p ? { name: p.name, email: p.email, ref: p.ref || '' } : null });
+});
+router.post('/google/finish', authLimit, async (req, res) => {
+  const p = loadGooglePending(req);
+  if (!p) throw new HttpError(401, 'Your Google sign-in expired. Please tap “Continue with Google” again.', { code: 'SIGNUP_EXPIRED' });
+  if (!config.signupsOpen) throw new HttpError(403, 'New sign-ups are paused right now. Please try again later.', { code: 'SIGNUPS_CLOSED' });
+  const phone = normalizePhone(req.body?.phone);
+  if (!isPhone(phone)) throw bad('Enter a valid 11-digit Nigerian number.', 'phone');
+  const refCode = String(req.body?.ref ?? p.ref ?? '').trim().toUpperCase();
+  const referrer = refCode ? get('SELECT id FROM users WHERE referral_code = ?', refCode) : null;
+  if (refCode && !referrer) throw bad('This referral code doesn’t exist.', 'ref');
+  if (get('SELECT 1 FROM users WHERE phone = ?', phone)) throw new HttpError(409, 'This number is already registered. Log in with it instead.', { field: 'phone' });
+  // No password yet (they sign in with Google). "Forgot password" lets them set one any time.
+  const passHash = await hashSecret(randomToken());
+  const id = createAccount({ name: p.name, email: p.email, phone, pass_hash: passHash, referrer_id: referrer?.id ?? null });
+  run('UPDATE users SET google_sub = ? WHERE id = ?', p.sub, id);
+  run('DELETE FROM google_pending WHERE token_hash = ?', p.token_hash);
+  setNamedCookie(res, G_PENDING, '', 0);
+  createSession(res, id, req);
+  payBonuses(id);
+  res.status(201).json({ user: publicUser(getUser(id)) });
+});
+
 export default router;

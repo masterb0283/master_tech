@@ -1558,3 +1558,7 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
   .join-bar .btn{ flex:1; }
   .join-bar .jb-go{ flex:1.6; }
 }
+/* Continue with Google */
+.g-btn{ display:flex; align-items:center; justify-content:center; gap:.6rem; text-decoration:none; background:var(--surface); }
+.g-btn .g-logo{ flex:none; }
+.g-btn.busy{ opacity:.6; pointer-events:none; }
