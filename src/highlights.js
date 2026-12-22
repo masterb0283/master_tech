@@ -1,0 +1,50 @@
+// Dashboard "Today on Master VTU" slides: today's daily service message, live deals (discounts), and the best awoof /
+// night data on each network, from the real prices. Each slide links to the page that sells it.
+import { all } from './db.js';
+import { dailyMessage, dayNumber, lagosNow } from './dailyNotice.js';
+import { publicDeals } from './deals.js';
+
+const ROUTES = { data: 'app/data', airtime: 'app/airtime', electricity: 'app/electricity', cable: 'app/cable', exam: 'app/exam', betting: 'app/betting', recharge: 'app/recharge', sms: 'app/sms', boost: 'app/boost', otp: 'app/numbers' };
+const naira = k => '₦' + Math.round(k / 100).toLocaleString('en-NG');
+const mbOf = size => { const m = /([\d.]+)\s*(MB|GB|TB)/i.exec(String(size)); return m ? Number(m[1]) * ({ MB: 1, GB: 1024, TB: 1024 * 1024 })[m[2].toUpperCase()] : null; };
+const emojiOf = title => (/^\p{Extended_Pictographic}\uFE0F?/u.exec(String(title || '')) || [])[0] || '';
+const clean = title => String(title || '').replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '');
+
+/** The best-value awoof (or night) plan on each network: the lowest price per GB, at least ₦50. */
+function awoofSlide() {
+  const plans = all(`SELECT network, size, price_kobo, validity, pg_name, hm_name, type FROM plans WHERE active = 1 AND price_kobo >= 5000
+    AND (type = 'Awoof' OR hm_name LIKE '%night%' OR pg_name LIKE '%night%')`);
+  const best = {};
+  for (const p of plans) {
+    const mb = mbOf(p.size);
+    if (!mb || mb < 250) continue;
+    const per = p.price_kobo / mb;
+    if (!best[p.network] || per < best[p.network].per) best[p.network] = { ...p, per };
+  }
+  const list = ['MTN', 'Airtel', 'Glo', '9mobile'].map(n => best[n]).filter(Boolean);
+  if (!list.length) return null;
+  return {
+    kind: 'awoof', icon: '🔥', tag: 'Awoof',
+    title: 'Awoof data deals today',
+    body: list.map(p => `${p.network} ${p.size} ${naira(p.price_kobo)}`).join(' · '),
+    link: 'app/data', cta: 'See awoof plans',
+  };
+}
+
+/** Up to 6 slides for a customer's dashboard. */
+export function dashboardHighlights(user) {
+  const out = [];
+  const m = dailyMessage(dayNumber(lagosNow().day));
+  out.push({ kind: 'today', icon: emojiOf(m.title) || '📣', tag: 'Today', title: clean(m.title), body: m.body, link: m.link, cta: 'Open' });
+  for (const d of publicDeals(user).filter(x => x.live && !x.usedUp).slice(0, 3)) {
+    const plan = d.plan ? `${d.plan.network} ${d.plan.size}: ${naira(d.price * 100)} → ${naira(d.dealPrice * 100)}` : null;
+    out.push({
+      kind: 'deal', icon: '🏷️', tag: d.label, title: d.title,
+      body: [plan, d.endsAt ? `Ends ${new Date(d.endsAt).toLocaleString('en-NG', { timeZone: 'Africa/Lagos', weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : null, d.left != null ? `${d.left} left` : null].filter(Boolean).join(' · ') || 'Discount applied automatically at checkout.',
+      link: ROUTES[d.service] || 'app/deals', cta: 'Get deal',
+    });
+  }
+  const a = awoofSlide();
+  if (a) out.push(a);
+  return out.slice(0, 6);
+}

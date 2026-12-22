@@ -7,6 +7,7 @@ import { ALL_TXN_SERVICES, SERVICES } from '../catalog.js';
 import { savingsSummary, payMaturedSavings } from '../extras.js';
 import { startFunding, confirmPayment } from '../paystack.js';
 import { dvaOn, ensureDva, publicDva } from '../dva.js';
+import { dashboardHighlights } from '../highlights.js';
 const PURCHASES = SERVICES.map(s => "'" + s + "'").join(','); // real purchases (not top-ups, reserves or adjustments)
 import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, newId, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
@@ -160,6 +161,7 @@ router.get('/dashboard', (req, res) => {
     monthByService: bySvc.map(r => ({ service: r.service, orders: r.n, total: toNaira(r.s) })), monthSaved: toNaira(Math.max(0, savedKobo)),
     checkin: checkinStatus(req.user),
     savings: savingsSummary(uid),
+    highlights: (() => { try { return dashboardHighlights(req.user); } catch (err) { console.error('[highlights]', err.message); return []; } })(),
   });
 });
 

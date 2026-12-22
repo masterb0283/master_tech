@@ -98,3 +98,17 @@ test('a customer can turn it off; the owner can switch it off for everyone', asy
   config.alerts.dailyNotice = false;
   try { resetDay(); assert.equal(sendDailyNotice({ at: new Date('2026-12-22T10:00:00Z') }).skipped, 'off'); } finally { config.alerts.dailyNotice = true; }
 });
+
+test('dashboard shows today\'s message and the best awoof data as slides', async () => {
+  const { dashboardHighlights } = await import('../src/highlights.js');
+  run(`INSERT OR REPLACE INTO plans (id, network, type, size, price_kobo, validity, active) VALUES ('t_aw1', 'Glo', 'Awoof', '1GB', 25000, '1 day', 1)`);
+  try {
+    const slides = dashboardHighlights({ id: 'nobody' });
+    assert.equal(slides[0].kind, 'today');
+    assert.ok(slides[0].title && slides[0].link);
+    const aw = slides.find(s => s.kind === 'awoof');
+    assert.ok(aw, 'awoof slide present');
+    assert.match(aw.body, /Glo 1GB ₦250/);
+    assert.ok(slides.length <= 6);
+  } finally { run(`DELETE FROM plans WHERE id = 't_aw1'`); }
+});

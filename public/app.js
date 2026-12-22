@@ -1118,7 +1118,7 @@ function pagePricing() {
 /* ---------- install as an app (PWA) ---------- */
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
-window.addEventListener('appinstalled', () => { installEvt = null; toast('Master VTU installed. Find it on your home screen.'); });
+window.addEventListener('appinstalled', () => { installEvt = null; $('#instCard')?.remove(); toast('Master VTU installed. Find it on your home screen.'); });
 async function installApp() {
   if (installEvt) {
     const evt = installEvt; installEvt = null;
@@ -1447,6 +1447,7 @@ function renderShell(parts) {
     ${link('app/support', 'fa-headset', 'Help & support')}
     <a class="side-link" href="/help"><i class="fa-solid fa-book-open"></i>Help articles</a>
     ${link('app/about', 'fa-circle-info', 'About us')}
+    ${isInstalled() ? '' : '<button class="side-link" data-install><i class="fa-solid fa-mobile-screen-button"></i>Install the app</button>'}
     ${me.role === 'admin' ? link('admin', 'fa-shield-halved', 'Admin panel') : ''}
     <button class="side-link" data-theme-toggle><i class="fa-solid fa-moon"></i>Toggle theme</button>`;
   $$('#bottomNav button').forEach(b => b.classList.toggle('active', b.dataset.r === route || (b.dataset.r === 'app/services' && BUY_SERVICES.some(s => route === 'app/' + s))));
@@ -2153,6 +2154,56 @@ function agentTicker() {
   </button>`;
 }
 
+/* ---------- Dashboard: "Today on Master VTU" slides (daily message, deals, awoof) ---------- */
+function highlightsCard(list) {
+  if (!Array.isArray(list) || !list.length) return '';
+  const brand = esc(CFG.brand?.name || 'Master VTU');
+  const slide = (h, i) => `<button type="button" class="hl-slide hl-${esc(h.kind)}" data-go="${esc(h.link)}" data-i="${i}">
+      <span class="hl-ic" aria-hidden="true">${esc(h.icon || '📣')}</span>
+      <span class="hl-main"><span class="hl-tag">${esc(h.tag || '')}</span><strong>${esc(h.title)}</strong><small>${esc(h.body || '')}</small></span>
+      <span class="hl-cta">${esc(h.cta || 'Open')} <i class="fa-solid fa-arrow-right"></i></span></button>`;
+  const dots = list.length > 1 ? `<span class="hl-dots">${list.map((_, i) => `<button type="button" class="hl-dot ${i ? '' : 'on'}" data-hl="${i}" aria-label="Show ${i + 1} of ${list.length}"></button>`).join('')}</span>` : '';
+  return `<div class="hl-card" id="hlCard" aria-roledescription="carousel" aria-label="Today on ${brand}">
+    <div class="hl-head"><span><i class="fa-solid fa-bullhorn"></i> Today on ${brand}</span>${dots}</div>
+    <div class="hl-track" id="hlTrack">${list.map(slide).join('')}</div></div>`;
+}
+let hlTimer = null;
+function bindHighlights() {
+  clearInterval(hlTimer);
+  const track = $('#hlTrack'); if (!track) return;
+  const slides = [...track.children]; if (slides.length < 2) return;
+  const dots = $$('#hlCard .hl-dot');
+  const current = () => Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+  const go = i => track.scrollTo({ left: (i % slides.length) * track.clientWidth, behavior: 'smooth' });
+  let paused = false;
+  const restart = () => {
+    clearInterval(hlTimer);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    hlTimer = setInterval(() => { if (!$('#hlTrack')) return clearInterval(hlTimer); if (!paused && !document.hidden) go(current() + 1); }, 5000);
+  };
+  track.addEventListener('scroll', () => { const i = current(); dots.forEach((d, k) => d.classList.toggle('on', k === i)); }, { passive: true });
+  dots.forEach(d => d.addEventListener('click', e => { e.stopPropagation(); go(Number(d.dataset.hl)); restart(); }));
+  track.addEventListener('pointerdown', () => { paused = true; }, { passive: true });
+  track.addEventListener('pointerup', () => { setTimeout(() => { paused = false; }, 4000); }, { passive: true });
+  restart();
+}
+
+/* ---------- Dashboard: install the app (hidden inside the installed app, or for a week after "Not now") ---------- */
+const isInstalled = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function installBanner() {
+  if (isInstalled()) return '';
+  try { if (Number(localStorage.getItem('mt_install_hide') || 0) > Date.now()) return ''; } catch { /* private mode */ }
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  return `<div class="inst-card" id="instCard">
+    <span class="inst-ic"><img src="/icons/icon-192.png" alt="" width="48" height="48"></span>
+    <span class="inst-main"><strong>Get the ${esc(CFG.brand?.name || 'Master VTU')} app</strong><small>${ios ? 'Add it to your home screen: opens in one tap, full screen.' : 'One tap from your home screen. Faster, full screen, uses less data.'}</small></span>
+    <span class="inst-acts"><button type="button" class="btn btn-primary btn-sm" data-install><i class="fa-solid fa-download"></i> ${ios ? 'Add' : 'Install'}</button><button type="button" class="inst-x" id="instHide" aria-label="Not now"><i class="fa-solid fa-xmark"></i></button></span>
+  </div>`;
+}
+function bindInstallBanner() {
+  $('#instHide')?.addEventListener('click', () => { try { localStorage.setItem('mt_install_hide', String(Date.now() + 7 * 86_400_000)); } catch { /* private mode */ } $('#instCard')?.remove(); });
+}
+
 async function pageDashboard(_params, isStale) {
   const quiet = dashQuiet; dashQuiet = false;
   if (!quiet) $('#appMain').innerHTML = loadingView();
@@ -2200,6 +2251,8 @@ async function pageDashboard(_params, isStale) {
           <button class="act" id="payAct"><span class="act-ic"><i class="fa-solid fa-file-invoice"></i></span>Bills</button>
           <button class="act" data-go="app/services"><span class="act-ic"><i class="fa-solid fa-ellipsis"></i></span>More</button>
         </div>
+        ${highlightsCard(d.highlights)}
+        ${installBanner()}
         <div class="card quick-card"><div class="card-head"><h3>Services</h3><button class="btn btn-ghost btn-sm" data-go="app/services">View all</button></div><div class="quick">${quick}</div></div>
         ${checkinCard(d.checkin)}
         ${giftCard()}
@@ -2251,6 +2304,8 @@ async function pageDashboard(_params, isStale) {
     setTimeout(async () => { dashQuiet = true; await render(); if (location.hash === '#app' || location.hash === '#app/') toast(me.wallet !== before ? 'Balance updated' : 'You are up to date'); }, 600);
   });
   $$('[data-loan]').forEach(b => b.addEventListener('click', loanModal));
+  bindHighlights();
+  bindInstallBanner();
 }
 
 /** Loans: customers see a simple message. The rules and amounts are private (admins see them in Customers). */
