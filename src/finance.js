@@ -9,6 +9,23 @@ import { SERVICES } from './catalog.js';
 import provider from './providers/index.js';
 import pairgate, { pairgateReady } from './providers/pairgate.js';
 import { toNaira } from './util.js';
+import { bigisubReady, bigisubBalance } from './providers/bigisub.js';
+import { peyflexReady, peyflexBalance } from './providers/peyflex.js';
+import { husmodataReady, husmodataBalance } from './providers/husmodata.js';
+import { smsVia, smsBalance } from './sms.js';
+
+/** Every other supplier with a key on the server: name, what it's used for, and its live balance (₦). */
+async function otherSuppliers() {
+  const list = [
+    bigisubReady() && ['Bigisub', 'Social Boost' + (smsVia() === 'bigisub' ? ' · Bulk SMS' : ''), bigisubBalance],
+    peyflexReady() && ['Peyflex', 'Virtual numbers', peyflexBalance],
+    smsVia() === 'bulksmsnigeria' && ['BulkSMSNigeria', 'Bulk SMS', smsBalance],
+    husmodataReady() && ['Husmodata', 'Not used for orders yet', husmodataBalance],
+  ].filter(Boolean);
+  return Promise.all(list.map(async ([name, use, fn]) => {
+    try { return { name, use, balance: await fn(), error: null }; } catch (err) { return { name, use, balance: null, error: String(err.message || err).slice(0, 160) }; }
+  }));
+}
 
 const svcList = SERVICES.map(s => `'${s}'`).join(',');
 const DAY = 86_400_000;
@@ -116,6 +133,7 @@ export async function moneyNow() {
   // Second supplier (data): shown next to ClubKonnect when its key is set.
   let pairgateBalance = null, pairgateError = null;
   if (pairgateReady()) { try { pairgateBalance = await pairgate.balance(); } catch (err) { pairgateError = err.message; } }
+  const othersP = otherSuppliers(); // in parallel with Paystack
   let paystackBalance = null, paystackError = null;
   if (config.paystack.secretKey && !(process.env.NODE_TEST_CONTEXT && !config.paystack.secretKey.startsWith('sk_test_'))) {
     try {
@@ -125,5 +143,5 @@ export async function moneyNow() {
       else paystackError = j.message || `Paystack ${res.status}`;
     } catch (err) { paystackError = err.message; }
   }
-  return { owed, provider: provider.name, providerBalance, providerError, pairgate: pairgateReady() ? { balance: pairgateBalance, error: pairgateError, enabled: config.pairgate.enabled } : null, paystackBalance, paystackError };
+  return { owed, provider: provider.name, providerBalance, providerError, pairgate: pairgateReady() ? { balance: pairgateBalance, error: pairgateError, enabled: config.pairgate.enabled } : null, paystackBalance, paystackError, suppliers: await othersP };
 }

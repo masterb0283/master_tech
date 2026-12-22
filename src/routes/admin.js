@@ -683,14 +683,21 @@ router.post('/transactions/:id/refund', (req, res) => {
     const t = getTxn(req.params.id);
     if (!t) throw new HttpError(404, 'Transaction not found.');
     if (t.direction !== 'debit' || !['success', 'pending'].includes(t.status) || !SERVICES.includes(t.service)) throw new HttpError(400, 'Only successful or pending purchases can be refunded.');
+    // Social Boost / virtual numbers may already have had part (or all) refunded automatically: only the rest goes back,
+    // and the order is marked fully refunded so the automatic checker never refunds it again.
+    const partTable = { boost: 'boost_orders', otp: 'otp_orders' }[t.service];
+    const already = partTable ? (get(`SELECT refunded_kobo FROM ${partTable} WHERE ref = ?`, t.ref)?.refunded_kobo || 0) : 0;
+    const amount = t.total_kobo - already;
+    if (amount <= 0) throw new HttpError(409, 'This order was already refunded in full automatically.');
+    if (partTable) run(`UPDATE ${partTable} SET refunded_kobo = ? WHERE ref = ?`, t.total_kobo, t.ref);
     run(`UPDATE transactions SET status = ? WHERE id = ?`, t.status === 'pending' ? 'failed' : 'refunded', t.id);
     reverseForTxn(t.id); // take back cashback / referral commission earned on this order
     returnPointsForTxn(t.id); // give back check-in points used on it
-    const id = creditWallet(t.user_id, t.total_kobo, { service: 'refund', title: `Refund · ${t.title}`, fields: [['Original ref', t.ref], ['By', req.user.name]] });
-    return { id, t };
+    const id = creditWallet(t.user_id, amount, { service: 'refund', title: `Refund · ${t.title}`, fields: [['Original ref', t.ref], ['By', req.user.name], ...(already ? [['Already refunded', `₦${toNaira(already).toLocaleString()}`]] : [])] });
+    return { id, t, amount };
   });
-  audit(req, 'transaction.refund', result.t.ref, { amount: toNaira(result.t.total_kobo), title: result.t.title, wasStatus: result.t.status });
-  notify(result.t.user_id, 'orderRefunded', { title: result.t.title, amount: toNaira(result.t.total_kobo), ref: result.t.ref, balance: toNaira(getUser(result.t.user_id).wallet_kobo) });
+  audit(req, 'transaction.refund', result.t.ref, { amount: toNaira(result.amount), title: result.t.title, wasStatus: result.t.status });
+  notify(result.t.user_id, 'orderRefunded', { title: result.t.title, amount: toNaira(result.amount), ref: result.t.ref, balance: toNaira(getUser(result.t.user_id).wallet_kobo) });
   res.json({ transaction: publicTxn(getTxn(result.id), { withUser: true }) });
 });
 

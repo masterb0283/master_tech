@@ -19,6 +19,8 @@ import { REPEATABLE, createSchedule, listSchedules } from '../schedules.js';
 import { BULK_MAX, parseNumbers, createJob, processJobs, publicJob } from '../bulk.js';
 import { planSms, sendSms } from '../sms.js';
 import { planBoost } from '../boost.js';
+import { planOtp } from '../otp.js';
+import { pxOtpPurchase, peyflexReady } from '../providers/peyflex.js';
 import { bgBoostOrder, bigisubReady } from '../providers/bigisub.js';
 import { verifyPasskeyApproval } from './passkeys.js';
 
@@ -220,6 +222,31 @@ const builders = {
         const r = await bgBoostOrder({ serviceId: p.svc.id, link: p.link, quantity: p.quantity });
         run('UPDATE boost_orders SET order_id = ?, status = ? WHERE ref = ?', r.orderId, r.status || 'pending', ref);
         return { providerRef: r.orderId, cost: r.cost, fields: [['Delivery', 'Starts within minutes; big orders can take a few days']] };
+      },
+    };
+  },
+
+  // Virtual number for one verification code (Peyflex). Waiting numbers are followed by src/otp.js, which
+  // cancels and refunds them if no code arrives in time.
+  async otp(b, user) {
+    const p = await planOtp(b);
+    return {
+      title: `${p.svc.name} number · ${p.cty.name}`, amountKobo: p.priceKobo, feeKobo: 0,
+      fields: [['App', p.svc.name], ['Country', `${p.cty.flag} ${p.cty.name}`.trim()], ['Valid for', `${p.minutes} minutes`]],
+      again: `app/numbers?service=${p.svc.id}`,
+      costKobo: p.costKobo,
+      fulfil: async ref => {
+        const expires = new Date(Date.now() + p.minutes * 60_000).toISOString();
+        run(`INSERT INTO otp_orders (ref, user_id, service_id, service_name, country_id, country_name, flag, status, expires_at, created_at) VALUES (?,?,?,?,?,?,?,'waiting',?,?)`,
+          ref, user.id, p.svc.id, p.svc.name, p.cty.id, p.cty.name, p.cty.flag, expires, now());
+        if (!peyflexReady()) { // demo / mock setup
+          run('UPDATE otp_orders SET px_ref = ?, number = ? WHERE ref = ?', 'DEMO-' + ref, '+2348012345678', ref);
+          return { providerRef: 'DEMO-' + ref, cost: p.costKobo / 100, fields: [['Number', '+2348012345678']] };
+        }
+        const o = await pxOtpPurchase(p.svc.id, p.cty.id);
+        const exp = o.expiresAt && !Number.isNaN(Date.parse(o.expiresAt)) ? new Date(o.expiresAt).toISOString() : expires;
+        run('UPDATE otp_orders SET px_ref = ?, number = ?, expires_at = ?, raw = ? WHERE ref = ?', o.ref, o.number, exp, JSON.stringify(o.raw).slice(0, 2000), ref);
+        return { providerRef: o.ref, cost: o.charged, fields: o.number ? [['Number', o.number]] : [] };
       },
     };
   },

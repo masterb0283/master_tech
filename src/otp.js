@@ -1,0 +1,157 @@
+// Virtual numbers: a temporary foreign or Nigerian number that receives one verification code (WhatsApp, Telegram,
+// Amazon…), through Peyflex. The customer pays from their wallet (POST /purchase { service: 'otp' }: PIN, wallet
+// hold, refunds). The number lives for a few minutes; if no code arrives, it is cancelled and the wallet refunded.
+import config from './config.js';
+import { all, get, run, tx } from './db.js';
+import { HttpError, bad, now } from './util.js';
+import { creditWallet } from './ledger.js';
+import { notify } from './notify.js';
+import { tgAlert } from './telegram.js';
+import { peyflexReady, pxOtpServices, pxOtpCountries, pxOtpPrice, pxOtpStatus, pxOtpCancel } from './providers/peyflex.js';
+
+const isMock = () => !peyflexReady() && config.provider === 'mock';
+export const otpReady = () => peyflexReady() || isMock();
+
+/** Our price for a number that costs Peyflex `ngn`: + markup, at least + minProfit, rounded up to ₦10. */
+export function otpPriceKobo(ngn) {
+  const cost = Math.round(Number(ngn) * 100);
+  const up = Math.max(Math.ceil(cost * (1 + Math.max(0, Number(config.otp.markupPercent) || 0) / 100)), cost + Math.round(Math.max(0, Number(config.otp.minProfit) || 0) * 100));
+  return Math.ceil(up / 1000) * 1000;
+}
+
+const DEMO_SERVICES = [
+  { id: 2, name: 'WhatsApp', icon: 'fa-brands fa-whatsapp', color: '#25D366', featured: true, fromNgn: 788, minutes: 18 },
+  { id: 3, name: 'Telegram', icon: 'fa-brands fa-telegram', color: '#229ED9', featured: true, fromNgn: 700, minutes: 18 },
+];
+const DEMO_COUNTRIES = [{ id: 19, name: 'Nigeria', flag: '🇳🇬', iso: 'NG', ngn: 1812 }, { id: 8, name: 'India', flag: '🇮🇳', iso: 'IN', ngn: 2804 }];
+
+let svcCache = { at: 0, list: [] };
+const ctyCache = new Map(); // serviceId -> { at, list }
+export async function otpServices() {
+  if (svcCache.list.length && Date.now() - svcCache.at < 3600_000) return svcCache.list;
+  const list = isMock() ? DEMO_SERVICES : await pxOtpServices();
+  if (list.length) svcCache = { at: Date.now(), list };
+  return list;
+}
+export async function otpCountries(serviceId) {
+  const c = ctyCache.get(serviceId);
+  if (c && Date.now() - c.at < 10 * 60_000) return c.list;
+  const list = isMock() ? DEMO_COUNTRIES : await pxOtpCountries(serviceId);
+  ctyCache.set(serviceId, { at: Date.now(), list });
+  return list;
+}
+export const _resetOtpCache = () => { svcCache = { at: 0, list: [] }; ctyCache.clear(); }; // tests
+
+export async function publicOtpServices() {
+  const list = await otpServices();
+  return list.map(s => ({ id: s.id, name: s.name, icon: s.icon, color: s.color, featured: s.featured, minutes: s.minutes, from: s.fromNgn ? otpPriceKobo(s.fromNgn) / 100 : null }))
+    .sort((a, b) => b.featured - a.featured || a.name.localeCompare(b.name));
+}
+export async function publicOtpCountries(serviceId) {
+  const list = await otpCountries(serviceId);
+  return list.filter(c => c.ngn > 0).map(c => ({ id: c.id, name: c.name, flag: c.flag, iso: c.iso, price: otpPriceKobo(c.ngn) / 100 }))
+    .sort((a, b) => (b.iso === 'NG') - (a.iso === 'NG') || a.price - b.price);
+}
+
+/** Checks a number order and works out the price (Peyflex's live price, so a price change can't lose money). */
+export async function planOtp(b) {
+  if (!otpReady()) throw new HttpError(503, 'Virtual numbers are not available right now.', { code: 'SERVICE_OFF' });
+  const serviceId = parseInt(b.serviceId, 10), countryId = parseInt(b.countryId, 10);
+  const svc = (await otpServices()).find(s => s.id === serviceId);
+  if (!svc) throw bad('Choose an app.', 'service');
+  const cty = (await otpCountries(serviceId)).find(c => c.id === countryId);
+  if (!cty) throw bad('Choose a country.', 'country');
+  const live = isMock() ? { ngn: cty.ngn, minutes: svc.minutes || 18 } : await pxOtpPrice(serviceId, countryId);
+  if (!(live.ngn > 0)) throw new HttpError(503, 'This number is not available right now. Try another country.', { code: 'SERVICE_OFF' });
+  const priceKobo = otpPriceKobo(live.ngn);
+  // The customer saw a price; if Peyflex has just raised it, say so instead of charging more.
+  if (b.price != null && Math.round(Number(b.price) * 100) < priceKobo) throw new HttpError(409, `The price for this number just changed to ₦${(priceKobo / 100).toLocaleString()}. Please check and try again.`, { code: 'PRICE_CHANGED' });
+  return { svc, cty, minutes: live.minutes || svc.minutes || 18, priceKobo, costKobo: Math.round(live.ngn * 100) };
+}
+
+/* ---------------- Orders ---------------- */
+const ACTIVE = "status IN ('waiting')";
+export const publicOtpOrder = r => r && ({
+  ref: r.ref, service: r.service_name, country: r.country_name, flag: r.flag, number: r.number, code: r.code, sms: r.sms,
+  status: r.status, expiresAt: r.expires_at, refunded: (r.refunded_kobo || 0) / 100, createdAt: r.created_at,
+});
+/** Refunds a number order in full (once). */
+function refundOtp(row, why) {
+  let amt = 0;
+  tx(() => {
+    const r = get('SELECT o.*, t.total_kobo FROM otp_orders o JOIN transactions t ON t.ref = o.ref WHERE o.ref = ?', row.ref);
+    if (!r || r.refunded_kobo > 0) return;
+    amt = r.total_kobo;
+    creditWallet(r.user_id, amt, { service: 'refund', title: `Refund: ${r.service_name} number`, fields: [['Order', r.ref], ['Reason', why]] });
+    run('UPDATE otp_orders SET refunded_kobo = ? WHERE ref = ?', amt, r.ref);
+  });
+  if (amt > 0) notify(row.user_id, 'orderRefunded', { title: `${row.service_name} number`, amount: amt / 100, ref: row.ref, balance: get('SELECT wallet_kobo FROM users WHERE id = ?', row.user_id).wallet_kobo / 100 });
+  return amt;
+}
+const stateOf = o => {
+  if (o.code) return 'received';
+  const s = o.state;
+  if (/cancel|refund/.test(s)) return 'cancelled';
+  if (/expire|timeout|timed_out/.test(s)) return 'expired';
+  if (/fail|error/.test(s)) return 'failed';
+  return 'waiting';
+};
+
+/** Asks Peyflex for news on one waiting number. Cancels (and refunds) it once its time is up with no code. */
+export async function refreshOtp(row) {
+  if (row.status !== 'waiting' || !row.px_ref) return row;
+  if (isMock()) {
+    const code = /DEMO-.*$/.test(row.px_ref) && Date.now() - Date.parse(row.created_at) > 3000 ? '482913' : null;
+    if (code) run(`UPDATE otp_orders SET code = ?, sms = ?, status = 'received', checked_at = ? WHERE ref = ?`, code, `Your ${row.service_name} code is ${code}`, now(), row.ref);
+    return get('SELECT * FROM otp_orders WHERE ref = ?', row.ref);
+  }
+  let o = null;
+  try { o = await pxOtpStatus(row.px_ref); } catch (err) { console.error('[otp] status', row.ref, err.message); }
+  if (o) {
+    const st = stateOf(o);
+    run('UPDATE otp_orders SET status = ?, code = COALESCE(?, code), sms = COALESCE(?, sms), number = COALESCE(number, ?), checked_at = ?, raw = ? WHERE ref = ?',
+      st, o.code, o.sms, o.number, now(), JSON.stringify(o.raw).slice(0, 2000), row.ref);
+    if (['cancelled', 'expired', 'failed'].includes(st)) refundOtp(row, st === 'expired' ? 'No code arrived in time' : `Number ${st}`);
+  }
+  const cur = get('SELECT * FROM otp_orders WHERE ref = ?', row.ref);
+  if (cur.status === 'waiting' && Date.parse(cur.expires_at) < Date.now()) await cancelOtp(cur, 'No code arrived in time');
+  return get('SELECT * FROM otp_orders WHERE ref = ?', row.ref);
+}
+
+/** Cancels a waiting number (customer's choice, or time up) and refunds the wallet. */
+export async function cancelOtp(row, why = 'Cancelled by you') {
+  if (row.status !== 'waiting') throw new HttpError(409, row.code ? 'The code has already arrived, so this number can’t be cancelled.' : 'This number is already closed.');
+  if (!isMock() && row.px_ref) {
+    try {
+      const o = await pxOtpCancel(row.px_ref);
+      if (o.code) { // the code came in at the last moment: keep the sale
+        run(`UPDATE otp_orders SET status = 'received', code = ?, sms = ?, checked_at = ? WHERE ref = ?`, o.code, o.sms, now(), row.ref);
+        throw new HttpError(409, 'Your code has just arrived, so the number wasn’t cancelled.');
+      }
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      // Peyflex said no (e.g. "too early to cancel" or the code already arrived): keep it waiting, let them try later.
+      if (err.definite) throw new HttpError(409, `This number can’t be cancelled yet: ${String(err.message).replace(/^Peyflex:\s*/, '')}`);
+      throw new HttpError(503, 'We couldn’t reach the number provider. Please try again in a minute.');
+    }
+  }
+  run(`UPDATE otp_orders SET status = 'cancelled', checked_at = ? WHERE ref = ? AND status = 'waiting'`, now(), row.ref);
+  refundOtp(row, why);
+  return get('SELECT * FROM otp_orders WHERE ref = ?', row.ref);
+}
+
+/** Every minute: follows waiting numbers, and cancels + refunds those whose time is up. */
+export async function checkOtpOrders() {
+  if (!otpReady()) return 0;
+  const rows = all(`SELECT * FROM otp_orders WHERE ${ACTIVE} AND px_ref IS NOT NULL ORDER BY created_at LIMIT 50`);
+  for (const r of rows) {
+    try { await refreshOtp(r); }
+    catch (err) {
+      console.error('[otp]', r.ref, err.message);
+      if (Date.parse(r.expires_at) < Date.now() - 30 * 60_000) tgAlert('failedOrders', `⚠️ Virtual number stuck: ${r.service_name}`, [`Ref ${r.ref} · Peyflex ${r.px_ref}`, 'Time is up but it couldn’t be cancelled. Check it on Peyflex and refund the customer if no code came.'], 'admin/transactions');
+    }
+  }
+  return rows.length;
+}
+let timer = null;
+export function startOtpChecker() { if (timer || process.env.NODE_TEST_CONTEXT) return; timer = setInterval(() => checkOtpOrders().catch(() => {}), 60_000); timer.unref(); }

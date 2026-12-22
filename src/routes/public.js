@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { smsReady } from '../sms.js';
 import { legalHTML } from '../legal.js';
 import { boostReady } from '../boost.js';
+import { otpReady } from '../otp.js';
 import QRCode from 'qrcode';
 import { HttpError } from '../util.js';
 import config from '../config.js';
@@ -68,7 +69,8 @@ export function publicConfig(user = null) {
     stats: publicStats(),
     google: !!(config.google.clientId && config.google.clientSecret), // "Continue with Google" button
     smsReady: smsReady(),
-    boostReady: boostReady() && config.services.boost !== false, // Social Boost (Bigisub) // Bulk SMS has an API token (hidden from menus until it does)
+    boostReady: boostReady() && config.services.boost !== false, // Social Boost (Bigisub)
+    otpReady: otpReady() && config.services.otp !== false, // Virtual numbers (Peyflex) // Bulk SMS has an API token (hidden from menus until it does)
     paystack: paystackEnabled(),
     airtimeMin: provider.minAirtime || 50,
     savings: { enabled: config.savings.enabled, bestRate: Math.max(0, ...config.savings.plans.map(p => p.rate)) },

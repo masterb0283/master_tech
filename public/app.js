@@ -30,6 +30,7 @@ const SVC = {
   betting:     { label: 'Fund betting',   icon: 'fa-futbol',               color: '#16A34A', route: 'app/betting' },
   recharge:    { label: 'Print recharge card', icon: 'fa-print',                color: '#0891B2', route: 'app/recharge' },
   sms:         { label: 'Bulk SMS',       icon: 'fa-comment-sms',          color: '#7C3AED', route: 'app/sms' },
+  otp:         { label: 'Virtual numbers', icon: 'fa-sim-card',            color: '#0EA5E9', route: 'app/numbers' },
   boost:       { label: 'Social Boost',   icon: 'fa-heart',                color: '#E11D48', route: 'app/boost' },
   transfer:    { label: 'Send money',     icon: 'fa-paper-plane',          color: '#4F2BD9', route: 'app/send' },
   withdrawal:  { label: 'Withdraw to bank', icon: 'fa-building-columns',   color: '#0F766E', route: 'app/withdraw' },
@@ -42,9 +43,9 @@ const SVC = {
   savings:     { label: 'Invest & Earn',     icon: 'fa-piggy-bank',          color: '#16A34A', route: 'app/savings' },
   reserve:     { label: 'Emergency data (ended)', icon: 'fa-life-ring',    color: '#64748B' },
 };
-const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'sms', 'boost'];
+const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'sms', 'boost', 'otp'];
 // What customers see in menus: Bulk SMS only once the SMS account is connected.
-const shownServices = () => BUY_SERVICES.filter(k => (k !== 'sms' || CFG.smsReady) && (k !== 'boost' || CFG.boostReady));
+const shownServices = () => BUY_SERVICES.filter(k => (k !== 'sms' || CFG.smsReady) && (k !== 'boost' || CFG.boostReady) && (k !== 'otp' || CFG.otpReady));
 
 /* =====================================================================
    API CLIENT
@@ -548,7 +549,7 @@ function parseHash() {
   return { parts: decodeURIComponent(path).split('/').filter(Boolean), params: new URLSearchParams(q || '') };
 }
 function go(h) { if (location.hash.slice(1) === h) render(); else location.hash = h; }
-const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', sms: 'Bulk SMS', boost: 'Social Boost', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
+const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', sms: 'Bulk SMS', boost: 'Social Boost', numbers: 'Virtual numbers', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
 
 // Page views for the owner's Analytics tab: our own server only, no cookies, no third parties.
 let trackedOnce = false, lastTracked = null;
@@ -589,7 +590,7 @@ async function render() {
     try {
       if (r === 'admin') await pageAdmin(parts[1] || 'overview', isStale);
       else {
-        const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, sms: pageSms, boost: pageBoost, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
+        const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, sms: pageSms, boost: pageBoost, numbers: pageNumbers, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
         await (pages[parts[1] || ''] || pageDashboard)(params, isStale);
         if (!isStale() && BUY_SERVICES.includes(parts[1])) serviceStatusBanner(parts[1]);
         if (!isStale() && DEAL_SVCS.includes(parts[1])) dealStrip(parts[1], isStale).catch(() => {});
@@ -1435,6 +1436,7 @@ function renderShell(parts) {
     ${link('app/recharge', 'fa-print', 'Print recharge card')}
     ${CFG.smsReady ? link('app/sms', 'fa-comment-sms', 'Bulk SMS') : ''}
     ${CFG.boostReady ? link('app/boost', 'fa-heart', 'Social Boost') : ''}
+    ${CFG.otpReady ? link('app/numbers', 'fa-sim-card', 'Virtual numbers') : ''}
     ${CFG.sellAirtime?.enabled ? link('app/sell', 'fa-money-bill-transfer', 'Sell airtime') : ''}
     ${CFG.savings?.enabled ? link('app/savings', 'fa-chart-line', 'Invest & Earn') : ''}
     <div class="side-label">Account</div>
@@ -1818,6 +1820,8 @@ async function checkout(order) {
       if (r.schedule) setTimeout(() => toast(`Auto top-up set: this will repeat ${r.schedule.every === 'weekly' ? 'every week' : 'every month'}. Manage it in Auto top-ups.`), 600);
       if (r.scheduleError) setTimeout(() => toast(r.scheduleError, 'error'), 600);
       cacheTxns([r.transaction]);
+      // A virtual number: back to its page, where the number and (soon) the code show.
+      if (order.service === 'otp' && r.transaction?.status === 'success') { closeModal(); toast('Your number is ready. Request the code in the app now.'); if (location.hash.startsWith('#app/numbers')) render(); else go('app/numbers'); return; }
       showReceipt(r.transaction, true);
     } catch (err) {
       busy = false; setBusy(btn, false); pinInput.disabled = false; $('.modal-x', box).hidden = false;
@@ -3463,6 +3467,99 @@ async function pageBoost(params, isStale) {
       payload: { serviceId: s.id, link, quantity: String(q) },
     });
   });
+}
+
+/* =====================================================================
+   VIRTUAL NUMBERS (one-time verification codes, through Peyflex)
+   ===================================================================== */
+const OTP_STATUS = { waiting: ['Waiting for code', 'warn'], received: ['Code received', 'success'], cancelled: ['Cancelled · refunded', 'danger'], expired: ['Expired · refunded', 'danger'], failed: ['Failed · refunded', 'danger'] };
+async function pageNumbers(params, isStale) {
+  $('#appMain').innerHTML = `<div class="page-head"><div><h1>Virtual numbers</h1><p>Get a number to receive a verification code for WhatsApp, Telegram, Amazon and more.</p></div></div><div class="card pad muted">Loading…</div>`;
+  const d = await api('/otp');
+  if (isStale()) return;
+  if (!d.ready) { $('#appMain').innerHTML = `<div class="page-head"><div><h1>Virtual numbers</h1></div></div>${emptyState('fa-sim-card', 'Virtual numbers are not available right now', 'Please check back soon.')}`; return; }
+  const st = { svc: d.services.find(x => x.id === +params.get('service')) || null, q: '', countries: null, orders: d.orders };
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Virtual numbers</h1><p>Get a number to receive a verification code for WhatsApp, Telegram, Amazon and more.</p></div></div>
+    ${needPinBanner()}
+    <div id="otpActive"></div>
+    <div class="two-col">
+      <div class="card pad">
+        <div class="step-label"><span>1</span>Which app is the code for?</div>
+        <div class="field"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="otpSearch" placeholder="Search apps" autocomplete="off"></div></div>
+        <div class="otp-apps" id="otpApps"></div>
+        <div id="otpStep2"></div>
+      </div>
+      <aside class="sticky-side">
+        <div class="card tip-card"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>How it works</h4><ul>
+          <li><i class="fa-solid fa-check"></i>Pick the app and a country, then pay from your wallet.</li>
+          <li><i class="fa-solid fa-check"></i>Enter the number in the app and ask it to send the code. The code shows here.</li>
+          <li><i class="fa-solid fa-check"></i>No code in time? The number is cancelled and your money comes back automatically.</li>
+          <li><i class="fa-solid fa-triangle-exclamation" style="color:var(--warn)"></i>Each number receives one code only, and is not yours to keep.</li></ul></div>
+        <div class="card pad"><div class="card-head"><h3>Your numbers</h3></div><div id="otpHist"></div></div>
+      </aside>
+    </div>`;
+  const left = iso => { const ms = Date.parse(iso) - Date.now(); if (ms <= 0) return 'time up'; const m = Math.floor(ms / 60000), s2 = Math.floor(ms / 1000) % 60; return `${m}:${String(s2).padStart(2, '0')} left`; };
+  const drawActive = () => {
+    const live = st.orders.filter(o => o.status === 'waiting' || (o.status === 'received' && Date.now() - Date.parse(o.createdAt) < 60 * 60_000));
+    $('#otpActive').innerHTML = live.map(o => `<div class="card pad otp-live" data-ref="${esc(o.ref)}">
+      <div class="otp-live-top"><span class="otp-flag">${esc(o.flag || '🌍')}</span><div><strong>${esc(o.service)} · ${esc(o.country)}</strong><small class="faint">${o.status === 'waiting' ? `<span data-left="${esc(o.expiresAt)}">${left(o.expiresAt)}</span>` : 'Done'}</small></div><span class="pill ${OTP_STATUS[o.status]?.[1] || 'warn'}">${esc(OTP_STATUS[o.status]?.[0] || o.status)}</span></div>
+      <div class="otp-num"><span class="mono">${esc(o.number || 'Getting your number…')}</span>${o.number ? `<button type="button" class="btn btn-soft btn-sm" data-copy="${esc(o.number)}"><i class="fa-regular fa-copy"></i> Copy</button>` : ''}</div>
+      ${o.code ? `<div class="otp-code"><small>Your code</small><b class="mono">${esc(o.code)}</b><button type="button" class="btn btn-primary btn-sm" data-copy="${esc(o.code)}"><i class="fa-regular fa-copy"></i> Copy code</button>${o.sms ? `<p class="faint">${esc(o.sms)}</p>` : ''}</div>`
+        : `<div class="otp-wait"><span class="spin"></span> Waiting for the code. Enter the number in ${esc(o.service)} and request the code now.</div><button type="button" class="btn btn-outline btn-sm" data-cancel="${esc(o.ref)}">Cancel and refund</button>`}
+    </div>`).join('');
+    $('#otpHist').innerHTML = st.orders.length ? st.orders.map(o => `<div class="bst-order"><div><strong>${esc(o.flag || '')} ${esc(o.service)}</strong><small class="mono">${esc(o.number || '—')}${o.code ? ' · code ' + esc(o.code) : ''}</small><small class="faint">${fmtDate(o.createdAt)}</small></div><span class="pill ${OTP_STATUS[o.status]?.[1] || 'warn'}">${esc(OTP_STATUS[o.status]?.[0] || o.status)}</span></div>`).join('') : '<p class="muted" style="margin:0">No numbers yet.</p>';
+  };
+  const drawApps = () => {
+    const q = st.q.toLowerCase();
+    const list = d.services.filter(x => !q || x.name.toLowerCase().includes(q));
+    $('#otpApps').innerHTML = list.length ? list.map(x => `<button type="button" class="otp-app ${st.svc?.id === x.id ? 'active' : ''}" data-svc="${x.id}"><i class="${esc(x.icon || 'fa-solid fa-message')}" style="color:${/^#[0-9a-f]{3,8}$/i.test(x.color) ? x.color : 'var(--brand)'}"></i><span>${esc(x.name)}</span>${x.from ? `<small>from ${fmt(x.from)}</small>` : ''}</button>`).join('') : '<p class="muted">No app matches. Try another name.</p>';
+  };
+  const drawCountries = () => {
+    if (!st.svc) { $('#otpStep2').innerHTML = ''; return; }
+    $('#otpStep2').innerHTML = `<div class="step-label" style="margin-top:1rem"><span>2</span>Choose a country for ${esc(st.svc.name)}</div>${!st.countries ? '<p class="muted">Loading countries…</p>' : st.countries.length ? `<div class="otp-ctys">${st.countries.map(c => `<button type="button" class="otp-cty" data-cty="${c.id}"><span class="otp-flag">${esc(c.flag || '🌍')}</span><span>${esc(c.name)}</span><b class="mono">${fmt(c.price)}</b></button>`).join('')}</div>` : '<p class="muted">No numbers for this app right now. Try another app.</p>'}`;
+  };
+  const pickSvc = async id => {
+    st.svc = d.services.find(x => x.id === id); st.countries = null; drawApps(); drawCountries();
+    $('#otpStep2').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    try { const r = await api('/otp/countries?service=' + id); if (st.svc?.id === id) { st.countries = r.countries; drawCountries(); } }
+    catch (err) { if (st.svc?.id === id) $('#otpStep2').innerHTML = errorView(err); }
+  };
+  $('#otpSearch').addEventListener('input', e => { st.q = e.target.value; drawApps(); });
+  $('#otpApps').addEventListener('click', e => { const b = e.target.closest('[data-svc]'); if (b) pickSvc(+b.dataset.svc); });
+  $('#otpStep2').addEventListener('click', e => {
+    const b = e.target.closest('[data-cty]'); if (!b) return;
+    const c = st.countries.find(x => x.id === +b.dataset.cty), sv = st.svc;
+    checkout({
+      service: 'otp', title: `${sv.name} number · ${c.name}`, amount: c.price, fee: 0,
+      fields: [['App', sv.name], ['Country', `${c.flag} ${c.name}`], ['Valid for', `${sv.minutes || 18} minutes`]],
+      payload: { serviceId: sv.id, countryId: c.id, price: c.price },
+    });
+  });
+  $('#appMain').addEventListener('click', async e => {
+    const cp = e.target.closest('[data-copy]');
+    if (cp) { try { await navigator.clipboard.writeText(cp.dataset.copy); toast('Copied.'); } catch { toast(cp.dataset.copy, 'info'); } return; }
+    const cn = e.target.closest('[data-cancel]');
+    if (cn) {
+      setBusy(cn, true, 'Cancelling…');
+      try { const r = await api(`/otp/orders/${encodeURIComponent(cn.dataset.cancel)}/cancel`, { method: 'POST', body: {} }); st.orders = st.orders.map(o => o.ref === r.order.ref ? r.order : o); toast('Cancelled. Your money is back in your wallet.'); api('/me').then(r => { me = r.user; }).catch(() => {}); drawActive(); }
+      catch (err) { setBusy(cn, false); toast(err.message, 'error'); }
+    }
+  });
+  drawApps(); drawCountries(); drawActive();
+  if (st.svc) pickSvc(st.svc.id);
+  // While a number waits: ask for the code every 5 seconds, and tick the countdown.
+  let ticks = 0;
+  const poll = setInterval(async () => {
+    if (isStale() || !$('#otpActive')) return clearInterval(poll);
+    $$('[data-left]').forEach(el => { el.textContent = left(el.dataset.left); });
+    const waiting = st.orders.filter(o => o.status === 'waiting');
+    if (!waiting.length || ++ticks % 5) return;
+    for (const o of waiting) {
+      try { const r = await api('/otp/orders/' + encodeURIComponent(o.ref)); if (isStale()) return; st.orders = st.orders.map(x => x.ref === o.ref ? r.order : x); if (r.order.status !== 'waiting') { if (r.order.code) toast(`Your ${r.order.service} code: ${r.order.code}`); else api('/me').then(r => { me = r.user; }).catch(() => {}); } } catch { /* try again next time */ }
+    }
+    drawActive();
+  }, 1000);
 }
 
 async function pageSms(params, isStale) {
@@ -5779,6 +5876,7 @@ async function adminMoney(isStale) {
         <div class="card stat" style="--c:var(--warn)"><div class="st-lbl"><i class="fa-solid fa-wallet"></i>Customers’ wallets (you owe)</div><div class="st-val">${fmt2(now.owed.wallets)}</div></div>
         <div class="card stat" style="--c:var(--accent)"><div class="st-lbl"><i class="fa-solid fa-coins"></i>Rewards not yet claimed</div><div class="st-val">${fmt2(now.owed.rewards)}</div></div>
       </div>
+      ${now.suppliers?.length ? `<div class="metrics sup-metrics">${now.suppliers.map(s => `<div class="card stat" style="--c:#7C3AED"><div class="st-lbl"><i class="fa-solid fa-plug-circle-bolt"></i>${esc(s.name)} balance</div><div class="st-val">${s.balance != null ? fmt2(s.balance) : '—'}</div><small class="faint" style="font-size:.74rem">${esc(s.use)}</small>${s.error ? `<small style="color:var(--danger);font-size:.72rem;display:block">Couldn’t check: ${esc(s.error)}</small>` : s.balance != null && s.balance < 1000 ? '<small style="color:var(--danger);font-size:.74rem;display:block">Low: top it up so orders don’t fail</small>' : ''}</div>`).join('')}</div>` : ''}
       ${short ? `<div class="notice" style="word-break:normal"><i class="fa-solid fa-triangle-exclamation"></i> Customers can spend <b>${fmt2(now.owed.wallets)}</b>, but your ClubKonnect balance is only <b>${fmt2(now.providerBalance)}</b>. Top up ClubKonnect from your bank so orders don’t fail.</div>` : ''}
       ${now.owed.pendingOrders || now.owed.bankPayouts ? `<p class="faint" style="font-size:.82rem;margin:-.4rem 0 1rem">Also waiting: ${now.owed.pendingOrders ? `${fmt2(now.owed.pendingOrders)} in pending orders` : ''}${now.owed.pendingOrders && now.owed.bankPayouts ? ' · ' : ''}${now.owed.bankPayouts ? `${fmt2(now.owed.bankPayouts)} airtime-to-cash bank transfers to send` : ''}.</p>` : ''}
       <div class="mn-grid">

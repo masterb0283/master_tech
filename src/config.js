@@ -52,6 +52,12 @@ const config = {
   bigisub: { key: str(env.BIGISUB_API_KEY, '') },
   // Social Boost: price = Bigisub's cost + this markup; every order costs at least minCharge (₦).
   boost: { markupPercent: num(env.BOOST_MARKUP, 30), minCharge: num(env.BOOST_MIN_CHARGE, 100) },
+  // Peyflex: virtual numbers for OTP codes. Key from Peyflex › API.
+  peyflex: { key: str(env.PEYFLEX_API_KEY, '') },
+  // Husmodata: only its balance is shown (Admin › Money) for now.
+  husmodata: { key: str(env.HUSMODATA_API_KEY, '') },
+  // Virtual numbers: price = Peyflex's price + markup, at least + minProfit (₦).
+  otp: { markupPercent: num(env.OTP_MARKUP, 20), minProfit: num(env.OTP_MIN_PROFIT, 150) },
   sms: { provider: str(env.SMS_PROVIDER, ''), token: str(env.BULKSMS_API_TOKEN, ''), sandbox: bool(env.BULKSMS_SANDBOX, false), defaultSender: str(env.SMS_DEFAULT_SENDER, 'MasterVTU') },
   android: { package: str(env.ANDROID_PACKAGE, ''), sha256: str(env.ANDROID_SHA256, '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean) },
   fees: {
@@ -90,7 +96,7 @@ const config = {
   adminSessionMinutes: Math.max(5, num(env.ADMIN_SESSION_MINUTES, 15)),
   adminIps: str(env.ADMIN_IPS, '').split(',').map(s => s.trim()).filter(Boolean),
   // Editable from Admin › Settings at runtime (these are the defaults)
-  services: { data: true, airtime: true, electricity: true, cable: true, exam: true, recharge: true, betting: true, sms: true, boost: true },
+  services: { data: true, airtime: true, electricity: true, cable: true, exam: true, recharge: true, betting: true, sms: true, boost: true, otp: true },
   // Recharge card printing: your profit per card (at least ₦3), which networks are sold, and the provider's cost
   // rates (filled in by Sync from ClubKonnect; null = the built-in rates in src/recharge.js).
   recharge: { profit: Math.max(3, num(env.RECHARGE_PROFIT, 3)), networks: { MTN: true, Glo: true, Airtel: true, '9mobile': true }, rates: null },
