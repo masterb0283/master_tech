@@ -6243,17 +6243,23 @@ function printQrPoster({ refCode = null, back = 'admin/settings', overrides = nu
   const cheapest = oneGb.length ? Math.min(...oneGb.map(x => x.price)) : null;
   const disc = Math.round((CFG.fees?.airtimeDiscount || 0) * 100);
   const gift = CFG.fees?.welcomeBonus > 0 ? CFG.fees.welcomeBonus : 0;
-  // Kept short on purpose: 6 services (name only) and 3 reasons, so the poster reads at a glance.
+  // Kept short on purpose: up to 9 services (name only) and a few reasons, so the poster reads at a glance.
+  // Built from what is switched on right now, so new services appear by themselves.
   const autoServices = [['📶', 'Data'], ['📱', disc ? `Airtime ${disc}% off` : 'Airtime'], ['💡', 'Electricity'], ['📺', 'DStv · GOtv'], ['🎓', 'Exam PINs'],
-    CFG.sellAirtime?.enabled ? ['💸', 'Airtime to cash'] : ['🖨️', 'Recharge cards']];
-  const services = (P.services?.length ? P.services.map(([t]) => ['', esc(t)]) : autoServices).slice(0, 6);
-  const benefits = (P.benefits?.length ? P.benefits.map(esc) : ['Delivered in seconds, 24/7', 'Failed order? Instant refund', 'Real people on WhatsApp']).slice(0, 3);
+    CFG.services?.betting !== false && CAT.betting ? ['⚽', 'Betting top-up'] : null,
+    CFG.boostReady ? ['❤️', 'Social boost'] : null,
+    CFG.otpReady ? ['🔐', 'OTP numbers'] : null,
+    CFG.smsReady && CFG.services?.sms !== false ? ['✉️', 'Bulk SMS'] : null,
+    CFG.sellAirtime?.enabled ? ['💸', 'Airtime to cash'] : ['🖨️', 'Recharge cards']].filter(Boolean).slice(0, 9);
+  const services = (P.services?.length ? P.services.map(([t]) => ['', esc(t)]).slice(0, 6) : autoServices);
+  const autoBenefits = [CFG.dva ? 'Your own bank account: transfer to fund' : null, 'Delivered in seconds, 24/7', 'Failed order? Instant refund', 'Real people on WhatsApp'].filter(Boolean);
+  const benefits = P.benefits?.length ? P.benefits.map(esc).slice(0, 3) : autoBenefits;
   const familyImg = P.showPicture === false ? '' : `${origin}/poster-picture?v=${encodeURIComponent(P.picture || 'family')}`;
   const showPrices = P.showPrices !== false && oneGb.length;
   // Admin's own headline; "{price}" is replaced by the cheapest 1GB price.
   const headline = P.headline ? esc(P.headline).replace('{price}', cheapest ? `<span>${naira(cheapest)}</span>` : '')
     : `${cheapest ? `1GB data from <span>${naira(cheapest)}</span>` : 'Cheap data, airtime &amp; bills'}`;
-  const subheading = esc(P.subheading || 'Data, airtime and bills for the whole family, in seconds.');
+  const subheading = esc(P.subheading || 'Data, airtime, bills, social boost and more for the whole family, in seconds.');
   const offer = refCode
     ? `<b>Use my code <span class="code">${esc(refCode)}</span> when you sign up</b>${P.offer ? `. ${esc(P.offer)}` : gift ? ` and start your <b>${naira(gift)} welcome gift</b>.` : '.'}`
     : P.offer ? `<b>${esc(P.offer)}</b>` : gift ? `<b>New here? Sign up free and start your ${naira(gift)} welcome gift.</b>` : '<b>Sign up free. No monthly fees.</b>';
@@ -6285,9 +6291,9 @@ function printQrPoster({ refCode = null, back = 'admin/settings', overrides = nu
   .mid{flex:1;display:grid;grid-template-columns:1fr 70mm;gap:10mm;padding:8mm 14mm 8mm;align-items:center}
   h2{font-size:13px;text-transform:uppercase;letter-spacing:.12em;color:${accent};margin:0 0 4mm}
   .svc{display:grid;grid-template-columns:repeat(3,1fr);gap:3mm}
-  .svc div{border-radius:14px;background:#F5F3FD;padding:14px 6px;text-align:center;font-size:14px;font-weight:800;color:#1E1838}
-  .svc div i{display:block;font-style:normal;font-size:28px;margin-bottom:6px}
-  .why{margin:9mm 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3.5mm;font-size:15px;font-weight:600;color:#2A2350}
+  .svc div{border-radius:14px;background:#F5F3FD;padding:${services.length > 6 ? '9px 4px' : '14px 6px'};text-align:center;font-size:${services.length > 6 ? 13 : 14}px;font-weight:800;color:#1E1838}
+  .svc div i{display:block;font-style:normal;font-size:${services.length > 6 ? 22 : 28}px;margin-bottom:${services.length > 6 ? 4 : 6}px}
+  .why{margin:${services.length > 6 ? 6 : 9}mm 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:${benefits.length > 3 ? 2.5 : 3.5}mm;font-size:${benefits.length > 3 ? 14 : 15}px;font-weight:600;color:#2A2350}
   .why li{display:flex;align-items:center;gap:8px}
   .why li::before{content:"✓";flex:0 0 20px;height:20px;border-radius:50%;background:#16A34A;color:#fff;font-size:12px;font-weight:900;display:flex;align-items:center;justify-content:center}
   .side{text-align:center}

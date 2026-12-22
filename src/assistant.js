@@ -22,6 +22,10 @@ import { publicBetting } from './betting.js';
 import { giftStatus } from './gift.js';
 import { smsReady, SMS_MAX_NUMBERS } from './sms.js';
 import { BULK_MAX } from './bulk.js';
+import { dvaOn, publicDva } from './dva.js';
+import { boostReady } from './boost.js';
+import { otpReady } from './otp.js';
+import { getCheckinSettings } from './checkin.js';
 
 let client = null;
 /** The Anthropic client (created on first use). Tests replace it with setAssistantClient(). */
@@ -146,7 +150,7 @@ const PROVIDERS = {
 const naira = n => '₦' + Number(n).toLocaleString('en-NG', { maximumFractionDigits: 2 });
 const when = iso => new Date(iso).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' });
 
-const RULES = `You are the Master VTU assistant, the in-app helper for Master VTU, a Nigerian VTU platform where customers buy data, airtime, electricity tokens, cable TV subscriptions, exam PINs and printable recharge cards from one wallet, and can sell spare airtime for cash.
+const RULES = `You are the Master VTU assistant, the in-app helper for Master VTU, a Nigerian VTU platform where customers buy data, airtime, electricity tokens, cable TV subscriptions, exam PINs, betting top-ups and printable recharge cards from one wallet, boost social media pages, rent virtual numbers for verification codes, send bulk SMS, and can sell spare airtime for cash. Every customer gets their own bank account number for funding the wallet by transfer.
 
 How to help:
 - Answer questions about the services, prices and the customer's own account, and walk them through doing things in the app step by step.
@@ -211,17 +215,17 @@ export function storeKnowledge() {
 Status: ${config.maintenance ? 'MAINTENANCE: purchases are paused for a few minutes.' : 'open.'}${off.length ? ` Temporarily paused services: ${off.join(', ')}.` : ''}${config.announcement ? `\nCurrent announcement: ${config.announcement}` : ''}
 
 App links (use only these):
-- [Dashboard](#app), [Wallet / fund wallet](#app/fund), [Transactions](#app/history), [Buy data](#app/data), [Buy airtime](#app/airtime), [Electricity](#app/electricity), [Cable TV](#app/cable), [Exam PINs](#app/exam), [Fund betting](#app/betting), [Print recharge card](#app/recharge), [Sell airtime](#app/sell), [Earn & rewards](#app/earn), [Refer & earn](#app/referrals), [Bulk buy](#app/bulk), [Send money](#app/send), [Withdraw](#app/withdraw), [Auto top-ups](#app/auto), [Today’s deals](#app/deals), [My Business](#app/business),${smsReady() && config.services.sms !== false ? ' [Bulk SMS](#app/sms),' : ''} [Settings (profile, password, PIN)](#app/profile), [Help & support](#app/support) (customers report a problem there, or from an order's receipt with "Problem with this order? Report it"; replies come by email and on that page), [About us](#app/about)
+- [Dashboard](#app), [Wallet / fund wallet](#app/fund), [Transactions](#app/history), [Buy data](#app/data), [Buy airtime](#app/airtime), [Electricity](#app/electricity), [Cable TV](#app/cable), [Exam PINs](#app/exam), [Fund betting](#app/betting), [Print recharge card](#app/recharge), [Sell airtime](#app/sell), [Earn & rewards](#app/earn), [Refer & earn](#app/referrals), [Bulk buy](#app/bulk), [Send money](#app/send), [Withdraw](#app/withdraw), [Auto top-ups](#app/auto), [Today’s deals](#app/deals), [My Business](#app/business),${boostOn() ? ' [Social Boost](#app/boost),' : ''}${otpOn() ? ' [Virtual numbers](#app/numbers),' : ''}${smsReady() && config.services.sms !== false ? ' [Bulk SMS](#app/sms),' : ''} [Settings (profile, password, PIN)](#app/profile), [Help & support](#app/support) (customers report a problem there, or from an order's receipt with "Problem with this order? Report it"; replies come by email and on that page), [About us](#app/about)
 - For visitors who are not signed in: [Create account](#signup), [Log in](#login), [Forgot password](#forgot), [Prices](#pricing)
 
 Accounts:
 - Sign up with name, email, phone and password. A 6-digit code is emailed to verify the email; it expires in 15 minutes and a new one can be requested after 60 seconds. Check spam if it doesn't arrive. Until verified, customers can't fund the wallet or buy.
 - ${f.welcomeBonus > 0 ? (f.welcomeReferrals > 0 ? `Welcome gift: new customers get a welcome gift when they verify their email, but it is locked until they have invited ${f.welcomeReferrals} friends with their referral code and each of those friends has bought at least ${naira(f.welcomeMinSpend)} on the app; then it goes into their wallet automatically. The gift is ${naira(f.welcomeBonus)}; it shows on the Dashboard as "Welcome bonus (Locked)", separate from the spendable wallet balance, with progress on the Dashboard and the [Refer & earn](#app/referrals) page.` : "Welcome gift: new customers get a welcome gift in their wallet once they verify their email. Do not say how much it is; if asked, say it is a small gift that appears in their wallet after verification.") : "There is no welcome gift right now."} Referral bonus: ${naira(f.referralBonus)} for each friend who joins with your code, paid once that friend's purchases on the app reach ${naira(f.referralMinSpend)} (not at sign-up). The Refer & earn page shows which friends are still "Waiting for first purchase".
-- Log in with email or phone number. Forgotten password: use Forgot password; a reset link valid for 30 minutes goes to the account email.
+- Log in with email or phone number${config.google.clientId && config.google.clientSecret ? ', or with "Continue with Google" (sign up the same way, no password needed)' : ''}. Customers can also turn on fingerprint / Face ID in [Settings](#app/profile) to log in, and to approve purchases instead of typing the PIN. Forgotten password: use Forgot password; a reset link valid for 30 minutes goes to the account email.
 - Every purchase is approved with a 4-digit transaction PIN, set in Settings. 5 wrong PIN attempts lock purchases for 15 minutes. A forgotten PIN can be changed in Settings using the account password.
 
-Wallet: ${config.paystack.secretKey
-    ? `customers fund their wallet on the [Wallet](#app/fund) page with Paystack: enter an amount, then pay by card, bank transfer or USSD on Paystack's secure page. A small payment charge is added to cover Paystack's fee (${f.fundingFeePercent}%${f.fundingFeeFlat ? ` + ${naira(f.fundingFeeFlat)} on ${naira(f.fundingFeeWaiveBelow)} and above` : ''}${f.fundingFeeCap ? `, at most ${naira(f.fundingFeeCap)}` : ''}); the page shows the exact total before paying. The wallet is credited as soon as Paystack confirms, usually straight away; if the customer closed the page, it is credited automatically within about 5 minutes. Never tell customers to transfer money to an account number.`
+Wallet: ${dvaKnowledge()}${config.paystack.secretKey
+    ? `customers fund their wallet on the [Wallet](#app/fund) page with Paystack: enter an amount, then pay by card, bank transfer or USSD on Paystack's secure page. A small payment charge is added to cover Paystack's fee (${f.fundingFeePercent}%${f.fundingFeeFlat ? ` + ${naira(f.fundingFeeFlat)} on ${naira(f.fundingFeeWaiveBelow)} and above` : ''}${f.fundingFeeCap ? `, at most ${naira(f.fundingFeeCap)}` : ''}); the page shows the exact total before paying. The wallet is credited as soon as Paystack confirms, usually straight away; if the customer closed the page, it is credited automatically within about 5 minutes.${dvaOn() ? '' : ' Never tell customers to transfer money to an account number.'}`
     : config.demoMode && config.provider === 'mock' ? 'the site is in demo mode: the Wallet page has an instant test top-up (no real money).'
       : 'online wallet funding is coming soon. Customers who want to add money now should contact support on WhatsApp. Never tell customers to transfer money to an account number.'} Funding limits: ${naira(f.minFunding)} to ${naira(f.maxFunding)}.
 
@@ -274,8 +278,30 @@ function moreFeatures() {
 - ${w.enabled ? `[Withdraw](#app/withdraw): cash out the wallet to your own bank account (the account name must match yours). Fee ${naira(w.fee)}; ${naira(w.min)} to ${naira(w.max)} per withdrawal, up to ${naira(w.daily)} a day. Money added in the last ${w.holdHours} hours can't be withdrawn yet. Our team then pays it to the bank account; a rejected request is refunded in full.` : 'Withdrawals to bank are switched off right now.'}
 - [Auto top-ups](#app/auto): repeat a data, airtime, cable TV or electricity purchase every week or month. Tick "Repeat automatically" when confirming an order with the PIN. If the wallet is short, that run is skipped and tried at the next date. Manage or stop them on the Auto top-ups page.
 - [Today’s deals](#app/deals): limited-time discounts applied automatically at checkout, no code needed. Not for bulk orders or auto top-ups.
+- Dashboard: a "Today on Master VTU" card slides through today's tip, live deals and the cheapest awoof (bonus) data on each network; tap a slide to open it.
+- Install the app: on Android (Chrome) tap Install on the dashboard banner or "Install the app" in the side menu; on iPhone (Safari) tap Share, then "Add to Home Screen". It opens full screen like a normal app, and it's free.
+- ${checkinKnowledge()}${boostOn() ? `
+- [Social Boost](#app/boost): buy followers, likes, views and more for Instagram, TikTok, Facebook, YouTube, X and others. Pick the platform and service, paste the public link to the profile or post (never a password), choose the quantity and pay from the wallet; the price shows before paying (at least ${naira(config.boost.minCharge)} an order). Delivery starts within minutes to hours depending on the service and shows in the order's status; an order the supplier can't complete is refunded for the part not delivered.` : ''}${otpOn() ? `
+- [Virtual numbers](#app/numbers): rent a number to receive a verification code (OTP) for WhatsApp, Telegram, Facebook and other apps. Pick the app and country, pay from the wallet, use the number in that app, and the code shows on the page. If no code arrives in time, cancel it and the money goes back to the wallet. Each number is for one code, for a short time.` : ''}
 - [My Business](#app/business): for agents who resell. Set your selling prices, share your price list, see sales, estimated profit and customers to follow up.${smsReady() && config.services.sms !== false ? `
 - [Bulk SMS](#app/sms): send a text to up to ${SMS_MAX_NUMBERS} numbers at once, ${naira(f.smsPrice)} per page per number (160 characters is one page). Sender name MasterVTU, or your own name after our team approves it. Messages asking for PINs, OTPs, BVN or passwords, or pretending to be a bank or network, are blocked.` : ''}`;
+}
+
+const boostOn = () => boostReady() && config.services.boost !== false;
+const otpOn = () => otpReady() && config.services.otp !== false;
+
+/** Each customer's own bank account (Paystack dedicated account) for funding the wallet by transfer. */
+function dvaKnowledge() {
+  if (!dvaOn()) return '';
+  const d = config.dva;
+  const fee = d.feePercent > 0 ? `a ${d.feePercent}% charge${d.feeCap > 0 ? ` (at most ${naira(d.feeCap)})` : ''}${d.feeMin > 0 ? `, at least ${naira(d.feeMin)}` : ''} is taken from each transfer` : 'no charge';
+  return `every verified customer gets their OWN bank account number (shown on the dashboard and the [Wallet](#app/fund) page, in their own name). A transfer to it from any bank app or POS funds the wallet automatically, usually within a minute; ${fee}. This is the only account number customers should ever pay into: it belongs to them alone, so never give them any other account number. If their account isn't shown yet, it is still being created (it can take a few minutes after verifying the email); if a transfer hasn't arrived after 30 minutes, they should contact support with the bank's receipt. They can also pay by card: `;
+}
+
+function checkinKnowledge() {
+  const c = getCheckinSettings();
+  if (!c.enabled) return 'Daily check-in points: paused right now.';
+  return `Daily check-in ([Earn & rewards](#app/earn)): tap "Check in" once a day to collect points (${c.ladder.join(', ')} points over a 7-day streak; missing a day restarts it). Each point is worth ${naira(c.pointValue)} off a future order at checkout (up to ${c.maxPct}% of an order, at most ${naira(c.maxNaira)}).${c.needPurchaseDays ? ` Only customers who bought something in the last ${c.needPurchaseDays} days can check in.` : ''} Tap the points total on the Earn page to see the points history.`;
 }
 
 function bettingKnowledge() {
@@ -304,6 +330,7 @@ Name: ${u.name}
 Email verified: ${u.email_verified_at ? 'yes' : 'NO, they must verify before funding or buying'}
 Transaction PIN: ${u.pin_hash ? (pinLocked ? `set, but LOCKED after wrong attempts until ${when(u.pin_locked_until)}` : 'set') : 'NOT set yet (needed for purchases)'}
 Wallet balance: ${naira(toNaira(u.wallet_kobo))}
+${(b => (b ? (b.status === 'active' ? `Own bank account for funding: ${b.bank} ${b.number} (${b.name})` : b.status === 'needs_id' ? 'Own bank account: waiting for identity details; ask support' : 'Own bank account: being created') + '\n' : ''))(publicDva(u))}Check-in points: ${u.points || 0}
 ${(g => (g ? `Welcome bonus: ${naira(g.amount)}, LOCKED (not in the wallet balance yet). ${g.friends} of ${g.needed} referred friends have bought at least ${naira(g.minSpend)} so far.
 ` : ''))(giftStatus(u))}Referral code: ${u.referral_code}
 Account type: ${u.tier === 'agent' ? 'agent (buys at agent prices, no cashback)' : 'customer'}
