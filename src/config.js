@@ -149,6 +149,7 @@ const config = {
     winback: bool(env.WINBACK_EMAILS, true),        // remind customers who haven't bought anything for a while
     winbackDays: num(env.WINBACK_DAYS, 3),          // ...after this many days
     winbackApproval: bool(env.WINBACK_APPROVAL, true), // they wait in Admin › Reminders until the owner approves them
+    dailyNotice: bool(env.DAILY_NOTICE, true),       // one notification a day to every customer about a service (9am)
   },
   assistantEnabled: true,
   ai: {

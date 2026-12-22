@@ -539,7 +539,8 @@ CREATE INDEX IF NOT EXISTS idx_pending_email ON pending_signups(email);
 CREATE INDEX IF NOT EXISTS idx_pending_phone ON pending_signups(phone);`);
 addColumn('pending_signups', 'completed_at', 'TEXT'); // finished by tapping the link in the email
 addColumn('pending_signups', 'completed_user_id', 'TEXT');
-addColumn('users', 'email_reminders', 'INTEGER NOT NULL DEFAULT 1'); // 0 = customer turned "haven't bought in a while" reminders off
+addColumn('users', 'email_reminders', 'INTEGER NOT NULL DEFAULT 1');
+addColumn('users', 'daily_notice', 'INTEGER NOT NULL DEFAULT 1'); // 0 = customer turned the daily service notification off // 0 = customer turned "haven't bought in a while" reminders off
 addColumn('users', 'winback_at', 'TEXT');   // when the last reminder was sent
 addColumn('users', 'unsub_token', 'TEXT');  // secret in the unsubscribe link
 addColumn('users', 'biz_prices', 'TEXT'); // My Business: the agent's selling-price rules (JSON)

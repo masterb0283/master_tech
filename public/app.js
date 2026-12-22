@@ -4655,6 +4655,7 @@ function pageProfile() {
           ${toggle('fa-regular fa-bell', 'Notifications', 'Alerts on this phone for deliveries and top-ups', 'pushSwitch', false)}
           ${toggle('fa-regular fa-envelope', 'Email receipts', 'Receipts, refunds and bonuses by email', 'receiptSwitch', me.emailReceipts !== false)}
           ${toggle('fa-regular fa-clock', 'Reminder emails', 'A gentle reminder if you’ve been away', 'reminderSwitch', me.emailReminders !== false)}
+          ${toggle('fa-regular fa-bell', 'Daily service updates', 'One notification a day with today’s prices and offers', 'dailyNoticeSwitch', me.dailyNotice !== false)}
           ${toggle('fa-regular fa-moon', 'Dark mode', 'Easier on the eyes at night', 'themeSwitch', document.documentElement.dataset.theme === 'dark')}
           ${toggle('fa-regular fa-eye-slash', 'Hide balance', 'Mask your balance on this device', 'hideSwitch', pref.get('hideBal', false))}
           ${speechOK ? toggle('fa-solid fa-volume-high', 'Read aloud', 'A speaker button reads your order, receipt and token out loud (in English)', 'speakSwitch', pref.get('readAloud', false) === true) : ''}
@@ -4773,6 +4774,11 @@ function pageProfile() {
   $('#reminderSwitch')?.addEventListener('change', async e => {
     const on = e.target.checked;
     try { const r = await api('/me/preferences', { method: 'PATCH', body: { emailReminders: on } }); me = r.user; toast(on ? 'Reminder emails on.' : 'Reminder emails off.'); }
+    catch (err) { e.target.checked = !on; toast(err.message, 'error'); }
+  });
+  $('#dailyNoticeSwitch')?.addEventListener('change', async e => {
+    const on = e.target.checked;
+    try { const r = await api('/me/preferences', { method: 'PATCH', body: { dailyNotice: on } }); me = r.user; toast(on ? 'Daily updates on.' : 'Daily updates off.'); }
     catch (err) { e.target.checked = !on; toast(err.message, 'error'); }
   });
   $('#themeSwitch').addEventListener('change', toggleTheme);
@@ -6766,6 +6772,7 @@ async function adminSettings(isStale) {
           <label class="check"><input type="checkbox" name="winback" ${s.alerts.winback ? 'checked' : ''}> Remind customers who haven’t bought anything for a while</label>
           <label class="check" style="margin-left:1.7rem"><input type="checkbox" name="winbackApproval" ${s.alerts.winbackApproval ? 'checked' : ''}> Let me see and approve each reminder before it’s sent (in the <a href="#admin/reminders">Reminders</a> tab)</label>
           <div class="field" style="margin:-.2rem 0 .3rem 1.7rem"><div style="display:flex;align-items:center;gap:.5rem"><span class="faint" style="font-size:.85rem">after</span><input class="input mono" name="winbackDays" data-digits maxlength="2" inputmode="numeric" value="${s.alerts.winbackDays}" style="width:4.5rem"><span class="faint" style="font-size:.85rem">days</span></div><div class="hint">One friendly email per quiet spell (daytime only), with their wallet balance and your cheapest 1GB price. Customers can unsubscribe in one tap.${info.winback ? ` ${info.winback.sent30} sent in the last 30 days · ${info.winback.due} due now · ${info.winback.off} unsubscribed.` : ''}</div><div class="err"></div></div>
+          <label class="check"><input type="checkbox" name="dailyNotice" ${s.alerts.dailyNotice !== false ? 'checked' : ''}> Send every customer one notification a day about the services, with today’s prices (9am)</label>
           <label class="check"><input type="checkbox" name="emailBackup" ${s.alerts.emailBackup ? 'checked' : ''}> Email me an encrypted backup of the whole database every night</label>
           ${info.backupPasswordSet ? '' : '<p class="faint" style="font-size:.78rem;margin:-.3rem 0 .6rem;color:var(--danger)">BACKUP_PASSWORD isn’t set on the server yet, so backups can’t be sent.</p>'}
           <button class="btn btn-primary btn-block" type="submit">Save alert settings</button>
@@ -6801,7 +6808,7 @@ async function adminSettings(isStale) {
     const lowBalance = parseInt(al.elements.lowBalance.value || '0', 10);
     const priceMinProfit = parseInt(al.elements.priceMinProfit.value || '0', 10);
     if (!(priceMinProfit >= 1)) return fieldError(al, 'priceMinProfit', 'At least ₦1.');
-    try { await api('/admin/settings', { method: 'PATCH', body: { alerts: { lowBalance, dailyReport: al.elements.dailyReport.checked, receipts: al.elements.receipts.checked, winback: al.elements.winback.checked, winbackApproval: al.elements.winbackApproval.checked, winbackDays: Number(al.elements.winbackDays.value) || 3, priceGuard: al.elements.priceGuard.value, priceMinProfit, emailBackup: al.elements.emailBackup.checked } } }); toast('Alert settings saved.'); }
+    try { await api('/admin/settings', { method: 'PATCH', body: { alerts: { lowBalance, dailyReport: al.elements.dailyReport.checked, receipts: al.elements.receipts.checked, winback: al.elements.winback.checked, winbackApproval: al.elements.winbackApproval.checked, winbackDays: Number(al.elements.winbackDays.value) || 3, dailyNotice: al.elements.dailyNotice.checked, priceGuard: al.elements.priceGuard.value, priceMinProfit, emailBackup: al.elements.emailBackup.checked } } }); toast('Alert settings saved.'); }
     catch (err) { if (String(err.field || '').includes('lowBalance')) fieldError(al, 'lowBalance', err.message); else toast(err.message, 'error'); }
   });
   al.addEventListener('click', async e => {
