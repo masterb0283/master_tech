@@ -270,6 +270,14 @@ test('Pairgate switched off for a network: ClubKonnect’s plans come back, Pair
   assert.equal(plan(monthly).cost_kobo, 41500);
 });
 
+test('an older link between different types (ClubKonnect SME ↔ Pairgate CG) is split: customers see the real type', async () => {
+  run("UPDATE plans SET pg_plan_id = NULL, active = 0 WHERE pg_plan_id = '99'");
+  run("UPDATE plans SET pg_plan_id = '99', active = 1, hidden_by_pg = 0 WHERE id = ?", weekly); // what the old matcher could do
+  await sync();
+  assert.deepEqual([plan(weekly).pg_plan_id, plan(weekly).active, plan(weekly).cost_kobo], [null, 0, 41000], 'ClubKonnect’s SME plan: unlinked and hidden');
+  assert.deepEqual([pgRow('99').type, pgRow('99').active, pgRow('99').provider_code], ['CG', 1, null], 'Pairgate’s CG plan on sale as CG');
+});
+
 test('admin sees which supplier delivered each order, with cost and profit (customers never do)', async () => {
   const list = (await owner('/admin/transactions?service=data')).data.transactions;
   const viaPg = list.find(t => t.supplier === 'Pairgate' && t.status === 'success');

@@ -75,7 +75,7 @@ export const syncPairgate = () => (running ||= syncNow().finally(() => { running
 async function syncNow() {
   if (!pairgateReady()) throw new Error('Pairgate is not set up: put PAIRGATE_API_KEY on the server.');
   const opts = pricing();
-  const at = now(), errors = [], summary = { version: 3, at, linked: 0, added: 0, repriced: 0, hidden: 0, unlinked: 0, plans: 0, networks: {} };
+  const at = now(), errors = [], summary = { version: 4, at, linked: 0, added: 0, repriced: 0, hidden: 0, unlinked: 0, plans: 0, networks: {} };
   for (const network of Object.keys(NETWORKS)) {
     if (!pairgateSells(network)) { const n = tx(() => handBack(network)); if (n) summary.networks[network] = { handedBack: n }; continue; }
     const offersById = new Map();
@@ -100,6 +100,12 @@ async function syncNow() {
       for (const offer of offers) {
         const pgKobo = Math.round(Number(offer.price) * 100);
         let row = get('SELECT * FROM plans WHERE network = ? AND pg_plan_id = ?', network, offer.planId);
+        if (row?.provider_code && !sameType(row.type, offer.type)) {
+          // An older link joined plans of different types (e.g. ClubKonnect "SME" to Pairgate "CG"): split them, so
+          // customers see the type they really get. The ClubKonnect plan goes back to its own cost (and is hidden below).
+          run('UPDATE plans SET pg_plan_id = NULL, pg_cost_kobo = NULL, pg_name = NULL, cost_kobo = COALESCE(ck_cost_kobo, cost_kobo) WHERE id = ?', row.id);
+          row = null;
+        }
         if (!row) {
           // A ClubKonnect plan with the same size, days and type becomes this plan's backup.
           row = all('SELECT * FROM plans WHERE network = ? AND provider_code IS NOT NULL AND pg_plan_id IS NULL', network)
