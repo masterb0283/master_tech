@@ -30,6 +30,7 @@ const SVC = {
   betting:     { label: 'Fund betting',   icon: 'fa-futbol',               color: '#16A34A', route: 'app/betting' },
   recharge:    { label: 'Print recharge card', icon: 'fa-print',                color: '#0891B2', route: 'app/recharge' },
   sms:         { label: 'Bulk SMS',       icon: 'fa-comment-sms',          color: '#7C3AED', route: 'app/sms' },
+  boost:       { label: 'Social Boost',   icon: 'fa-heart',                color: '#E11D48', route: 'app/boost' },
   transfer:    { label: 'Send money',     icon: 'fa-paper-plane',          color: '#4F2BD9', route: 'app/send' },
   withdrawal:  { label: 'Withdraw to bank', icon: 'fa-building-columns',   color: '#0F766E', route: 'app/withdraw' },
   funding:     { label: 'Wallet funding', icon: 'fa-arrow-down',           color: '#059669' },
@@ -41,9 +42,9 @@ const SVC = {
   savings:     { label: 'Invest & Earn',     icon: 'fa-piggy-bank',          color: '#16A34A', route: 'app/savings' },
   reserve:     { label: 'Emergency data (ended)', icon: 'fa-life-ring',    color: '#64748B' },
 };
-const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'sms'];
+const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'sms', 'boost'];
 // What customers see in menus: Bulk SMS only once the SMS account is connected.
-const shownServices = () => BUY_SERVICES.filter(k => k !== 'sms' || CFG.smsReady);
+const shownServices = () => BUY_SERVICES.filter(k => (k !== 'sms' || CFG.smsReady) && (k !== 'boost' || CFG.boostReady));
 
 /* =====================================================================
    API CLIENT
@@ -547,7 +548,7 @@ function parseHash() {
   return { parts: decodeURIComponent(path).split('/').filter(Boolean), params: new URLSearchParams(q || '') };
 }
 function go(h) { if (location.hash.slice(1) === h) render(); else location.hash = h; }
-const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', sms: 'Bulk SMS', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
+const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', sms: 'Bulk SMS', boost: 'Social Boost', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
 
 // Page views for the owner's Analytics tab: our own server only, no cookies, no third parties.
 let trackedOnce = false, lastTracked = null;
@@ -588,7 +589,7 @@ async function render() {
     try {
       if (r === 'admin') await pageAdmin(parts[1] || 'overview', isStale);
       else {
-        const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, sms: pageSms, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
+        const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, sms: pageSms, boost: pageBoost, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
         await (pages[parts[1] || ''] || pageDashboard)(params, isStale);
         if (!isStale() && BUY_SERVICES.includes(parts[1])) serviceStatusBanner(parts[1]);
         if (!isStale() && DEAL_SVCS.includes(parts[1])) dealStrip(parts[1], isStale).catch(() => {});
@@ -1433,6 +1434,7 @@ function renderShell(parts) {
     ${link('app/betting', 'fa-futbol', 'Fund betting')}
     ${link('app/recharge', 'fa-print', 'Print recharge card')}
     ${CFG.smsReady ? link('app/sms', 'fa-comment-sms', 'Bulk SMS') : ''}
+    ${CFG.boostReady ? link('app/boost', 'fa-heart', 'Social Boost') : ''}
     ${CFG.sellAirtime?.enabled ? link('app/sell', 'fa-money-bill-transfer', 'Sell airtime') : ''}
     ${CFG.savings?.enabled ? link('app/savings', 'fa-chart-line', 'Invest & Earn') : ''}
     <div class="side-label">Account</div>
@@ -2296,12 +2298,43 @@ function bindPhone(form, st, onNet) {
 }
 function netOptions(st) { return NET_KEYS.map(n => `<button type="button" class="opt ${st.net === n ? 'active' : ''}" data-net="${esc(n)}">${netLogo(n)}<span>${esc(n)}</span></button>`).join(''); }
 
+/* Data plan tabs (HOT · Daily · Weekly · Monthly · Long-term · Night · Social): sorted by how long a plan lasts. */
+const planDays = p => { const m = /(\d+)\s*(day|week|month|year)/i.exec(String(p.validity || '') + ' ' + planName(p)); if (!m) return 30; const n = +m[1], u = m[2].toLowerCase(); return u === 'week' ? n * 7 : u === 'month' ? n * 30 : u === 'year' ? n * 365 : n; };
+const isNight = p => /night/i.test(planName(p) + ' ' + p.size);
+const isSocial = p => /social|youtube|tiktok|whatsapp|instagram|facebook|\bfb\b|\big\b|twitter|opera|always-?on|alwavs-?on/i.test(planName(p) + ' ' + p.size);
+const DATA_TABS = [
+  ['hot', 'HOT'], ['daily', 'Daily', p => planDays(p) <= 3], ['weekly', 'Weekly', p => planDays(p) > 3 && planDays(p) <= 14],
+  ['monthly', 'Monthly', p => planDays(p) > 14 && planDays(p) <= 45], ['long', 'Long-term', p => planDays(p) > 45],
+  ['night', 'Night', isNight], ['social', 'Social', isSocial],
+];
+/** HOT: today's deals, the best ₦/GB plans, then the cheapest monthly plan for popular sizes. Up to 10. */
+function hotPlans(plans) {
+  const out = [], add = p => { if (p && !out.includes(p) && !isNight(p) && !isSocial(p)) out.push(p); };
+  const deals = liveDeals('data');
+  plans.filter(p => deals.some(d => d.planId === p.id)).forEach(add);
+  const best = bestValueIds(); plans.filter(p => best.has(p.id)).forEach(add);
+  for (const g of [1, 2, 5, 10, 3, 20]) add(plans.filter(p => Math.abs(sizeGB(p.size) - g) < 0.05 && planDays(p) >= 28 && planDays(p) <= 31).sort((a, b) => a.price - b.price)[0]);
+  return out.slice(0, 10);
+}
+/** "Instant discount" cards above the tabs: today's data deals for this network, and the customer's points. */
+function voucherStrip(net) {
+  const cards = [];
+  for (const d of liveDeals('data')) {
+    const p = CAT.plans.find(x => x.id === d.planId && x.network === net);
+    if (!p || !(d.price > d.dealPrice)) continue;
+    cards.push(`<button type="button" class="vc-card" data-plan="${esc(p.id)}"><span class="vc-tag">Instant discount</span><span class="vc-ring"></span><span class="vc-main"><strong>${esc(planName(p))} · ${esc(p.validity)}</strong><small>${esc(p.type)} · today’s deal</small></span><span class="vc-off"><small>Use now</small><b>${fmt(d.price - d.dealPrice)} Off</b></span></button>`);
+  }
+  if ((me?.points || 0) > 0) cards.push(`<div class="vc-card vc-points"><span class="vc-tag">Points voucher</span><span class="vc-ring"></span><span class="vc-main"><strong>${(me.points).toLocaleString()} point${me.points === 1 ? '' : 's'}</strong><small>Tick “Use points” when you pay</small></span><span class="vc-off"><small>At checkout</small><b>Save</b></span></div>`);
+  return cards.length ? `<div class="vc-pack"><div class="vc-head">Super Value Pack</div><div class="vc-row">${cards.join('')}</div></div>` : '';
+}
+
 function pageData(params) {
   const pNet = params.get('net');
   const pPlan = CAT.plans.find(p => p.id === params.get('plan')) || null;
   const st = pPlan
     ? { net: pPlan.network, netManual: true, type: pPlan.type, plan: pPlan }
     : { net: NET_STYLE[pNet] ? pNet : 'MTN', netManual: !!NET_STYLE[pNet], type: null, plan: null };
+  st.tab = 'hot'; st.type = pPlan ? pPlan.type : 'All';
   const best = bestValueIds();
   $('#appMain').innerHTML = `
     <div class="page-head"><div><h1>Buy data</h1><p>Affordable bundles for every network, delivered instantly.</p></div></div>
@@ -2314,8 +2347,10 @@ function pageData(params) {
         <div class="step-label"><span>2</span>Network</div>
         <div class="net-row" id="netRow"></div>
         <div class="step-label"><span>3</span>Choose a plan</div>
-        <div class="seg" id="typeSeg"></div>
-        <div class="plan-grid" id="planGrid"></div>
+        <div id="vcBox"></div>
+        <div class="dtabs" id="tabRow" role="tablist"></div>
+        <div class="chips type-chips" id="typeSeg"></div>
+        <div class="plan-grid plan-grid2" id="planGrid"></div>
         <label class="check"><input type="checkbox" name="save"> Save this number as a beneficiary</label>
         <button class="btn btn-primary btn-lg btn-block" type="submit" id="payBtn" disabled>Select a plan</button>
       </form>
@@ -2337,19 +2372,28 @@ function pageData(params) {
   const drawPlans = () => {
     $('#netRow').innerHTML = netOptions(st);
     const plans = activePlans(st.net);
-    const types = CAT.planTypes.filter(t => plans.some(p => p.type === t));
-    if (!types.includes(st.type)) st.type = types[0] || null;
-    if (st.plan && (st.plan.network !== st.net || st.plan.type !== st.type)) st.plan = null;
-    $('#typeSeg').innerHTML = types.map(t => `<button type="button" data-type="${esc(t)}" class="${t === st.type ? 'active' : ''}">${esc(t)}</button>`).join('');
-    $('#typeSeg').hidden = !types.length;
-    const list = plans.filter(p => p.type === st.type);
+    $('#vcBox').innerHTML = voucherStrip(st.net);
+    // Tabs that have plans on this network (HOT always first).
+    const tabs = DATA_TABS.filter(([k, , fn]) => k === 'hot' ? plans.length : plans.some(fn));
+    if (!tabs.some(([k]) => k === st.tab)) st.tab = tabs[0]?.[0] || 'hot';
+    $('#tabRow').innerHTML = tabs.map(([k, label]) => `<button type="button" role="tab" data-tab="${k}" class="${k === st.tab ? 'active' : ''}" aria-selected="${k === st.tab}">${label}</button>`).join('');
+    const tabFn = DATA_TABS.find(([k]) => k === st.tab)?.[2];
+    const inTab = st.tab === 'hot' ? hotPlans(plans) : plans.filter(tabFn);
+    const types = CAT.planTypes.filter(t => inTab.some(p => p.type === t));
+    if (st.type !== 'All' && !types.includes(st.type)) st.type = 'All';
+    $('#typeSeg').innerHTML = types.length > 1 ? ['All', ...types].map(t => `<button type="button" class="chip ${t === st.type ? 'active' : ''}" data-type="${esc(t)}">${esc(t)}</button>`).join('') : '';
+    const list = inTab.filter(p => st.type === 'All' || p.type === st.type);
+    if (st.plan && st.plan.network !== st.net) st.plan = null;
     $('#planGrid').innerHTML = list.length
-      ? list.map(p => `<button type="button" class="plan ${st.plan?.id === p.id ? 'active' : ''}" data-plan="${esc(p.id)}">${best.has(p.id) ? '<span class="p-badge">Best value</span>' : ''}<div class="p-size">${esc(planName(p))}</div><div class="p-val">${esc(p.validity)}</div>${(() => { const dl = liveDeals('data').find(x => x.planId === p.id); return dl ? `<span class="p-badge deal-badge"><i class="fa-solid fa-fire"></i> Deal</span><div class="p-price">${dl.price === p.price ? `<s class="faint" style="font-weight:600">${fmt(p.price)}</s> ${fmt(dl.dealPrice)}` : fmt(p.price)}</div>` : `<div class="p-price">${fmt(p.price)}</div>`; })()}${Number.isFinite(perGB(p)) ? `<div class="p-gb mono">${fmt(Math.round(perGB(p)))}/GB</div>` : ''}</button>`).join('')
-      : `<div style="grid-column:1/-1">${emptyState('fa-wifi', 'No plans available', `There are no active ${st.net} plans right now.`)}</div>`;
+      ? list.map(p => { const dl = liveDeals('data').find(x => x.planId === p.id); const g = perGB(p);
+          return `<button type="button" class="plan plan2 ${st.plan?.id === p.id ? 'active' : ''}" data-plan="${esc(p.id)}">${dl ? '<span class="p-badge deal-badge"><i class="fa-solid fa-fire"></i> Deal</span>' : best.has(p.id) ? '<span class="p-badge">Best value</span>' : ''}<div class="p-size">${esc(planName(p))}</div><div class="p-val">${esc(p.validity)} · <span class="p-type">${esc(p.type)}</span></div><div class="p-price">${dl && dl.price === p.price ? `<s class="faint" style="font-weight:600">${fmt(p.price)}</s> ${fmt(dl.dealPrice)}` : fmt(p.price)}</div>${Number.isFinite(g) ? `<div class="p-gb mono">${fmt(Math.round(g))}/GB</div>` : ''}</button>`; }).join('')
+      : `<div style="grid-column:1/-1">${emptyState('fa-wifi', 'No plans here', `There are no ${esc(st.net)} plans in this group right now.`)}</div>`;
     drawSummary();
   };
   $('#netRow').addEventListener('click', e => { const b = e.target.closest('[data-net]'); if (!b) return; st.net = b.dataset.net; st.netManual = true; drawPlans(); updatePhone(); });
   $('#typeSeg').addEventListener('click', e => { const b = e.target.closest('[data-type]'); if (!b) return; st.type = b.dataset.type; drawPlans(); });
+  $('#tabRow').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; st.tab = b.dataset.tab; st.type = 'All'; drawPlans(); });
+  $('#vcBox').addEventListener('click', e => { const b = e.target.closest('[data-plan]'); if (!b) return; st.plan = CAT.plans.find(p => p.id === b.dataset.plan); drawPlans(); form.requestSubmit(); });
   // Tapping a plan goes straight to payment (no scrolling down to Continue). If the number is missing or wrong,
   // the phone box is shown with a message instead, and the chosen plan stays selected.
   $('#planGrid').addEventListener('click', e => {
@@ -3343,6 +3387,83 @@ const SMS_VIEWS = {
 const smsHead = (title, sub = '') => `<div class="page-head"><div><button class="sms-back" data-go="app/sms"><i class="fa-solid fa-arrow-left"></i> Bulk SMS</button><h1>${esc(title)}</h1>${sub ? `<p>${sub}</p>` : ''}</div></div>`;
 const smsPreview = (s, n = 60) => (s.length > n ? s.slice(0, n - 2) + '…' : s);
 const smsRow = m => `<button class="txn" data-sms="${esc(m.ref)}">${svcIcon('sms', 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${esc(smsPreview(m.message, 40))}</span><span class="txn-sub">${m.recipients} number${m.recipients === 1 ? '' : 's'} · ${esc(m.sender)} · ${esc(timeAgo(m.createdAt))}</span></span><span class="pill ${esc(m.status)}">${esc(statusLabel(m.status))}</span></button>`;
+
+/* =====================================================================
+   SOCIAL BOOST (likes, followers, views… through Bigisub)
+   ===================================================================== */
+const BOOST_STATUS = { pending: ['Waiting', 'warn'], processing: ['Processing', 'warn'], in_progress: ['In progress', 'warn'], completed: ['Completed', 'success'], partial: ['Part delivered', 'warn'], cancelled: ['Cancelled', 'danger'], failed: ['Failed', 'danger'], refunded: ['Refunded', 'danger'] };
+async function pageBoost(params, isStale) {
+  $('#appMain').innerHTML = `<div class="page-head"><div><h1>Social Boost</h1><p>Real likes, followers and views for Instagram, TikTok, YouTube, Facebook, X and more.</p></div></div><div class="card pad muted">Loading services…</div>`;
+  const d = await api('/boost');
+  if (isStale()) return;
+  if (!d.ready || !d.platforms.length) { $('#appMain').innerHTML = `<div class="page-head"><div><h1>Social Boost</h1></div></div>${emptyState('fa-heart', 'Social Boost is not available right now', 'Please check back soon.')}`; return; }
+  const st = { p: d.platforms.find(p => p.id === params.get('platform')) || d.platforms[0], cat: 'All', svc: null };
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Social Boost</h1><p>Real likes, followers and views for Instagram, TikTok, YouTube, Facebook, X and more.</p></div></div>
+    ${needPinBanner()}
+    <div class="two-col">
+      <form class="card pad" id="svcForm" novalidate>
+        <div class="step-label"><span>1</span>Platform</div>
+        <div class="dtabs bst-tabs" id="pfRow" role="tablist"></div>
+        <div class="step-label"><span>2</span>What do you want?</div>
+        <div class="chips type-chips" id="catRow"></div>
+        <div class="bst-list" id="svcList"></div>
+        <div class="step-label"><span>3</span>Link and quantity</div>
+        <div class="field"><label>Link to your post, video or profile</label><div class="input-wrap"><i class="fa-solid fa-link lead"></i><input class="input" name="link" type="url" inputmode="url" placeholder="https://…" autocomplete="off"></div><div class="hint">Make sure the account is public.</div><div class="err"></div></div>
+        <div class="field"><label>Quantity</label><input class="input mono" name="quantity" data-digits maxlength="8" inputmode="numeric" placeholder="How many?"><div class="hint" id="qtyHint"></div><div class="err"></div><div class="chips" id="qtyChips"></div></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="payBtn">Continue</button>
+      </form>
+      <aside class="sticky-side">
+        <div class="card pad summary"><div class="card-head"><h3>Order summary</h3></div><div id="sum"></div></div>
+        <div class="card pad"><div class="card-head"><h3>Your boosts</h3></div><div id="bstOrders">${d.orders.length ? d.orders.map(o => { const [t, c] = BOOST_STATUS[o.status] || [o.status, 'warn']; return `<div class="bst-order"><div><strong>${esc(o.platform)} · ${o.quantity.toLocaleString()}</strong><small>${esc(o.service.slice(0, 60))}</small><small class="faint">${fmtDate(o.createdAt)}${o.refunded ? ` · ${fmt2(o.refunded)} refunded` : ''}</small></div><span class="pill ${c}">${esc(t)}</span></div>`; }).join('') : '<p class="muted" style="margin:0">No boosts yet.</p>'}</div></div>
+        <div class="card tip-card"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>Good to know</h4><ul>
+          <li><i class="fa-solid fa-check"></i>Delivery starts within minutes. Big orders can take a few days.</li>
+          <li><i class="fa-solid fa-check"></i>If an order is cancelled or only partly delivered, the rest goes back to your wallet automatically.</li>
+          <li><i class="fa-solid fa-triangle-exclamation" style="color:var(--warn)"></i>Keep the account public and don’t change the link until it’s done.</li></ul></div>
+      </aside>
+    </div>`;
+  const form = $('#svcForm');
+  const qty = () => parseInt(form.elements.quantity.value || '0', 10);
+  // Same sum as the server (src/boost.js boostPrice): per-1,000 price × quantity, at least the minimum charge, rounded up to 10 kobo.
+  const price = () => st.svc && qty() ? Math.ceil(Math.max(Math.ceil(Math.round(st.svc.per1000 * 100) * qty() / 1000), Math.round((d.minCharge || 0) * 100)) / 10) * 10 / 100 : 0;
+  const drawSum = () => {
+    const q = qty(), s = st.svc;
+    $('#qtyHint').textContent = s ? `From ${s.min.toLocaleString()} to ${s.max.toLocaleString()}` : '';
+    $('#qtyChips').innerHTML = s ? [...new Set([s.min, 1000, 5000, 10000].filter(v => v >= s.min && v <= s.max))].map(v => `<button type="button" class="chip ${q === v ? 'active' : ''}" data-q="${v}">${v.toLocaleString()}</button>`).join('') : '';
+    $('#sum').innerHTML = `<div class="kv"><div><span>Platform</span><strong>${esc(st.p.label)}</strong></div><div><span>Service</span><strong>${s ? esc(s.name.slice(0, 70)) : '—'}</strong></div><div><span>Price</span><strong class="mono">${s ? fmt2(s.per1000) + ' / 1,000' : '—'}</strong></div><div><span>Quantity</span><strong class="mono">${q ? q.toLocaleString() : '—'}</strong></div></div><div class="total-row"><span>Total</span><strong>${fmt2(price())}</strong></div>`;
+    $('#payBtn').innerHTML = s && q ? `Continue · ${fmt2(price())}` : 'Continue';
+  };
+  const drawList = () => {
+    $('#pfRow').innerHTML = d.platforms.map(p => `<button type="button" role="tab" data-pf="${esc(p.id)}" class="${p.id === st.p.id ? 'active' : ''}"><i class="${esc(p.icon)}"></i> ${esc(p.label)}</button>`).join('');
+    const cats = [...new Set(st.p.services.map(s => s.category))];
+    if (st.cat !== 'All' && !cats.includes(st.cat)) st.cat = 'All';
+    $('#catRow').innerHTML = cats.length > 1 ? ['All', ...cats].map(c => `<button type="button" class="chip ${c === st.cat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c.replace(new RegExp('^' + st.p.label.split(' ')[0] + '\\s*', 'i'), '') || c)}</button>`).join('') : '';
+    const list = st.p.services.filter(s => st.cat === 'All' || s.category === st.cat);
+    if (st.svc && !list.includes(st.svc)) st.svc = null;
+    $('#svcList').innerHTML = list.map(s => `<button type="button" class="bst-svc ${st.svc?.id === s.id ? 'active' : ''}" data-svc="${s.id}"><span class="vc-ring"></span><span class="bst-main"><strong>${esc(s.name)}</strong><small>${esc(s.category)} · min ${s.min.toLocaleString()}${s.refill ? ' · refill' : ''}</small></span><span class="bst-price"><b>${fmt2(s.per1000)}</b><small>per 1,000</small></span></button>`).join('');
+    drawSum();
+  };
+  $('#pfRow').addEventListener('click', e => { const b = e.target.closest('[data-pf]'); if (!b) return; st.p = d.platforms.find(p => p.id === b.dataset.pf); st.cat = 'All'; st.svc = null; drawList(); });
+  $('#catRow').addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (!b) return; st.cat = b.dataset.cat; drawList(); });
+  $('#svcList').addEventListener('click', e => { const b = e.target.closest('[data-svc]'); if (!b) return; st.svc = st.p.services.find(s => s.id === +b.dataset.svc); if (!qty()) form.elements.quantity.value = st.svc.min; drawList(); form.elements.link.focus({ preventScroll: true }); });
+  $('#qtyChips').addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (!b) return; form.elements.quantity.value = b.dataset.q; drawSum(); });
+  form.elements.quantity.addEventListener('input', drawSum);
+  drawList();
+  form.addEventListener('submit', e => {
+    e.preventDefault(); clearErrors(form);
+    const s = st.svc, q = qty(), link = form.elements.link.value.trim();
+    if (!s) { pointTo($('#svcList'), 'Choose what you want.'); return; }
+    let ok = true;
+    if (!/^https?:\/\/\S+\.\S+/i.test(link)) { fieldError(form, 'link', 'Paste the full link, starting with https://'); ok = false; }
+    if (!(q >= s.min && q <= s.max)) { fieldError(form, 'quantity', `Enter a quantity from ${s.min.toLocaleString()} to ${s.max.toLocaleString()}.`); ok = false; }
+    if (!ok) return;
+    checkout({
+      service: 'boost', title: `${st.p.label} boost × ${q.toLocaleString()}`, amount: price(), fee: 0,
+      fields: [['Platform', st.p.label], ['Service', s.name.slice(0, 90)], ['Quantity', q.toLocaleString()], ['Link', link.slice(0, 60)]],
+      payload: { serviceId: s.id, link, quantity: String(q) },
+    });
+  });
+}
 
 async function pageSms(params, isStale) {
   const d = await api('/sms');

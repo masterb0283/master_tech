@@ -540,6 +540,11 @@ CREATE INDEX IF NOT EXISTS idx_pending_phone ON pending_signups(phone);`);
 addColumn('pending_signups', 'completed_at', 'TEXT'); // finished by tapping the link in the email
 addColumn('pending_signups', 'completed_user_id', 'TEXT');
 addColumn('users', 'email_reminders', 'INTEGER NOT NULL DEFAULT 1');
+// Social Boost orders (Bigisub). status follows Bigisub; refunded_kobo = what went back to the wallet.
+db.exec(`CREATE TABLE IF NOT EXISTS boost_orders (ref TEXT PRIMARY KEY, user_id TEXT NOT NULL, service_id INTEGER NOT NULL, service_name TEXT NOT NULL,
+  platform TEXT NOT NULL, link TEXT NOT NULL, quantity INTEGER NOT NULL, order_id TEXT, status TEXT NOT NULL DEFAULT 'pending',
+  refunded_kobo INTEGER NOT NULL DEFAULT 0, checked_at TEXT, created_at TEXT NOT NULL)`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_boost_user ON boost_orders(user_id, created_at DESC)`);
 addColumn('users', 'google_sub', 'TEXT'); // Google account id, once the customer has used "Continue with Google"
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google ON users(google_sub) WHERE google_sub IS NOT NULL`);
 // A Google sign-in for a new customer, waiting for their phone number (the browser holds the token in a cookie).

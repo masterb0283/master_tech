@@ -48,7 +48,11 @@ const config = {
   // Bulk SMS through BulkSMSNigeria. No token = Bulk SMS is off. BULKSMS_SANDBOX=true uses their free test mode.
   // Google sign-in ("Continue with Google"). Both from Google Cloud Console › Credentials › OAuth client (Web). Empty = off.
   google: { clientId: str(env.GOOGLE_CLIENT_ID, ''), clientSecret: str(env.GOOGLE_CLIENT_SECRET, '') },
-  sms: { token: str(env.BULKSMS_API_TOKEN, ''), sandbox: bool(env.BULKSMS_SANDBOX, false), defaultSender: str(env.SMS_DEFAULT_SENDER, 'MasterVTU') },
+  // Bigisub: Bulk SMS (when no BulkSMSNigeria token) and Social Boost. Key from Bigisub › Settings › API.
+  bigisub: { key: str(env.BIGISUB_API_KEY, '') },
+  // Social Boost: price = Bigisub's cost + this markup; every order costs at least minCharge (₦).
+  boost: { markupPercent: num(env.BOOST_MARKUP, 30), minCharge: num(env.BOOST_MIN_CHARGE, 100) },
+  sms: { provider: str(env.SMS_PROVIDER, ''), token: str(env.BULKSMS_API_TOKEN, ''), sandbox: bool(env.BULKSMS_SANDBOX, false), defaultSender: str(env.SMS_DEFAULT_SENDER, 'MasterVTU') },
   android: { package: str(env.ANDROID_PACKAGE, ''), sha256: str(env.ANDROID_SHA256, '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean) },
   fees: {
     welcomeBonus: num(env.WELCOME_BONUS, 1000),
@@ -86,7 +90,7 @@ const config = {
   adminSessionMinutes: Math.max(5, num(env.ADMIN_SESSION_MINUTES, 15)),
   adminIps: str(env.ADMIN_IPS, '').split(',').map(s => s.trim()).filter(Boolean),
   // Editable from Admin › Settings at runtime (these are the defaults)
-  services: { data: true, airtime: true, electricity: true, cable: true, exam: true, recharge: true, betting: true, sms: true },
+  services: { data: true, airtime: true, electricity: true, cable: true, exam: true, recharge: true, betting: true, sms: true, boost: true },
   // Recharge card printing: your profit per card (at least ₦3), which networks are sold, and the provider's cost
   // rates (filled in by Sync from ClubKonnect; null = the built-in rates in src/recharge.js).
   recharge: { profit: Math.max(3, num(env.RECHARGE_PROFIT, 3)), networks: { MTN: true, Glo: true, Airtel: true, '9mobile': true }, rates: null },

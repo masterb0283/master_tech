@@ -10,16 +10,24 @@ import config from './config.js';
 import { all, get, run } from './db.js';
 import { HttpError, ProviderError, bad, newId, now } from './util.js';
 import { parseNumbers } from './bulk.js';
+import { bigisubReady, bgSendSms, bgSmsJob, bigisubBalance } from './providers/bigisub.js';
 
 export const SMS_MAX_NUMBERS = 500;  // per message (one API call)
 export const SMS_MAX_PAGES = 6;      // 918 characters
 export const SMS_DAILY_NEW = 100;    // numbers per day for new accounts
 export const SMS_DAILY = 3000;       // numbers per day for everyone else
 
-const isMock = () => !config.sms.token && config.provider === 'mock';
-/** On when there is an API token (or in the demo/mock setup) and the service isn't paused in Admin. */
-export const smsReady = () => !!config.sms.token || isMock();
-export const smsMode = () => (config.sms.token ? (config.sms.sandbox ? 'sandbox' : 'live') : isMock() ? 'demo' : 'off');
+/** Which company sends the texts: SMS_PROVIDER=bigisub|bulksmsnigeria, or automatically whichever has a key (BulkSMSNigeria first). */
+export const smsVia = () => {
+  const want = String(config.sms.provider || '').toLowerCase();
+  if (want === 'bigisub' && bigisubReady()) return 'bigisub';
+  if (want === 'bulksmsnigeria' && config.sms.token) return 'bulksmsnigeria';
+  return config.sms.token ? 'bulksmsnigeria' : bigisubReady() ? 'bigisub' : null;
+};
+const isMock = () => !smsVia() && config.provider === 'mock';
+/** On when there is an API key (or in the demo/mock setup) and the service isn't paused in Admin. */
+export const smsReady = () => !!smsVia() || isMock();
+export const smsMode = () => (smsVia() === 'bigisub' ? 'live' : config.sms.token ? (config.sms.sandbox ? 'sandbox' : 'live') : isMock() ? 'demo' : 'off');
 
 /* ---------------- Message text ---------------- */
 const GSM = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
@@ -160,6 +168,7 @@ export async function sendSms({ sender, numbers, message, ref }) {
     if (/SLOWTEST/.test(message)) throw new ProviderError('Simulated: no answer.', { definite: false });
     return { messageId: 'DEMO-' + ref, cost: (smsCostKobo() * smsPages(message) * numbers.length) / 100 };
   }
+  if (smsVia() === 'bigisub') return bgSendSms({ sender, numbers, message });
   const d = await call('POST', '/sms', { from: sender, to: numbers.map(intl).join(','), body: message, gateway: 'direct-refund', customer_reference: ref });
   const messageId = d?.data?.message_id;
   if (!messageId) throw new ProviderError('BulkSMSNigeria accepted the message but sent no message ID.', { definite: false });
@@ -177,6 +186,8 @@ export async function deliveryReport(row) {
   let reports;
   if (isMock()) {
     reports = numbers.map(p => ({ recipient: intl(p), delivery_status: 'delivrd' }));
+  } else if (smsVia() === 'bigisub') {
+    reports = (await bgSmsJob(row.message_id)).map(r => ({ recipient: r.phone, delivery_status: r.status === 'sent' ? 'delivered' : r.status }));
   } else {
     reports = [];
     for (let page = 1; page <= 5; page++) {
@@ -194,6 +205,7 @@ export async function deliveryReport(row) {
 /** Your BulkSMSNigeria balance in ₦ (null when unknown). */
 export async function smsBalance() {
   if (isMock()) return null;
+  if (smsVia() === 'bigisub') return bigisubBalance();
   if (!config.sms.token) return null;
   const d = await call('GET', '/balance', null, { timeoutMs: 15_000 });
   const v = Number(d?.balance?.total_balance ?? d?.data?.balance);

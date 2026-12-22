@@ -34,6 +34,7 @@ import withdrawRoutes from './src/routes/withdraw.js';
 import resellerApi, { keyRoutes } from './src/routes/reseller.js';
 import { helpIndexPage, helpArticlePage, helpSlugs } from './src/help.js';
 import { legalPage } from './src/legal.js';
+import { boostRoutes } from './src/routes/boost.js';
 import { seoPage, seoSlugs, seoLinksHTML } from './src/seoPages.js';
 import { indexNowKey, submitIndexNow } from './src/indexNow.js';
 import { trackRoutes, recordView } from './src/analytics.js';
@@ -75,6 +76,7 @@ api.use('/', extrasRoutes);    // /loan, /savings (Save & Earn)  (auth required)
 api.use('/', keyRoutes);       // /developer (reseller API keys)  (auth required)
 api.use('/', withdrawRoutes);  // /withdraw (to bank)           (auth required)
 api.use('/', transferRoutes);  // /transfer (send money)       (auth required)
+api.use('/', boostRoutes);     // /boost (Social Boost services + orders) (auth required)
 api.use('/', supportRoutes);   // /support (help requests)      (auth required)
 api.use('/', smsRoutes);      // /sms (Bulk SMS page data)      (auth required)
 api.use('/', serviceRoutes);   // /verify/*, /purchase   (auth required)
