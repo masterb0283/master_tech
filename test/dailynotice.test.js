@@ -17,7 +17,7 @@ console.log = (...a) => { if (!/\[mail\]|\[daily-notice\]/.test(String(a[0]))) r
 const { app } = await import('../server.js');
 const { all, get, run } = await import('../src/db.js');
 const config = (await import('../src/config.js')).default;
-const { sendDailyNotice, dailyMessage, lagosNow } = await import('../src/dailyNotice.js');
+const { sendDailyNotice, dailyMessage, dailyTopics, dayNumber, lagosNow } = await import('../src/dailyNotice.js');
 
 let server, base;
 after(() => { server.close(); console.log = realLog; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows */ } });
@@ -43,20 +43,32 @@ before(async () => {
   await bayo('/auth/signup', { method: 'POST', body: { name: 'Bayo Ade', email: 'bayo@daily.test', phone: '08031110002', password: 'Secret123!', agree: true } });
 });
 
-test('Sunday’s notification lists the cheapest 1GB on each network, from the real prices', async () => {
+test('the data notification lists the cheapest 1GB on each network, from the real prices', async () => {
   assert.equal(lagosNow(SUNDAY_10AM).weekday, 0);
-  const m = dailyMessage(0);
+  const m = dailyTopics().find(t => t.key === 'data');
   const mtn = get(`SELECT MIN(price_kobo) AS k FROM plans WHERE active = 1 AND network = 'MTN' AND size = '1GB'`).k;
   assert.match(m.body, new RegExp(`MTN ₦${Math.round(mtn / 100).toLocaleString('en-NG')}`));
   assert.equal(m.link, 'app/data');
 });
 
-test('every day of the week has a message; switched-off services are skipped', () => {
-  const titles = [0, 1, 2, 3, 4, 5, 6].map(d => dailyMessage(d).title);
-  assert.equal(new Set(titles).size >= 6, true, titles.join(' | '));
-  assert.match(dailyMessage(6).title, /Invite friends, earn ₦200/);
+test('the rotation covers every service, one a day, with data every few days; switched-off ones are skipped', () => {
+  const list = dailyTopics();
+  const links = new Set(list.map(t => t.link));
+  for (const l of ['app/data', 'app/airtime', 'app/electricity', 'app/cable', 'app/exam', 'app/recharge', 'app/betting', 'app/boost', 'app/numbers', 'app/sms', 'app/send', 'app/referrals']) {
+    assert.ok(links.has(l), `${l} is in the rotation: ${[...links].join(', ')}`);
+  }
+  assert.ok(!links.has('app/savings'), 'Invest & Earn is never advertised');
+  assert.ok(list.filter(t => t.link === 'app/data').length >= 3, 'data comes up every few days');
+  // One topic a day, cycling: N consecutive days show N different topics.
+  const start = dayNumber('2026-12-20');
+  const days = list.map((_, i) => dailyMessage(start + i).title);
+  assert.equal(new Set(days).size, list.length, days.join(' | '));
+  assert.equal(dailyMessage(start).title, dailyMessage(start + list.length).title, 'then it starts again');
+  assert.match(list.find(t => t.key === 'refer').title, /Invite friends, earn ₦200/);
   config.services.cable = false;
-  try { assert.equal(dailyMessage(4).link, 'app/data', 'cable off: data instead'); } finally { config.services.cable = true; }
+  try {
+    assert.ok(!dailyTopics().some(t => t.link === 'app/cable'), 'cable switched off: left out');
+  } finally { config.services.cable = true; }
 });
 
 test('sent once a day to every customer, in the bell', async () => {
@@ -67,7 +79,7 @@ test('sent once a day to every customer, in the bell', async () => {
   assert.equal(sendDailyNotice({ at: SUNDAY_10AM }).skipped, 'sent', 'not twice the same day');
   assert.equal(notes('ada@daily.test').length, 1);
   const b = await bell(ada);
-  assert.ok((b.notifications || b.items || []).some(n => /data prices/.test(n.title)), 'shows in the customer’s bell');
+  assert.ok((b.notifications || b.items || []).some(n => n.title === r.title), 'shows in the customer’s bell');
 });
 
 test('not at night: only between 9am and 8pm Nigeria time', () => {

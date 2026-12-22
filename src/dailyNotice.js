@@ -1,11 +1,17 @@
 // Daily service notification: once a day (from 9am Nigeria time) every active customer gets one notification in the
 // bell, and a phone push if they allowed notifications, about one of the services, with today's real prices.
-// The topic changes with the day of the week. Owner switch: Admin › Settings › Alerts ("dailyNotice").
+// The topic rotates daily through every service that is switched on (data every few days). Owner switch: Admin › Settings › Alerts ("dailyNotice").
 // Customers can turn it off in Profile › "Daily service updates" (users.daily_notice).
 import config from './config.js';
 import { all, get, run } from './db.js';
 import { inbox } from './inbox.js';
 import { now } from './util.js';
+import { dvaOn } from './dva.js';
+import { boostReady } from './boost.js';
+import { otpReady } from './otp.js';
+import { smsReady } from './sms.js';
+
+const dvaReady = () => { try { return dvaOn(); } catch { return false; } };
 
 const NETS = ['MTN', 'Airtel', 'Glo', '9mobile'];
 const naira = k => '₦' + Math.round(k / 100).toLocaleString('en-NG');
@@ -27,26 +33,56 @@ function cheapest1GB() {
   return parts.join(' · ');
 }
 
-/** The notification for a day of the week (0 = Sunday). Skips services that are switched off. */
-export function dailyMessage(weekday) {
+/** Is a 'YYYY-MM-DD' day's number (days since 1970), used to rotate the topics. */
+export const dayNumber = day => Math.floor(Date.parse(`${day}T00:00:00Z`) / 86_400_000);
+
+/**
+ * Every topic, in the order they rotate (one a day). Data comes up every few days because it is what customers buy
+ * most; every other service gets its own day. A topic returns null when its service is switched off or not set up,
+ * and is then left out of the rotation.
+ */
+function topics() {
   const on = s => config.services[s] !== false;
-  const data = title => {
+  const data = (title, body) => () => {
+    if (!on('data')) return null;
     const prices = cheapest1GB();
-    return { title, body: prices ? `1GB today: ${prices}. Delivered in seconds, any time of day.` : 'Cheap data on all networks, delivered in seconds, any time of day.', link: 'app/data' };
+    return { title, body: body || (prices ? `1GB today: ${prices}. Delivered in seconds, any time of day.` : 'Cheap data on all networks, delivered in seconds, any time of day.'), link: 'app/data' };
   };
   const pct = Math.round((config.fees.airtimeDiscount || 0) * 1000) / 10;
-  const topics = {
-    0: () => on('data') && data('📶 Today’s data prices'),
-    1: () => on('airtime') && { title: pct > 0 ? `📱 Airtime at ${pct}% off` : '📱 Top up airtime in seconds', body: 'Recharge any network from ₦50. It lands instantly, even at midnight.', link: 'app/airtime' },
-    2: () => on('electricity') && { title: '⚡ Buy your electricity token in seconds', body: 'Prepaid or postpaid, all DisCos. Your token arrives instantly, day or night: no more queues.', link: 'app/electricity' },
-    3: () => on('data') && data('📶 Cheapest 1GB data today'),
-    4: () => on('cable') && { title: '📺 Renew DStv, GOtv or StarTimes', body: 'Renew from your phone in under a minute, and keep watching without a break.', link: 'app/cable' },
-    5: () => on('data') && data('🎉 Weekend data: stock up today'),
-    6: () => (config.fees.referralBonus > 0
-      ? { title: `🎁 Invite friends, earn ${naira(config.fees.referralBonus * 100)}`, body: 'Share your link. When a friend you invited starts buying, the bonus lands in your wallet.', link: 'app/referrals' }
-      : on('exam') && { title: '🎓 WAEC, NECO and JAMB PINs', body: 'Buy exam PINs instantly and get them on your screen and in your email.', link: 'app/exam' }),
-  };
-  return topics[weekday]?.() || data('📶 Today’s data prices');
+  const sell = config.sellAirtime || {};
+  const sellOpen = sell.enabled && Object.values(sell.networks || {}).some(n => n.enabled && n.number);
+  return [
+    ['data', data('📶 Today’s data prices')],
+    ['airtime', () => on('airtime') && { title: pct > 0 ? `📱 Airtime at ${pct}% off` : '📱 Top up airtime in seconds', body: 'Recharge any network from ₦50. It lands instantly, even at midnight.', link: 'app/airtime' }],
+    ['electricity', () => on('electricity') && { title: '⚡ Buy your electricity token in seconds', body: 'Prepaid or postpaid, all DisCos. Your token arrives instantly, day or night: no more queues.', link: 'app/electricity' }],
+    ['bank', () => dvaReady() && { title: '🏦 Fund your wallet by bank transfer', body: 'You have your own account number on the Wallet page. Transfer from any bank app and your wallet is funded automatically.', link: 'app/fund' }],
+    ['cable', () => on('cable') && { title: '📺 Renew DStv, GOtv or StarTimes', body: 'Renew from your phone in under a minute, and keep watching without a break.', link: 'app/cable' }],
+    ['data-night', data('🌙 Night and weekend data deals', 'Night plans, social bundles and long-lasting plans on every network. Open the Night tab on Buy data.')],
+    ['exam', () => on('exam') && { title: '🎓 WAEC, NECO and JAMB PINs', body: 'Buy exam PINs instantly and get them on your screen and in your email.', link: 'app/exam' }],
+    ['boost', () => on('boost') && boostReady() && { title: '🚀 Grow your Instagram, TikTok and YouTube', body: `Followers, likes and views from ${naira((config.boost?.minCharge || 100) * 100)}. Paste your link and we do the rest: Social Boost.`, link: 'app/boost' }],
+    ['recharge', () => on('recharge') && { title: '🧾 Print recharge cards and resell', body: 'Generate MTN, Airtel, Glo and 9mobile recharge PINs in bulk and print them for your customers.', link: 'app/recharge' }],
+    ['data-cheap', data('📶 Cheapest 1GB data today')],
+    ['otp', () => on('otp') && otpReady() && { title: '🔐 Get a number for WhatsApp or Telegram codes', body: 'Rent a virtual number for verification codes in minutes. Not received? You’re refunded automatically.', link: 'app/numbers' }],
+    ['betting', () => on('betting') && { title: '⚽ Fund your betting wallet instantly', body: 'Top up Bet9ja, SportyBet, 1xBet and more straight from your Master VTU wallet.', link: 'app/betting' }],
+    ['sms', () => on('sms') && smsReady() && { title: '✉️ Send bulk SMS with your own name', body: 'Reach your customers, church or class at once, with your business name as the sender.', link: 'app/sms' }],
+    ['sell', () => sellOpen && { title: '💸 Turn extra airtime into cash', body: 'Too much airtime? Sell it and get paid to your wallet or your bank account.', link: 'app/sell' }],
+    ['data-weekend', data('📶 Stock up on data today')],
+    ['send', () => config.transfer?.enabled && { title: '📤 Send money to friends for free', body: 'Move money from your wallet to any Master VTU user instantly, with no charge.', link: 'app/send' }],
+    ['refer', () => config.fees.referralBonus > 0 && { title: `🎁 Invite friends, earn ${naira(config.fees.referralBonus * 100)}`, body: 'Share your link. When a friend you invited starts buying, the bonus lands in your wallet.', link: 'app/referrals' }],
+  ];
+}
+
+/** The topics on today's rotation (switched-off ones left out), each { key, title, body, link }. */
+export function dailyTopics() {
+  return topics().map(([key, make]) => { const m = make(); return m ? { key, ...m } : null; }).filter(Boolean);
+}
+
+/** The notification for a day (its number from dayNumber): the next topic in the rotation. */
+export function dailyMessage(n) {
+  const list = dailyTopics();
+  if (!list.length) return { title: '📶 Today’s data prices', body: 'Cheap data on all networks, delivered in seconds, any time of day.', link: 'app/data' };
+  const { key, ...msg } = list[((n % list.length) + list.length) % list.length];
+  return msg;
 }
 
 const saveDay = day => run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('dailyNotice',?,?,'daily-notice')
@@ -63,7 +99,7 @@ export function sendDailyNotice({ force = false, at = new Date() } = {}) {
   if (!force && (t.hour < 9 || t.hour >= 20)) return { skipped: 'time' };
   if (lastDailyNotice()?.day === t.day) return { skipped: 'sent' };
   saveDay(t.day); // first, so a restart mid-way never sends twice
-  const msg = dailyMessage(t.weekday);
+  const msg = dailyMessage(dayNumber(t.day));
   const users = all(`SELECT id FROM users WHERE status = 'active' AND email_verified_at IS NOT NULL AND daily_notice <> 0`);
   for (const u of users) inbox(u.id, { ...msg, kind: 'deal' });
   console.log(`[daily-notice] “${msg.title}” sent to ${users.length} customer(s)`);

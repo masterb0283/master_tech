@@ -2146,7 +2146,7 @@ function agentTicker() {
     ? ['You are an agent: you buy at agent prices', ...perks, 'Share your price list from My Business', 'Resell to your customers and keep the profit']
     : ['Become an agent and buy cheaper', ...perks, 'Resell to your customers and keep the profit', a.fee ? `One-off ${fmt(a.fee)} upgrade` : 'Free upgrade'];
   const run = items.map(t => `<span class="at-item"><i class="fa-solid fa-star"></i>${esc(t)}</span>`).join('');
-  return `<button type="button" class="agent-ticker" data-go="${isAgent ? 'app/business' : 'app/earn'}" aria-label="${esc(items.join('. '))}">
+  return `<button type="button" class="agent-ticker" data-go="${isAgent ? 'app/business' : 'app/earn?agent=1'}" aria-label="${esc(items.join('. '))}">
     <span class="at-badge"><i class="fa-solid fa-crown"></i><span class="at-btxt">Agent</span></span>
     <span class="at-view" aria-hidden="true"><span class="at-track">${run}${run}</span></span>
     <span class="at-go">${isAgent ? 'My Business' : 'Upgrade'} <i class="fa-solid fa-arrow-right"></i></span>
@@ -4165,7 +4165,7 @@ function askPin({ title, sub, icon = 'fa-fingerprint', button = 'Confirm', onPin
    EARN: cashback, referral commission, agent accounts
    ===================================================================== */
 const SVC_NAMES = { data: 'Data', airtime: 'Airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs' };
-async function pageEarn(_params, isStale) {
+async function pageEarn(params, isStale) {
   $('#appMain').innerHTML = loadingView();
   const d = await api('/rewards');
   if (isStale()) return;
@@ -4195,7 +4195,7 @@ async function pageEarn(_params, isStale) {
         ${cfg.referralCommission > 0 ? `<p class="muted">Earn <b>${pctTxt(cfg.referralCommission)}</b> of every purchase your friends make, for as long as they keep buying.</p>` : '<p class="muted">Invite friends with your code.</p>'}
         <div class="ref-code" style="margin:.6rem 0"><code>${esc(d.referralCode)}</code><button class="btn btn-sm btn-soft" data-copy="${esc(d.referralCode)}"><i class="fa-regular fa-copy"></i> Copy</button></div>
         <button class="btn btn-ghost btn-sm" data-go="app/referrals">${d.referred} friend${d.referred === 1 ? '' : 's'} joined · Share your link <i class="fa-solid fa-chevron-right"></i></button></div>
-      <div class="card pad earn-card ${agent ? 'is-agent' : ''}"><span class="txn-ic" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i></span><h3>${agent ? 'You’re an agent <i class="fa-solid fa-circle-check" style="color:var(--success)"></i>' : 'Become an agent'}</h3>
+      <div class="card pad earn-card ${agent ? 'is-agent' : ''}" id="agentCard"><span class="txn-ic" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i></span><h3>${agent ? 'You’re an agent <i class="fa-solid fa-circle-check" style="color:var(--success)"></i>' : 'Become an agent'}</h3>
         ${cfg.agent.enabled ? `<p class="muted">${agent ? 'You buy at agent prices. Resell to your customers and keep the difference.' : 'Buy cheaper and resell data, airtime and more to your friends and customers.'}</p>
         <ul class="rate-list">${Object.entries(cfg.agent.discounts).filter(([, v]) => v > 0).map(([k, v]) => `<li><span>${esc(SVC_NAMES[k])}</span><b>${pctTxt(v)} off</b></li>`).join('')}${cfg.agent.waiveElectricityFee ? '<li><span>Electricity</span><b>No service fee</b></li>' : ''}</ul>
         ${agent ? '' : `<button class="btn btn-primary btn-block" id="rwAgent">Upgrade${cfg.agent.fee ? ` · ${fmt(cfg.agent.fee)} one-off` : ' for free'}</button>`}` : '<p class="muted">Agent accounts aren’t available right now.</p>'}</div>
@@ -4203,6 +4203,11 @@ async function pageEarn(_params, isStale) {
     <div class="card pad-sm" style="margin-top:1.3rem"><div class="card-head" style="padding:.3rem .5rem 0"><h3>Rewards history</h3></div>
       <div class="txn-list">${r.history.length ? r.history.map(h => { const [l, ic, c] = kindLbl[h.kind] || [h.kind, 'fa-circle', 'var(--text-3)']; return `<div class="txn" style="cursor:default"><span class="txn-ic" style="--c:${c}"><i class="fa-solid ${ic}"></i></span><span class="txn-main"><span class="txn-title">${esc(l)}</span><span class="txn-sub">${esc(h.note || '')} · ${esc(timeAgo(h.createdAt))}</span></span><span class="txn-end"><span class="txn-amt mono ${h.amount > 0 ? 'pos' : ''}">${h.amount > 0 ? '+' : '−'}${fmt2(Math.abs(h.amount))}</span></span></div>`; }).join('') : emptyState('fa-gift', 'No rewards yet', agent ? 'Referral commission will show here.' : 'Buy data, bills or exam PINs to start earning cashback.')}</div></div>`;
   earnCheckin(isStale);
+  // From the dashboard's Upgrade button: straight to the agent details.
+  if (params?.get('agent')) {
+    const c = $('#agentCard');
+    if (c) { requestAnimationFrame(() => c.scrollIntoView({ behavior: 'smooth', block: 'center' })); c.classList.add('flash-card'); setTimeout(() => c.classList.remove('flash-card'), 2600); }
+  }
   $('#rwMove').addEventListener('click', async e => {
     setBusy(e.currentTarget, true, 'Moving…');
     try { const x = await api('/rewards/redeem', { method: 'POST', body: {} }); me = x.user; refreshChrome(); toast(`${fmt2(x.amount)} moved to your wallet.`); render(); }
