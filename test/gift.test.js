@@ -99,3 +99,26 @@ test('with 0 friends required, the gift is paid straight away on verification', 
   assert.equal(u.wallet, 1000);
   assert.equal(u.gift, null);
 });
+
+test('referrals show each friend’s progress; bonuses missed at purchase time are paid by the background check, once', async () => {
+  const { payDueReferralBonuses } = await import('../src/gift.js');
+  const before = (await me(ada)).wallet;
+  // REFERRAL_BONUS was 0 when these friends bought; the owner switches it on later (₦200 when a friend reaches ₦1,000).
+  config.fees.referralBonus = 200; config.fees.referralMinSpend = 1000;
+  try {
+    const late = client();
+    await verifiedUser(late, 'Kemi Late', 'kemi@g.test', '08031234565', { fund: 5000, ref: (await me(ada)).referralCode });
+    await buy(late, small); // ₦560 of ₦1,000: not there yet
+    const r = (await ada('/referrals')).data;
+    const kemi = r.referred.find(u => u.name.startsWith('Kemi'));
+    assert.deepEqual([kemi.bonusPaid, kemi.spent], [false, 560], 'progress, not "waiting for first purchase"');
+    assert.equal(r.referred.find(u => u.name.startsWith('Femi')).spent, 1120);
+    assert.equal(payDueReferralBonuses(), 3, 'Femi, Funmi and Fola had already bought enough');
+    assert.equal((await me(ada)).wallet, before + 600);
+    assert.equal(payDueReferralBonuses(), 0, 'never twice');
+    const after = (await ada('/referrals')).data.referred;
+    assert.deepEqual(after.filter(u => u.bonusPaid).map(u => u.spent), [undefined, undefined, undefined], 'paid friends: no spending shown');
+    await buy(late, small); // now ₦1,120: paid straight away at purchase time
+    assert.equal((await me(ada)).wallet, before + 800);
+  } finally { config.fees.referralBonus = 0; }
+});

@@ -18,6 +18,7 @@ import { syncPairgate, lastPairgateSync } from './providers/pairgateSync.js';
 import { emailBackup } from './backupMail.js';
 import { tgAlert } from './telegram.js';
 import { inbox } from './inbox.js';
+import { payDueReferralBonuses } from './gift.js';
 
 const STATE_KEY = 'alertState';
 const getState = () => { try { return JSON.parse(get('SELECT value FROM settings WHERE key = ?', STATE_KEY)?.value || '{}'); } catch { return {}; } };
@@ -126,6 +127,7 @@ export function startAlerts() {
     sendDailyReport().catch(err => console.error('[alerts]', err.message));
     dailyJobs().catch(err => console.error('[daily]', err.message));
     sendWinbacks().catch(err => console.error('[winback]', err.message));
+    try { payDueReferralBonuses(); } catch (err) { console.error('[referrals]', err.message); }
   };
   setTimeout(tick, 30_000).unref();
   timer = setInterval(tick, 10 * 60_000);

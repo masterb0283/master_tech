@@ -4,7 +4,7 @@
 //   - Only customers who bought something recently can collect (stops fake accounts farming points).
 //   - Every change is in points_ledger; a check-in is unique per customer per day (Nigeria time), and points spent
 //     on an order come back if the order fails or is refunded (once).
-import { get, run, tx } from './db.js';
+import { all, get, run, tx } from './db.js';
 import { SERVICES } from './catalog.js';
 import { HttpError, newId, now } from './util.js';
 
@@ -49,6 +49,13 @@ export function checkinStatus(user) {
     points: u.points || 0, worth: Math.round((u.points || 0) * s.pointValue * 100) / 100,
     maxPct: s.maxPct, maxNaira: s.maxNaira, needPurchaseDays: s.needPurchaseDays,
   };
+}
+
+/** The customer's recent points: check-ins, points used at checkout, and points returned for refunded orders. */
+export function pointsHistory(userId, limit = 60) {
+  return all(`SELECT p.kind, p.points, p.day, p.created_at, t.title FROM points_ledger p LEFT JOIN transactions t ON t.id = p.txn_id
+    WHERE p.user_id = ? ORDER BY p.created_at DESC LIMIT ?`, userId, limit)
+    .map(p => ({ kind: p.kind, points: p.points, day: p.day, at: p.created_at, title: p.title || null }));
 }
 
 export function doCheckin(user) {

@@ -2,7 +2,7 @@
 // enough friends who each bought at least the minimum on the app. Then it moves into their wallet once.
 // Settings: fees.welcomeBonus (₦), fees.welcomeReferrals (friends needed), fees.welcomeMinSpend (₦ each friend must spend).
 import config from './config.js';
-import { get, run } from './db.js';
+import { all, get, run, tx } from './db.js';
 import { SERVICES } from './catalog.js';
 import { creditWallet } from './ledger.js';
 import { notify } from './notify.js';
@@ -37,6 +37,24 @@ export function maybePayReferralBonus(buyerId) {
   creditWallet(referrer.id, Math.round(config.fees.referralBonus * 100), { service: 'referral', title: `Referral bonus · ${first}`, fields: [['Referred user', first], ['Reason', 'Your friend made their first purchases']] });
   notify(referrer.id, 'referralBonus', { amount: config.fees.referralBonus, friend: first });
   return true;
+}
+
+/**
+ * Safety net, run in the background: pays any referral bonus that is due but wasn't paid when the purchase happened
+ * (e.g. the bonus or minimum was changed later, or the friend's last order was confirmed some other way). Paid once.
+ */
+export function payDueReferralBonuses() {
+  if (!(config.fees.referralBonus > 0)) return 0;
+  const due = all(`SELECT u.id FROM users u WHERE u.referred_by IS NOT NULL AND u.ref_bonus_paid = 0
+    AND (SELECT COALESCE(SUM(t.total_kobo), 0) FROM transactions t WHERE t.user_id = u.id AND t.direction = 'debit' AND t.status = 'success' AND t.service IN (${svcList})) >= ?`,
+  Math.round(config.fees.referralMinSpend * 100));
+  let paid = 0;
+  for (const u of due) {
+    if (tx(() => maybePayReferralBonus(u.id))) paid++;
+    tx(() => { const r = get('SELECT referred_by FROM users WHERE id = ?', u.id); if (r?.referred_by) maybeUnlockGift(r.referred_by); });
+  }
+  if (paid) console.log(`[referrals] paid ${paid} referral bonus(es) that were due`);
+  return paid;
 }
 
 /** Moves the locked gift into the wallet once enough friends qualify. Must run inside tx(). Returns true if paid. */

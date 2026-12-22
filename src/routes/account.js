@@ -9,7 +9,7 @@ import { startFunding, confirmPayment } from '../paystack.js';
 const PURCHASES = SERVICES.map(s => "'" + s + "'").join(','); // real purchases (not top-ups, reserves or adjustments)
 import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, newId, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
-import { checkinStatus, doCheckin, pointsSavedKobo } from '../checkin.js';
+import { checkinStatus, doCheckin, pointsSavedKobo, pointsHistory } from '../checkin.js';
 import { inbox, unreadCount, pushConfigured, publicVapidKey, sendPush } from '../inbox.js';
 
 const router = Router();
@@ -162,10 +162,10 @@ router.get('/dashboard', (req, res) => {
 });
 
 /* ---------------- Daily check-in ---------------- */
-router.get('/checkin', (req, res) => res.json(checkinStatus(req.user)));
+router.get('/checkin', (req, res) => res.json({ ...checkinStatus(req.user), history: pointsHistory(req.user.id) }));
 router.post('/checkin', requireVerified, (req, res) => {
   const r = doCheckin(req.user);
-  res.json({ ...r, user: publicUser(getUser(req.user.id)) });
+  res.json({ ...r, history: pointsHistory(req.user.id), user: publicUser(getUser(req.user.id)) });
 });
 
 /* ---------------- Transactions ---------------- */
@@ -209,8 +209,17 @@ router.get('/transactions/:id', (req, res) => {
 
 /* ---------------- Referrals ---------------- */
 router.get('/referrals', (req, res) => {
-  const referred = all('SELECT name, created_at, ref_bonus_paid FROM users WHERE referred_by = ? ORDER BY created_at DESC', req.user.id)
-    .map(u => { const [f, l] = u.name.split(' '); return { name: `${f} ${l ? l[0] + '.' : ''}`.trim(), createdAt: u.created_at, bonusPaid: !!u.ref_bonus_paid }; });
+  // How far each friend is towards the referral bonus: their successful purchases (what they paid), not wallet top-ups.
+  const svcList = SERVICES.map(s => `'${s}'`).join(',');
+  const referred = all(`SELECT u.name, u.created_at, u.ref_bonus_paid,
+      (SELECT COALESCE(SUM(t.total_kobo), 0) FROM transactions t WHERE t.user_id = u.id AND t.direction = 'debit' AND t.status = 'success' AND t.service IN (${svcList})) AS spent_kobo,
+      (SELECT COUNT(*) FROM transactions t WHERE t.user_id = u.id AND t.direction = 'debit' AND t.status = 'pending' AND t.service IN (${svcList})) AS pending
+    FROM users u WHERE u.referred_by = ? ORDER BY u.created_at DESC`, req.user.id)
+    .map(u => {
+      const [f, l] = u.name.split(' ');
+      return { name: `${f} ${l ? l[0] + '.' : ''}`.trim(), createdAt: u.created_at, bonusPaid: !!u.ref_bonus_paid,
+        ...(u.ref_bonus_paid ? {} : { spent: toNaira(u.spent_kobo), pendingOrders: u.pending }) };
+    });
   const earned = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND service = 'referral'`, req.user.id).s;
   res.json({ code: req.user.referral_code, referred, earned: toNaira(earned), bonus: config.fees.referralBonus, minSpend: config.fees.referralMinSpend });
 });

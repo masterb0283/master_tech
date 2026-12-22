@@ -1522,3 +1522,16 @@ body.fab-away .wa-fab, body.fab-away .ai-fab{ transform:translateY(160%); opacit
 .need-pick{ animation:needPick .8s ease 2; border-radius:16px; }
 @keyframes needPick{ 0%,100%{ box-shadow:0 0 0 0 transparent; } 50%{ box-shadow:0 0 0 4px color-mix(in srgb, var(--danger) 45%, transparent); } }
 @media (prefers-reduced-motion: reduce){ .need-pick{ animation:none; outline:2px solid var(--danger); outline-offset:4px; } }
+
+/* Check-in: Day 7's gift badge, the week label, and the scrollable points history */
+.ck-day{ position:relative; }
+.ck-gift{ position:absolute; top:-7px; right:-4px; font-size:.72rem; color:#fff; background:#F97316; width:18px; height:18px; border-radius:50%; display:grid; place-items:center; box-shadow:0 2px 6px -2px rgba(249,115,22,.7); }
+.ck-week{ margin:.7rem 0 -.35rem; font-size:.78rem; font-weight:700; color:#C2410C; }
+[data-theme="dark"] .ck-week{ color:#FB923C; }
+.pts-history{ max-height:340px; overflow-y:auto; overscroll-behavior:contain; }
+/* Referral progress towards the bonus */
+.ref-prog{ display:flex; flex-direction:column; align-items:flex-end; gap:3px; min-width:108px; font-size:.74rem; text-align:right; }
+.ref-bar{ display:block; width:100%; height:6px; border-radius:99px; background:var(--surface-2, #E2E8F0); overflow:hidden; }
+.ref-bar span{ display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg, var(--brand), var(--success)); }
+.ck-day span{ white-space:nowrap; }
+@media (max-width:380px){ .ck-day span{ font-size:.56rem; letter-spacing:-.01em; } }

@@ -3870,6 +3870,7 @@ async function pageEarn(_params, isStale) {
         <span class="rh-sub">${canMove ? 'Ready to move to your wallet.' : `Move to your wallet from ${fmt(cfg.minRedeem)}.`}</span></div>
       <button class="btn btn-white" id="rwMove" ${canMove ? '' : 'disabled'}><i class="fa-solid fa-wallet"></i> Move to wallet</button>
     </div>
+    <div id="earnCk" style="margin-top:1rem"></div>
     <div class="metrics" style="margin-top:1rem">
       <div class="card stat" style="--c:var(--success)"><div class="st-lbl"><i class="fa-solid fa-rotate-left"></i>Cashback earned</div><div class="st-val">${fmt(r.cashbackEarned)}</div></div>
       <div class="card stat" style="--c:var(--accent)"><div class="st-lbl"><i class="fa-solid fa-user-group"></i>Referral commission</div><div class="st-val">${fmt(r.commissionEarned)}</div></div>
@@ -3889,6 +3890,7 @@ async function pageEarn(_params, isStale) {
     </div>
     <div class="card pad-sm" style="margin-top:1.3rem"><div class="card-head" style="padding:.3rem .5rem 0"><h3>Rewards history</h3></div>
       <div class="txn-list">${r.history.length ? r.history.map(h => { const [l, ic, c] = kindLbl[h.kind] || [h.kind, 'fa-circle', 'var(--text-3)']; return `<div class="txn" style="cursor:default"><span class="txn-ic" style="--c:${c}"><i class="fa-solid ${ic}"></i></span><span class="txn-main"><span class="txn-title">${esc(l)}</span><span class="txn-sub">${esc(h.note || '')} · ${esc(timeAgo(h.createdAt))}</span></span><span class="txn-end"><span class="txn-amt mono ${h.amount > 0 ? 'pos' : ''}">${h.amount > 0 ? '+' : '−'}${fmt2(Math.abs(h.amount))}</span></span></div>`; }).join('') : emptyState('fa-gift', 'No rewards yet', agent ? 'Referral commission will show here.' : 'Buy data, bills or exam PINs to start earning cashback.')}</div></div>`;
+  earnCheckin(isStale);
   $('#rwMove').addEventListener('click', async e => {
     setBusy(e.currentTarget, true, 'Moving…');
     try { const x = await api('/rewards/redeem', { method: 'POST', body: {} }); me = x.user; refreshChrome(); toast(`${fmt2(x.amount)} moved to your wallet.`); render(); }
@@ -4257,7 +4259,7 @@ async function pageReferrals(_params, isStale) {
             <div style="display:flex;gap:.5rem;flex-wrap:wrap"><a class="btn btn-soft btn-sm" href="${qrSrc('/#signup?ref=' + r.code)}" download="my-mastervtu-qr.svg"><i class="fa-solid fa-download"></i> Download QR</a><button class="btn btn-primary btn-sm" type="button" id="refPoster"><i class="fa-solid fa-print"></i> Print poster</button></div></div>
         </div>
         <div class="card pad"><div class="card-head"><h3>Your referrals</h3><span class="pill neutral">${r.referred.length}</span></div>
-          ${r.referred.length ? `<div class="txn-list">${r.referred.map(u => `<div class="txn"><span class="avatar" style="width:40px;height:40px">${esc(initials(u.name))}</span><span class="txn-main"><span class="txn-title">${esc(u.name)}</span><span class="txn-sub">Joined ${esc(timeAgo(u.createdAt))}</span></span>${u.bonusPaid ? `<span class="txn-amt mono pos">+${fmt(r.bonus)}</span>` : '<span class="pill pending">Waiting for first purchase</span>'}</div>`).join('')}</div>`
+          ${r.referred.length ? `<div class="txn-list">${r.referred.map(u => `<div class="txn"><span class="avatar" style="width:40px;height:40px">${esc(initials(u.name))}</span><span class="txn-main"><span class="txn-title">${esc(u.name)}</span><span class="txn-sub">Joined ${esc(timeAgo(u.createdAt))}</span></span>${u.bonusPaid ? `<span class="txn-amt mono pos">+${fmt(r.bonus)}</span>` : refProgress(u, r)}</div>`).join('')}</div>`
             : emptyState('fa-user-group', 'No referrals yet', 'Share your link — your friends will show up here once they join.')}
         </div>
       </div>
@@ -5224,10 +5226,12 @@ async function pageBusiness(params, isStale) {
 function checkinCard(c) {
   if (!c?.enabled) return '';
   const cur = c.dayInWeek - 1; // index of today's square
+  // The streak day of the first square: Day 1–7 in the first week, Day 8–14 in the second, and so on.
+  const pos = c.checkedToday ? c.streak : c.streak + 1, first = Math.floor((Math.max(pos, 1) - 1) / 7) * 7 + 1;
   const days = c.ladder.map((p, i) => {
     const done = c.checkedToday ? i <= cur : i < cur && c.streak > 0;
     const today = i === cur;
-    return `<div class="ck-day ${done ? 'done' : ''} ${today ? 'today' : ''} ${i === 6 ? 'big' : ''}"><span>${i === 6 ? '<i class="fa-solid fa-gift"></i>' : 'Day ' + (i + 1)}</span><b>${done ? '<i class="fa-solid fa-check"></i>' : '+' + p}</b></div>`;
+    return `<div class="ck-day ${done ? 'done' : ''} ${today ? 'today' : ''} ${i === 6 ? 'big' : ''}">${i === 6 ? '<i class="fa-solid fa-gift ck-gift" aria-hidden="true"></i>' : ''}<span>Day ${first + i}</span><b>${done ? '<i class="fa-solid fa-check"></i>' : '+' + p}</b></div>`;
   }).join('');
   const btn = !c.eligible ? `<button class="btn btn-soft btn-sm" data-go="app/data">Buy to start</button>`
     : c.checkedToday ? '<button class="btn btn-soft btn-sm" disabled><i class="fa-solid fa-check"></i> Done today</button>'
@@ -5235,13 +5239,13 @@ function checkinCard(c) {
   return `<div class="card pad-sm ck-card" id="ckCard">
     <div class="ck-head"><div><h3><i class="fa-solid fa-fire" style="color:#F97316"></i> Daily check-in</h3>
       <p>${c.streak ? `<b>${c.streak}-day streak</b> · ` : ''}<b>${c.points.toLocaleString()} point${c.points === 1 ? '' : 's'}</b>${c.points ? ` = ${fmt2(c.worth)} off` : ''}</p></div>${btn}</div>
-    <div class="ck-days">${days}</div>
+    ${first > 1 ? `<p class="ck-week"><i class="fa-solid fa-fire"></i> Week ${Math.ceil(first / 7)} of your streak</p>` : ''}<div class="ck-days">${days}</div>
     <p class="ck-note">${!c.eligible ? `Buy anything (data, airtime or a bill) to start collecting points every day.`
       : c.checkedToday ? `Come back tomorrow for <b>+${c.nextPoints}</b>. Don’t break your streak!`
       : 'Tap every day. Day 3 and day 7 give extra.'} Use points at checkout for up to ${c.maxPct}% off an order${c.maxNaira ? ` (max ${fmt(c.maxNaira)})` : ''}.</p>
   </div>`;
 }
-function bindCheckin() {
+function bindCheckin(onDone) {
   $('#ckBtn')?.addEventListener('click', async e => {
     const b = e.currentTarget; setBusy(b, true, '');
     try {
@@ -5250,8 +5254,38 @@ function bindCheckin() {
       $('#ckCard').outerHTML = checkinCard(r);
       $('#ckCard').classList.add('ck-pop');
       toast(`+${r.earned} point${r.earned === 1 ? '' : 's'}! ${r.streak > 1 ? `🔥 ${r.streak}-day streak` : 'See you tomorrow'}`);
+      onDone?.(r);
     } catch (err) { setBusy(b, false); toast(err.message, 'error'); }
   });
+}
+
+/** Earn page: the daily check-in card and the points history (check-ins, points used, points returned). */
+async function earnCheckin(isStale) {
+  let c; try { c = await api('/checkin'); } catch { return; }
+  if (isStale() || !$('#earnCk')) return;
+  const draw = c2 => {
+    const h = c2.history || [];
+    const row = p => {
+      const [label, ic, col] = p.kind === 'checkin' ? ['Daily check-in', 'fa-fire', '#F97316']
+        : p.kind === 'spend' ? ['Used at checkout', 'fa-tag', 'var(--brand)']
+        : p.kind === 'return' ? ['Returned: order refunded', 'fa-rotate-left', 'var(--success)'] : ['Adjusted by support', 'fa-pen', 'var(--text-3)'];
+      return `<div class="txn"><span class="txn-ic xs" style="--c:${col}"><i class="fa-solid ${ic}"></i></span><span class="txn-main"><span class="txn-title">${esc(label)}</span><span class="txn-sub">${esc(p.title ? p.title + ' · ' : '')}${esc(fmtDate(p.at))}</span></span><span class="txn-amt mono ${p.points > 0 ? 'pos' : ''}">${p.points > 0 ? '+' : '−'}${Math.abs(p.points).toLocaleString()} pt${Math.abs(p.points) === 1 ? '' : 's'}</span></div>`;
+    };
+    $('#earnCk').innerHTML = `${checkinCard(c2)}
+      <div class="card pad-sm" style="margin-top:1rem"><div class="card-head" style="padding:.3rem .5rem 0"><h3><i class="fa-solid fa-star" style="color:#F59E0B"></i> Points history</h3>${h.length ? `<span class="pill neutral">${h.length}</span>` : ''}</div>
+        ${h.length ? `<div class="txn-list pts-history">${h.map(row).join('')}</div>` : `<p class="faint" style="padding:0 .5rem .6rem;font-size:.86rem">Your check-in points will show here, day by day.</p>`}</div>`;
+    bindCheckin(draw);
+  };
+  draw(c);
+}
+
+/** A referred friend's way to your bonus: how much they've bought so far and what's left. */
+function refProgress(u, r) {
+  const need = Number(r.minSpend) || 0, spent = Number(u.spent) || 0;
+  if (!(r.bonus > 0)) return '';
+  if (!spent) return `<span class="pill pending">${u.pendingOrders ? 'First order processing' : 'Hasn’t bought yet'}</span>`;
+  const pct = need ? Math.min(100, Math.round(spent / need * 100)) : 100;
+  return `<span class="ref-prog" title="Bonus when their purchases reach ${fmt(need)}"><small>${fmt2(spent)} of ${fmt(need)}</small><span class="ref-bar"><span style="width:${pct}%"></span></span><small class="faint">${spent >= need ? 'Bonus on its way' : `${fmt2(Math.round((need - spent) * 100) / 100)} to go`}</small></span>`;
 }
 
 /* ---------- Today's deals ---------- */
