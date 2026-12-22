@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { smsReady } from '../sms.js';
+import { legalHTML } from '../legal.js';
 import QRCode from 'qrcode';
 import { HttpError } from '../util.js';
 import config from '../config.js';
@@ -73,6 +74,11 @@ export function publicConfig(user = null) {
   };
 }
 
+router.get('/legal/:type', (req, res) => {
+  const html = legalHTML(req.params.type);
+  if (!html) throw new HttpError(404, 'Not found.');
+  res.json({ html });
+});
 router.get('/bootstrap', optionalAuth, (req, res) => {
   res.json({ config: publicConfig(req.user), catalog: publicCatalog(req.user), user: publicUser(req.user) });
 });

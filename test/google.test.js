@@ -137,3 +137,17 @@ test('a phone number already in use is refused at the last step', async () => {
   assert.equal(fin.status, 409);
   assert.equal(get('SELECT 1 FROM users WHERE email = ?', 'dup@gmail.com'), undefined);
 });
+
+test('Terms and Privacy policy have real page addresses (Google needs them) and the app pop-up uses the same text', async () => {
+  for (const t of ['terms', 'privacy']) {
+    const page = await fetch(`${base}/${t}`);
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, t === 'terms' ? /Terms of use/ : /Privacy policy/);
+    const api = await (await fetch(`${base}/api/legal/${t}`)).json();
+    assert.ok(api.html.length > 500);
+    assert.ok(html.includes(api.html.trim().slice(0, 80)));
+  }
+  assert.match(await (await fetch(`${base}/privacy`)).text(), /Continue with Google/);
+  assert.equal((await fetch(`${base}/api/legal/nope`)).status, 404);
+});

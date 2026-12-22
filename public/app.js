@@ -1132,25 +1132,9 @@ async function installApp() {
 }
 function openLegal(type) {
   const terms = type === 'terms';
-  openModal(`<h3>${terms ? 'Terms of use' : 'Privacy policy'}</h3><div class="muted" style="font-size:.9rem; display:flex; flex-direction:column; gap:.8rem; margin-top:1rem;">
-    ${terms ? `
-      <p><strong>Wallet.</strong> Wallet funds are used to pay for services on Master VTU. You can send wallet money to another Master VTU customer, and withdraw it to a bank account in your own name for the fee shown before you confirm. Money added in the last ${CFG.withdraw?.holdHours ?? 24} hours, and bonuses, cashback and referral rewards that haven’t been used up on purchases, can’t be withdrawn. We may hold or decline a withdrawal to an account that isn’t in your name, or that we suspect is linked to fraud; a declined withdrawal is returned to your wallet in full, fee included.</p>
-      <p><strong>Auto top-ups and bulk orders.</strong> Auto top-ups are bought from your wallet on the scheduled date at that day’s price, and are skipped if your wallet is short. Bulk orders are bought one number at a time; numbers that fail are refunded. Check numbers carefully: delivered airtime and data can’t be reversed.</p>
-      <p><strong>Developer API.</strong> Your API key works like your password and PIN: anyone with it can spend your wallet balance. Keep it secret and turn it off at once if it leaks. You are responsible for orders placed with your key.</p>
-      <p><strong>Delivery.</strong> Orders are delivered to the phone, meter or smartcard number you enter. Please double-check details — completed deliveries to a wrong number can’t be reversed.</p>
-      <p><strong>Failed orders.</strong> If a provider can’t complete an order, the amount is refunded to your wallet automatically.</p>
-      <p><strong>Wallet funding.</strong> Payments are processed by Paystack. A small payment charge, shown before you pay, covers the processing fee.</p>
-      <p><strong>Rewards and agents.</strong> The welcome gift stays locked, and cannot be spent or withdrawn, until the friends you referred have made the qualifying purchases shown in the app. Referral bonuses are paid only after the referred friend has made qualifying purchases. Welcome gifts, cashback and referral rewards are promotional, can change or end at any time, and may be reversed for refunded orders or misuse. The agent upgrade fee is a one-off charge.</p>
-      <p><strong>Selling airtime.</strong> Airtime sales are checked by our team before payment. Airtime must come from a SIM registered in your own name; we may decline sales we can’t verify.</p>
-      ${CFG.demoMode ? '<p><strong>Demo mode.</strong> This deployment simulates payments and deliveries.</p>' : ''}`
-    : `
-      <p><strong>What we store.</strong> Your name, email, phone number, saved beneficiaries and transaction history. If you sell airtime or withdraw, also the bank account you choose for payouts (and, for airtime sales, the SIM’s registered name). To help us improve the site we count page visits on our own server, without cookies and without third-party trackers; visitor counts can’t be used to follow you from day to day.</p>
-      <p><strong>Emails we send.</strong> Security emails (codes, sign-in alerts) always. Receipts and account updates, and an occasional reminder if you haven’t bought anything for a few days; you can turn either off under Profile &amp; settings, and every reminder has an unsubscribe link. We never sell or share your email.</p>
-      <p><strong>Payments.</strong> Card and bank payments are handled by Paystack. We never see or store your card details.</p>
-      <p><strong>Chat assistant.</strong> Messages you send to the chat assistant, with your balance and recent orders so it can help you, are processed by our AI service provider. Don’t share passwords or PINs in the chat.</p>
-      <p><strong>Security.</strong> Passwords and transaction PINs are stored as salted one-way hashes, never in plain text.</p>
-      <p><strong>Contact.</strong> Questions about your data: ${esc(CFG.support.email)}.</p>`}
-  </div><button class="btn btn-primary btn-block" style="margin-top:1.4rem;" data-close>Got it</button>`);
+  openModal(`<h3>${terms ? 'Terms of use' : 'Privacy policy'}</h3><div class="muted" id="legalBody" style="font-size:.9rem; display:flex; flex-direction:column; gap:.8rem; margin-top:1rem;"><p>Loading…</p></div><button class="btn btn-primary btn-block" style="margin-top:1.4rem;" data-close>Got it</button>`);
+  api('/legal/' + (terms ? 'terms' : 'privacy')).then(r => { const el = $('#legalBody'); if (el) el.innerHTML = r.html; })
+    .catch(() => { const el = $('#legalBody'); if (el) el.innerHTML = `<p>Couldn’t load it just now. <a href="/${terms ? 'terms' : 'privacy'}" target="_blank" rel="noopener">Open the page</a>.</p>`; });
 }
 
 /* =====================================================================
