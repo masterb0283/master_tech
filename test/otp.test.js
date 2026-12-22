@@ -134,6 +134,7 @@ test('time up with no code: the checker cancels it and refunds', async () => {
   await checkOtpOrders();
   assert.equal(get('SELECT status FROM otp_orders WHERE ref = ?', ref).status, 'cancelled');
   assert.equal(wallet(), w0);
+  assert.equal(get('SELECT status FROM transactions WHERE ref = ?', ref).status, 'refunded', 'no longer counted as a sale');
 });
 
 test('Peyflex says the number expired on its side: refunded', async () => {

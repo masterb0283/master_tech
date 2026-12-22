@@ -3513,7 +3513,7 @@ async function pageNumbers(params, isStale) {
   const drawApps = () => {
     const q = st.q.toLowerCase();
     const list = d.services.filter(x => !q || x.name.toLowerCase().includes(q));
-    $('#otpApps').innerHTML = list.length ? list.map(x => `<button type="button" class="otp-app ${st.svc?.id === x.id ? 'active' : ''}" data-svc="${x.id}"><i class="${esc(x.icon || 'fa-solid fa-message')}" style="color:${/^#[0-9a-f]{3,8}$/i.test(x.color) ? x.color : 'var(--brand)'}"></i><span>${esc(x.name)}</span>${x.from ? `<small>from ${fmt(x.from)}</small>` : ''}</button>`).join('') : '<p class="muted">No app matches. Try another name.</p>';
+    $('#otpApps').innerHTML = list.length ? list.map(x => `<button type="button" class="otp-app ${st.svc?.id === x.id ? 'active' : ''}" data-svc="${x.id}"><i class="${esc(x.icon || 'fa-solid fa-message')}" style="color:${/^#[0-9a-f]{3,8}$/i.test(x.color) ? x.color : 'var(--brand)'}"></i><span>${esc(x.name)}</span></button>`).join('') : '<p class="muted">No app matches. Try another name.</p>';
   };
   const drawCountries = () => {
     if (!st.svc) { $('#otpStep2').innerHTML = ''; return; }

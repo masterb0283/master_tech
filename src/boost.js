@@ -6,6 +6,7 @@ import config from './config.js';
 import { all, get, run, tx } from './db.js';
 import { HttpError, bad, now } from './util.js';
 import { creditWallet } from './ledger.js';
+import { reverseForTxn } from './rewards.js';
 import { notify } from './notify.js';
 import { tgAlert } from './telegram.js';
 import { bigisubReady, bgBoostServices, bgBoostStatus } from './providers/bigisub.js';
@@ -128,12 +129,14 @@ export const publicBoostOrder = r => r && ({ ref: r.ref, service: r.service_name
 function refundBoost(row, share, why) {
   let amt = 0;
   tx(() => {
-    const r = get('SELECT b.*, t.total_kobo, t.user_id AS uid FROM boost_orders b JOIN transactions t ON t.ref = b.ref WHERE b.ref = ?', row.ref);
-    if (!r || r.refunded_kobo > 0) return;
+    const r = get('SELECT b.*, t.id AS txn_id, t.status AS txn_status, t.total_kobo, t.user_id AS uid FROM boost_orders b JOIN transactions t ON t.ref = b.ref WHERE b.ref = ?', row.ref);
+    if (!r || r.refunded_kobo > 0 || r.txn_status !== 'success') return;
     amt = Math.min(r.total_kobo, Math.max(0, Math.round(r.total_kobo * share)));
     if (amt <= 0) return;
     creditWallet(r.uid, amt, { service: 'refund', title: `Refund: ${r.service_name.slice(0, 60)}`, fields: [['Order', r.ref], ['Reason', why]] });
     run('UPDATE boost_orders SET refunded_kobo = ? WHERE ref = ?', amt, r.ref);
+    // Refunded in full: it's no longer a sale (reports, referral targets) and the referrer's commission goes back.
+    if (amt === r.total_kobo) { run(`UPDATE transactions SET status = 'refunded' WHERE id = ?`, r.txn_id); reverseForTxn(r.txn_id); }
   });
   if (amt > 0) notify(row.user_id, 'orderRefunded', { title: row.service_name, amount: amt / 100, ref: row.ref, balance: (get('SELECT wallet_kobo FROM users WHERE id = ?', row.user_id).wallet_kobo) / 100 });
   return amt;

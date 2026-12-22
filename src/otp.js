@@ -5,6 +5,7 @@ import config from './config.js';
 import { all, get, run, tx } from './db.js';
 import { HttpError, bad, now } from './util.js';
 import { creditWallet } from './ledger.js';
+import { reverseForTxn } from './rewards.js';
 import { notify } from './notify.js';
 import { tgAlert } from './telegram.js';
 import { peyflexReady, pxOtpServices, pxOtpCountries, pxOtpPrice, pxOtpStatus, pxOtpCancel } from './providers/peyflex.js';
@@ -79,11 +80,13 @@ export const publicOtpOrder = r => r && ({
 function refundOtp(row, why) {
   let amt = 0;
   tx(() => {
-    const r = get('SELECT o.*, t.total_kobo FROM otp_orders o JOIN transactions t ON t.ref = o.ref WHERE o.ref = ?', row.ref);
-    if (!r || r.refunded_kobo > 0) return;
+    const r = get('SELECT o.*, t.id AS txn_id, t.status AS txn_status, t.total_kobo FROM otp_orders o JOIN transactions t ON t.ref = o.ref WHERE o.ref = ?', row.ref);
+    if (!r || r.refunded_kobo > 0 || r.txn_status !== 'success') return;
     amt = r.total_kobo;
     creditWallet(r.user_id, amt, { service: 'refund', title: `Refund: ${r.service_name} number`, fields: [['Order', r.ref], ['Reason', why]] });
     run('UPDATE otp_orders SET refunded_kobo = ? WHERE ref = ?', amt, r.ref);
+    // No longer a sale (reports, referral targets); the referrer's commission goes back.
+    run(`UPDATE transactions SET status = 'refunded' WHERE id = ?`, r.txn_id); reverseForTxn(r.txn_id);
   });
   if (amt > 0) notify(row.user_id, 'orderRefunded', { title: `${row.service_name} number`, amount: amt / 100, ref: row.ref, balance: get('SELECT wallet_kobo FROM users WHERE id = ?', row.user_id).wallet_kobo / 100 });
   return amt;

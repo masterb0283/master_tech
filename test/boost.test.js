@@ -132,6 +132,8 @@ test('cancelled orders are refunded in full, partial ones for the undelivered pa
   await checkBoostOrders({ force: true });
   assert.equal(wallet(), w0 + Math.round(64350 * 250 / 1000) + 325000);
   assert.equal(get(`SELECT status FROM boost_orders WHERE order_id = 'SOCL_2'`).status, 'cancelled');
+  assert.equal(get(`SELECT t.status FROM transactions t JOIN boost_orders b ON b.ref = t.ref WHERE b.order_id = 'SOCL_2'`).status, 'refunded', 'fully refunded: no longer a sale');
+  assert.equal(get(`SELECT t.status FROM transactions t JOIN boost_orders b ON b.ref = t.ref WHERE b.order_id = 'SOCL_1'`).status, 'success', 'part refunded: still a (smaller) sale');
   await checkBoostOrders({ force: true });
   assert.equal(wallet(), w0 + Math.round(64350 * 250 / 1000) + 325000, 'finished orders are not checked or refunded again');
   const refunds = get(`SELECT COUNT(*) AS n FROM transactions WHERE user_id = ? AND service = 'refund'`, adaId).n;
