@@ -25,7 +25,7 @@ export function publicCatalog(user = null) {
     networks: NETWORKS,
     planTypes: PLAN_TYPES,
     plans: all('SELECT id, network, type, size, price_kobo, cost_kobo, validity, pg_name, pg_plan_id FROM plans WHERE active = 1').map(p => ({
-      id: p.id, network: p.network, type: p.type, size: p.size, price: toNaira(agentPrice(user, 'data', p.price_kobo, p.cost_kobo)), validity: p.validity,
+      id: p.id, network: p.network, type: p.type, size: p.size, price: toNaira(agentPrice(user, 'data', p.price_kobo, p.cost_kobo)), validity: String(p.validity ?? '').replace(/^1 days\b/i, '1 day'),
       ...(p.pg_plan_id && p.pg_name && p.pg_name !== p.size ? { providerName: p.pg_name } : {}), // e.g. "1GB + 1GB Youtube"
       ...(isAgent(user) ? { normalPrice: toNaira(p.price_kobo) } : {}),
     })),
