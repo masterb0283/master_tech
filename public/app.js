@@ -644,6 +644,7 @@ function sizeGB(s) {
   return u === 'MB' ? v / 1000 : u === 'TB' ? v * 1000 : v;
 }
 function perGB(p) { const g = sizeGB(p.size); return g ? p.price / g : Infinity; }
+function planName(p) { return p.providerName || p.size; }
 function cheapestPerGB(list) { return list.reduce((b, p) => (!b || perGB(p) < perGB(b) ? p : b), null); }
 /** The best ₦/GB plan of every network + plan type, used for "Best value" badges. */
 function bestValueIds() {
@@ -689,7 +690,7 @@ function bindExplorer(id) {
     $('[data-px-list]', root).innerHTML = list.length
       ? `<div class="px-row px-head"><span>Bundle</span><span>Value</span><span style="text-align:right">Price</span><span></span></div>` + list.map(p => `
         <div class="px-row">
-          <div class="px-plan">${netLogo(p.network, 'sm')}<div><strong>${esc(p.size)}</strong>${best.has(p.id) ? '<span class="badge-best">Best value</span>' : ''}<small>${esc(p.type)} · ${esc(p.validity)}</small></div></div>
+          <div class="px-plan">${netLogo(p.network, 'sm')}<div><strong>${esc(planName(p))}</strong>${best.has(p.id) ? '<span class="badge-best">Best value</span>' : ''}<small>${esc(p.type)} · ${esc(p.validity)}</small></div></div>
           <div class="px-gb mono">${Number.isFinite(perGB(p)) ? fmt(Math.round(perGB(p))) + '<small>/GB</small>' : '—'}</div>
           <div class="px-price mono">${fmt(p.price)}</div>
           <button type="button" class="btn btn-soft btn-sm" data-buy="app/data?plan=${encodeURIComponent(p.id)}">Buy</button>
@@ -728,7 +729,7 @@ function bindQuickBuy() {
   const plansFor = net => {
     const bySize = new Map();
     for (const p of CAT.plans.filter(x => x.network === net)) {
-      const k = p.size; if (!bySize.has(k) || p.price < bySize.get(k).price) bySize.set(k, p);
+      const k = p.providerName || p.size; if (!bySize.has(k) || p.price < bySize.get(k).price) bySize.set(k, p);
     }
     return [...bySize.values()].sort((a, b) => sizeGB(a.size) - sizeGB(b.size)).slice(0, 6);
   };
@@ -740,11 +741,11 @@ function bindQuickBuy() {
       const plans = plansFor(st.net);
       if (!plans.some(p => p.id === st.plan?.id)) st.plan = plans.find(p => sizeGB(p.size) >= 1) || plans[0] || null;
       $('#qbBody').innerHTML = plans.length
-        ? `<div class="qb-plans">${plans.map(p => `<button type="button" class="qb-plan ${st.plan?.id === p.id ? 'active' : ''}" data-qplan="${esc(p.id)}"><strong>${esc(p.size)}</strong><span>${esc(p.type)} · ${esc(p.validity)}</span><em class="mono">${fmt(p.price)}</em></button>`).join('')}</div>
+        ? `<div class="qb-plans">${plans.map(p => `<button type="button" class="qb-plan ${st.plan?.id === p.id ? 'active' : ''}" data-qplan="${esc(p.id)}"><strong>${esc(planName(p))}</strong><span>${esc(p.type)} · ${esc(p.validity)}</span><em class="mono">${fmt(p.price)}</em></button>`).join('')}</div>
            <button type="button" class="qb-more" data-scroll="pricing">See all ${CAT.plans.filter(p => p.network === st.net).length} ${esc(st.net)} plans <i class="fa-solid fa-arrow-down"></i></button>`
         : `<p class="muted" style="font-size:.86rem;margin-bottom:1rem">No ${esc(st.net)} plans available right now.</p>`;
       go.disabled = !st.plan;
-      go.innerHTML = st.plan ? `Buy ${esc(st.net)} ${esc(st.plan.size)} · ${fmt(st.plan.price)} <i class="fa-solid fa-arrow-right"></i>` : 'No plans available';
+      go.innerHTML = st.plan ? `Buy ${esc(st.net)} ${esc(planName(st.plan))} · ${fmt(st.plan.price)} <i class="fa-solid fa-arrow-right"></i>` : 'No plans available';
     } else {
       const pay = round2(st.amount * (1 - disc));
       $('#qbBody').innerHTML = `<div class="qb-amts">${[200, 500, 1000, 2000].map(v => `<button type="button" class="qb-plan qb-amt ${st.amount === v ? 'active' : ''}" data-qamt="${v}"><strong class="mono">${fmt(v)}</strong></button>`).join('')}</div>
@@ -2198,7 +2199,7 @@ function pageData(params) {
     </div>`;
   const form = $('#svcForm');
   const drawSummary = () => {
-    $('#sum').innerHTML = `<div class="kv"><div><span>Network</span><strong>${esc(st.net)}</strong></div><div><span>Phone</span><strong class="mono">${esc(form.elements.phone.value || '—')}</strong></div><div><span>Plan</span><strong>${st.plan ? esc(st.plan.size + ' · ' + st.plan.type) : '—'}</strong></div><div><span>Validity</span><strong>${st.plan ? esc(st.plan.validity) : '—'}</strong></div></div>
+    $('#sum').innerHTML = `<div class="kv"><div><span>Network</span><strong>${esc(st.net)}</strong></div><div><span>Phone</span><strong class="mono">${esc(form.elements.phone.value || '—')}</strong></div><div><span>Plan</span><strong>${st.plan ? esc(planName(st.plan) + ' · ' + st.plan.type) : '—'}</strong></div><div><span>Validity</span><strong>${st.plan ? esc(st.plan.validity) : '—'}</strong></div></div>
       <div class="total-row"><span>Total</span><strong>${fmt2(st.plan?.price || 0)}</strong></div>`;
     const btn = $('#payBtn'); btn.disabled = !st.plan; btn.innerHTML = st.plan ? `Continue · ${fmt2(st.plan.price)}` : 'Select a plan';
   };
@@ -2212,7 +2213,7 @@ function pageData(params) {
     $('#typeSeg').hidden = !types.length;
     const list = plans.filter(p => p.type === st.type);
     $('#planGrid').innerHTML = list.length
-      ? list.map(p => `<button type="button" class="plan ${st.plan?.id === p.id ? 'active' : ''}" data-plan="${esc(p.id)}">${best.has(p.id) ? '<span class="p-badge">Best value</span>' : ''}<div class="p-size">${esc(p.size)}</div><div class="p-val">${esc(p.validity)}</div>${(() => { const dl = liveDeals('data').find(x => x.planId === p.id); return dl ? `<span class="p-badge deal-badge"><i class="fa-solid fa-fire"></i> Deal</span><div class="p-price">${dl.price === p.price ? `<s class="faint" style="font-weight:600">${fmt(p.price)}</s> ${fmt(dl.dealPrice)}` : fmt(p.price)}</div>` : `<div class="p-price">${fmt(p.price)}</div>`; })()}${Number.isFinite(perGB(p)) ? `<div class="p-gb mono">${fmt(Math.round(perGB(p)))}/GB</div>` : ''}</button>`).join('')
+      ? list.map(p => `<button type="button" class="plan ${st.plan?.id === p.id ? 'active' : ''}" data-plan="${esc(p.id)}">${best.has(p.id) ? '<span class="p-badge">Best value</span>' : ''}<div class="p-size">${esc(planName(p))}</div><div class="p-val">${esc(p.validity)}</div>${(() => { const dl = liveDeals('data').find(x => x.planId === p.id); return dl ? `<span class="p-badge deal-badge"><i class="fa-solid fa-fire"></i> Deal</span><div class="p-price">${dl.price === p.price ? `<s class="faint" style="font-weight:600">${fmt(p.price)}</s> ${fmt(dl.dealPrice)}` : fmt(p.price)}</div>` : `<div class="p-price">${fmt(p.price)}</div>`; })()}${Number.isFinite(perGB(p)) ? `<div class="p-gb mono">${fmt(Math.round(perGB(p)))}/GB</div>` : ''}</button>`).join('')
       : `<div style="grid-column:1/-1">${emptyState('fa-wifi', 'No plans available', `There are no active ${st.net} plans right now.`)}</div>`;
     drawSummary();
   };
@@ -2241,8 +2242,8 @@ function pageData(params) {
     if (!st.plan) { toast('Choose a data plan.', 'error'); return; }
     const p = st.plan;
     checkout({
-      service: 'data', title: `${p.network} ${p.size} ${p.type}`, amount: p.price, fee: 0,
-      fields: [['Network', p.network], ['Plan', `${p.size} · ${p.type}`], ['Validity', p.validity], ['Phone number', phone]],
+      service: 'data', title: `${p.network} ${planName(p)} ${p.type}`, amount: p.price, fee: 0,
+      fields: [['Network', p.network], ['Plan', `${planName(p)} · ${p.type}`], ['Validity', p.validity], ['Phone number', phone]],
       payload: { planId: p.id, phone, saveBeneficiary: form.elements.save.checked },
     });
   });
@@ -2546,7 +2547,7 @@ async function pageBulk(params, isStale) {
       const plans = activePlans(st.net), types = CAT.planTypes.filter(t => plans.some(p => p.type === t));
       if (!types.includes(st.type)) st.type = types[0] || null;
       $('#bulkWhat').innerHTML = `<div class="step-label"><span>2</span>Network and plan</div><div class="net-row" id="bulkNet">${NET_KEYS.map(n => `<button type="button" class="opt ${st.net === n ? 'active' : ''}" data-net="${esc(n)}">${netLogo(n)}<span>${esc(n)}</span></button>`).join('')}</div>
-        <div class="field" style="margin-top:.8rem"><select class="select input" id="bulkPlan"><option value="">Choose a plan…</option>${plans.map(p => `<option value="${esc(p.id)}" ${st.planId === p.id ? 'selected' : ''}>${esc(`${p.size} ${p.type} · ${p.validity} · ${fmt(p.price)}`)}</option>`).join('')}</select><div class="err"></div></div>`;
+        <div class="field" style="margin-top:.8rem"><select class="select input" id="bulkPlan"><option value="">Choose a plan…</option>${plans.map(p => `<option value="${esc(p.id)}" ${st.planId === p.id ? 'selected' : ''}>${esc(`${planName(p)} ${p.type} · ${p.validity} · ${fmt(p.price)}`)}</option>`).join('')}</select><div class="err"></div></div>`;
     } else {
       $('#bulkWhat').innerHTML = `<div class="step-label"><span>2</span>Airtime amount for each number</div><div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="5" inputmode="numeric" placeholder="e.g. 200"></div><div class="err"></div><div class="hint">The network of each number is detected automatically.</div></div>`;
     }
@@ -6300,25 +6301,24 @@ async function pairgateCard() {
   try { p = await api('/admin/pairgate'); } catch { box.innerHTML = ''; return; }
   if (!$('#pairgateCard') || !p.configured) { box.innerHTML = ''; return; }
   const ls = p.lastSync, n = p.plans.length;
-  const save = x => (x.ckCost != null ? x.ckCost - x.pgCost : null);
   box.innerHTML = `<div class="card pad provider-card">
-    <div class="card-head"><h3><i class="fa-solid fa-code-branch" style="color:var(--brand);margin-right:.4rem"></i>Pairgate (cheaper data)</h3>
-      <span class="pill ${p.enabled ? 'success' : 'pending'}">${p.enabled ? `On: ${esc(p.networks.join(', '))} data` : 'Off: ClubKonnect handles all orders'}</span></div>
+    <div class="card-head"><h3><i class="fa-solid fa-code-branch" style="color:var(--brand);margin-right:.4rem"></i>Pairgate (your data supplier)</h3>
+      <span class="pill ${p.enabled ? 'success' : 'pending'}">${p.enabled ? `On: ${esc(p.networks.join(', '))} data` : 'Off: ClubKonnect sells all data'}</span></div>
     <div class="pv-stats">
       <div><small>Pairgate balance</small><strong class="mono">${p.balance != null ? fmt2(p.balance) : '—'}</strong>${p.balanceError ? `<span class="faint">${esc(p.balanceError)}</span>` : p.balance != null && p.balance < 1000 ? '<span style="color:var(--danger)">Low: orders fall back to ClubKonnect</span>' : ''}</div>
       <div><small>Last plan match</small><strong>${ls ? esc(timeAgo(ls.at)) : 'Never'}</strong></div>
-      <div><small>Plans linked</small><strong>${n}</strong></div>
+      <div><small>Plans on sale</small><strong>${n}</strong></div>
       <div><small>Backup</small><strong>ClubKonnect</strong></div>
     </div>
-    ${n ? `<div class="table-wrap" style="max-height:320px;overflow:auto"><table class="table"><thead><tr><th>Plan</th><th>You sell</th><th>ClubKonnect</th><th>Pairgate</th><th>Saved</th></tr></thead><tbody>
-      ${p.plans.map(x => `<tr><td>${esc(x.network)} ${esc(x.size)} <span class="faint">${esc(x.validity)}</span></td><td class="mono">${fmt2(x.price)}</td><td class="mono">${x.ckCost != null ? fmt2(x.ckCost) : '—'}</td><td class="mono">${fmt2(x.pgCost)}</td><td class="mono" style="color:var(--success)">${save(x) != null ? fmt2(save(x)) : '—'}</td></tr>`).join('')}
+    ${n ? `<div class="table-wrap" style="max-height:320px;overflow:auto"><table class="table"><thead><tr><th>Plan</th><th>You sell</th><th>Pairgate cost</th><th>Profit</th><th>ClubKonnect (backup)</th></tr></thead><tbody>
+      ${p.plans.map(x => `<tr><td>${esc(x.network)} ${esc(x.pgName || x.size)} <span class="faint">${esc(x.type)} · ${esc(x.validity)}</span></td><td class="mono">${fmt2(x.price)}</td><td class="mono">${fmt2(x.pgCost)}</td><td class="mono" style="color:var(--success)">${fmt2(x.price - x.pgCost)}</td><td class="mono">${x.ckCost != null ? fmt2(x.ckCost) : '—'}</td></tr>`).join('')}
     </tbody></table></div>` : ''}
-    <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.9rem"><button class="btn btn-primary" id="pgSync"><i class="fa-solid fa-rotate"></i> Match plans with Pairgate</button></div>
-    <p class="faint" style="font-size:.8rem;margin-top:.6rem">Links each of your plans to the Pairgate plan with the same size and days, only when Pairgate is cheaper. Your selling prices don’t change. When Pairgate is on, linked plans are bought there first; if Pairgate refuses (low balance, plan gone), ClubKonnect delivers instead. Runs by itself every morning.</p>
+    <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.9rem"><button class="btn btn-primary" id="pgSync"><i class="fa-solid fa-rotate"></i> Load prices from Pairgate</button></div>
+    <p class="faint" style="font-size:.8rem;margin-top:.6rem">Every Pairgate data plan is put on sale at Pairgate’s cost plus your markup (at least ₦${esc(String(p.minProfit ?? 10))} profit). Prices you set yourself are kept unless they would lose money. ClubKonnect plans Pairgate doesn’t sell are hidden; when ClubKonnect sells the same plan, it delivers if Pairgate refuses an order, but only without a loss. Runs by itself every morning.</p>
   </div>`;
   $('#pgSync')?.addEventListener('click', async e => {
     setBusy(e.currentTarget, true, 'Loading from Pairgate…');
-    try { const r = await api('/admin/pairgate/sync', { method: 'POST', body: {} }); toast(`Matched: ${r.summary.linked} plans linked to Pairgate.`); pairgateCard(); }
+    try { const r = await api('/admin/pairgate/sync', { method: 'POST', body: {} }); toast(`${r.summary.plans} Pairgate plans on sale (${r.summary.added} new, ${r.summary.repriced} re-priced, ${r.summary.hidden} ClubKonnect plans hidden).`); pairgateCard(); }
     catch (err) { setBusy(e.currentTarget, false); toast(err.message, 'error'); }
   });
 }
@@ -6343,7 +6343,7 @@ async function adminPlans(isStale) {
     const list = plans.filter(p => (st.net === 'all' || p.network === st.net) && (st.type === 'all' || p.type === st.type))
       .sort((a, b) => NET_KEYS.indexOf(a.network) - NET_KEYS.indexOf(b.network) || CAT.planTypes.indexOf(a.type) - CAT.planTypes.indexOf(b.type) || a.price - b.price);
     $('#apBody').innerHTML = list.length ? list.map(p => `<tr data-id="${esc(p.id)}">
-      <td><div style="display:flex;gap:.6rem;align-items:center">${netLogo(p.network, 'sm')}${esc(p.network)}</div></td><td><strong>${esc(p.size)}</strong></td>
+      <td><div style="display:flex;gap:.6rem;align-items:center">${netLogo(p.network, 'sm')}${esc(p.network)}</div></td><td><strong>${esc(p.size)}</strong>${p.providerName ? `<small style="display:block;max-width:220px;white-space:normal">${esc(p.providerName)}</small>` : ''}</td>
       <td><select class="price-input" data-type style="width:120px">${CAT.planTypes.map(t => `<option ${t === p.type ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td>
       <td><input class="price-input" data-validity value="${esc(p.validity)}" maxlength="30" style="width:110px;font-family:var(--font)" aria-label="Validity"></td>
       <td class="mono muted" title="${esc(p.providerName || '')}">${p.cost != null ? fmt(p.cost) : '—'}</td>

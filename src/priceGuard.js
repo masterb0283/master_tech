@@ -57,6 +57,13 @@ export async function checkPrices({ mode = config.alerts.priceGuard, email = tru
       r.checked++;
       const name = `${p.network} ${p.size} ${p.type}`;
       const cost = costs.get(`${p.network}|${p.provider_code}`);
+      if (p.pg_plan_id) {
+        // Bought from Pairgate first (the Pairgate sync keeps its price above Pairgate's cost). Here we only refresh
+        // ClubKonnect's cost, which decides whether ClubKonnect may deliver it as the backup without a loss.
+        if (cost == null) run('UPDATE plans SET provider_code = NULL, ck_cost_kobo = NULL WHERE id = ?', p.id);
+        else if (cost !== p.ck_cost_kobo) run('UPDATE plans SET ck_cost_kobo = ? WHERE id = ?', cost, p.id);
+        continue;
+      }
       if (cost == null) {
         if (mode === 'raise') run('UPDATE plans SET active = 0 WHERE id = ?', p.id);
         r.hidden.push(name);

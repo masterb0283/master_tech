@@ -7,6 +7,11 @@
 import { all, get, run, tx } from '../db.js';
 import { newId, now } from '../util.js';
 import { reloadSettings } from '../settings.js';
+import config from '../config.js';
+
+// Pairgate is this network's data catalog (switched on there and its plans are loaded): ClubKonnect plans are only backups.
+const pairgateCatalog = network => config.pairgate.enabled && config.pairgate.networks.includes(network)
+  && !!get('SELECT 1 FROM plans WHERE network = ? AND pg_plan_id IS NOT NULL AND active = 1 LIMIT 1', network);
 
 const BASE = 'https://www.nellobytesystems.com/';
 const NETWORK_KEYS = { MTN: 'MTN', Glo: 'Glo', m_9mobile: '9mobile', '9mobile': '9mobile', Airtel: 'Airtel' };
@@ -68,21 +73,30 @@ export async function syncFromClubKonnect({ markupPercent = 5, minProfit = 10, u
         seen.add(`${network}|${code}`);
         const costKobo = Math.round(cost * 100), price = sellingPrice(cost, opts);
         const existing = get('SELECT * FROM plans WHERE network = ? AND provider_code = ?', network, code);
-        if (existing) {
+        if (existing?.pg_plan_id) {
+          // Bought from Pairgate first: its price follows Pairgate's cost; just keep ClubKonnect's cost for the backup.
+          run('UPDATE plans SET ck_cost_kobo = ?, provider_name = ? WHERE id = ?', costKobo, p.PRODUCT_NAME, existing.id);
+          summary.plansUpdated++;
+        } else if (existing) {
           const newPrice = updatePrices || existing.price_kobo <= costKobo ? price : existing.price_kobo;
           run('UPDATE plans SET cost_kobo = ?, price_kobo = ?, size = ?, validity = ?, type = ?, provider_name = ? WHERE id = ?',
             costKobo, newPrice, size, validity, planType(p.DATA_TYPE, p.PRODUCT_NAME), p.PRODUCT_NAME, existing.id);
           summary.plansUpdated++;
         } else {
-          run('INSERT INTO plans (id, network, type, size, price_kobo, validity, active, provider_code, cost_kobo, provider_name) VALUES (?,?,?,?,?,?,1,?,?,?)',
-            newId('p'), network, planType(p.DATA_TYPE, p.PRODUCT_NAME), size, price, validity, code, costKobo, p.PRODUCT_NAME);
+          const hide = pairgateCatalog(network) ? 1 : 0; // Pairgate's next sync shows it if Pairgate sells the same plan
+          run('INSERT INTO plans (id, network, type, size, price_kobo, validity, active, provider_code, cost_kobo, provider_name, hidden_by_pg) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+            newId('p'), network, planType(p.DATA_TYPE, p.PRODUCT_NAME), size, price, validity, hide ? 0 : 1, code, costKobo, p.PRODUCT_NAME, hide);
           summary.plansAdded++;
         }
       }
     }
     // Plans ClubKonnect no longer sells, and your own plans without a code, can't be delivered: hide them.
-    for (const p of all('SELECT id, network, provider_code, active FROM plans')) {
-      if ((!p.provider_code || !seen.has(`${p.network}|${p.provider_code}`)) && p.active) { run('UPDATE plans SET active = 0 WHERE id = ?', p.id); summary.plansHidden++; }
+    for (const p of all('SELECT id, network, provider_code, pg_plan_id, active FROM plans')) {
+      const gone = p.provider_code && !seen.has(`${p.network}|${p.provider_code}`);
+      if (gone && p.pg_plan_id) { run('UPDATE plans SET provider_code = NULL, ck_cost_kobo = NULL WHERE id = ?', p.id); continue; } // Pairgate still sells it: just no backup
+      if ((!p.provider_code && !p.pg_plan_id || gone) && p.active) {
+        run('UPDATE plans SET active = 0 WHERE id = ?', p.id); summary.plansHidden++;
+      }
     }
 
     /* ---- Cable TV ---- */

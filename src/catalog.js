@@ -8,7 +8,7 @@ export const NETWORKS = {
   '9mobile': ['0809', '0817', '0818', '0908', '0909'],
 };
 
-export const PLAN_TYPES = ['SME', 'Corporate', 'Gifting'];
+export const PLAN_TYPES = ['SME', 'Corporate', 'Gifting', 'CG', 'Awoof'];
 
 export const DEFAULT_PLANS = [
   ['MTN', 'SME', '500MB', 380, '30 days'], ['MTN', 'SME', '1GB', 560, '30 days'], ['MTN', 'SME', '2GB', 1120, '30 days'],

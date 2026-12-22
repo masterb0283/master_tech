@@ -62,14 +62,16 @@ const builders = {
     const plan = get('SELECT * FROM plans WHERE id = ? AND active = 1', String(b.planId || ''));
     if (!plan) throw bad('That plan is no longer available. Please pick another.', 'plan');
     const phone = phoneOf(b.phone);
+    const planName = (plan.pg_plan_id ? plan.pg_name : plan.provider_name) || `${plan.size} ${plan.type}`;
+    const paidKobo = agentPrice(user, 'data', plan.price_kobo, plan.cost_kobo);
     return {
-      title: `${plan.network} ${plan.size} ${plan.type}`, amountKobo: agentPrice(user, 'data', plan.price_kobo, plan.cost_kobo), feeKobo: 0,
-      fields: [['Network', plan.network], ['Plan', `${plan.size} · ${plan.type}`], ['Validity', plan.validity], ['Phone number', phone]],
+      title: `${plan.network} ${planName}`, amountKobo: paidKobo, feeKobo: 0,
+      fields: [['Network', plan.network], ['Plan', planName], ['Validity', plan.validity], ['Phone number', phone]],
       again: `app/data?net=${encodeURIComponent(plan.network)}&phone=${phone}`,
       beneficiary: { kind: 'phone', number: phone, network: plan.network, provider: plan.network, label: maskPhone(phone) },
       costKobo: plan.cost_kobo ?? null, // what the plan costs you at the provider
       dealKey: { target: plan.network, planId: plan.id },
-      fulfil: async ref => { const r = await provider.buyData({ network: plan.network, phone, plan: { id: plan.id, size: plan.size, type: plan.type, code: plan.provider_code, pgPlanId: plan.pg_plan_id }, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
+      fulfil: async ref => { const r = await provider.buyData({ network: plan.network, phone, plan: { id: plan.id, size: plan.size, type: plan.type, code: plan.provider_code, pgPlanId: plan.pg_plan_id, ckCostKobo: plan.ck_cost_kobo ?? null, paidKobo }, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
     };
   },
 

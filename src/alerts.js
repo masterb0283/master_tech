@@ -103,7 +103,7 @@ export function sendReceipt(txnId) {
 export async function dailyJobs() {
   const today = new Date().toLocaleDateString('en-CA'), hour = new Date().getHours(), state = getState();
   // Pairgate key added but plans never matched yet: match them now instead of waiting for the morning.
-  if (pairgateReady() && !lastPairgateSync()) await syncPairgate().catch(err => console.error('[pairgate]', err.message));
+  if (pairgateReady() && !(lastPairgateSync()?.version >= 2)) await syncPairgate().catch(err => console.error('[pairgate]', err.message));
   if (config.alerts.priceGuard !== 'off' && hour >= 6 && state.priceDate !== today) {
     setState({ priceDate: today });
     await checkPrices().catch(err => console.error('[prices]', err.message));

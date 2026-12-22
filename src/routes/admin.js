@@ -13,7 +13,7 @@ import { loanStatus, savingsSummary, savingsTotals } from '../extras.js';
 import { awardForPurchase, reverseForTxn, rewardsSummary, rewardsTotals } from '../rewards.js';
 import provider from '../providers/index.js';
 import pairgate, { pairgateReady } from '../providers/pairgate.js';
-import { syncPairgate, lastPairgateSync, pairgatePlans } from '../providers/pairgateSync.js';
+import { syncPairgate, lastPairgateSync, pairgatePlans, pricing as pairgatePricing } from '../providers/pairgateSync.js';
 import { syncFromClubKonnect, lastSync } from '../providers/clubkonnectSync.js';
 import { checkPendingOrders } from '../pending.js';
 import { moneyReport, moneyNow } from '../finance.js';
@@ -335,9 +335,9 @@ router.get('/pairgate', async (req, res) => {
   if (pairgateReady()) { try { balance = await pairgate.balance(); } catch (err) { balanceError = err.message; } }
   res.json({
     configured: pairgateReady(), enabled: config.pairgate.enabled, networks: config.pairgate.networks,
-    balance, balanceError, lastSync: lastPairgateSync(),
+    balance, balanceError, lastSync: lastPairgateSync(), minProfit: pairgatePricing().minProfit,
     plans: pairgatePlans().map(p => ({ id: p.id, network: p.network, size: p.size, type: p.type, validity: p.validity, price: toNaira(p.price_kobo),
-      ckCost: p.cost_kobo != null ? toNaira(p.cost_kobo) : null, pgCost: toNaira(p.pg_cost_kobo), pgName: p.pg_name })),
+      ckCost: p.provider_code && p.ck_cost_kobo != null ? toNaira(p.ck_cost_kobo) : null, pgCost: toNaira(p.pg_cost_kobo), pgName: p.pg_name })),
   });
 });
 router.post('/pairgate/sync', async (req, res) => {
@@ -355,7 +355,7 @@ router.post('/provider/check-pending', async (req, res) => {
 
 /* ---------------- Data plans ---------------- */
 const publicPlan = p => ({ id: p.id, network: p.network, type: p.type, size: p.size, price: toNaira(p.price_kobo), validity: p.validity, active: !!p.active,
-  cost: p.cost_kobo == null ? null : toNaira(p.cost_kobo), code: p.provider_code || null, providerName: p.provider_name || null });
+  cost: p.cost_kobo == null ? null : toNaira(p.cost_kobo), code: p.provider_code || null, providerName: p.provider_name || p.pg_name || null });
 const planLabel = p => `${p.network} ${p.size} ${p.type}`;
 const cleanSize = v => String(v || '').trim().toUpperCase().replace(/\s/g, '');
 router.get('/plans', (_req, res) => res.json({ plans: all('SELECT * FROM plans').map(publicPlan) }));
@@ -385,9 +385,12 @@ router.patch('/plans/:id', (req, res) => {
     const price = parseAmount(b.price);
     if (!(price > 0 && price <= 1_000_000)) throw bad('Enter a valid price.', 'price');
     if (p.cost_kobo != null && toKobo(price) <= p.cost_kobo) throw bad('That is at or below what this plan costs you (₦' + toNaira(p.cost_kobo).toLocaleString() + '). Set a higher price.', 'price');
-    run('UPDATE plans SET price_kobo = ? WHERE id = ?', toKobo(price), p.id); changes.price = [toNaira(p.price_kobo), price];
+    run('UPDATE plans SET price_kobo = ?, price_manual = 1 WHERE id = ?', toKobo(price), p.id); changes.price = [toNaira(p.price_kobo), price];
   }
-  if (b.active !== undefined) { run('UPDATE plans SET active = ? WHERE id = ?', b.active ? 1 : 0, p.id); changes.active = [!!p.active, !!b.active]; }
+  if (b.active !== undefined) {
+    if (b.active && p.cost_kobo != null && p.price_kobo <= p.cost_kobo) throw bad('Set a selling price above the provider cost before enabling this plan.', 'active');
+    run('UPDATE plans SET active = ? WHERE id = ?', b.active ? 1 : 0, p.id); changes.active = [!!p.active, !!b.active];
+  }
   if (b.size !== undefined) {
     const size = cleanSize(b.size);
     if (!/^\d+(\.\d+)?(MB|GB|TB)$/.test(size)) throw bad('Use a format like 500MB or 2.5GB.', 'size');
@@ -432,7 +435,7 @@ router.post('/plans/bulk', (req, res) => {
       let k = percent !== null ? Math.round(p.price_kobo * (1 + percent / 100)) : p.price_kobo + Math.round(amount * 100);
       k = Math.max(100, Math.round(k / 100) * 100); // whole naira, at least ₦1
       if (p.cost_kobo != null) k = Math.max(k, p.cost_kobo + 100); // never below what the plan costs you
-      run('UPDATE plans SET price_kobo = ? WHERE id = ?', k, p.id);
+      run('UPDATE plans SET price_kobo = ?, price_manual = 1 WHERE id = ?', k, p.id);
     }
   });
   audit(req, 'plan.bulk_price', `${b.network || 'all'} / ${b.type || 'all'}`, { percent, amount, plans: rows.length });
