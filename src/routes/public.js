@@ -3,6 +3,7 @@ import { smsReady } from '../sms.js';
 import { legalHTML } from '../legal.js';
 import { boostReady } from '../boost.js';
 import { otpReady } from '../otp.js';
+import { accountsReady } from '../accounts.js';
 import QRCode from 'qrcode';
 import { HttpError } from '../util.js';
 import config from '../config.js';
@@ -72,6 +73,7 @@ export function publicConfig(user = null) {
     google: !!(config.google.clientId && config.google.clientSecret), // "Continue with Google" button
     smsReady: smsReady(),
     boostReady: boostReady() && config.services.boost !== false, // Social Boost (Bigisub)
+    accountsReady: accountsReady() && config.services.accounts !== false, // Buy accounts (Sizzle)
     otpReady: otpReady() && config.services.otp !== false, // Virtual numbers (Peyflex) // Bulk SMS has an API token (hidden from menus until it does)
     paystack: paystackEnabled(),
     dva: dvaOn() ? { percent: config.dva.feePercent, cap: config.dva.feeCap, min: config.dva.feeMin } : null, // own bank account for transfers

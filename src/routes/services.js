@@ -22,7 +22,8 @@ import { planBoost } from '../boost.js';
 import { planOtp } from '../otp.js';
 import { pxOtpPurchase } from '../providers/peyflex.js';
 import { fsBuy } from '../providers/fivesim.js';
-import { szBoostOrder } from '../providers/sizzle.js';
+import { szBoostOrder, szAccountOrder, sizzleReady as sizzleReadyNow } from '../providers/sizzle.js';
+import { planAccount } from '../accounts.js';
 import { bgBoostOrder, bigisubReady } from '../providers/bigisub.js';
 import { verifyPasskeyApproval } from './passkeys.js';
 
@@ -202,6 +203,31 @@ const builders = {
         catch (err) { if (err.smsCredits) smsCreditAlert(err.message); throw err; }
         run('UPDATE sms_messages SET message_id = ? WHERE ref = ?', r.messageId, ref);
         return { providerRef: r.messageId, cost: r.cost };
+      },
+    };
+  },
+
+  // Buy accounts (Sizzle): the login details are emailed to the address the customer chose. Refunds for anything
+  // cancelled or not delivered come later from checkAccountOrders (src/accounts.js).
+  async accounts(b, user) {
+    const p = await planAccount(b, user);
+    const each = p.priceKobo / p.quantity;
+    return {
+      title: `${p.svc.group} account${p.quantity > 1 ? ` × ${p.quantity}` : ''}`, amountKobo: p.priceKobo, feeKobo: 0,
+      fields: [['Account', p.svc.name.slice(0, 90)], ['Quantity', String(p.quantity)], ['Price each', `₦${(each / 100).toLocaleString()}`], ['Sent to', p.email]],
+      again: `app/accounts?group=${encodeURIComponent(p.svc.group)}`,
+      costKobo: p.costKobo,
+      fulfil: async ref => {
+        run(`INSERT INTO account_orders (ref, user_id, service_id, service_name, grp, quantity, email, instant, created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+          ref, user.id, p.svc.id, p.svc.name, p.svc.group, p.quantity, p.email, p.svc.instant ? 1 : 0, now());
+        const delivery = p.svc.instant ? 'By email, usually within minutes (check spam too)' : 'By email once found: can take a day or more';
+        if (!sizzleReadyNow()) { // demo / mock setup
+          run(`UPDATE account_orders SET order_id = ?, status = 'completed' WHERE ref = ?`, 'DEMO-' + ref, ref);
+          return { providerRef: 'DEMO-' + ref, cost: p.costKobo / 100, fields: [['Delivery', delivery]] };
+        }
+        const r = await szAccountOrder({ serviceId: p.svc.id, quantity: p.quantity, email: p.email });
+        run(`UPDATE account_orders SET order_id = ? WHERE ref = ?`, r.orderId, ref);
+        return { providerRef: r.orderId, cost: null, fields: [['Delivery', delivery]] };
       },
     };
   },

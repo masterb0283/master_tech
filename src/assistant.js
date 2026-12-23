@@ -26,6 +26,7 @@ import { dvaOn, publicDva } from './dva.js';
 import { boostReady } from './boost.js';
 import { otpReady } from './otp.js';
 import { getCheckinSettings } from './checkin.js';
+import { accountsReady } from './accounts.js';
 
 let client = null;
 /** The Anthropic client (created on first use). Tests replace it with setAssistantClient(). */
@@ -282,12 +283,14 @@ function moreFeatures() {
 - Install the app: on Android (Chrome) tap Install on the dashboard banner or "Install the app" in the side menu; on iPhone (Safari) tap Share, then "Add to Home Screen". It opens full screen like a normal app, and it's free.
 - ${checkinKnowledge()}${boostOn() ? `
 - [Social Boost](#app/boost): buy followers, likes, views and more for Instagram, TikTok, Facebook, YouTube, X and others. Pick the platform and service, paste the public link to the profile or post (never a password), choose the quantity and pay from the wallet; the price shows before paying (at least ${naira(config.boost.minCharge)} an order). Delivery starts within minutes to hours depending on the service and shows in the order's status; an order the supplier can't complete is refunded for the part not delivered.` : ''}${otpOn() ? `
-- [Virtual numbers](#app/numbers): rent a number to receive a verification code (OTP) for WhatsApp, Telegram, Facebook and other apps. Pick the app and country, pay from the wallet, use the number in that app, and the code shows on the page. If no code arrives in time, cancel it and the money goes back to the wallet. Each number is for one code, for a short time.` : ''}
+- [Virtual numbers](#app/numbers): rent a number to receive a verification code (OTP) for WhatsApp, Telegram, Facebook and other apps. Pick the app and country, pay from the wallet, use the number in that app, and the code shows on the page. If no code arrives in time, cancel it and the money goes back to the wallet. Each number is for one code, for a short time.` : ''}${accountsOn() ? `
+- [Buy accounts](#app/accounts): ready-made Instagram, Facebook, TikTok, X, email (Outlook, Hotmail), VPN and gaming accounts. Pick one, choose how many and the email address the login details go to, and pay from the wallet. "Instant" accounts arrive by email within minutes (check spam); "Sourced" ones are found by hand and can take a day or more. Cancelled or undelivered orders are refunded automatically; delivered accounts can't be refunded. Advise changing the password and adding their own email and phone after logging in, and using the accounts within each platform's rules.` : ''}
 - [My Business](#app/business): for agents who resell. Set your selling prices, share your price list, see sales, estimated profit and customers to follow up.${smsReady() && config.services.sms !== false ? `
-- [Bulk SMS](#app/sms): send a text to up to ${SMS_MAX_NUMBERS} numbers at once, ${naira(f.smsPrice)} per page per number (160 characters is one page). Sender name MasterVTU, or your own name after our team approves it. Messages asking for PINs, OTPs, BVN or passwords, or pretending to be a bank or network, are blocked.` : ''}`;
+- [Bulk SMS](#app/sms): send a text to up to ${SMS_MAX_NUMBERS} numbers at once, ${naira(f.smsPrice)} per page per number (160 characters is one page). Sender name: customers type their own (3 to 11 letters or numbers, e.g. their business or church name); left empty it sends as MasterVTU. Names of banks, networks or government offices are refused. Messages asking for PINs, OTPs, BVN or passwords, or pretending to be a bank or network, are blocked.` : ''}`;
 }
 
 const boostOn = () => boostReady() && config.services.boost !== false;
+const accountsOn = () => accountsReady() && config.services.accounts !== false;
 const otpOn = () => otpReady() && config.services.otp !== false;
 
 /** Each customer's own bank account (Paystack dedicated account) for funding the wallet by transfer. */

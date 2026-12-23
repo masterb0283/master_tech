@@ -32,6 +32,7 @@ const SVC = {
   sms:         { label: 'Bulk SMS',       icon: 'fa-comment-sms',          color: '#7C3AED', route: 'app/sms' },
   otp:         { label: 'Virtual numbers', icon: 'fa-sim-card',            color: '#0EA5E9', route: 'app/numbers' },
   boost:       { label: 'Social Boost',   icon: 'fa-heart',                color: '#E11D48', route: 'app/boost' },
+  accounts:    { label: 'Buy accounts',   icon: 'fa-user-plus',            color: '#7C3AED', route: 'app/accounts' },
   transfer:    { label: 'Send money',     icon: 'fa-paper-plane',          color: '#4F2BD9', route: 'app/send' },
   withdrawal:  { label: 'Withdraw to bank', icon: 'fa-building-columns',   color: '#0F766E', route: 'app/withdraw' },
   funding:     { label: 'Wallet funding', icon: 'fa-arrow-down',           color: '#059669' },
@@ -43,9 +44,9 @@ const SVC = {
   savings:     { label: 'Invest & Earn',     icon: 'fa-piggy-bank',          color: '#16A34A', route: 'app/savings' },
   reserve:     { label: 'Emergency data (ended)', icon: 'fa-life-ring',    color: '#64748B' },
 };
-const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'sms', 'boost', 'otp'];
+const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'sms', 'boost', 'otp', 'accounts'];
 // What customers see in menus: Bulk SMS only once the SMS account is connected.
-const shownServices = () => BUY_SERVICES.filter(k => (k !== 'sms' || CFG.smsReady) && (k !== 'boost' || CFG.boostReady) && (k !== 'otp' || CFG.otpReady));
+const shownServices = () => BUY_SERVICES.filter(k => (k !== 'sms' || CFG.smsReady) && (k !== 'boost' || CFG.boostReady) && (k !== 'otp' || CFG.otpReady) && (k !== 'accounts' || CFG.accountsReady));
 
 /* =====================================================================
    API CLIENT
@@ -549,7 +550,7 @@ function parseHash() {
   return { parts: decodeURIComponent(path).split('/').filter(Boolean), params: new URLSearchParams(q || '') };
 }
 function go(h) { if (location.hash.slice(1) === h) render(); else location.hash = h; }
-const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', sms: 'Bulk SMS', boost: 'Social Boost', numbers: 'Virtual numbers', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
+const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', sms: 'Bulk SMS', boost: 'Social Boost', accounts: 'Buy accounts', numbers: 'Virtual numbers', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
 
 // Page views for the owner's Analytics tab: our own server only, no cookies, no third parties.
 let trackedOnce = false, lastTracked = null;
@@ -590,7 +591,7 @@ async function render() {
     try {
       if (r === 'admin') await pageAdmin(parts[1] || 'overview', isStale);
       else {
-        const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, sms: pageSms, boost: pageBoost, numbers: pageNumbers, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
+        const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, sms: pageSms, boost: pageBoost, accounts: pageAccounts, numbers: pageNumbers, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
         await (pages[parts[1] || ''] || pageDashboard)(params, isStale);
         if (!isStale() && BUY_SERVICES.includes(parts[1])) serviceStatusBanner(parts[1]);
         if (!isStale() && DEAL_SVCS.includes(parts[1])) dealStrip(parts[1], isStale).catch(() => {});
@@ -1437,6 +1438,7 @@ function renderShell(parts) {
     ${CFG.smsReady ? link('app/sms', 'fa-comment-sms', 'Bulk SMS') : ''}
     ${CFG.boostReady ? link('app/boost', 'fa-heart', 'Social Boost') : ''}
     ${CFG.otpReady ? link('app/numbers', 'fa-sim-card', 'Virtual numbers') : ''}
+    ${CFG.accountsReady ? link('app/accounts', 'fa-user-plus', 'Buy accounts') : ''}
     ${CFG.sellAirtime?.enabled ? link('app/sell', 'fa-money-bill-transfer', 'Sell airtime') : ''}
     ${CFG.savings?.enabled ? link('app/savings', 'fa-chart-line', 'Invest & Earn') : ''}
     <div class="side-label">Account</div>
@@ -3507,6 +3509,90 @@ async function pageBoost(params, isStale) {
       service: 'boost', title: `${st.p.label} boost × ${q.toLocaleString()}`, amount: price(), fee: 0,
       fields: [['Platform', st.p.label], ['Service', s.name.slice(0, 90)], ['Quantity', q.toLocaleString()], ['Link', link.slice(0, 60)]],
       payload: { serviceId: s.id, link, quantity: String(q) },
+    });
+  });
+}
+
+/* =====================================================================
+   BUY ACCOUNTS (social media, email, VPN, gaming… through Sizzle Social)
+   ===================================================================== */
+const ACC_STATUS = { pending: ['Waiting', 'warn'], processing: ['Processing', 'warn'], 'in progress': ['In progress', 'warn'], completed: ['Sent', 'success'], partial: ['Part sent', 'warn'], canceled: ['Cancelled', 'danger'], failed: ['Failed', 'danger'], refunded: ['Refunded', 'danger'] };
+async function pageAccounts(params, isStale) {
+  const head = `<div class="page-head"><div><h1>Buy accounts</h1><p>Ready-made Instagram, Facebook, TikTok, X, email, VPN and more. Login details are sent to your email.</p></div></div>`;
+  $('#appMain').innerHTML = head + '<div class="card pad muted">Loading accounts…</div>';
+  const d = await api('/accounts');
+  if (isStale()) return;
+  if (!d.ready || !d.groups.length) { $('#appMain').innerHTML = head + emptyState('fa-user-plus', 'Buy accounts is not available right now', 'Please check back soon.'); return; }
+  const st = { g: d.groups.find(g => g.id === params.get('group')) || d.groups[0], cat: 'All', item: null, open: null };
+  $('#appMain').innerHTML = `${head}
+    ${needPinBanner()}
+    <div class="two-col">
+      <form class="card pad" id="accForm" novalidate>
+        <div class="step-label"><span>1</span>Which account?</div>
+        <div class="dtabs bst-tabs" id="accGroups" role="tablist"></div>
+        <div class="chips type-chips" id="accCats"></div>
+        <div class="bst-list" id="accList"></div>
+        <div class="step-label"><span>2</span>How many, and where to send them</div>
+        <div class="field"><label>How many</label><input class="input mono" name="quantity" data-digits maxlength="4" inputmode="numeric" value="1"><div class="hint" id="accQtyHint"></div><div class="err"></div></div>
+        <div class="field"><label>Send the login details to</label><div class="input-wrap"><i class="fa-regular fa-envelope lead"></i><input class="input" name="email" type="email" inputmode="email" autocomplete="email" value="${esc(d.email)}"></div><div class="hint">Our supplier emails the details straight to this address. Check your spam folder too.</div><div class="err"></div></div>
+        <label class="check" style="margin:.2rem 0 1rem"><input type="checkbox" name="agree"> I’ll use these accounts within each platform’s rules. Platforms can limit or close accounts, and delivered accounts can’t be refunded.</label>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="accPay">Continue</button>
+      </form>
+      <aside class="sticky-side">
+        <div class="card pad summary"><div class="card-head"><h3>Order summary</h3></div><div id="accSum"></div></div>
+        <div class="card pad"><div class="card-head"><h3>Your accounts</h3></div><div>${d.orders.length ? d.orders.map(o => { const [t, c] = ACC_STATUS[o.status] || [o.status, 'warn']; return `<div class="bst-order"><div><strong>${esc(o.group || 'Account')} × ${o.quantity}</strong><small>${esc(o.name.slice(0, 60))}</small><small class="faint">To ${esc(o.email)} · ${fmtDate(o.createdAt)}${o.refunded ? ` · ${fmt2(o.refunded)} refunded` : ''}</small></div><span class="pill ${c}">${esc(t)}</span></div>`; }).join('') : '<p class="muted" style="margin:0">No accounts yet.</p>'}</div></div>
+        <div class="card tip-card"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>Good to know</h4><ul>
+          <li><i class="fa-solid fa-bolt"></i><b>Instant</b> accounts arrive by email within minutes.</li>
+          <li><i class="fa-solid fa-magnifying-glass"></i><b>Sourced</b> accounts are found by hand and can take a day or more.</li>
+          <li><i class="fa-solid fa-check"></i>If an order is cancelled or not delivered, your money comes back automatically.</li>
+          <li><i class="fa-solid fa-shield-halved" style="color:var(--warn)"></i>Change the password and add your own email and phone as soon as you log in.</li></ul></div>
+      </aside>
+    </div>`;
+  const form = $('#accForm');
+  const qty = () => parseInt(form.elements.quantity.value || '0', 10);
+  const total = () => (st.item && qty() ? Math.round(st.item.price * 100) * qty() / 100 : 0);
+  const drawSum = () => {
+    const s = st.item, q = qty();
+    $('#accQtyHint').textContent = s ? (s.min === s.max ? `Sold ${s.min} at a time` : `From ${s.min} to ${s.max.toLocaleString()} (in stock)`) : '';
+    $('#accSum').innerHTML = `<div class="kv"><div><span>Account</span><strong>${s ? esc(s.name.slice(0, 70)) : '—'}</strong></div><div><span>Delivery</span><strong>${s ? (s.instant ? 'Instant, by email' : 'Sourced, by email') : '—'}</strong></div><div><span>Price each</span><strong class="mono">${s ? fmt2(s.price) : '—'}</strong></div><div><span>Quantity</span><strong class="mono">${q || '—'}</strong></div></div><div class="total-row"><span>Total</span><strong>${fmt2(total())}</strong></div>`;
+    $('#accPay').innerHTML = s && q ? `Continue · ${fmt2(total())}` : 'Continue';
+  };
+  const drawList = () => {
+    $('#accGroups').innerHTML = d.groups.map(g => `<button type="button" role="tab" data-grp="${esc(g.id)}" class="${g.id === st.g.id ? 'active' : ''}">${esc(g.label)}</button>`).join('');
+    const tag = c => (c.match(/\[([^\]]+)\]/g) || []).map(x => x.slice(1, -1)).filter(x => !/instant|sourced/i.test(x)).join(' · ') || 'All';
+    const cats = [...new Set(st.g.items.map(s => tag(s.category)))];
+    if (st.cat !== 'All' && !cats.includes(st.cat)) st.cat = 'All';
+    $('#accCats').innerHTML = cats.length > 1 ? ['All', ...cats].map(c => `<button type="button" class="chip ${c === st.cat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('') : '';
+    const list = st.g.items.filter(s => st.cat === 'All' || tag(s.category) === st.cat);
+    if (st.item && !list.includes(st.item)) st.item = null;
+    $('#accList').innerHTML = list.map(s => `<div class="bst-svc-wrap"><button type="button" class="bst-svc ${st.item?.id === s.id ? 'active' : ''}" data-item="${esc(s.id)}"><span class="vc-ring"></span><span class="bst-main"><strong>${esc(s.name)}</strong><small>${s.instant ? '⚡ Instant' : '🔎 Sourced (slower)'} · ${s.max.toLocaleString()} in stock${s.description ? ` · <span class="promo-link" data-more="${esc(s.id)}">details</span>` : ''}</small></span><span class="bst-price"><b>${fmt2(s.price)}</b><small>each</small></span></button>${st.open === s.id ? `<div class="acc-desc">${esc(s.description)}</div>` : ''}</div>`).join('');
+    drawSum();
+  };
+  $('#accGroups').addEventListener('click', e => { const b = e.target.closest('[data-grp]'); if (!b) return; st.g = d.groups.find(g => g.id === b.dataset.grp); st.cat = 'All'; st.item = null; drawList(); });
+  $('#accCats').addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (!b) return; st.cat = b.dataset.cat; drawList(); });
+  $('#accList').addEventListener('click', e => {
+    const more = e.target.closest('[data-more]');
+    if (more) { e.stopPropagation(); st.open = st.open === more.dataset.more ? null : more.dataset.more; drawList(); return; }
+    const b = e.target.closest('[data-item]'); if (!b) return;
+    st.item = st.g.items.find(s => s.id === b.dataset.item);
+    if (qty() < st.item.min || qty() > st.item.max) form.elements.quantity.value = st.item.min;
+    drawList();
+  });
+  form.elements.quantity.addEventListener('input', drawSum);
+  drawList();
+  form.addEventListener('submit', e => {
+    e.preventDefault(); clearErrors(form);
+    const s = st.item, q = qty(), email = form.elements.email.value.trim();
+    if (!s) { pointTo($('#accList'), 'Choose an account.'); return; }
+    let ok = true;
+    if (!(q >= s.min && q <= s.max)) { fieldError(form, 'quantity', s.min === s.max ? `This one is sold ${s.min} at a time.` : `Enter from ${s.min} to ${s.max}.`); ok = false; }
+    if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) { fieldError(form, 'email', 'Enter the email address the details should go to.'); ok = false; }
+    if (!form.elements.agree.checked) { toast('Please tick the box to agree before you continue.', 'error'); ok = false; }
+    if (!ok) return;
+    checkout({
+      service: 'accounts', title: `${st.g.label} account${q > 1 ? ` × ${q}` : ''}`, amount: total(), fee: 0,
+      fields: [['Account', s.name.slice(0, 90)], ['Quantity', String(q)], ['Price each', fmt2(s.price)], ['Sent to', email]],
+      payload: { serviceId: s.id, quantity: String(q), email, price: total() },
     });
   });
 }

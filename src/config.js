@@ -54,7 +54,9 @@ const config = {
   boost: { markupPercent: num(env.BOOST_MARKUP, 30), minCharge: num(env.BOOST_MIN_CHARGE, 100) },
   // Peyflex: virtual numbers for OTP codes. Key from Peyflex › API.
   peyflex: { key: str(env.PEYFLEX_API_KEY, '') },
-  sizzle: { key: str(env.SIZZLE_API_KEY, '') }, // Sizzle Social: more Social Boost services (alongside Bigisub)
+  sizzle: { key: str(env.SIZZLE_API_KEY, '') }, // Sizzle Social: more Social Boost services (alongside Bigisub) and Buy accounts
+  // Buy accounts: our price per account = Sizzle's cost + markup, at least + minProfit (₦), rounded up to ₦10.
+  accounts: { markupPercent: num(env.ACCOUNTS_MARKUP, 20), minProfit: num(env.ACCOUNTS_MIN_PROFIT, 100) },
   // Virtual numbers from 5SIM (used instead of Peyflex when set). Prices are in dollars: FIVESIM_NGN_RATE naira per $1.
   fivesim: { key: str(env.FIVESIM_API_KEY, ''), ngnRate: num(env.FIVESIM_NGN_RATE, 1600) },
   // Husmodata: only its balance is shown (Admin › Money) for now.
@@ -100,7 +102,7 @@ const config = {
   adminSessionMinutes: Math.max(5, num(env.ADMIN_SESSION_MINUTES, 15)),
   adminIps: str(env.ADMIN_IPS, '').split(',').map(s => s.trim()).filter(Boolean),
   // Editable from Admin › Settings at runtime (these are the defaults)
-  services: { data: true, airtime: true, electricity: true, cable: true, exam: true, recharge: true, betting: true, sms: true, boost: true, otp: true },
+  services: { data: true, airtime: true, electricity: true, cable: true, exam: true, recharge: true, betting: true, sms: true, boost: true, otp: true, accounts: true },
   // Recharge card printing: your profit per card (at least ₦3), which networks are sold, and the provider's cost
   // rates (filled in by Sync from ClubKonnect; null = the built-in rates in src/recharge.js).
   recharge: { profit: Math.max(3, num(env.RECHARGE_PROFIT, 3)), networks: { MTN: true, Glo: true, Airtel: true, '9mobile': true }, rates: null },

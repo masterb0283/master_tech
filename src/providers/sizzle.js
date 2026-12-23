@@ -84,3 +84,27 @@ export async function szBoostStatus(orderId) {
   const remains = d?.remains != null && d.remains !== '' ? Number(d.remains) : null;
   return { status: String(d?.status || '').toLowerCase(), remains: Number.isFinite(remains) ? remains : null, delivered: null };
 }
+
+/* ---------------- Digital accounts (social media, email, VPN, gaming…) ---------------- */
+/** "INSTAGRAM Accounts [ Year ] [ ⚡️ Instant ]" → "Instagram"; "WINDSCRIBE VPN Accounts …" → "Windscribe VPN". */
+export const accountGroup = cat => tidy(String(cat).split(/\baccounts?\b/i)[0]).toLowerCase().replace(/\b\w/g, c => c.toUpperCase()).replace(/\bVpn\b/, 'VPN').replace(/\bOf\b/, 'of') || 'Other';
+/** Account listings (one price per account), in our shape. Ids are "sz<id>". */
+export async function szAccountServices() {
+  const list = await szCall('services', {}, { timeoutMs: 60_000 });
+  if (!Array.isArray(list)) throw new ProviderError('Sizzle sent an unreadable services list.', { definite: false });
+  return list.filter(s => /\baccounts?\b/i.test(s.category) && String(s.type || 'default').toLowerCase() === 'default'
+    && Number(s.rate) > 0 && Number(s.min) >= 1 && Number(s.max) >= Number(s.min))
+    .map(s => ({
+      id: 'sz' + String(s.service), group: accountGroup(s.category), category: tidyCategory(s.category), name: tidy(s.name).slice(0, 140),
+      instant: !/sourced|manual/i.test(s.category + ' ' + s.name),
+      description: String(s.desc || '').replace(/\r/g, '').replace(/[=]{4,}/g, '').replace(/[^\x20-\x7E\n\u00A0-\u024F]/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1500),
+      costKobo: Math.round(Number(s.rate) / 1000 * 100), // the rate is per 1,000 accounts
+      min: Number(s.min), max: Number(s.max),
+    }));
+}
+/** Orders accounts; Sizzle emails them to `email` (instant ones at once, sourced ones by hand later). */
+export async function szAccountOrder({ serviceId, quantity, email }) {
+  const d = await szCall('add', { service: String(serviceId).replace(/^sz/, ''), quantity, destination_email: email });
+  if (d?.order == null) throw new ProviderError('Sizzle accepted the order but sent no order number.', { definite: false });
+  return { orderId: String(d.order) };
+}

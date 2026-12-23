@@ -135,3 +135,64 @@ test('Admin › Money shows the Sizzle balance', async () => {
   assert.ok(m.includes('Sizzle Social') && m.includes('5000'));
   run('SELECT 1');
 });
+
+/* ---------------- Buy accounts ---------------- */
+test('Buy accounts: listings grouped by platform, priced per account (rate is per 1,000), our markup on top', async () => {
+  SERVICES.push(
+    svc(5662, 'INSTAGRAM Account [ 2026 ] [ ⚡️ Instant ]', 'INSTAGRAM Accounts [ Year ] [ ⚡️ Instant ]', 458200, { min: '1', max: '159', desc: '=====\r\nINSTANT DELIVERY!' }),
+    svc(5143, 'CALL OF DUTY Account [ 2019 ] [ 🔎 Sourced ]', 'CALL OF DUTY Accounts [ Year ] [ 🔎 Sourced ]', 945000000, { min: '1', max: '1' }),
+    svc(5285, 'WINDSCRIBE VPN Account [ 2GB ]', 'WINDSCRIBE VPN Accounts [ Year ] [ ⚡️ Instant ]', 120833.285, { min: '10', max: '531' }),
+    svc(5999, 'INSTAGRAM Account Package', 'INSTAGRAM Accounts [ Boosted ]', 900000, { type: 'package' }),
+  );
+  const { _setAccountCache, accountPriceKobo } = await import('../src/accounts.js');
+  _setAccountCache(null);
+  const r = await ada('/accounts');
+  assert.equal(r.status, 200);
+  assert.equal(r.data.email, 'ada@sizzle.test');
+  assert.equal(r.data.groups[0].id, 'Instagram', 'popular platforms first');
+  const items = r.data.groups.flatMap(g => g.items);
+  assert.deepEqual(items.map(i => i.id).sort(), ['sz1300', 'sz5143', 'sz5285', 'sz5662'], 'packages left out');
+  const ig = items.find(i => i.id === 'sz5662');
+  assert.equal(accountPriceKobo(45820), 56000, '₦458.20 + ₦100 minimum profit (more than 20%) → ₦560');
+  assert.equal(ig.price, 560);
+  assert.equal(ig.instant, true);
+  assert.equal(items.find(i => i.id === 'sz5143').instant, false, 'sourced = slower');
+  assert.ok(r.data.groups.some(g => g.id === 'Windscribe VPN'));
+  assert.equal((await ada('/bootstrap')).data.config.accountsReady, true);
+});
+
+test('Buy accounts: the order is emailed to the address the customer chose; bad input is refused before paying', async () => {
+  const buyAcc = body => ada('/purchase', { method: 'POST', body: { service: 'accounts', pin: '2580', serviceId: 'sz5662', quantity: '2', email: 'Me@Example.com', ...body } });
+  assert.equal((await buyAcc({ email: 'not-an-email' })).data.field, 'email');
+  assert.equal((await buyAcc({ quantity: '500' })).data.field, 'quantity');
+  assert.equal((await buyAcc({ serviceId: 'sz999' })).data.field, 'service');
+  assert.equal((await buyAcc({ price: 10 })).status, 409, 'price changed since the customer looked');
+  addReply = () => ({ status: 'success', order: 1042 });
+  const w0 = wallet();
+  const r = await buyAcc({});
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(wallet(), w0 - 112000, '2 × ₦560');
+  const add = calls.filter(c => c.action === 'add').at(-1);
+  assert.deepEqual({ service: add.service, quantity: add.quantity, destination_email: add.destination_email }, { service: '5662', quantity: '2', destination_email: 'me@example.com' });
+  const row = get('SELECT * FROM account_orders WHERE ref = ?', r.data.transaction.ref);
+  assert.equal(row.order_id, '1042'); assert.equal(row.email, 'me@example.com'); assert.equal(row.grp, 'Instagram');
+  assert.equal((await ada('/accounts')).data.orders[0].ref, row.ref);
+});
+
+test('Buy accounts: cancelled → full refund; partly sent → refund for the rest; each once', async () => {
+  const { checkAccountOrders } = await import('../src/accounts.js');
+  const buyAcc = () => ada('/purchase', { method: 'POST', body: { service: 'accounts', pin: '2580', serviceId: 'sz5662', quantity: '2', email: 'me@example.com' } });
+  addReply = () => ({ status: 'success', order: 2001 });
+  const w0 = wallet();
+  await buyAcc();
+  statusReply = f => (f.order === '2001' ? { order: '2001', status: 'Canceled', remains: '2' } : { order: f.order, status: 'Completed', remains: '0' });
+  await checkAccountOrders({ force: true });
+  assert.equal(wallet(), w0, 'cancelled: all back');
+  addReply = () => ({ status: 'success', order: 2002 });
+  await buyAcc();
+  statusReply = f => (f.order === '2002' ? { order: '2002', status: 'Partial', remains: '1' } : { order: f.order, status: 'Completed', remains: '0' });
+  await checkAccountOrders({ force: true });
+  assert.equal(wallet(), w0 - 56000, 'one of two sent: one refunded');
+  await checkAccountOrders({ force: true });
+  assert.equal(wallet(), w0 - 56000, 'once only');
+});

@@ -37,6 +37,7 @@ import { helpIndexPage, helpArticlePage, helpSlugs } from './src/help.js';
 import { legalPage } from './src/legal.js';
 import { boostRoutes } from './src/routes/boost.js';
 import { otpRoutes } from './src/routes/otp.js';
+import { buyAccountRoutes } from './src/routes/accounts.js';
 import { startOtpChecker } from './src/otp.js';
 import { seoPage, seoSlugs, seoLinksHTML } from './src/seoPages.js';
 import { indexNowKey, submitIndexNow } from './src/indexNow.js';
@@ -80,6 +81,7 @@ api.use('/', keyRoutes);       // /developer (reseller API keys)  (auth required
 api.use('/', withdrawRoutes);  // /withdraw (to bank)           (auth required)
 api.use('/', transferRoutes);  // /transfer (send money)       (auth required)
 api.use('/', otpRoutes);       // /otp (virtual numbers)           (auth required)
+api.use('/', buyAccountRoutes);   // /accounts (Buy accounts listings + orders) (auth required)
 api.use('/', boostRoutes);     // /boost (Social Boost services + orders) (auth required)
 api.use('/', supportRoutes);   // /support (help requests)      (auth required)
 api.use('/', smsRoutes);      // /sms (Bulk SMS page data)      (auth required)

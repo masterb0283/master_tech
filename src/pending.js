@@ -16,7 +16,7 @@ import { tgAlert } from './telegram.js';
 
 // Bulk SMS can't be looked up by our reference, so a pending SMS order waits for an admin (Mark delivered / Fail & refund).
 // Bulk SMS, Social Boost and virtual numbers aren't ClubKonnect orders (it would answer "not found" and refund them wrongly).
-const svcList = SERVICES.filter(s => !['sms', 'boost', 'otp'].includes(s)).map(s => `'${s}'`).join(',');
+const svcList = SERVICES.filter(s => !['sms', 'boost', 'otp', 'accounts'].includes(s)).map(s => `'${s}'`).join(',');
 
 export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_400_000 } = {}) {
   if (typeof provider.checkOrder !== 'function') return { checked: 0, completed: 0, refunded: 0 };

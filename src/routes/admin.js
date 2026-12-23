@@ -692,7 +692,7 @@ router.post('/transactions/:id/refund', (req, res) => {
     if (t.direction !== 'debit' || !['success', 'pending'].includes(t.status) || !SERVICES.includes(t.service)) throw new HttpError(400, 'Only successful or pending purchases can be refunded.');
     // Social Boost / virtual numbers may already have had part (or all) refunded automatically: only the rest goes back,
     // and the order is marked fully refunded so the automatic checker never refunds it again.
-    const partTable = { boost: 'boost_orders', otp: 'otp_orders' }[t.service];
+    const partTable = { boost: 'boost_orders', otp: 'otp_orders', accounts: 'account_orders' }[t.service];
     const already = partTable ? (get(`SELECT refunded_kobo FROM ${partTable} WHERE ref = ?`, t.ref)?.refunded_kobo || 0) : 0;
     const amount = t.total_kobo - already;
     if (amount <= 0) throw new HttpError(409, 'This order was already refunded in full automatically.');

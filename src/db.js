@@ -573,6 +573,11 @@ db.exec(`CREATE TABLE IF NOT EXISTS boost_orders (ref TEXT PRIMARY KEY, user_id 
   refunded_kobo INTEGER NOT NULL DEFAULT 0, checked_at TEXT, created_at TEXT NOT NULL)`);
 db.exec(`CREATE INDEX IF NOT EXISTS idx_boost_user ON boost_orders(user_id, created_at DESC)`);
 addColumn('boost_orders', 'supplier', "TEXT NOT NULL DEFAULT 'bigisub'"); // bigisub | sizzle | demo
+// Buy accounts orders (Sizzle): the email the details go to, and refunds for anything not delivered.
+db.exec(`CREATE TABLE IF NOT EXISTS account_orders (ref TEXT PRIMARY KEY, user_id TEXT NOT NULL, service_id TEXT NOT NULL, service_name TEXT NOT NULL,
+  grp TEXT, quantity INTEGER NOT NULL, email TEXT NOT NULL, instant INTEGER NOT NULL DEFAULT 1, order_id TEXT, status TEXT NOT NULL DEFAULT 'pending',
+  refunded_kobo INTEGER NOT NULL DEFAULT 0, checked_at TEXT, created_at TEXT NOT NULL)`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_account_orders_user ON account_orders(user_id, created_at DESC)`);
 // Virtual numbers (Peyflex). status: waiting → received | cancelled | expired | failed.
 db.exec(`CREATE TABLE IF NOT EXISTS otp_orders (ref TEXT PRIMARY KEY, user_id TEXT NOT NULL, service_id INTEGER NOT NULL, service_name TEXT NOT NULL,
   country_id INTEGER NOT NULL, country_name TEXT NOT NULL, flag TEXT, px_ref TEXT, number TEXT, code TEXT, sms TEXT, status TEXT NOT NULL DEFAULT 'waiting',

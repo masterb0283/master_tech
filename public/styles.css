@@ -1672,3 +1672,4 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .inst-card .btn-primary{ background:#fff; color:var(--brand); border-color:#fff; white-space:nowrap; }
 .inst-x{ width:30px; height:30px; border-radius:50%; border:0; background:rgba(255,255,255,.16); color:#fff; cursor:pointer; }
 @media (max-width:480px){ .inst-card{ flex-wrap:wrap; } .inst-main{ flex:1 1 calc(100% - 64px); } .inst-acts{ flex:1 1 100%; justify-content:flex-end; } .inst-card .btn-primary{ flex:1; justify-content:center; } }
+.acc-desc{ white-space:pre-line; font-size:.8rem; line-height:1.45; color:var(--muted); background:var(--surface-2, #F6F5FB); border-radius:12px; padding:.7rem .85rem; margin:-.2rem 0 .5rem; max-height:260px; overflow:auto; }
