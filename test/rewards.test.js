@@ -139,3 +139,23 @@ test('admins control rates and agents; bad values are refused', async () => {
   assert.equal((await agent('/agent/upgrade', { method: 'POST', body: { pin: '2580' } })).data.code, 'SERVICE_OFF');
   void agentUser;
 });
+
+test('cashback and commission never take more than the order earned (deals, thin margins)', async () => {
+  const { run, get } = await import('../src/db.js');
+  // Earlier tests turn rewards off and make Bola an agent: start from the normal settings.
+  Object.assign(config.rewards, { enabled: true, referralCommission: 0.005 }); config.rewards.cashback.data = 0.01;
+  run("UPDATE users SET tier = 'customer' WHERE id = ?", bolaUser.id);
+  await bola('/wallet/fund', { method: 'POST', body: { amount: '20000' } });
+  const before = { ada: (await me(ada)).rewards, bola: (await me(bola)).rewards };
+  const keep = get('SELECT cost_kobo FROM plans WHERE id = ?', plan.id).cost_kobo;
+  run('UPDATE plans SET cost_kobo = ? WHERE id = ?', plan.price * 100 - 3000, plan.id); // only ₦30 profit on ₦5,600
+  try {
+    assert.equal((await buyData(bola)).status, 200);
+    const gotB = (await me(bola)).rewards - before.bola, gotA = (await me(ada)).rewards - before.ada;
+    assert.equal(gotB, 29, 'cashback cut from ₦56 to the ₦29 profit left after keeping ₦1');
+    assert.equal(gotA, 0, 'nothing left for commission');
+    run('UPDATE plans SET cost_kobo = ? WHERE id = ?', plan.price * 100 - 50, plan.id); // under ₦1 profit
+    assert.equal((await buyData(bola)).status, 200);
+    assert.equal((await me(bola)).rewards - before.bola, 29, 'no cashback at all');
+  } finally { run('UPDATE plans SET cost_kobo = ? WHERE id = ?', keep, plan.id); }
+});

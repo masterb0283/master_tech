@@ -51,15 +51,19 @@ export function awardForPurchase(txnId) {
     maybeUnlockGift(buyer.referred_by); // and possibly the referrer's welcome gift
   }
   if (!r.enabled) return;
+  // Cashback + commission are paid out of the order's profit: together they never take more than it earned
+  // (price − supplier cost, keeping ₦1), so deals and thin-margin plans can never make a loss.
+  let room = t.cost_kobo != null ? Math.max(0, t.total_kobo - t.cost_kobo - 100) : Infinity;
   if (!isAgent(buyer) && t.service !== 'sms') { // Bulk SMS margins are too small for cashback
-    addReward(buyer.id, 'cashback', Math.floor(t.total_kobo * (r.cashback[t.service] || 0)), t.id, `${Math.round((r.cashback[t.service] || 0) * 1000) / 10}% on ${t.title}`);
+    const k = Math.min(room, Math.floor(t.total_kobo * (r.cashback[t.service] || 0)));
+    if (addReward(buyer.id, 'cashback', k, t.id, `${Math.round((r.cashback[t.service] || 0) * 1000) / 10}% on ${t.title}`)) room -= k;
   }
   // Recharge cards earn a fixed small profit per card, so they pay no referral commission.
   if (buyer.referred_by && r.referralCommission > 0 && !['recharge', 'betting', 'sms'].includes(t.service)) {
     const ref = getUser(buyer.referred_by);
     if (ref && ref.status === 'active' && ref.email_verified_at) {
       const first = buyer.name.split(' ')[0];
-      addReward(ref.id, 'commission', Math.floor(t.total_kobo * r.referralCommission), t.id, `From ${first}'s purchase`);
+      addReward(ref.id, 'commission', Math.min(room, Math.floor(t.total_kobo * r.referralCommission)), t.id, `From ${first}'s purchase`);
     }
   }
 }
