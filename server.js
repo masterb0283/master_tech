@@ -115,7 +115,7 @@ function renderPage() {
   pageKey = key;
   const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
   const url = config.publicUrl, title = `${config.brand} — Cheap Data, Airtime, Electricity & Cable TV in Nigeria`;
-  const desc = 'Buy cheap data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity and DStv/GOtv bills, get exam PINs and fund betting in seconds. Instant delivery, automatic refunds.';
+  const desc = 'Buy cheap data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity and cable TV bills, get exam PINs, fund betting, send bulk SMS, boost your social media and get virtual numbers, all from one wallet. Instant delivery, automatic refunds.';
   const sup = config.support;
   // Social pages set in Admin: Google links them to the business ("sameAs") in its search panel.
   const sameAs = ['twitter', 'tiktok', 'instagram', 'facebook', 'waChannel'].map(k => sup[k]).filter(v => /^https:\/\/\S+$/.test(v || ''))

@@ -903,13 +903,26 @@ function pageHome() {
   ];
   const mq = brands.map(([t, c]) => `<span class="mq-item"><span class="mq-dot" style="background:${c}"></span>${esc(t)}</span>`).join('');
   const wa = `https://wa.me/${encodeURIComponent(CFG.support.whatsapp)}`;
+  const svcOn = k => shownServices().includes(k);
+  // The extra services, each shown only when it is switched on (and its supplier is set up).
+  const more = [
+    svcOn('sms') && ['sms', 'fa-comment-sms', 'Bulk SMS with your own name', 'Send one message to hundreds of customers, church members or parents, with your business name as the sender. See a live phone preview and a delivery report for every number.', 'Send SMS'],
+    svcOn('boost') && ['boost', 'fa-heart', 'Social Boost', 'Followers, likes and views for Instagram, TikTok, YouTube, Facebook and X. Paste your link, pick a package and watch it grow.', 'Grow my page'],
+    svcOn('otp') && ['otp', 'fa-sim-card', 'Virtual numbers', 'Get a number for WhatsApp, Telegram and other verification codes in minutes. No code? You’re refunded automatically.', 'Get a number'],
+    svcOn('accounts') && ['accounts', 'fa-user-plus', 'Buy social media accounts', 'Ready-made Instagram, Facebook, TikTok, X and more, delivered to your screen right after payment.', 'Browse accounts'],
+    svcOn('betting') && ['betting', 'fa-futbol', 'Fund your betting wallet', 'Top up Bet9ja, SportyBet, 1xBet and more instantly. We confirm the customer ID before you pay.', 'Fund betting'],
+    svcOn('recharge') && ['recharge', 'fa-print', 'Print recharge cards', 'Generate MTN, Airtel, Glo and 9mobile recharge PINs in bulk and print them to resell in your shop.', 'Print cards'],
+  ].filter(Boolean);
+  const listAnd = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a.at(-1) : a.join('');
+  // Three cards to a row on wide screens: the referral card fills the last gap when there is one, otherwise spans the row.
+  const smallCards = more.length + 1 + (CFG.rewards?.enabled ? 1 : 0);
 
   $('#siteMain').innerHTML = `
   <section class="hero2"><div class="container hero2-grid">
     <div class="hero2-copy fade-in">
-      <div class="eyebrow-glass"><span>ACTIVE</span> Data, airtime, power, TV & exam PINs</div>
+      <div class="eyebrow-glass"><span>ACTIVE</span> Data, airtime, bills, bulk SMS & more</div>
       <h1>Cheap data. Instant bills. <span class="grad-text">Zero stress.</span></h1>
-      <p class="lead">${lowestGB ? `Data from <strong>${fmt(lowestGB)}/GB</strong>, ` : ''}${disc ? `${disc}% off every airtime top-up, ` : ''}and electricity, cable TV and exam PINs, all from one PIN-protected wallet. Try it right here. Nothing to download.</p>
+      <p class="lead">${lowestGB ? `Data from <strong>${fmt(lowestGB)}/GB</strong>, ` : ''}${disc ? `${disc}% off every airtime top-up, ` : ''}electricity, cable TV and exam PINs${more.length ? ', plus ' + listAnd(more.slice(0, 3).map(m => m[2].replace(/ with your own name$/, '').toLowerCase().replace('sms', 'SMS'))) : ''}, all from one PIN-protected wallet. Try it right here. Nothing to download.</p>
       <div class="hero-ctas">
         <button class="btn btn-accent btn-lg" data-go="${me ? 'app' : 'signup'}">${me ? 'Open dashboard' : 'Create free account'} <i class="fa-solid fa-arrow-right"></i></button>
         <button class="btn btn-glass btn-lg" data-scroll="pricing"><i class="fa-solid fa-tags"></i> See all prices</button>
@@ -953,7 +966,7 @@ function pageHome() {
   </div></section>
 
   <section class="section" id="services"><div class="container">
-    <div class="sec-head reveal"><div class="kicker">Services</div><h2>One wallet. Every recharge.</h2><p>Stop juggling USSD codes, bank apps and kiosks. Everything you top up lives here.</p></div>
+    <div class="sec-head reveal"><div class="kicker">Services</div><h2>One wallet. Every service.</h2><p>Stop juggling USSD codes, bank apps and kiosks. Data, bills, bulk SMS, social media growth and more live here.</p></div>
     <div class="bento">
       <button class="bx bx-lg reveal" data-go="app/data" style="--c:${SVC.data.color}">
         <span class="bx-ic"><i class="fa-solid fa-wifi"></i></span>
@@ -993,7 +1006,25 @@ function pageHome() {
         <p>Got airtime you don’t need? Send it to us and get paid into your wallet or your bank account.</p>
         <span class="go">Sell airtime <i class="fa-solid fa-arrow-right"></i></span>
       </button>` : ''}
-      <button class="bx bx-wide reveal" data-go="app/referrals" style="--c:#FF6A3D">
+      ${more.map(([k, ic, h, p, go]) => `<button class="bx reveal" data-go="${SVC[k].route}" style="--c:${SVC[k].color}">
+        <span class="bx-ic"><i class="fa-solid ${ic}"></i></span>
+        <h3>${esc(h)}</h3>
+        <p>${esc(p)}</p>
+        <span class="go">${esc(go)} <i class="fa-solid fa-arrow-right"></i></span>
+      </button>`).join('')}
+      <button class="bx reveal" data-go="app/bulk" style="--c:#7C3AED">
+        <span class="bx-ic"><i class="fa-solid fa-layer-group"></i></span>
+        <h3>Bulk buy and auto top-ups</h3>
+        <p>Send data or airtime to many numbers at once, save them as groups, and set automatic renewals so nobody runs out.</p>
+        <span class="go">Buy in bulk <i class="fa-solid fa-arrow-right"></i></span>
+      </button>
+      ${CFG.rewards?.enabled ? `<button class="bx reveal" data-go="app/earn" style="--c:#F59E0B">
+        <span class="bx-ic"><i class="fa-solid fa-coins"></i></span>
+        <h3>Daily points, cashback${CFG.rewards.agent?.enabled ? ' and agent prices' : ''}</h3>
+        <p>Check in daily for points, earn cashback on purchases${CFG.rewards.agent?.enabled ? ', or upgrade to agent to buy cheaper and resell for profit' : ''}.</p>
+        <span class="go">Start earning <i class="fa-solid fa-arrow-right"></i></span>
+      </button>` : ''}
+      <button class="bx ${smallCards % 3 === 2 ? '' : 'bx-wide'} reveal" data-go="app/referrals" style="--c:#FF6A3D">
         <span class="bx-ic"><i class="fa-solid fa-gift"></i></span>
         <h3>Refer friends, earn ${fmt(CFG.fees.referralBonus)} each</h3>
         <p>Share your link. When a friend joins with your code, the bonus lands in your wallet. There’s no limit.</p>
@@ -1060,7 +1091,7 @@ function pageHome() {
       <div class="persona reveal"><span class="ps-ic" style="--c:#5B3BF0"><i class="fa-solid fa-user"></i></span><h4>Everyday users</h4><p>Cheaper data and airtime than buying from your network directly, on your schedule.</p></div>
       <div class="persona reveal"><span class="ps-ic" style="--c:#059669"><i class="fa-solid fa-graduation-cap"></i></span><h4>Students</h4><p>Exam PINs, result checkers and data bundles that last the whole month.</p></div>
       <div class="persona reveal"><span class="ps-ic" style="--c:#D97706"><i class="fa-solid fa-house-chimney"></i></span><h4>Families</h4><p>Keep the lights on and the decoder running for everyone at home.</p></div>
-      <div class="persona reveal"><span class="ps-ic" style="--c:#DB2777"><i class="fa-solid fa-store"></i></span><h4>Small businesses</h4><p>Buy for customers, save their numbers, and export statements for your records.</p></div>
+      <div class="persona reveal"><span class="ps-ic" style="--c:#DB2777"><i class="fa-solid fa-store"></i></span><h4>Small businesses</h4><p>Resell data and airtime as an agent, send bulk SMS to your customers, grow your social pages and export statements for your records.</p></div>
     </div>
   </div></section>
 
