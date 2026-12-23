@@ -12,6 +12,7 @@ import { toNaira } from './util.js';
 import { bigisubReady, bigisubBalance } from './providers/bigisub.js';
 import { peyflexReady, peyflexBalance } from './providers/peyflex.js';
 import { fiveSimReady, fiveSimBalance } from './providers/fivesim.js';
+import { sizzleReady, sizzleBalance } from './providers/sizzle.js';
 import { husmodataReady, husmodataOn, husmodataBalance } from './providers/husmodata.js';
 import { smsVia, smsBalance } from './sms.js';
 
@@ -19,6 +20,7 @@ import { smsVia, smsBalance } from './sms.js';
 async function otherSuppliers() {
   const list = [
     bigisubReady() && ['Bigisub', 'Social Boost' + (smsVia() === 'bigisub' ? ' · Bulk SMS' : ''), bigisubBalance],
+    sizzleReady() && ['Sizzle Social', 'Social Boost', sizzleBalance],
     fiveSimReady() && ['5SIM', 'Virtual numbers (₦ at your FIVESIM_NGN_RATE)', fiveSimBalance],
     peyflexReady() && ['Peyflex', fiveSimReady() ? 'Virtual numbers (backup)' : 'Virtual numbers', peyflexBalance],
     smsVia() === 'bulksmsnigeria' && ['BulkSMSNigeria', 'Bulk SMS', smsBalance],

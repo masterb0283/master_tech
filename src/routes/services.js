@@ -22,6 +22,7 @@ import { planBoost } from '../boost.js';
 import { planOtp } from '../otp.js';
 import { pxOtpPurchase } from '../providers/peyflex.js';
 import { fsBuy } from '../providers/fivesim.js';
+import { szBoostOrder } from '../providers/sizzle.js';
 import { bgBoostOrder, bigisubReady } from '../providers/bigisub.js';
 import { verifyPasskeyApproval } from './passkeys.js';
 
@@ -215,14 +216,15 @@ const builders = {
       again: `app/boost?platform=${encodeURIComponent(p.svc.platform)}`,
       costKobo: p.costKobo,
       fulfil: async ref => {
-        run(`INSERT INTO boost_orders (ref, user_id, service_id, service_name, platform, link, quantity, created_at) VALUES (?,?,?,?,?,?,?,?)`,
-          ref, user.id, p.svc.id, p.svc.name, p.svc.platform, p.link, p.quantity, now());
-        if (!bigisubReady()) { // demo / mock setup
+        run(`INSERT INTO boost_orders (ref, user_id, service_id, service_name, platform, link, quantity, created_at, supplier) VALUES (?,?,?,?,?,?,?,?,?)`,
+          ref, user.id, p.svc.id, p.svc.name, p.svc.platform, p.link, p.quantity, now(), p.svc.supplier || 'bigisub');
+        if (p.svc.supplier === 'demo') { // demo / mock setup
           if (/fail/i.test(p.link)) throw new ProviderError('Simulated: boost rejected.', { definite: true });
           run(`UPDATE boost_orders SET order_id = ?, status = 'processing' WHERE ref = ?`, 'DEMO-' + ref, ref);
           return { providerRef: 'DEMO-' + ref, cost: p.costKobo / 100 };
         }
-        const r = await bgBoostOrder({ serviceId: p.svc.id, link: p.link, quantity: p.quantity });
+        const r = p.svc.supplier === 'sizzle' ? await szBoostOrder({ serviceId: p.svc.id, link: p.link, quantity: p.quantity })
+          : await bgBoostOrder({ serviceId: Number(p.svc.id), link: p.link, quantity: p.quantity });
         run('UPDATE boost_orders SET order_id = ?, status = ? WHERE ref = ?', r.orderId, r.status || 'pending', ref);
         return { providerRef: r.orderId, cost: r.cost, fields: [['Delivery', 'Starts within minutes; big orders can take a few days']] };
       },

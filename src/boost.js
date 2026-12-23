@@ -10,9 +10,14 @@ import { reverseForTxn } from './rewards.js';
 import { notify } from './notify.js';
 import { tgAlert } from './telegram.js';
 import { bigisubReady, bgBoostServices, bgBoostStatus } from './providers/bigisub.js';
+import { sizzleReady, szBoostServices, szBoostStatus } from './providers/sizzle.js';
 
-const isMock = () => !bigisubReady() && config.provider === 'mock';
-export const boostReady = () => bigisubReady() || isMock();
+// Services come from Bigisub and Sizzle Social (each service is ordered from the supplier that lists it).
+const anySupplier = () => bigisubReady() || sizzleReady();
+const isMock = () => !anySupplier() && config.provider === 'mock';
+export const boostReady = () => anySupplier() || isMock();
+const STATUS = { bigisub: bgBoostStatus, sizzle: szBoostStatus };
+const SUPPLIER_NAME = { bigisub: 'Bigisub', sizzle: 'Sizzle', demo: 'Demo' };
 
 /* ---------------- Catalogue (cached for an hour) ---------------- */
 const PLATFORMS = {
@@ -53,8 +58,8 @@ function usable(s) {
   const per1000 = Number(s.price_display?.amount ?? (Number(s.price) * 1000));
   return Number.isFinite(per1000) && per1000 > 0 && Number(s.min_quantity) > 0 && Number(s.max_quantity) >= Number(s.min_quantity);
 }
-const clean = s => ({
-  id: Number(s.id), name: String(s.name || '').replace(/[^\x20-\x7E\u00C0-\u024F|]/g, '').replace(/\s{2,}/g, ' ').trim().slice(0, 140),
+const clean = (s, supplier = 'bigisub') => ({
+  id: String(s.id), supplier, name: String(s.name || '').replace(/[^\x20-\x7E\u00C0-\u024F|]/g, '').replace(/\s{2,}/g, ' ').trim().slice(0, 140),
   platform: String(s.platform || 'other').toLowerCase(), category: String(s.category || 'Other').replace(/[^\x20-\x7E]/g, '').trim().slice(0, 60),
   description: String(s.description || '').slice(0, 300),
   costPer1000Kobo: Math.round(Number(s.price_display?.amount ?? (Number(s.price) * 1000)) * 100),
@@ -62,21 +67,26 @@ const clean = s => ({
 });
 export async function boostCatalog({ force = false } = {}) {
   if (!force && cache.list.length && Date.now() - cache.at < HOUR) return cache.list;
-  if (isMock()) { cache = { at: Date.now(), list: DEMO.filter(usable).map(clean) }; return cache.list; }
-  if (!bigisubReady()) return [];
+  if (isMock()) { cache = { at: Date.now(), list: DEMO.filter(usable).map(s => clean(s, 'demo')) }; return cache.list; }
+  if (!anySupplier()) return [];
   loading ||= (async () => {
     try {
-      const list = (await bgBoostServices()).filter(usable).map(clean);
-      if (list.length) cache = { at: Date.now(), list };
-    } catch (err) {
-      console.error('[boost] catalogue:', err.message);
+      // Both lists at once; one supplier being down doesn't hide the other's services.
+      const [bg, sz] = await Promise.all([
+        bigisubReady() ? bgBoostServices().then(l => l.filter(usable).map(s => clean(s, 'bigisub'))).catch(err => { console.error('[boost] Bigisub catalogue:', err.message); return null; }) : [],
+        sizzleReady() ? szBoostServices().catch(err => { console.error('[boost] Sizzle catalogue:', err.message); return null; }) : [],
+      ]);
+      const list = [...(bg || []), ...(sz || [])];
+      if (list.length && bg !== null && sz !== null) cache = { at: Date.now(), list };
+      else if (list.length) cache = { at: Date.now() - HOUR + 5 * 60_000, list: [...list, ...cache.list.filter(s => (bg === null && s.supplier === 'bigisub') || (sz === null && s.supplier === 'sizzle'))] }; // try the failed one again in 5 min
       if (!cache.list.length) throw new HttpError(503, 'Social Boost is not available right now. Please try again shortly.', { code: 'SERVICE_OFF' });
     } finally { loading = null; }
     return cache.list;
   })();
   return loading;
 }
-export const _setBoostCache = list => { cache = { at: list ? Date.now() : 0, list: list ? list.filter(usable).map(clean) : [] }; }; // tests
+export const _setBoostCache = list => { cache = { at: list ? Date.now() : 0, list: list ? list.filter(usable).map(s => clean(s)) : [] }; }; // tests
+export const _setBoostList = list => { cache = { at: Date.now(), list }; }; // tests: services already in our shape
 
 /** What the customer pays for `quantity` of a service (and what it costs us). */
 // The app works out the same total from per1000 and minCharge, so what the customer sees is what they pay.
@@ -90,7 +100,8 @@ export function boostPrice(svc, quantity) {
 const per1000Price = svc => per1000Kobo(svc) / 100;
 export const BIGISUB_MIN_ORDER_KOBO = 2500; // "Minimum order value is N25" (Bigisub's own cost, not our price)
 /** The smallest quantity Bigisub accepts for this service: its own minimum, raised so the order is worth at least ₦25. */
-export const boostMinQty = svc => Math.min(svc.max, Math.max(svc.min, svc.costPer1000Kobo > 0 ? Math.ceil(BIGISUB_MIN_ORDER_KOBO * 1000 / svc.costPer1000Kobo) : svc.min));
+export const boostMinQty = svc => (svc.supplier && svc.supplier !== 'bigisub' ? svc.min
+  : Math.min(svc.max, Math.max(svc.min, svc.costPer1000Kobo > 0 ? Math.ceil(BIGISUB_MIN_ORDER_KOBO * 1000 / svc.costPer1000Kobo) : svc.min)));
 
 /** Platforms with their services, for the Social Boost page. */
 export async function publicBoost() {
@@ -110,7 +121,7 @@ export async function publicBoost() {
 /** Checks a boost order and works out the price. */
 export async function planBoost(b) {
   if (!boostReady()) throw new HttpError(503, 'Social Boost is not available right now.', { code: 'SERVICE_OFF' });
-  const svc = (await boostCatalog()).find(s => s.id === Number(b.serviceId));
+  const svc = (await boostCatalog()).find(s => s.id === String(b.serviceId ?? ''));
   if (!svc) throw bad('That boost is no longer available. Please pick another.', 'service');
   const quantity = parseInt(b.quantity, 10);
   const minQty = boostMinQty(svc);
@@ -148,13 +159,15 @@ function refundBoost(row, share, why) {
 
 /** Checks orders still running (each at most every 15 minutes, for up to 60 days). */
 export async function checkBoostOrders({ limit = 40, force = false } = {}) {
-  if (!bigisubReady()) return 0;
+  if (!anySupplier()) return 0;
   const since = new Date(Date.now() - 60 * 86_400_000).toISOString(), stale = new Date(Date.now() - (force ? 0 : 15 * 60_000)).toISOString();
   const rows = all(`SELECT * FROM boost_orders WHERE order_id IS NOT NULL AND status NOT IN (${FINAL.map(() => '?').join(',')}) AND created_at >= ? AND COALESCE(checked_at, '') <= ? ORDER BY checked_at LIMIT ?`, ...FINAL, since, stale, limit);
   let n = 0;
   for (const row of rows) {
     let s;
-    try { s = await bgBoostStatus(row.order_id); } catch (err) { console.error('[boost] status', row.ref, err.message); run('UPDATE boost_orders SET checked_at = ? WHERE ref = ?', now(), row.ref); continue; }
+    const status_ = STATUS[row.supplier];
+    if (!status_) { run('UPDATE boost_orders SET checked_at = ? WHERE ref = ?', now(), row.ref); continue; }
+    try { s = await status_(row.order_id); } catch (err) { console.error('[boost] status', row.ref, err.message); run('UPDATE boost_orders SET checked_at = ? WHERE ref = ?', now(), row.ref); continue; }
     const status = s.status === 'canceled' ? 'cancelled' : (s.status || row.status);
     run('UPDATE boost_orders SET status = ?, checked_at = ? WHERE ref = ?', status, now(), row.ref);
     n++;
@@ -162,7 +175,7 @@ export async function checkBoostOrders({ limit = 40, force = false } = {}) {
     else if (status === 'partial') {
       const remains = s.remains ?? (s.delivered != null ? row.quantity - s.delivered : null);
       if (remains != null && remains > 0) refundBoost(row, remains / row.quantity, `Only part delivered (${(row.quantity - remains).toLocaleString()} of ${row.quantity.toLocaleString()})`);
-      else tgAlert('failedOrders', `⚠️ Boost partly delivered: ${row.service_name.slice(0, 60)}`, [`Ref ${row.ref} · Bigisub order ${row.order_id}`, 'Bigisub didn’t say how much was delivered. Check it and refund the customer the undelivered part.'], 'admin/transactions');
+      else tgAlert('failedOrders', `⚠️ Boost partly delivered: ${row.service_name.slice(0, 60)}`, [`Ref ${row.ref} · ${SUPPLIER_NAME[row.supplier] || row.supplier} order ${row.order_id}`, `${SUPPLIER_NAME[row.supplier] || 'The supplier'} didn’t say how much was delivered. Check it and refund the customer the undelivered part.`], 'admin/transactions');
     }
   }
   return n;

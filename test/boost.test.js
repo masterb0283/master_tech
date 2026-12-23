@@ -11,7 +11,7 @@ Object.assign(process.env, {
   DB_FILE: path.join(tmp, 'b.db'), DEMO_MODE: 'true', ADMIN_EMAIL: 'owner@boost.test', BACKUP_KEEP: '0', PUBLIC_URL: 'https://shop.example.test',
   REQUIRE_EMAIL_VERIFICATION: 'false', MAIL_PROVIDER: 'console', BREVO_API_KEY: '', RESEND_API_KEY: '', TELEGRAM_BOT_TOKEN: '',
   WELCOME_BONUS: '0', REFERRAL_BONUS: '0', GEMINI_API_KEY: '', GROQ_API_KEY: '', ANTHROPIC_API_KEY: '',
-  BIGISUB_API_KEY: 'test-bigisub-key', BULKSMS_API_TOKEN: '', SMS_PROVIDER: '', BOOST_MARKUP: '30', BOOST_MIN_CHARGE: '100',
+  BIGISUB_API_KEY: 'test-bigisub-key', SIZZLE_API_KEY: '', BULKSMS_API_TOKEN: '', SMS_PROVIDER: '', BOOST_MARKUP: '30', BOOST_MIN_CHARGE: '100',
 });
 const realLog = console.log, realErr = console.error;
 console.log = (...a) => { if (!String(a[0]).includes('[mail]')) realLog(...a); };
@@ -77,7 +77,7 @@ test('the Social Boost list: only link + quantity services, our price on top, ev
   assert.equal(r.data.ready, true);
   assert.equal(r.data.minCharge, 100);
   const ids = r.data.platforms.flatMap(p => p.services.map(s => s.id));
-  assert.deepEqual(ids.sort((a, b) => a - b), [500, 11814], 'custom-comment and inactive services are left out');
+  assert.deepEqual(ids.sort(), ['11814', '500'], 'custom-comment and inactive services are left out');
   assert.equal(r.data.platforms[0].id, 'instagram');
   const likes = r.data.platforms[0].services[0];
   assert.equal(likes.per1000, 643.5, '₦495 + 30%');

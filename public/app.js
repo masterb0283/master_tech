@@ -3486,12 +3486,12 @@ async function pageBoost(params, isStale) {
     $('#catRow').innerHTML = cats.length > 1 ? ['All', ...cats].map(c => `<button type="button" class="chip ${c === st.cat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c.replace(new RegExp('^' + st.p.label.split(' ')[0] + '\\s*', 'i'), '') || c)}</button>`).join('') : '';
     const list = st.p.services.filter(s => st.cat === 'All' || s.category === st.cat);
     if (st.svc && !list.includes(st.svc)) st.svc = null;
-    $('#svcList').innerHTML = list.map(s => `<button type="button" class="bst-svc ${st.svc?.id === s.id ? 'active' : ''}" data-svc="${s.id}"><span class="vc-ring"></span><span class="bst-main"><strong>${esc(s.name)}</strong><small>${esc(s.category)} · min ${s.min.toLocaleString()}${s.refill ? ' · refill' : ''}</small></span><span class="bst-price"><b>${fmt2(s.per1000)}</b><small>per 1,000</small></span></button>`).join('');
+    $('#svcList').innerHTML = list.map(s => `<button type="button" class="bst-svc ${st.svc?.id === s.id ? 'active' : ''}" data-svc="${esc(String(s.id))}"><span class="vc-ring"></span><span class="bst-main"><strong>${esc(s.name)}</strong><small>${esc(s.category)} · min ${s.min.toLocaleString()}${s.refill ? ' · refill' : ''}</small></span><span class="bst-price"><b>${fmt2(s.per1000)}</b><small>per 1,000</small></span></button>`).join('');
     drawSum();
   };
   $('#pfRow').addEventListener('click', e => { const b = e.target.closest('[data-pf]'); if (!b) return; st.p = d.platforms.find(p => p.id === b.dataset.pf); st.cat = 'All'; st.svc = null; drawList(); });
   $('#catRow').addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (!b) return; st.cat = b.dataset.cat; drawList(); });
-  $('#svcList').addEventListener('click', e => { const b = e.target.closest('[data-svc]'); if (!b) return; st.svc = st.p.services.find(s => s.id === +b.dataset.svc); if (!qty()) form.elements.quantity.value = st.svc.min; drawList(); form.elements.link.focus({ preventScroll: true }); });
+  $('#svcList').addEventListener('click', e => { const b = e.target.closest('[data-svc]'); if (!b) return; st.svc = st.p.services.find(s => String(s.id) === b.dataset.svc); if (!qty()) form.elements.quantity.value = st.svc.min; drawList(); form.elements.link.focus({ preventScroll: true }); });
   $('#qtyChips').addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (!b) return; form.elements.quantity.value = b.dataset.q; drawSum(); });
   form.elements.quantity.addEventListener('input', drawSum);
   drawList();

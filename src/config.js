@@ -54,6 +54,7 @@ const config = {
   boost: { markupPercent: num(env.BOOST_MARKUP, 30), minCharge: num(env.BOOST_MIN_CHARGE, 100) },
   // Peyflex: virtual numbers for OTP codes. Key from Peyflex › API.
   peyflex: { key: str(env.PEYFLEX_API_KEY, '') },
+  sizzle: { key: str(env.SIZZLE_API_KEY, '') }, // Sizzle Social: more Social Boost services (alongside Bigisub)
   // Virtual numbers from 5SIM (used instead of Peyflex when set). Prices are in dollars: FIVESIM_NGN_RATE naira per $1.
   fivesim: { key: str(env.FIVESIM_API_KEY, ''), ngnRate: num(env.FIVESIM_NGN_RATE, 1600) },
   // Husmodata: only its balance is shown (Admin › Money) for now.
