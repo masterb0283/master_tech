@@ -164,6 +164,7 @@ const config = {
     receipts: bool(env.EMAIL_RECEIPTS, true),     // email customers a receipt after purchases and top-ups
     priceGuard: str(env.PRICE_GUARD, 'raise'),     // daily price check vs ClubKonnect: raise | alert | off
     priceMinProfit: num(env.PRICE_MIN_PROFIT, 10), // ₦ every data plan / exam PIN must earn at least
+    dataMarkup: env.DATA_MARKUP != null && env.DATA_MARKUP !== '' && Number(env.DATA_MARKUP) >= 0 && Number(env.DATA_MARKUP) <= 100 ? Number(env.DATA_MARKUP) : null, // % on data plans; empty = the markup of the last admin sync
     emailBackup: bool(env.EMAIL_BACKUP, true),     // email the owner an encrypted database backup every night
     winback: bool(env.WINBACK_EMAILS, true),        // remind customers who haven't bought anything for a while
     winbackDays: num(env.WINBACK_DAYS, 3),          // ...after this many days

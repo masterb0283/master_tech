@@ -51,8 +51,8 @@ export const lastPairgateSync = () => { try { return JSON.parse(get(`SELECT valu
 /** Pairgate sells this network's data right now (switched on, has a key, network chosen). */
 export const pairgateSells = network => config.pairgate.enabled && pairgateReady() && config.pairgate.networks.includes(network);
 
-/** Your markup (the one used for ClubKonnect) and the minimum profit per order. */
-export const pricing = () => ({ markupPercent: lastSync()?.markupPercent ?? 5, minProfit: Number(config.alerts.priceMinProfit) || 10 });
+/** Your markup (DATA_MARKUP on the server, else the one of the last ClubKonnect sync) and the minimum profit per order. */
+export const pricing = () => ({ markupPercent: config.alerts.dataMarkup ?? lastSync()?.markupPercent ?? 5, minProfit: Number(config.alerts.priceMinProfit) || 10 });
 
 /** The selling price for a plan that costs costKobo: your markup, but an admin-set price is kept unless it would lose money. */
 export function priceFor(row, costKobo, opts) {
@@ -84,7 +84,7 @@ export const syncPairgate = () => (running ||= syncNow().then(async summary => {
 async function syncNow() {
   if (!pairgateReady()) throw new Error('Pairgate is not set up: put PAIRGATE_API_KEY on the server.');
   const opts = pricing();
-  const at = now(), errors = [], summary = { version: 5, at, linked: 0, added: 0, repriced: 0, hidden: 0, unlinked: 0, plans: 0, networks: {} };
+  const at = now(), errors = [], summary = { version: 5, at, markupPercent: opts.markupPercent, linked: 0, added: 0, repriced: 0, hidden: 0, unlinked: 0, plans: 0, networks: {} };
   for (const network of Object.keys(NETWORKS)) {
     if (!pairgateSells(network)) { const n = tx(() => handBack(network)); if (n) summary.networks[network] = { handedBack: n }; continue; }
     const offersById = new Map();

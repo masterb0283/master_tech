@@ -29,7 +29,7 @@ export async function checkPrices({ mode = config.alerts.priceGuard, email = tru
   if (mode === 'off') return { skipped: 'Price protection is switched off.' };
   if (config.provider !== 'clubkonnect') return { skipped: 'Only available with ClubKonnect.' };
   const minKobo = Math.round((Number(config.alerts.priceMinProfit) || 10) * 100);
-  const opts = { markupPercent: lastSync()?.markupPercent ?? 5, minProfit: Number(config.alerts.priceMinProfit) || 10 };
+  const opts = { markupPercent: config.alerts.dataMarkup ?? lastSync()?.markupPercent ?? 5, minProfit: Number(config.alerts.priceMinProfit) || 10 };
   let plansData, waecData, epinData, betData;
   try {
     [plansData, waecData, epinData, betData] = await Promise.all([
