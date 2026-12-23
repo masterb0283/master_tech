@@ -3523,12 +3523,16 @@ async function pageAccounts(params, isStale) {
   const d = await api('/accounts');
   if (isStale()) return;
   if (!d.ready || !d.groups.length) { $('#appMain').innerHTML = head + emptyState('fa-user-plus', 'Buy accounts is not available right now', 'Please check back soon.'); return; }
-  const st = { g: d.groups.find(g => g.id === params.get('group')) || d.groups[0], cat: 'All', item: null, open: null };
+  const st = { g: d.groups.find(g => g.id === params.get('group')) || d.groups[0], cat: 'All', item: null, open: null, q: '' };
+  // Every listing knows its group, so search results (from all groups) can be bought straight away.
+  const allItems = d.groups.flatMap(g => g.items.map(s => Object.assign(s, { group: g, hay: `${g.label} ${s.name} ${s.category}`.toLowerCase() })));
   $('#appMain').innerHTML = `${head}
     ${needPinBanner()}
     <div class="two-col">
       <form class="card pad" id="accForm" novalidate>
         <div class="step-label"><span>1</span>Which account?</div>
+        <div class="field" style="margin-bottom:.6rem"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="accSearch" type="search" placeholder="Search: e.g. Instagram 2015, Facebook USA, Outlook" autocomplete="off" enterkeyhint="search"></div></div>
+        <p class="faint" id="accFound" style="font-size:.82rem;margin:-.2rem 0 .6rem" hidden></p>
         <div class="dtabs bst-tabs" id="accGroups" role="tablist"></div>
         <div class="chips type-chips" id="accCats"></div>
         <div class="bst-list" id="accList"></div>
@@ -3558,23 +3562,32 @@ async function pageAccounts(params, isStale) {
     $('#accPay').innerHTML = s && q ? `Continue · ${fmt2(total())}` : 'Continue';
   };
   const drawList = () => {
-    $('#accGroups').innerHTML = d.groups.map(g => `<button type="button" role="tab" data-grp="${esc(g.id)}" class="${g.id === st.g.id ? 'active' : ''}">${esc(g.label)}</button>`).join('');
+    $('#accGroups').innerHTML = d.groups.map(g => `<button type="button" role="tab" data-grp="${esc(g.id)}" class="${!st.q && g.id === st.g.id ? 'active' : ''}">${esc(g.label)}</button>`).join('');
     const tag = c => (c.match(/\[([^\]]+)\]/g) || []).map(x => x.slice(1, -1)).filter(x => !/instant|sourced/i.test(x)).join(' · ') || 'All';
     const cats = [...new Set(st.g.items.map(s => tag(s.category)))];
     if (st.cat !== 'All' && !cats.includes(st.cat)) st.cat = 'All';
-    $('#accCats').innerHTML = cats.length > 1 ? ['All', ...cats].map(c => `<button type="button" class="chip ${c === st.cat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('') : '';
-    const list = st.g.items.filter(s => st.cat === 'All' || tag(s.category) === st.cat);
+    $('#accCats').innerHTML = !st.q && cats.length > 1 ? ['All', ...cats].map(c => `<button type="button" class="chip ${c === st.cat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('') : '';
+    // Searching: every word must match (platform, name, year, country…), across all platforms, cheapest first.
+    const words = st.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const found = words.length ? allItems.filter(s => words.every(w => s.hay.includes(w))).sort((a, b) => a.price - b.price) : null;
+    const list = found ? found.slice(0, 100) : st.g.items.filter(s => st.cat === 'All' || tag(s.category) === st.cat);
+    $('#accFound').hidden = !found;
+    if (found) $('#accFound').textContent = found.length ? `${found.length} found${found.length > 100 ? ', showing the 100 cheapest. Type more to narrow it down' : ''}.` : '';
     if (st.item && !list.includes(st.item)) st.item = null;
-    $('#accList').innerHTML = list.map(s => `<div class="bst-svc-wrap"><button type="button" class="bst-svc ${st.item?.id === s.id ? 'active' : ''}" data-item="${esc(s.id)}"><span class="vc-ring"></span><span class="bst-main"><strong>${esc(s.name)}</strong><small>${s.instant ? '⚡ Instant' : '🔎 Sourced (slower)'} · ${s.max.toLocaleString()} in stock${s.description ? ` · <span class="promo-link" data-more="${esc(s.id)}">details</span>` : ''}</small></span><span class="bst-price"><b>${fmt2(s.price)}</b><small>each</small></span></button>${st.open === s.id ? `<div class="acc-desc">${esc(s.description)}</div>` : ''}</div>`).join('');
+    $('#accList').innerHTML = found && !found.length ? '<p class="muted" style="margin:.4rem 0 1rem">Nothing matches. Try fewer words, e.g. just “Instagram”.</p>' : list.map(s => `<div class="bst-svc-wrap"><button type="button" class="bst-svc ${st.item?.id === s.id ? 'active' : ''}" data-item="${esc(s.id)}"><span class="vc-ring"></span><span class="bst-main"><strong>${esc(s.name)}</strong><small>${found ? esc(s.group.label) + ' · ' : ''}${s.instant ? '⚡ Instant' : '🔎 Sourced (slower)'} · ${s.max.toLocaleString()} in stock${s.description ? ` · <span class="promo-link" data-more="${esc(s.id)}">details</span>` : ''}</small></span><span class="bst-price"><b>${fmt2(s.price)}</b><small>each</small></span></button>${st.open === s.id ? `<div class="acc-desc">${esc(s.description)}</div>` : ''}</div>`).join('');
     drawSum();
   };
-  $('#accGroups').addEventListener('click', e => { const b = e.target.closest('[data-grp]'); if (!b) return; st.g = d.groups.find(g => g.id === b.dataset.grp); st.cat = 'All'; st.item = null; drawList(); });
+  $('#accGroups').addEventListener('click', e => { const b = e.target.closest('[data-grp]'); if (!b) return; st.g = d.groups.find(g => g.id === b.dataset.grp); st.cat = 'All'; st.item = null; st.q = ''; $('#accSearch').value = ''; drawList(); });
+  let searchT;
+  $('#accSearch').addEventListener('input', e => { clearTimeout(searchT); searchT = setTimeout(() => { st.q = e.target.value.trim(); drawList(); }, 150); });
+  $('#accSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }); // don't submit the form
   $('#accCats').addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (!b) return; st.cat = b.dataset.cat; drawList(); });
   $('#accList').addEventListener('click', e => {
     const more = e.target.closest('[data-more]');
     if (more) { e.stopPropagation(); st.open = st.open === more.dataset.more ? null : more.dataset.more; drawList(); return; }
     const b = e.target.closest('[data-item]'); if (!b) return;
-    st.item = st.g.items.find(s => s.id === b.dataset.item);
+    st.item = allItems.find(s => s.id === b.dataset.item);
+    st.g = st.item.group;
     if (qty() < st.item.min || qty() > st.item.max) form.elements.quantity.value = st.item.min;
     drawList();
   });
