@@ -345,6 +345,8 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_sms_messages_user ON sms_messages(user_i
 addColumn('sms_messages', 'refunded_kobo', 'INTEGER NOT NULL DEFAULT 0'); // refund for numbers the gateway failed to send to
 addColumn('sms_messages', 'settled_at', 'TEXT');  // delivery checked and any refund made: no more checks
 addColumn('sms_messages', 'checked_at', 'TEXT');
+addColumn('sms_messages', 'supplier', 'TEXT'); // termii | bigisub | bulksmsnigeria | demo (old rows: empty)
+addColumn('sms_messages', 'unsent', 'TEXT');   // JSON list of numbers a later batch surely failed to send (refunded by the checker)
 // Bulk SMS phone groups, message templates and saved drafts (one table, told apart by kind).
 db.exec(`CREATE TABLE IF NOT EXISTS sms_saved (
   id          TEXT PRIMARY KEY,

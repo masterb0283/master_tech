@@ -196,12 +196,12 @@ const builders = {
       again: 'app/sms',
       costKobo: p.costKobo,
       fulfil: async ref => {
-        run(`INSERT INTO sms_messages (ref, user_id, sender, numbers, body, pages, recipients, created_at) VALUES (?,?,?,?,?,?,?,?)`,
-          ref, user.id, p.sender, JSON.stringify(p.numbers), p.message, p.pages, n, now());
+        run(`INSERT INTO sms_messages (ref, user_id, sender, numbers, body, pages, recipients, created_at, supplier) VALUES (?,?,?,?,?,?,?,?,?)`,
+          ref, user.id, p.sender, JSON.stringify(p.numbers), p.message, p.pages, n, now(), p.via);
         let r;
-        try { r = await sendSms({ sender: p.sender, numbers: p.numbers, message: p.message, ref }); }
+        try { r = await sendSms({ sender: p.sender, numbers: p.numbers, message: p.message, ref, via: p.via }); }
         catch (err) { if (err.smsCredits) smsCreditAlert(err.message); throw err; }
-        run('UPDATE sms_messages SET message_id = ? WHERE ref = ?', r.messageId, ref);
+        run('UPDATE sms_messages SET message_id = ?, unsent = ? WHERE ref = ?', r.messageId, r.unsent?.length ? JSON.stringify(r.unsent) : null, ref);
         return { providerRef: r.messageId, cost: r.cost };
       },
     };

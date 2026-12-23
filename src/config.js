@@ -50,6 +50,7 @@ const config = {
   google: { clientId: str(env.GOOGLE_CLIENT_ID, ''), clientSecret: str(env.GOOGLE_CLIENT_SECRET, '') },
   // Bigisub: Bulk SMS (when no BulkSMSNigeria token) and Social Boost. Key from Bigisub › Settings › API.
   bigisub: { key: str(env.BIGISUB_API_KEY, '') },
+  termii: { key: str(env.TERMII_API_KEY, ''), baseUrl: str(env.TERMII_BASE_URL, 'https://v4.api.termii.com'), channel: str(env.TERMII_CHANNEL, 'generic') },
   // Social Boost: price = Bigisub's cost + this markup; every order costs at least minCharge (₦).
   boost: { markupPercent: num(env.BOOST_MARKUP, 30), minCharge: num(env.BOOST_MIN_CHARGE, 100) },
   // Peyflex: virtual numbers for OTP codes. Key from Peyflex › API.

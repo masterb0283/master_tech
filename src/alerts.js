@@ -25,6 +25,7 @@ import { payDueReferralBonuses } from './gift.js';
 import { sendDailyNotice } from './dailyNotice.js';
 import { checkBoostOrders, boostCatalog } from './boost.js';
 import { checkSmsMessages } from './sms.js';
+import { refreshTermiiSenders } from './providers/termii.js';
 import { checkAccountOrders } from './accounts.js';
 
 const STATE_KEY = 'alertState';
@@ -143,10 +144,12 @@ export function startAlerts() {
     try { payDueReferralBonuses(); } catch (err) { console.error('[referrals]', err.message); }
     try { sendDailyNotice(); } catch (err) { console.error('[daily-notice]', err.message); }
     checkBoostOrders().catch(err => console.error('[boost]', err.message)); // refunds for cancelled / partly delivered boosts
+    refreshTermiiSenders().catch(err => console.error('[termii] senders', err.message)); // approved sender names
     checkSmsMessages().catch(err => console.error('[sms]', err.message)); // refunds for SMS the gateway failed to send
     checkAccountOrders().catch(err => console.error('[accounts]', err.message)); // refunds for accounts not delivered
     boostCatalog().catch(() => {}); // keeps the Social Boost list fresh (hourly)
   };
+  setTimeout(() => refreshTermiiSenders().catch(() => {}), 3_000).unref();
   setTimeout(tick, 30_000).unref();
   timer = setInterval(tick, 10 * 60_000);
   timer.unref();

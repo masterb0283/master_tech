@@ -15,23 +15,30 @@ import { tgAlert } from './telegram.js';
 import { HttpError, ProviderError, bad, newId, now } from './util.js';
 import { parseNumbers } from './bulk.js';
 import { bigisubReady, bgSendSms, bgSmsJob, bigisubBalance } from './providers/bigisub.js';
+import { termiiReady, termiiSenderOk, termiiSenderCount, tmSendSms, tmSmsReport, termiiBalance } from './providers/termii.js';
 
 export const SMS_MAX_NUMBERS = 500;  // per message (one API call)
 export const SMS_MAX_PAGES = 6;      // 918 characters
 export const SMS_DAILY_NEW = 100;    // numbers per day for new accounts
 export const SMS_DAILY = 3000;       // numbers per day for everyone else
 
-/** Which company sends the texts: SMS_PROVIDER=bigisub|bulksmsnigeria, or automatically whichever has a key (BulkSMSNigeria first). */
-export const smsVia = () => {
+/** The supplier for sender names Termii hasn't approved: SMS_PROVIDER=bigisub|bulksmsnigeria, or whichever has a key. */
+const otherVia = () => {
   const want = String(config.sms.provider || '').toLowerCase();
   if (want === 'bigisub' && bigisubReady()) return 'bigisub';
   if (want === 'bulksmsnigeria' && config.sms.token) return 'bulksmsnigeria';
   return config.sms.token ? 'bulksmsnigeria' : bigisubReady() ? 'bigisub' : null;
 };
+/** Termii is used first (unless SMS_PROVIDER names another company) once it has at least one approved sender name. */
+const termiiFirst = () => termiiSenderCount() > 0 && ['', 'termii'].includes(String(config.sms.provider || '').toLowerCase());
+/** The main SMS company: termii | bulksmsnigeria | bigisub | null. */
+export const smsVia = () => (termiiFirst() ? 'termii' : otherVia());
+/** The company that sends a message from this sender name: Termii when it has approved the name, else the other one. */
+export const smsRouteFor = sender => (termiiFirst() && termiiSenderOk(sender) ? 'termii' : otherVia());
 const isMock = () => !smsVia() && config.provider === 'mock';
 /** On when there is an API key (or in the demo/mock setup) and the service isn't paused in Admin. */
 export const smsReady = () => !!smsVia() || isMock();
-export const smsMode = () => (smsVia() === 'bigisub' ? 'live' : config.sms.token ? (config.sms.sandbox ? 'sandbox' : 'live') : isMock() ? 'demo' : 'off');
+export const smsMode = () => (['bigisub', 'termii'].includes(smsVia()) ? 'live' : config.sms.token ? (config.sms.sandbox ? 'sandbox' : 'live') : isMock() ? 'demo' : 'off');
 
 /* ---------------- Message text ---------------- */
 const GSM = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
@@ -124,6 +131,11 @@ export function planSms(user, b) {
   let sender = String(b.sender ?? '').trim().replace(/\s+/g, ' ');
   if (!sender && senders.length) sender = senders[0];
   if (!senders.includes(sender)) sender = checkSender(sender);
+  const via = isMock() ? 'demo' : smsRouteFor(sender);
+  if (!via) {
+    const ok = senders.find(s => termiiSenderOk(s));
+    throw bad(`The sender name “${sender}” isn’t approved for sending yet.${ok ? ` Leave the sender name empty to send as ${ok}.` : ''}`, 'sender');
+  }
   const { numbers, invalid } = parseNumbers(b.numbers);
   if (invalid.length) throw bad(`These don’t look like Nigerian phone numbers: ${invalid.slice(0, 5).join(', ')}${invalid.length > 5 ? '…' : ''}`, 'numbers');
   if (!numbers.length) throw bad('Add at least one phone number.', 'numbers');
@@ -133,7 +145,7 @@ export function planSms(user, b) {
   const left = Math.max(0, dailyLimit(user) - sentToday(user.id));
   if (numbers.length > left) throw bad(left ? `You can send to ${left} more number${left === 1 ? '' : 's'} today. New accounts have a daily limit that grows as you use Master VTU.` : 'You’ve reached today’s SMS limit. Please try again tomorrow.', 'numbers');
   const n = numbers.length;
-  return { sender, numbers: numbers.map(x => x.phone), message, pages, amountKobo: smsPriceKobo() * pages * n, costKobo: smsCostKobo() * pages * n };
+  return { via, sender, numbers: numbers.map(x => x.phone), message, pages, amountKobo: smsPriceKobo() * pages * n, costKobo: smsCostKobo() * pages * n };
 }
 
 /* ---------------- BulkSMSNigeria API ---------------- */
@@ -169,13 +181,14 @@ async function call(method, path, body, { timeoutMs = 60_000 } = {}) {
 }
 
 /** Sends one message to the numbers. Returns { messageId, cost (₦) }. */
-export async function sendSms({ sender, numbers, message, ref }) {
-  if (isMock()) {
+export async function sendSms({ sender, numbers, message, ref, via = smsRouteFor(sender) }) {
+  if (isMock() || via === 'demo') {
     if (/FAILTEST/.test(message)) throw new ProviderError('Simulated: message rejected.', { definite: true });
     if (/SLOWTEST/.test(message)) throw new ProviderError('Simulated: no answer.', { definite: false });
     return { messageId: 'DEMO-' + ref, cost: (smsCostKobo() * smsPages(message) * numbers.length) / 100 };
   }
-  if (smsVia() === 'bigisub') return bgSendSms({ sender, numbers, message });
+  if (via === 'termii') return tmSendSms({ sender, numbers, message });
+  if (via === 'bigisub') return bgSendSms({ sender, numbers, message });
   const d = await call('POST', '/sms', { from: sender, to: numbers.map(intl).join(','), body: message, gateway: 'direct-refund', customer_reference: ref });
   const messageId = d?.data?.message_id;
   if (!messageId) throw new ProviderError('BulkSMSNigeria accepted the message but sent no message ID.', { definite: false });
@@ -191,9 +204,13 @@ export async function deliveryReport(row) {
   const numbers = JSON.parse(row.numbers);
   if (!row.message_id) return { summary: { total: numbers.length, delivered: 0, pending: numbers.length, failed: 0 }, items: numbers.map(phone => ({ phone, state: 'pending' })) };
   let reports;
-  if (isMock()) {
+  const via = row.supplier || smsVia();
+  if (isMock() || via === 'demo') {
     reports = numbers.map(p => ({ recipient: intl(p), delivery_status: 'delivrd' }));
-  } else if (smsVia() === 'bigisub') {
+  } else if (via === 'termii') {
+    reports = [...(await tmSmsReport(row.message_id)).map(r => ({ recipient: r.phone, delivery_status: r.status })),
+      ...JSON.parse(row.unsent || '[]').map(p => ({ recipient: p, delivery_status: 'failed' }))];
+  } else if (via === 'bigisub') {
     reports = (await bgSmsJob(row.message_id)).map(r => ({ recipient: r.phone, delivery_status: r.status === 'sent' ? 'delivered' : r.status }));
   } else {
     reports = [];
@@ -229,22 +246,33 @@ function refundSms(row, share, why) {
 /** Follows sent messages (each at most every 10 minutes, for 3 days): when every number has a final state, refunds
  *  the numbers that failed. Bigisub can accept a message and fail it afterwards (e.g. when its own SMS credit runs out). */
 export async function checkSmsMessages({ limit = 30, force = false } = {}) {
-  if (smsVia() !== 'bigisub') return 0;
+  const followed = ['bigisub', 'termii'].filter(v => v === 'bigisub' ? bigisubReady() : termiiReady());
+  if (!followed.length) return 0;
   const since = new Date(Date.now() - 3 * 86_400_000).toISOString(), stale = new Date(Date.now() - (force ? 0 : 10 * 60_000)).toISOString();
+  // Old rows (before the supplier was saved) were all sent through Bigisub when Bigisub was the SMS company.
   const rows = all(`SELECT * FROM sms_messages WHERE message_id IS NOT NULL AND settled_at IS NULL AND created_at >= ? AND COALESCE(checked_at, '') <= ?
-    ORDER BY checked_at LIMIT ?`, since, stale, limit);
+    AND COALESCE(supplier, 'bigisub') IN (${followed.map(() => '?').join(',')}) ORDER BY checked_at LIMIT ?`, since, stale, ...followed, limit);
   let n = 0;
   for (const row of rows) {
-    let job;
-    try { job = await bgSmsJob(row.message_id, { full: true }); } catch (err) { console.error('[sms] status', row.ref, err.message); run('UPDATE sms_messages SET checked_at = ? WHERE ref = ?', now(), row.ref); continue; }
+    let states, why = '';
+    try {
+      if ((row.supplier || 'bigisub') === 'termii') {
+        const rep = await deliveryReport(row);
+        states = rep.items.map(i => i.state);
+        if (rep.summary.failed) why = 'The network did not deliver to some numbers (e.g. numbers on DND)';
+      } else {
+        const job = await bgSmsJob(row.message_id, { full: true });
+        states = job.recipients.map(r => stateOf(r.status === 'sent' ? 'delivered' : r.status));
+        why = job.error || '';
+      }
+    } catch (err) { console.error('[sms] status', row.ref, err.message); run('UPDATE sms_messages SET checked_at = ? WHERE ref = ?', now(), row.ref); continue; }
     run('UPDATE sms_messages SET checked_at = ? WHERE ref = ?', now(), row.ref);
-    const states = job.recipients.map(r => stateOf(r.status === 'sent' ? 'delivered' : r.status));
     if (!states.length || states.includes('pending')) continue;
     n++;
     const failed = states.filter(s => s === 'failed').length;
     if (failed) {
-      refundSms(row, failed / row.recipients, job.error || 'The network did not accept the message');
-      if (/credit/i.test(job.error)) smsCreditAlert(job.error);
+      refundSms(row, failed / row.recipients, why || 'The network did not accept the message');
+      if (/credit/i.test(why)) smsCreditAlert(why);
     }
     run('UPDATE sms_messages SET settled_at = ? WHERE ref = ?', now(), row.ref);
   }
@@ -255,12 +283,15 @@ let lastCreditAlert = 0;
 export function smsCreditAlert(why) {
   if (Date.now() - lastCreditAlert < 3 * 3600_000) return;
   lastCreditAlert = Date.now();
-  tgAlert('failedOrders', '⚠️ Bulk SMS not sending', [`Bigisub: ${why || 'out of SMS credits'}`, 'Customers are refunded automatically. Ask Bigisub support to top up their SMS route, or pause Bulk SMS in Admin › Settings.'], 'admin/settings');
+  const termii = /termii/i.test(why || '');
+  tgAlert('failedOrders', '⚠️ Bulk SMS not sending', [termii ? why : `Bigisub: ${why || 'out of SMS credits'}`,
+    termii ? 'Customers are refunded automatically. Fund your Termii wallet, or pause Bulk SMS in Admin › Settings.' : 'Customers are refunded automatically. Ask Bigisub support to top up their SMS route, or pause Bulk SMS in Admin › Settings.'], 'admin/settings');
 }
 
 /** Your BulkSMSNigeria balance in ₦ (null when unknown). */
 export async function smsBalance() {
   if (isMock()) return null;
+  if (smsVia() === 'termii') return termiiBalance();
   if (smsVia() === 'bigisub') return bigisubBalance();
   if (!config.sms.token) return null;
   const d = await call('GET', '/balance', null, { timeoutMs: 15_000 });
