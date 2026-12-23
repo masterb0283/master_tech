@@ -577,6 +577,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS otp_orders (ref TEXT PRIMARY KEY, user_id TE
   country_id INTEGER NOT NULL, country_name TEXT NOT NULL, flag TEXT, px_ref TEXT, number TEXT, code TEXT, sms TEXT, status TEXT NOT NULL DEFAULT 'waiting',
   expires_at TEXT NOT NULL, refunded_kobo INTEGER NOT NULL DEFAULT 0, checked_at TEXT, raw TEXT, created_at TEXT NOT NULL)`);
 db.exec(`CREATE INDEX IF NOT EXISTS idx_otp_user ON otp_orders(user_id, created_at DESC)`);
+addColumn('otp_orders', 'supplier', "TEXT NOT NULL DEFAULT 'peyflex'"); // who sold the number: peyflex | fivesim
 addColumn('users', 'google_sub', 'TEXT'); // Google account id, once the customer has used "Continue with Google"
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google ON users(google_sub) WHERE google_sub IS NOT NULL`);
 // A Google sign-in for a new customer, waiting for their phone number (the browser holds the token in a cookie).

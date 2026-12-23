@@ -54,6 +54,8 @@ const config = {
   boost: { markupPercent: num(env.BOOST_MARKUP, 30), minCharge: num(env.BOOST_MIN_CHARGE, 100) },
   // Peyflex: virtual numbers for OTP codes. Key from Peyflex › API.
   peyflex: { key: str(env.PEYFLEX_API_KEY, '') },
+  // Virtual numbers from 5SIM (used instead of Peyflex when set). Prices are in dollars: FIVESIM_NGN_RATE naira per $1.
+  fivesim: { key: str(env.FIVESIM_API_KEY, ''), ngnRate: num(env.FIVESIM_NGN_RATE, 1600) },
   // Husmodata: only its balance is shown (Admin › Money) for now.
   // Third data supplier. Orders go there only when HUSMODATA_ENABLED=true; the cheapest supplier per plan is tried first.
   husmodata: { key: str(env.HUSMODATA_API_KEY, ''), enabled: bool(env.HUSMODATA_ENABLED, false) },

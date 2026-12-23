@@ -12,7 +12,7 @@ Object.assign(process.env, {
   DB_FILE: path.join(tmp, 'o.db'), DEMO_MODE: 'true', ADMIN_EMAIL: 'owner@otp.test', BACKUP_KEEP: '0', PUBLIC_URL: 'https://shop.example.test',
   REQUIRE_EMAIL_VERIFICATION: 'false', MAIL_PROVIDER: 'console', BREVO_API_KEY: '', RESEND_API_KEY: '', TELEGRAM_BOT_TOKEN: '',
   WELCOME_BONUS: '0', REFERRAL_BONUS: '0', GEMINI_API_KEY: '', GROQ_API_KEY: '', ANTHROPIC_API_KEY: '',
-  PEYFLEX_API_KEY: 'test-peyflex-key', BIGISUB_API_KEY: 'test-bigisub-key', HUSMODATA_API_KEY: '', BULKSMS_API_TOKEN: '', OTP_MARKUP: '20', OTP_MIN_PROFIT: '150',
+  PEYFLEX_API_KEY: 'test-peyflex-key', FIVESIM_API_KEY: '', BIGISUB_API_KEY: 'test-bigisub-key', HUSMODATA_API_KEY: '', BULKSMS_API_TOKEN: '', OTP_MARKUP: '20', OTP_MIN_PROFIT: '150',
 });
 const realLog = console.log, realErr = console.error;
 console.log = (...a) => { if (!String(a[0]).includes('[mail]')) realLog(...a); };

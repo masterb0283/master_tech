@@ -1,5 +1,5 @@
 // Virtual numbers: a temporary foreign or Nigerian number that receives one verification code (WhatsApp, Telegram,
-// Amazon…), through Peyflex. The customer pays from their wallet (POST /purchase { service: 'otp' }: PIN, wallet
+// Amazon…), through 5SIM (or Peyflex when 5SIM isn't set up). The customer pays from their wallet (POST /purchase { service: 'otp' }: PIN, wallet
 // hold, refunds). The number lives for a few minutes; if no code arrives, it is cancelled and the wallet refunded.
 import config from './config.js';
 import { all, get, run, tx } from './db.js';
@@ -9,9 +9,13 @@ import { reverseForTxn } from './rewards.js';
 import { notify } from './notify.js';
 import { tgAlert } from './telegram.js';
 import { peyflexReady, pxOtpServices, pxOtpCountries, pxOtpPrice, pxOtpStatus, pxOtpCancel } from './providers/peyflex.js';
+import { fiveSimReady, fsServices, fsCountries, fsPrice, fsStatus, fsCancel, fsFinish } from './providers/fivesim.js';
 
-const isMock = () => !peyflexReady() && config.provider === 'mock';
-export const otpReady = () => peyflexReady() || isMock();
+/** Who sells new numbers: 5SIM when its key is set, else Peyflex (null = none). Old orders keep their own supplier. */
+export const otpVia = () => (fiveSimReady() ? 'fivesim' : peyflexReady() ? 'peyflex' : null);
+const isMock = () => !otpVia() && config.provider === 'mock';
+export const otpReady = () => !!otpVia() || isMock();
+const SUP = { fivesim: { status: fsStatus, cancel: fsCancel, name: '5SIM' }, peyflex: { status: pxOtpStatus, cancel: pxOtpCancel, name: 'Peyflex' } };
 
 /** Our price for a number that costs Peyflex `ngn`: + markup, at least + minProfit, rounded up to ₦10. */
 export function otpPriceKobo(ngn) {
@@ -30,14 +34,14 @@ let svcCache = { at: 0, list: [] };
 const ctyCache = new Map(); // serviceId -> { at, list }
 export async function otpServices() {
   if (svcCache.list.length && Date.now() - svcCache.at < 3600_000) return svcCache.list;
-  const list = isMock() ? DEMO_SERVICES : await pxOtpServices();
+  const list = (isMock() ? DEMO_SERVICES : otpVia() === 'fivesim' ? await fsServices() : await pxOtpServices()).map(s => ({ ...s, id: String(s.id) }));
   if (list.length) svcCache = { at: Date.now(), list };
   return list;
 }
 export async function otpCountries(serviceId) {
   const c = ctyCache.get(serviceId);
   if (c && Date.now() - c.at < 10 * 60_000) return c.list;
-  const list = isMock() ? DEMO_COUNTRIES : await pxOtpCountries(serviceId);
+  const list = (isMock() ? DEMO_COUNTRIES : otpVia() === 'fivesim' ? await fsCountries(serviceId) : await pxOtpCountries(serviceId)).map(c => ({ ...c, id: String(c.id) }));
   ctyCache.set(serviceId, { at: Date.now(), list });
   return list;
 }
@@ -57,17 +61,18 @@ export async function publicOtpCountries(serviceId) {
 /** Checks a number order and works out the price (Peyflex's live price, so a price change can't lose money). */
 export async function planOtp(b) {
   if (!otpReady()) throw new HttpError(503, 'Virtual numbers are not available right now.', { code: 'SERVICE_OFF' });
-  const serviceId = parseInt(b.serviceId, 10), countryId = parseInt(b.countryId, 10);
+  const serviceId = String(b.serviceId ?? '').slice(0, 40), countryId = String(b.countryId ?? '').slice(0, 40);
   const svc = (await otpServices()).find(s => s.id === serviceId);
   if (!svc) throw bad('Choose an app.', 'service');
   const cty = (await otpCountries(serviceId)).find(c => c.id === countryId);
   if (!cty) throw bad('Choose a country.', 'country');
-  const live = isMock() ? { ngn: cty.ngn, minutes: svc.minutes || 18 } : await pxOtpPrice(serviceId, countryId);
+  const via = isMock() ? 'demo' : otpVia();
+  const live = via === 'demo' ? { ngn: cty.ngn, minutes: svc.minutes || 18 } : via === 'fivesim' ? await fsPrice(serviceId, countryId) : await pxOtpPrice(Number(serviceId), Number(countryId));
   if (!(live.ngn > 0)) throw new HttpError(503, 'This number is not available right now. Try another country.', { code: 'SERVICE_OFF' });
   const priceKobo = otpPriceKobo(live.ngn);
   // The customer saw a price; if Peyflex has just raised it, say so instead of charging more.
   if (b.price != null && Math.round(Number(b.price) * 100) < priceKobo) throw new HttpError(409, `The price for this number just changed to ₦${(priceKobo / 100).toLocaleString()}. Please check and try again.`, { code: 'PRICE_CHANGED' });
-  return { svc, cty, minutes: live.minutes || svc.minutes || 18, priceKobo, costKobo: Math.round(live.ngn * 100) };
+  return { svc, cty, via, operator: live.operator || null, minutes: live.minutes || svc.minutes || 18, priceKobo, costKobo: Math.round(live.ngn * 100) };
 }
 
 /* ---------------- Orders ---------------- */
@@ -96,7 +101,7 @@ const stateOf = o => {
   const s = o.state;
   if (/cancel|refund/.test(s)) return 'cancelled';
   if (/expire|timeout|timed_out/.test(s)) return 'expired';
-  if (/fail|error/.test(s)) return 'failed';
+  if (/fail|error|banned/.test(s)) return 'failed';
   return 'waiting';
 };
 
@@ -109,12 +114,14 @@ export async function refreshOtp(row) {
     return get('SELECT * FROM otp_orders WHERE ref = ?', row.ref);
   }
   let o = null;
-  try { o = await pxOtpStatus(row.px_ref); } catch (err) { console.error('[otp] status', row.ref, err.message); }
+  const sup = SUP[row.supplier] || SUP.peyflex;
+  try { o = await sup.status(row.px_ref); } catch (err) { console.error('[otp] status', row.ref, err.message); }
   if (o) {
     const st = stateOf(o);
     run('UPDATE otp_orders SET status = ?, code = COALESCE(?, code), sms = COALESCE(?, sms), number = COALESCE(number, ?), checked_at = ?, raw = ? WHERE ref = ?',
       st, o.code, o.sms, o.number, now(), JSON.stringify(o.raw).slice(0, 2000), row.ref);
     if (['cancelled', 'expired', 'failed'].includes(st)) refundOtp(row, st === 'expired' ? 'No code arrived in time' : `Number ${st}`);
+    if (st === 'received' && row.supplier === 'fivesim') fsFinish(row.px_ref);
   }
   const cur = get('SELECT * FROM otp_orders WHERE ref = ?', row.ref);
   if (cur.status === 'waiting' && Date.parse(cur.expires_at) < Date.now()) await cancelOtp(cur, 'No code arrived in time');
@@ -126,7 +133,7 @@ export async function cancelOtp(row, why = 'Cancelled by you') {
   if (row.status !== 'waiting') throw new HttpError(409, row.code ? 'The code has already arrived, so this number can’t be cancelled.' : 'This number is already closed.');
   if (!isMock() && row.px_ref) {
     try {
-      const o = await pxOtpCancel(row.px_ref);
+      const o = await (SUP[row.supplier] || SUP.peyflex).cancel(row.px_ref);
       if (o.code) { // the code came in at the last moment: keep the sale
         run(`UPDATE otp_orders SET status = 'received', code = ?, sms = ?, checked_at = ? WHERE ref = ?`, o.code, o.sms, now(), row.ref);
         throw new HttpError(409, 'Your code has just arrived, so the number wasn’t cancelled.');
@@ -134,7 +141,7 @@ export async function cancelOtp(row, why = 'Cancelled by you') {
     } catch (err) {
       if (err instanceof HttpError) throw err;
       // Peyflex said no (e.g. "too early to cancel" or the code already arrived): keep it waiting, let them try later.
-      if (err.definite) throw new HttpError(409, `This number can’t be cancelled yet: ${String(err.message).replace(/^Peyflex:\s*/, '')}`);
+      if (err.definite) throw new HttpError(409, `This number can’t be cancelled yet: ${String(err.message).replace(/^(Peyflex|5SIM):\s*/, '')}`);
       throw new HttpError(503, 'We couldn’t reach the number provider. Please try again in a minute.');
     }
   }
@@ -151,7 +158,7 @@ export async function checkOtpOrders() {
     try { await refreshOtp(r); }
     catch (err) {
       console.error('[otp]', r.ref, err.message);
-      if (Date.parse(r.expires_at) < Date.now() - 30 * 60_000) tgAlert('failedOrders', `⚠️ Virtual number stuck: ${r.service_name}`, [`Ref ${r.ref} · Peyflex ${r.px_ref}`, 'Time is up but it couldn’t be cancelled. Check it on Peyflex and refund the customer if no code came.'], 'admin/transactions');
+      if (Date.parse(r.expires_at) < Date.now() - 30 * 60_000) tgAlert('failedOrders', `⚠️ Virtual number stuck: ${r.service_name}`, [`Ref ${r.ref} · ${(SUP[r.supplier] || SUP.peyflex).name} ${r.px_ref}`, `Time is up but it couldn’t be cancelled. Check it on ${(SUP[r.supplier] || SUP.peyflex).name} and refund the customer if no code came.`], 'admin/transactions');
     }
   }
   return rows.length;

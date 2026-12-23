@@ -3520,7 +3520,7 @@ async function pageNumbers(params, isStale) {
   const d = await api('/otp');
   if (isStale()) return;
   if (!d.ready) { $('#appMain').innerHTML = `<div class="page-head"><div><h1>Virtual numbers</h1></div></div>${emptyState('fa-sim-card', 'Virtual numbers are not available right now', 'Please check back soon.')}`; return; }
-  const st = { svc: d.services.find(x => x.id === +params.get('service')) || null, q: '', countries: null, orders: d.orders };
+  const st = { svc: d.services.find(x => String(x.id) === params.get('service')) || null, q: '', countries: null, orders: d.orders };
   $('#appMain').innerHTML = `
     <div class="page-head"><div><h1>Virtual numbers</h1><p>Get a number to receive a verification code for WhatsApp, Telegram, Amazon and more.</p></div></div>
     ${needPinBanner()}
@@ -3555,23 +3555,23 @@ async function pageNumbers(params, isStale) {
   const drawApps = () => {
     const q = st.q.toLowerCase();
     const list = d.services.filter(x => !q || x.name.toLowerCase().includes(q));
-    $('#otpApps').innerHTML = list.length ? list.map(x => `<button type="button" class="otp-app ${st.svc?.id === x.id ? 'active' : ''}" data-svc="${x.id}"><i class="${esc(x.icon || 'fa-solid fa-message')}" style="color:${/^#[0-9a-f]{3,8}$/i.test(x.color) ? x.color : 'var(--brand)'}"></i><span>${esc(x.name)}</span></button>`).join('') : '<p class="muted">No app matches. Try another name.</p>';
+    $('#otpApps').innerHTML = list.length ? list.map(x => `<button type="button" class="otp-app ${st.svc?.id === x.id ? 'active' : ''}" data-svc="${esc(String(x.id))}"><i class="${esc(x.icon || 'fa-solid fa-message')}" style="color:${/^#[0-9a-f]{3,8}$/i.test(x.color) ? x.color : 'var(--brand)'}"></i><span>${esc(x.name)}</span></button>`).join('') : '<p class="muted">No app matches. Try another name.</p>';
   };
   const drawCountries = () => {
     if (!st.svc) { $('#otpStep2').innerHTML = ''; return; }
-    $('#otpStep2').innerHTML = `<div class="step-label" style="margin-top:1rem"><span>2</span>Choose a country for ${esc(st.svc.name)}</div>${!st.countries ? '<p class="muted">Loading countries…</p>' : st.countries.length ? `<div class="otp-ctys">${st.countries.map(c => `<button type="button" class="otp-cty" data-cty="${c.id}"><span class="otp-flag">${esc(c.flag || '🌍')}</span><span>${esc(c.name)}</span><b class="mono">${fmt(c.price)}</b></button>`).join('')}</div>` : '<p class="muted">No numbers for this app right now. Try another app.</p>'}`;
+    $('#otpStep2').innerHTML = `<div class="step-label" style="margin-top:1rem"><span>2</span>Choose a country for ${esc(st.svc.name)}</div>${!st.countries ? '<p class="muted">Loading countries…</p>' : st.countries.length ? `<div class="otp-ctys">${st.countries.map(c => `<button type="button" class="otp-cty" data-cty="${esc(String(c.id))}"><span class="otp-flag">${esc(c.flag || '🌍')}</span><span>${esc(c.name)}</span><b class="mono">${fmt(c.price)}</b></button>`).join('')}</div>` : '<p class="muted">No numbers for this app right now. Try another app.</p>'}`;
   };
   const pickSvc = async id => {
-    st.svc = d.services.find(x => x.id === id); st.countries = null; drawApps(); drawCountries();
+    st.svc = d.services.find(x => String(x.id) === String(id)); st.countries = null; drawApps(); drawCountries();
     $('#otpStep2').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    try { const r = await api('/otp/countries?service=' + id); if (st.svc?.id === id) { st.countries = r.countries; drawCountries(); } }
+    try { const r = await api('/otp/countries?service=' + encodeURIComponent(id)); if (st.svc?.id === id) { st.countries = r.countries; drawCountries(); } }
     catch (err) { if (st.svc?.id === id) $('#otpStep2').innerHTML = errorView(err); }
   };
   $('#otpSearch').addEventListener('input', e => { st.q = e.target.value; drawApps(); });
-  $('#otpApps').addEventListener('click', e => { const b = e.target.closest('[data-svc]'); if (b) pickSvc(+b.dataset.svc); });
+  $('#otpApps').addEventListener('click', e => { const b = e.target.closest('[data-svc]'); if (b) pickSvc(b.dataset.svc); });
   $('#otpStep2').addEventListener('click', e => {
     const b = e.target.closest('[data-cty]'); if (!b) return;
-    const c = st.countries.find(x => x.id === +b.dataset.cty), sv = st.svc;
+    const c = st.countries.find(x => String(x.id) === b.dataset.cty), sv = st.svc;
     checkout({
       service: 'otp', title: `${sv.name} number · ${c.name}`, amount: c.price, fee: 0,
       fields: [['App', sv.name], ['Country', `${c.flag} ${c.name}`], ['Valid for', `${sv.minutes || 18} minutes`]],

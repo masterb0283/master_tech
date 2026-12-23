@@ -19,7 +19,7 @@ otpRoutes.get('/otp', rateLimit({ name: 'otpList', windowMs: 60_000, max: 30 }),
 });
 otpRoutes.get('/otp/countries', rateLimit({ name: 'otpCty', windowMs: 60_000, max: 40 }), async (req, res) => {
   if (!on()) throw off();
-  res.json({ countries: await publicOtpCountries(parseInt(req.query.service, 10)) });
+  res.json({ countries: await publicOtpCountries(String(req.query.service || '').slice(0, 40)) });
 });
 /** One number: checks Peyflex for the code while it's waiting (the page asks every few seconds). */
 otpRoutes.get('/otp/orders/:ref', rateLimit({ name: 'otpPoll', windowMs: 60_000, max: 40 }), async (req, res) => {
