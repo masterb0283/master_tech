@@ -228,7 +228,7 @@ details.faq p{ padding:0 0 1.1rem; color:var(--text-2); font-size:.92rem; }
 .auth-art ul{ list-style:none; display:flex; flex-direction:column; gap:.9rem; position:relative; }
 .auth-art li{ display:flex; gap:.8rem; align-items:center; font-weight:600; opacity:.92; }
 .auth-art li i{ width:34px; height:34px; border-radius:10px; background:rgba(255,255,255,.14); display:flex; align-items:center; justify-content:center; }
-.auth-form-side{ display:flex; flex-direction:column; padding:1.5rem; }
+.auth-form-side{ display:flex; flex-direction:column; padding:1.5rem; min-width:0; }
 .auth-top{ display:flex; justify-content:space-between; align-items:center; }
 .auth-box{ width:100%; max-width:420px; margin:auto; padding:2rem 0; }
 .auth-box h1{ font-size:1.8rem; margin-bottom:.4rem; }
