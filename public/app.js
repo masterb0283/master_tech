@@ -811,7 +811,7 @@ function bindQuickBuy() {
       go.innerHTML = st.plan ? `Buy ${esc(st.net)} ${esc(planName(st.plan))} · ${fmt(st.plan.price)} <i class="fa-solid fa-arrow-right"></i>` : 'No plans available';
     } else {
       const pay = round2(st.amount * (1 - disc));
-      $('#qbBody').innerHTML = `<div class="qb-amts">${[200, 500, 1000, 2000].map(v => `<button type="button" class="qb-plan qb-amt ${st.amount === v ? 'active' : ''}" data-qamt="${v}"><strong class="mono">${fmt(v)}</strong></button>`).join('')}</div>
+      $('#qbBody').innerHTML = `<div class="qb-amts">${[50, 100, 200, 500, 1000, 2000].map(v => `<button type="button" class="qb-plan qb-amt ${st.amount === v ? 'active' : ''}" data-qamt="${v}"><strong class="mono">${fmt(v)}</strong></button>`).join('')}</div>
         <div class="qb-pay"><span>You pay <strong class="mono">${fmt2(pay)}</strong></span>${disc > 0 ? `<span class="pill success">Save ${fmt2(st.amount - pay)}</span>` : ''}</div>`;
       go.disabled = false;
       go.innerHTML = `Recharge ${esc(st.net)} ${fmt(st.amount)} <i class="fa-solid fa-arrow-right"></i>`;
@@ -2488,7 +2488,7 @@ function pageAirtime(params) {
         <div class="net-row" id="netRow"></div>
         <div class="step-label"><span>3</span>Amount</div>
         <div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="5" inputmode="numeric" placeholder="Enter amount (${fmt(CFG.airtimeMin || 50)} – ₦50,000)" value="${esc(params.get('amount') || '')}"></div><div class="err"></div>
-          <div class="chips" id="amtChips">${[100, 200, 500, 1000, 2000, 5000].map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div></div>
+          <div class="chips" id="amtChips">${[50, 100, 200, 500, 1000, 2000, 5000].map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div></div>
         <label class="check"><input type="checkbox" name="save"> Save this number as a beneficiary</label>
         <button class="btn btn-primary btn-lg btn-block" type="submit" id="payBtn">Continue</button>
       </form>

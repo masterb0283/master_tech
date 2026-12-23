@@ -41,6 +41,21 @@ function unlink(p, opts) {
  * normal plan of the same size. */
 const rawNote = v => String(v || '').replace(/^[\s-]+/, '').replace(/\d+\s*(days?|weeks?|months?)\b/i, '').replace(/[()[\]\-–,]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30);
 // Plans that don't work on an ordinary prepaid phone line: never sold.
+/** Husmodata sometimes mislabels a size (MTN "2.5MB" for ₦725 is really 2.5GB). A size whose price makes no sense
+ *  is corrected when the other unit fits normal prices, otherwise the plan is skipped (null). Normal: ₦15–₦4,000 per GB. */
+export function sensibleSize(size, costKobo) {
+  const m = /^([\d.]+)(MB|GB|TB)$/.exec(String(size || '')); if (!m) return size;
+  const n = Number(m[1]), naira = costKobo / 100;
+  const perGb = { MB: naira / (n / 1024), GB: naira / n, TB: naira / (n * 1024) }[m[2]];
+  const ok = v => v >= 15 && v <= 4000; // night / social bundles can be very cheap per GB
+  if (ok(perGb) || !(n > 0)) return size;
+  if (m[2] === 'MB' && ok(naira / n)) return `${n}GB`;         // "2.5MB" for ₦725 → 2.5GB
+  if (m[2] === 'GB' && ok(naira / (n / 1024))) return `${n}MB`; // "500GB" for ₦150 → 500MB
+  // Small plans (under 1GB) cost more per GB: allow up to ₦20,000/GB for them before calling it wrong.
+  if (m[2] === 'MB' && n < 1024 && perGb <= 20_000) return size;
+  return null;
+}
+export const HM_SYNC_VERSION = 2; // raise to re-sync once after a deploy that changes how plans are read
 export const hmUnsellable = v => /postpaid|router|mifi|modem|ultra/i.test(String(v || ''));
 // Notes that are only labels, not a different kind of plan.
 const LABEL = /^(weekly|monthly|daily|weekly plan|monthly plan|daily plan|c\.? ?g|direct data|xtra special tariff|special|data|plan)$/i;
@@ -54,7 +69,7 @@ export function offersFrom(dataplans) {
     if (!network || !groups) continue;
     const lists = Array.isArray(groups) ? [groups] : Object.values(groups).filter(Array.isArray);
     for (const p of lists.flat()) {
-      const costKobo = Math.round(Number(p.plan_amount) * 100), size = sizeOf(p.plan), days = hmDays(p.month_validate);
+      const costKobo = Math.round(Number(p.plan_amount) * 100), size = sensibleSize(sizeOf(p.plan), costKobo), days = hmDays(p.month_validate);
       const planId = String(p.dataplan_id ?? p.id ?? '');
       if (!(costKobo > 0) || !size || !days || !planId || !(Number(p.network) > 0) || seen.has(planId) || hmUnsellable(`${p.month_validate} ${p.plan} ${p.plan_type}`)) continue;
       seen.add(planId);
@@ -80,7 +95,7 @@ async function syncNow() {
     return summary;
   }
   const offers = offersFrom(await husmodataPlans());
-  const summary = { at, offers: offers.length, linked: 0, added: 0, cheaper: 0, unlinked: 0, networks: {} };
+  const summary = { at, v: HM_SYNC_VERSION, offers: offers.length, linked: 0, added: 0, cheaper: 0, unlinked: 0, networks: {} };
   tx(() => {
     for (const network of Object.keys(NETWORKS)) {
       const mine = offers.filter(o => o.network === network);

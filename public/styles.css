@@ -549,8 +549,8 @@ details.faq p{ padding:0 0 1.1rem; color:var(--text-2); font-size:.92rem; }
 .qb-net:hover{ border-color:var(--border-strong); }
 .qb-net.active{ border-color:var(--brand); background:var(--brand-50); color:var(--text); }
 .qb-plans{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.45rem; }
-.qb-amts{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.45rem; }
-@media(max-width:380px){ .qb-plans{ grid-template-columns:repeat(2,minmax(0,1fr)); } .qb-amts{ grid-template-columns:repeat(2,minmax(0,1fr)); } }
+.qb-amts{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.45rem; }
+@media(max-width:380px){ .qb-plans{ grid-template-columns:repeat(2,minmax(0,1fr)); } }
 .qb-plan{ text-align:left; padding:.65rem .7rem; border-radius:14px; border:1.5px solid var(--border); background:var(--surface); display:flex; flex-direction:column; gap:.05rem; transition:.15s; min-width:0; }
 .qb-plan:hover{ border-color:var(--border-strong); transform:translateY(-1px); }
 .qb-plan.active{ border-color:var(--brand); background:var(--brand-50); box-shadow:0 0 0 3px var(--brand-50); }

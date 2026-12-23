@@ -16,7 +16,7 @@ import { checkPrices } from './priceGuard.js';
 import pairgate, { pairgateReady } from './providers/pairgate.js';
 import { syncPairgate, lastPairgateSync } from './providers/pairgateSync.js';
 import { husmodataOn } from './providers/husmodata.js';
-import { syncHusmodata, lastHusmodataSync } from './providers/husmodataSync.js';
+import { syncHusmodata, lastHusmodataSync, HM_SYNC_VERSION } from './providers/husmodataSync.js';
 let hmTriedAt = 0;
 import { emailBackup } from './backupMail.js';
 import { tgAlert } from './telegram.js';
@@ -114,7 +114,7 @@ export async function dailyJobs() {
   if (pairgateReady() && !(lastPairgateSync()?.version >= 5)) await syncPairgate().catch(err => console.error('[pairgate]', err.message));
   // Husmodata just switched on (or off): link (or unlink) its plans now, at most once an hour if Husmodata can't be reached.
   const hs = lastHusmodataSync();
-  if (pairgateReady() && (husmodataOn() ? !hs?.offers : hs && !hs.off) && Date.now() - hmTriedAt > 3600_000) {
+  if (pairgateReady() && (husmodataOn() ? !hs?.offers || (hs.v || 0) < HM_SYNC_VERSION : hs && !hs.off) && Date.now() - hmTriedAt > 3600_000) {
     hmTriedAt = Date.now();
     await syncHusmodata().catch(err => console.error('[husmodata]', err.message));
   }
