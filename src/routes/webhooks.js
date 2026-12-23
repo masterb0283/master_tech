@@ -4,7 +4,8 @@
 // Expected request:
 //   Header  X-MT-Signature: hex HMAC-SHA256 of the raw request body using PAYMENT_WEBHOOK_SECRET
 //   Body    { "event": "transfer.success", "reference": "GATEWAY-REF", "accountNumber": "90xxxxxxxx", "amount": 5000 }
-import { Router } from 'express';
+import express, { Router } from 'express';
+import { anReady, anCallbackToken, recordAnReport } from '../providers/airtimenigeria.js';
 import crypto from 'node:crypto';
 import config from '../config.js';
 import { get, run, tx } from '../db.js';
@@ -49,6 +50,22 @@ router.post('/paystack', async (req, res) => {
   if (event === 'dedicatedaccount.assign.success' || event === 'dedicated_account.assign.success') {
     const a = data?.dedicated_account, code = data?.customer?.customer_code;
     if (a?.account_number && code) run(`UPDATE users SET dva_bank = ?, dva_number = ?, dva_name = ?, dva_status = 'active', dva_error = NULL WHERE dva_customer = ? AND dva_number IS NULL`, a.bank?.name || null, String(a.account_number), a.account_name || null, code);
+  }
+  res.json({ ok: true });
+});
+
+/** AirtimeNigeria delivery reports. The secret path (derived from our key) proves it's AirtimeNigeria. A report only
+ *  settles an order still waiting; a late failure of an order shown as successful goes to the owner to refund by hand. */
+router.post('/airtimenigeria/:token', express.urlencoded({ extended: true, limit: '50kb' }), (req, res) => {
+  const want = anCallbackToken(), got = String(req.params.token || '');
+  if (!anReady() || got.length !== want.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want))) throw new HttpError(404, 'Not found.');
+  const { ref, state } = recordAnReport(req.body);
+  if (ref && state === 'failed') {
+    const t = get('SELECT status, title, total_kobo FROM transactions WHERE ref = ?', ref);
+    if (t?.status === 'success') {
+      console.warn(`[airtimenigeria] ${ref} failed after it was shown as successful`);
+      tgAlert('failedOrders', '⚠️ AirtimeNigeria failed a data order after accepting it', [`${t.title} · Ref ${ref} · ₦${t.total_kobo / 100}`, 'Check it on AirtimeNigeria; if the customer got nothing, refund them from Admin › Transactions.'], 'admin/transactions');
+    }
   }
   res.json({ ok: true });
 });

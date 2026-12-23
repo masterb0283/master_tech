@@ -63,6 +63,7 @@ const config = {
   // Husmodata: only its balance is shown (Admin › Money) for now.
   // Third data supplier. Orders go there only when HUSMODATA_ENABLED=true; the cheapest supplier per plan is tried first.
   husmodata: { key: str(env.HUSMODATA_API_KEY, ''), enabled: bool(env.HUSMODATA_ENABLED, false) },
+  airtimenigeria: { key: str(env.AIRTIMENIGERIA_API_KEY, ''), enabled: bool(env.AIRTIMENIGERIA_ENABLED, true) },
   // Virtual numbers: price = Peyflex's price + markup, at least + minProfit (₦).
   otp: { markupPercent: num(env.OTP_MARKUP, 20), minProfit: num(env.OTP_MIN_PROFIT, 150) },
   sms: { provider: str(env.SMS_PROVIDER, ''), token: str(env.BULKSMS_API_TOKEN, ''), sandbox: bool(env.BULKSMS_SANDBOX, false), defaultSender: str(env.SMS_DEFAULT_SENDER, 'MasterVTU') },

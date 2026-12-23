@@ -17,7 +17,7 @@ import pairgate, { pairgateReady } from './providers/pairgate.js';
 import { syncPairgate, lastPairgateSync, pricing } from './providers/pairgateSync.js';
 import { husmodataOn } from './providers/husmodata.js';
 import { syncHusmodata, lastHusmodataSync, HM_SYNC_VERSION } from './providers/husmodataSync.js';
-let hmTriedAt = 0, pgTriedAt = 0;
+let hmTriedAt = 0, pgTriedAt = 0, anTriedAt = 0;
 import { emailBackup } from './backupMail.js';
 import { tgAlert } from './telegram.js';
 import { inbox } from './inbox.js';
@@ -26,6 +26,8 @@ import { sendDailyNotice } from './dailyNotice.js';
 import { checkBoostOrders, boostCatalog } from './boost.js';
 import { checkSmsMessages } from './sms.js';
 import { refreshTermiiSenders } from './providers/termii.js';
+import { anOn } from './providers/airtimenigeria.js';
+import { syncAirtimeNigeria, lastAnSync, AN_SYNC_VERSION } from './providers/airtimenigeriaSync.js';
 import { checkAccountOrders } from './accounts.js';
 
 const STATE_KEY = 'alertState';
@@ -124,6 +126,12 @@ export async function dailyJobs() {
   if (pairgateReady() && (husmodataOn() ? !hs?.offers || (hs.v || 0) < HM_SYNC_VERSION : hs && !hs.off) && Date.now() - hmTriedAt > 3600_000) {
     hmTriedAt = Date.now();
     await syncHusmodata().catch(err => console.error('[husmodata]', err.message));
+  }
+  // AirtimeNigeria just switched on (or off), or its sync changed: link (or unlink) its plans now, at most once an hour.
+  const as = lastAnSync();
+  if (pairgateReady() && (anOn() ? !as?.offers || (as.v || 0) < AN_SYNC_VERSION : as && !as.off) && Date.now() - anTriedAt > 3600_000) {
+    anTriedAt = Date.now();
+    await syncAirtimeNigeria().catch(err => console.error('[airtimenigeria]', err.message));
   }
   if (config.alerts.priceGuard !== 'off' && hour >= 6 && state.priceDate !== today) {
     setState({ priceDate: today });

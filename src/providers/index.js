@@ -8,6 +8,7 @@ import { now } from '../util.js';
 import { tgAlert } from '../telegram.js';
 import { ProviderError } from '../util.js';
 import { husmodataOn, husmodataBuyData, husmodataStatus, husmodataFind } from './husmodata.js';
+import { anOn, anBuyData, anStatus } from './airtimenigeria.js';
 
 const providers = { mock, template, clubkonnect };
 
@@ -34,7 +35,10 @@ const routes = {
     const chain = [];
     if (husmodataOn() && plan.hmPlanId && plan.hmNetwork) chain.push({ who: 'husmodata', name: 'Husmodata', cost: plan.hmCostKobo ?? null, buy: () => husmodataBuyData(args) });
     if (pairgateFor(network) && plan.pgPlanId) chain.push({ who: 'pairgate', name: 'Pairgate', cost: plan.pgCostKobo ?? null, buy: () => pairgate.buyData(args) });
-    chain.sort((a, b) => (a.cost ?? 1e12) - (b.cost ?? 1e12) || (a.who === 'husmodata' ? -1 : 1));
+    if (anOn() && plan.anCode) chain.push({ who: 'airtimenigeria', name: 'AirtimeNigeria', cost: plan.anCostKobo ?? null, buy: () => anBuyData(args) });
+    // On a tie: Husmodata, then Pairgate, then AirtimeNigeria (it has no status lookup, so it's only first when cheaper).
+    const rank = { husmodata: 0, pairgate: 1, airtimenigeria: 2 };
+    chain.sort((a, b) => (a.cost ?? 1e12) - (b.cost ?? 1e12) || rank[a.who] - rank[b.who]);
     let lastErr = null, lastWho = null;
     for (const [i, s] of chain.entries()) {
       // A backup is used only if it costs no more than the customer paid (never sell at a loss).
@@ -91,6 +95,9 @@ const routes = {
       if (!row.provider_ref) return { state: 'waiting', reason: 'Pairgate order without a reference: check it on Pairgate' };
       const r = await pairgate.checkOrder(row.provider_ref);
       return r.state === 'notfound' ? { state: 'waiting', reason: r.reason } : r; // Pairgate gave us this reference, so "not found" is not proof of failure
+    }
+    if (row?.provider === 'airtimenigeria') {
+      return anStatus(ref, get('SELECT created_at FROM transactions WHERE ref = ?', ref)?.created_at);
     }
     if (row?.provider === 'husmodata') {
       if (!row.provider_ref) {

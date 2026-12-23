@@ -14,6 +14,7 @@ import { peyflexReady, peyflexBalance } from './providers/peyflex.js';
 import { fiveSimReady, fiveSimBalance } from './providers/fivesim.js';
 import { sizzleReady, sizzleBalance } from './providers/sizzle.js';
 import { husmodataReady, husmodataOn, husmodataBalance } from './providers/husmodata.js';
+import { anReady, anOn, anBalance } from './providers/airtimenigeria.js';
 import { smsVia, smsBalance } from './sms.js';
 import { termiiReady, termiiBalance, termiiSenderCount } from './providers/termii.js';
 
@@ -26,6 +27,7 @@ async function otherSuppliers() {
     peyflexReady() && ['Peyflex', fiveSimReady() ? 'Virtual numbers (backup)' : 'Virtual numbers', peyflexBalance],
     smsVia() === 'bulksmsnigeria' && ['BulkSMSNigeria', 'Bulk SMS', smsBalance],
     termiiReady() && ['Termii', termiiSenderCount() ? 'Bulk SMS (approved sender names)' : 'Bulk SMS — waiting for a sender name to be approved on Termii', termiiBalance],
+    anReady() && ['AirtimeNigeria', anOn() ? 'Data (where it is the cheapest, and as a backup)' : 'Data — switched off (AIRTIMENIGERIA_ENABLED)', anBalance],
     husmodataReady() && ['Husmodata', husmodataOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (HUSMODATA_ENABLED)', husmodataBalance],
   ].filter(Boolean);
   return Promise.all(list.map(async ([name, use, fn]) => {

@@ -9,6 +9,7 @@ import { listPlans, pairgateReady } from './pairgate.js';
 import { sellingPrice, lastSync } from './clubkonnectSync.js';
 import { husmodataOn } from './husmodata.js';
 import { syncHusmodata } from './husmodataSync.js';
+import { anOn } from './airtimenigeria.js';
 
 export const sizeOf = name => { const m = /([\d.]+)\s*(MB|GB|TB)/i.exec(String(name)); return m ? `${+m[1]}${m[2].toUpperCase()}` : null; };
 const sizeLabel = name => sizeOf(name) || String(name || '').trim().slice(0, 40);
@@ -78,6 +79,11 @@ export const syncPairgate = () => (running ||= syncNow().then(async summary => {
   // Husmodata is matched against the fresh Pairgate catalog (or its links undone when it's switched off).
   if (husmodataOn() || get('SELECT 1 FROM plans WHERE hm_plan_id IS NOT NULL LIMIT 1')) {
     summary.husmodata = await syncHusmodata().catch(err => ({ error: err.message }));
+  }
+  // AirtimeNigeria last: its cost is weighed against the fresh Pairgate and Husmodata costs.
+  if (anOn() || get('SELECT 1 FROM plans WHERE an_code IS NOT NULL LIMIT 1')) {
+    const { syncAirtimeNigeria } = await import('./airtimenigeriaSync.js');
+    summary.airtimenigeria = await syncAirtimeNigeria().catch(err => ({ error: err.message }));
   }
   return summary;
 }).finally(() => { running = null; }));
