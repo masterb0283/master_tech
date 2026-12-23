@@ -805,7 +805,7 @@ function bindQuickBuy() {
       if (!plans.some(p => p.id === st.plan?.id)) st.plan = plans.find(p => sizeGB(p.size) >= 1) || plans[0] || null;
       $('#qbBody').innerHTML = plans.length
         ? `<div class="qb-plans">${plans.map(p => `<button type="button" class="qb-plan ${st.plan?.id === p.id ? 'active' : ''}" data-qplan="${esc(p.id)}"><strong>${esc(planName(p))}</strong><span>${esc(p.type)} · ${esc(p.validity)}</span><em class="mono">${fmt(p.price)}</em></button>`).join('')}</div>
-           <button type="button" class="qb-more" data-scroll="pricing">See all ${CAT.plans.filter(p => p.network === st.net).length} ${esc(st.net)} plans <i class="fa-solid fa-arrow-down"></i></button>`
+           <button type="button" class="qb-more" data-scroll="pricing" data-net="${esc(st.net)}">See all ${CAT.plans.filter(p => p.network === st.net).length} ${esc(st.net)} plans <i class="fa-solid fa-arrow-down"></i></button>`
         : `<p class="muted" style="font-size:.86rem;margin-bottom:1rem">No ${esc(st.net)} plans available right now.</p>`;
       go.disabled = !st.plan;
       go.innerHTML = st.plan ? `Buy ${esc(st.net)} ${esc(planName(st.plan))} · ${fmt(st.plan.price)} <i class="fa-solid fa-arrow-right"></i>` : 'No plans available';
@@ -862,11 +862,13 @@ function revealOnScroll(root) {
   revealObserver?.disconnect();
   revealObserver = new IntersectionObserver(entries => entries.forEach(en => {
     if (!en.isIntersecting) return;
+    // A tall block (like the full price list) can never be 12% on screen on a phone, so also count it once a good slice of the screen shows it.
+    if (en.intersectionRatio < 0.12 && en.intersectionRect.height < Math.min(200, innerHeight * 0.25)) return;
     const el = en.target;
     el.classList.add('in'); countUp(el); revealObserver.unobserve(el);
     // Drop the reveal classes once the animation ends so hover effects and their timings work normally.
     setTimeout(() => el.classList.remove('reveal', 'in'), 1100);
-  }), { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+  }), { threshold: [0, 0.02, 0.05, 0.12], rootMargin: '0px 0px -40px 0px' });
   els.forEach(el => revealObserver.observe(el));
 }
 function faqs() {
@@ -1001,7 +1003,7 @@ function pageHome() {
   <section class="section alt" id="pricing"><div class="container">
     <div class="sec-head reveal"><div class="kicker">Pricing</div><h2>Every price, out in the open</h2><p>Compare every plan before you sign up. The cheapest price per GB on each network is shown below.</p></div>
     <div class="deals reveal">${best.map(b => `<div class="deal"><div class="d-top">${netLogo(b.net, 'sm')}${esc(b.net)}</div><div class="d-gb">${fmt(Math.round(perGB(b.plan)))}<small>/GB</small></div><div class="d-sub">${esc(b.plan.size)} ${esc(b.plan.type)} · ${esc(b.plan.validity)} · ${fmt(b.plan.price)}</div><button type="button" class="btn btn-primary btn-sm" data-buy="app/data?plan=${encodeURIComponent(b.plan.id)}">Buy this deal</button></div>`).join('')}</div>
-    <div class="reveal">${priceExplorer('homePx')}</div>
+    <div>${priceExplorer('homePx')}</div>
   </div></section>
 
   ${disc > 0 ? `<section class="section"><div class="container">
@@ -3434,7 +3436,14 @@ const SMS_VIEWS = {
 };
 const smsHead = (title, sub = '') => `<div class="page-head"><div><button class="sms-back" data-go="app/sms"><i class="fa-solid fa-arrow-left"></i> Bulk SMS</button><h1>${esc(title)}</h1>${sub ? `<p>${sub}</p>` : ''}</div></div>`;
 const smsPreview = (s, n = 60) => (s.length > n ? s.slice(0, n - 2) + '…' : s);
-const smsRow = m => `<button class="txn" data-sms="${esc(m.ref)}">${svcIcon('sms', 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${esc(smsPreview(m.message, 40))}</span><span class="txn-sub">${m.recipients} number${m.recipients === 1 ? '' : 's'} · ${esc(m.sender)} · ${esc(timeAgo(m.createdAt))}</span></span><span class="pill ${esc(m.status)}">${esc(statusLabel(m.status))}</span></button>`;
+const SMS_STATE = { success: ['Sent', 'success'], pending: ['Sending', 'pending'], refunded: ['Refunded', 'failed'], failed: ['Failed', 'failed'] };
+// A sent message as a card: who it's from, the message in a bubble, numbers, pages, cost and any refund.
+const smsRow = m => { const [lbl, cls] = SMS_STATE[m.status] || [statusLabel(m.status), m.status];
+  return `<button type="button" class="smsh" data-sms="${esc(m.ref)}">
+    <div class="smsh-top"><span class="phone-av">${esc((m.sender || 'S').charAt(0).toUpperCase())}</span><div class="smsh-who"><b>${esc(m.sender)}</b><small>${esc(timeAgo(m.createdAt))}</small></div><span class="pill ${esc(cls)}">${esc(lbl)}</span></div>
+    <div class="bubble smsh-msg">${esc(smsPreview(m.message, 180))}</div>
+    <div class="smsh-meta"><span><i class="fa-solid fa-users"></i> ${m.recipients.toLocaleString()} number${m.recipients === 1 ? '' : 's'}</span><span><i class="fa-regular fa-file-lines"></i> ${m.pages} page${m.pages === 1 ? '' : 's'}</span><span class="mono">${fmt2(m.total)}</span>${m.refunded ? `<span class="smsh-ref">${fmt2(m.refunded)} refunded</span>` : ''}<span class="smsh-go">Report <i class="fa-solid fa-chevron-right"></i></span></div>
+  </button>`; };
 
 /* =====================================================================
    SOCIAL BOOST (likes, followers, views… through Bigisub)
@@ -3742,13 +3751,14 @@ function smsHome(d) {
       </section>
     </div>
     <div class="card pad" id="smsRecent" style="margin-top:1.2rem"><div class="card-head"><h3>Recent messages</h3>${d.history.length ? '<button class="btn btn-ghost btn-sm" data-go="app/sms?v=sent">See all</button>' : ''}</div>
-      ${d.history.length ? d.history.slice(0, 5).map(smsRow).join('') : emptyState('fa-comment-sms', 'No messages yet', 'Send your first message to your customers, members or parents.', '<button class="btn btn-primary" data-go="app/sms?v=compose">Send SMS</button>')}
+      ${d.history.length ? `<div class="smsh-list">${d.history.slice(0, 4).map(smsRow).join('')}</div>` : emptyState('fa-comment-sms', 'No messages yet', 'Send your first message to your customers, members or parents.', '<button class="btn btn-primary" data-go="app/sms?v=compose">Send SMS</button>')}
     </div>`;
   $('#smsRecent').addEventListener('click', e => { const b = e.target.closest('[data-sms]'); if (b) smsReport(d.history.find(x => x.ref === b.dataset.sms)); });
 }
 const firstNameOf = n => String(n || '').trim().split(/\s+/)[0] || '';
 
 /* ---- Compose ---- */
+// Left: sender, numbers (paste, group, file), message. Right: a live phone preview and the cost.
 async function smsCompose(d, params, isStale) {
   const [groups, templates, drafts] = await Promise.all(['group', 'template', 'draft'].map(k => api('/sms/saved?kind=' + k).then(r => r.items).catch(() => [])));
   if (isStale()) return;
@@ -3759,47 +3769,119 @@ async function smsCompose(d, params, isStale) {
   const startNumbers = draft ? draft.numbers.join('\n') : group ? group.numbers.join('\n') : (params.get('to') || '');
   const startBody = draft ? draft.body : tpl ? tpl.body : '';
   $('#appMain').innerHTML = `
-    ${smsHead('Compose SMS', `One message to up to ${d.maxNumbers} numbers. ${fmt2(d.price)} per page per number.`)}
+    ${smsHead('Compose SMS', `One message to up to ${d.maxNumbers.toLocaleString()} numbers · ${fmt2(d.price)} per page per number.`)}
     ${needPinBanner()}
-    <div class="two-col">
-      <form class="card pad" id="smsForm" novalidate>
-        <div class="step-label"><span>1</span>Sender name</div>
-        <div class="field"><input class="input" name="sender" maxlength="11" autocomplete="off" autocapitalize="characters" list="smsSenderList" value="${esc(draft?.sender || d.senders[0] || '')}" placeholder="e.g. ADASHOP"><datalist id="smsSenderList">${d.senders.map(x => `<option value="${esc(x)}"></option>`).join('')}</datalist><div class="err"></div>
-          <div class="hint">Type your business, church or school name: 3 to 11 letters or numbers. It’s what people see as the sender. Names of banks, networks or government offices aren’t allowed.</div></div>
-        <div class="step-label"><span>2</span>Phone numbers</div>
-        ${groups.length ? `<div class="field" style="margin-bottom:.5rem"><select class="select input" id="smsAddGroup"><option value="">+ Add numbers from a group…</option>${groups.map(g => `<option value="${esc(g.id)}">${esc(g.name)} (${g.numbers.length})</option>`).join('')}</select></div>` : ''}
-        <div class="field"><textarea class="input mono" name="numbers" rows="6" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="One per line, or separated by commas&#10;08031234567&#10;08051234567">${esc(startNumbers)}</textarea><div class="err"></div><div class="hint" id="smsCount">0 numbers</div></div>
-        <div class="step-label"><span>3</span>Message</div>
-        ${templates.length ? `<div class="field" style="margin-bottom:.5rem"><select class="select input" id="smsUseTpl"><option value="">Use a template…</option>${templates.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></div>` : ''}
-        <div class="field"><textarea class="input" name="message" rows="6" maxlength="${maxChars + 200}" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="e.g. Dear parent, school resumes on Monday 8th by 7:30am. Thank you.">${esc(startBody)}</textarea><div class="err"></div><div class="hint" id="smsChars">0 characters · 1 page</div></div>
-        <p class="faint" style="font-size:.78rem;margin:-.2rem 0 1rem"><i class="fa-solid fa-shield-halved"></i> To stop scams, messages can’t ask for BVN, PIN, OTP, passwords or card details, or say an account is blocked. Numbers on Do-Not-Disturb (DND) may not receive promo messages.</p>
+    <div class="smsc">
+      <form class="card pad smsc-form" id="smsForm" novalidate>
+        <section class="smsc-sec">
+          <div class="smsc-h"><span class="smsc-n">1</span><div><b>Sender name</b><small>What people see instead of a phone number</small></div></div>
+          <div class="field"><input class="input smsc-sender" name="sender" maxlength="11" autocomplete="off" autocapitalize="characters" list="smsSenderList" value="${esc(draft?.sender || d.senders[0] || '')}" placeholder="e.g. ADASHOP"><datalist id="smsSenderList">${d.senders.map(x => `<option value="${esc(x)}"></option>`).join('')}</datalist><div class="err"></div></div>
+          ${d.senders.length ? `<div class="smsc-chips">${d.senders.map(x => `<button type="button" class="chip" data-sender="${esc(x)}"><i class="fa-solid fa-circle-check" style="color:var(--success)"></i> ${esc(x)}</button>`).join('')}</div>` : ''}
+          <p class="smsc-tip">3 to 11 letters or numbers: your business, church or school name. Bank, network and government names aren’t allowed.</p>
+        </section>
+
+        <section class="smsc-sec">
+          <div class="smsc-h"><span class="smsc-n">2</span><div><b>Recipients</b><small>Paste numbers, add a saved group, or upload a file</small></div></div>
+          <div class="smsc-tools">
+            ${groups.length ? `<select class="select input smsc-tool" id="smsAddGroup"><option value="">+ Add a group…</option>${groups.map(g => `<option value="${esc(g.id)}">${esc(g.name)} (${g.numbers.length})</option>`).join('')}</select>` : '<button type="button" class="btn btn-soft btn-sm" data-go="app/sms?v=groups"><i class="fa-solid fa-users"></i> Create a group</button>'}
+            <label class="btn btn-soft btn-sm smsc-file"><i class="fa-solid fa-file-arrow-up"></i> Upload .txt / .csv<input type="file" id="smsFile" accept=".txt,.csv,text/plain,text/csv" hidden></label>
+            <button type="button" class="btn btn-ghost btn-sm" id="smsClear"><i class="fa-solid fa-eraser"></i> Clear</button>
+          </div>
+          <div class="field"><textarea class="input mono smsc-area" name="numbers" rows="5" placeholder="One per line, or separated by commas&#10;08031234567&#10;08051234567">${esc(startNumbers)}</textarea><div class="err"></div></div>
+          <div class="smsc-count" id="smsCount"></div>
+        </section>
+
+        <section class="smsc-sec">
+          <div class="smsc-h"><span class="smsc-n">3</span><div><b>Message</b><small>Plain text: emoji and special symbols are removed</small></div></div>
+          ${templates.length ? `<div class="smsc-tools"><select class="select input smsc-tool" id="smsUseTpl"><option value="">Use a template…</option>${templates.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</select></div>` : ''}
+          <div class="field"><textarea class="input smsc-area smsc-msg" name="message" rows="6" maxlength="${maxChars + 200}" placeholder="e.g. Dear parent, school resumes on Monday 8th by 7:30am. Thank you.">${esc(startBody)}</textarea><div class="err"></div></div>
+          <div class="smsc-meter" id="smsMeter"></div>
+          <p class="smsc-tip"><i class="fa-solid fa-shield-halved"></i> To stop scams, messages can’t ask for BVN, PIN, OTP, passwords or card details, or say an account is blocked. Numbers on Do-Not-Disturb may not get promo messages; any number that isn’t delivered is refunded.</p>
+        </section>
+
         <button class="btn btn-primary btn-lg btn-block" type="submit" id="smsBtn">Continue</button>
         <button class="btn btn-ghost btn-block" type="button" id="smsDraft" style="margin-top:.5rem"><i class="fa-regular fa-floppy-disk"></i> ${draft ? 'Update draft' : 'Save as draft'}</button>
       </form>
-      <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>Summary</h3></div><div id="smsSum"></div></div></aside>
+
+      <aside class="smsc-side">
+        <div class="card pad smsc-prev">
+          <div class="card-head"><h3>Preview</h3><span class="faint" style="font-size:.75rem">How it looks on a phone</span></div>
+          <div class="phone">
+            <div class="phone-top"><span class="phone-cam"></span></div>
+            <div class="phone-bar"><i class="fa-solid fa-chevron-left"></i><span class="phone-av" id="pvAv">M</span><div><b id="pvName">Sender</b><small>Text message</small></div></div>
+            <div class="phone-body"><div class="phone-day">Today</div><div class="bubble" id="pvMsg"></div><div class="bubble-time" id="pvTime"></div></div>
+            <div class="phone-input"><span>Text message</span><i class="fa-solid fa-paper-plane"></i></div>
+          </div>
+        </div>
+        <div class="card pad smsc-cost">
+          <div class="card-head"><h3>Cost</h3></div>
+          <div id="smsSum"></div>
+        </div>
+      </aside>
     </div>`;
   const form = $('#smsForm');
   const st = {};
+  const now = new Date().toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' });
   const draw = () => {
     const { ok, bad, dup } = parseBulk(form.elements.numbers.value);
     const msg = smsClean(form.elements.message.value), len = smsLen(msg), pages = msg ? smsPagesOf(msg) : 0;
     const changed = msg !== form.elements.message.value.trim().replace(/\r\n?/g, '\n') && msg.length > 0;
-    $('#smsCount').innerHTML = `${ok.length} number${ok.length === 1 ? '' : 's'}${dup ? ` · ${dup} duplicate${dup === 1 ? '' : 's'} removed` : ''}${bad.length ? ` · <span style="color:var(--danger)">${bad.length} invalid: ${esc(bad.slice(0, 3).join(', '))}</span>` : ''}`;
-    $('#smsChars').innerHTML = `${len} character${len === 1 ? '' : 's'} · ${pages || 1} page${pages > 1 ? 's' : ''}${len > maxChars ? ` · <span style="color:var(--danger)">too long (max ${maxChars})</span>` : pages ? ` · ${pages === 1 ? 160 - len : pages * 153 - len} left on this page` : ''}${changed ? '<br><span style="color:var(--warn)">Emoji, accents and special symbols are changed or removed, because a normal SMS can’t show them.</span>' : ''}`;
-    const total = round2(d.price * (pages || 0) * ok.length);
-    $('#smsSum').innerHTML = `<div class="kv"><div><span>Sender</span><strong>${esc(form.elements.sender.value || '—')}</strong></div><div><span>Numbers</span><strong>${ok.length}</strong></div><div><span>Pages</span><strong>${pages || '—'}</strong></div><div><span>Price per page</span><strong class="mono">${fmt2(d.price)}</strong></div></div>
+    const sender = form.elements.sender.value.trim();
+    // Recipients: totals and the networks they're on.
+    const byNet = {}; for (const n of ok) byNet[n.network || 'Other'] = (byNet[n.network || 'Other'] || 0) + 1;
+    $('#smsCount').innerHTML = ok.length || bad.length || dup ? `
+      <div class="smsc-stat"><b>${ok.length.toLocaleString()}</b><span>number${ok.length === 1 ? '' : 's'}</span></div>
+      ${Object.entries(byNet).map(([n, c]) => `<span class="smsc-net">${NET_STYLE[n] ? netLogo(n, 'xs') : '<i class="fa-solid fa-sim-card"></i>'} ${esc(n)} <b>${c}</b></span>`).join('')}
+      ${dup ? `<span class="smsc-flag warn">${dup} duplicate${dup === 1 ? '' : 's'} removed</span>` : ''}
+      ${bad.length ? `<span class="smsc-flag bad" title="${esc(bad.join(', '))}">${bad.length} invalid: ${esc(bad.slice(0, 3).join(', '))}${bad.length > 3 ? '…' : ''}</span>` : ''}
+      ${ok.length > d.maxNumbers ? `<span class="smsc-flag bad">Max ${d.maxNumbers.toLocaleString()} per message</span>` : ''}` : '<span class="faint">No numbers yet</span>';
+    // Message meter: one block per page, filled as you type.
+    const room = pages <= 1 ? 160 : pages * 153, used = Math.min(len, room);
+    $('#smsMeter').innerHTML = `
+      <div class="smsc-pages">${Array.from({ length: Math.max(1, Math.min(pages || 1, d.maxPages)) }, (_, i) => {
+        const cap = pages <= 1 ? 160 : 153, fill = Math.max(0, Math.min(cap, used - i * cap));
+        return `<span title="Page ${i + 1}"><i style="width:${Math.round(fill / cap * 100)}%"></i></span>`; }).join('')}</div>
+      <div class="smsc-meta"><span><b>${len}</b> character${len === 1 ? '' : 's'} · <b>${pages || 1}</b> page${pages > 1 ? 's' : ''}</span>
+        <span class="${len > maxChars ? 'bad' : ''}">${len > maxChars ? `Too long: max ${maxChars}` : `${Math.max(0, room - len)} left on this page`}</span></div>
+      ${changed ? '<p class="smsc-warn"><i class="fa-solid fa-triangle-exclamation"></i> Emoji, accents and special symbols are changed or removed, because a normal SMS can’t show them.</p>' : ''}`;
+    // Phone preview.
+    $('#pvName').textContent = sender || 'Sender';
+    $('#pvAv').textContent = (sender || 'S').charAt(0).toUpperCase();
+    $('#pvMsg').innerHTML = msg ? esc(msg).replace(/\n/g, '<br>') : '<span class="faint">Your message will show here…</span>';
+    $('#pvMsg').classList.toggle('empty', !msg);
+    $('#pvTime').textContent = msg ? `${now}${pages > 1 ? ` · ${pages} pages` : ''}` : '';
+    // Cost.
+    const total = round2(d.price * (pages || 0) * ok.length), after = round2(me.wallet - total);
+    $('#smsSum').innerHTML = `<div class="kv">
+        <div><span>Numbers</span><strong>${ok.length.toLocaleString()}</strong></div>
+        <div><span>Pages per number</span><strong>${pages || '—'}</strong></div>
+        <div><span>Price per page</span><strong class="mono">${fmt2(d.price)}</strong></div></div>
       <div class="total-row"><span>Total</span><strong>${fmt2(total)}</strong></div>
-      <p class="faint" style="font-size:.78rem;margin-top:.6rem">Wallet: ${fmt2(me.wallet)} · You can send to ${d.dailyLeft.toLocaleString()} more number${d.dailyLeft === 1 ? '' : 's'} today.</p>`;
-    $('#smsBtn').innerHTML = total ? `Send to ${ok.length} number${ok.length === 1 ? '' : 's'} · ${fmt2(total)}` : 'Continue';
+      <div class="smsc-wallet ${total && after < 0 ? 'low' : ''}"><span>Wallet after sending</span><b class="mono">${fmt2(Math.max(0, after))}</b></div>
+      ${total && after < 0 ? `<button type="button" class="btn btn-soft btn-sm btn-block" data-go="app/fund" style="margin-top:.6rem"><i class="fa-solid fa-plus"></i> Add ${fmt2(-after)} to your wallet</button>` : ''}
+      <p class="faint" style="font-size:.76rem;margin:.6rem 0 0">You can send to ${d.dailyLeft.toLocaleString()} more number${d.dailyLeft === 1 ? '' : 's'} today. Undelivered numbers are refunded.</p>`;
+    $('#smsBtn').innerHTML = total ? `<i class="fa-solid fa-paper-plane"></i> Send to ${ok.length.toLocaleString()} number${ok.length === 1 ? '' : 's'} · ${fmt2(total)}` : 'Continue';
     Object.assign(st, { ok, bad, msg, len, pages, total });
   };
+  const addNumbers = text => { const cur = form.elements.numbers.value.trim(); form.elements.numbers.value = (cur ? cur + '\n' : '') + text; draw(); };
   form.addEventListener('input', draw);
+  form.addEventListener('click', e => {
+    const s = e.target.closest('[data-sender]'); if (s) { form.elements.sender.value = s.dataset.sender; draw(); }
+  });
+  $('#smsClear').addEventListener('click', () => { form.elements.numbers.value = ''; draw(); form.elements.numbers.focus(); });
+  $('#smsFile').addEventListener('change', async e => {
+    const f = e.target.files?.[0]; e.target.value = '';
+    if (!f) return;
+    if (f.size > 1_000_000) return toast('That file is too big (max 1 MB).', 'error');
+    const text = await f.text();
+    const found = (text.match(/(?:\+?234|0)[789][01]\d{8}/g) || []);
+    if (!found.length) return toast('No Nigerian phone numbers found in that file.', 'error');
+    addNumbers(found.join('\n')); toast(`Added ${found.length.toLocaleString()} number${found.length === 1 ? '' : 's'} from ${f.name}.`);
+  });
   form.addEventListener('change', e => {
     if (e.target.id === 'smsAddGroup' && e.target.value) {
       const g = groups.find(x => x.id === e.target.value);
-      const cur = form.elements.numbers.value.trim();
-      form.elements.numbers.value = (cur ? cur + '\n' : '') + g.numbers.join('\n');
-      e.target.value = ''; toast(`Added ${g.name}.`);
+      addNumbers(g.numbers.join('\n')); e.target.value = ''; toast(`Added ${g.name}.`);
     }
     if (e.target.id === 'smsUseTpl' && e.target.value) {
       form.elements.message.value = templates.find(x => x.id === e.target.value).body; e.target.value = '';
@@ -3907,30 +3989,55 @@ async function smsSent(d, params, isStale) {
   const r = await api('/sms/history?page=' + page);
   if (isStale()) return;
   $('#appMain').innerHTML = `
-    ${smsHead('Sent messages', 'Tap a message to see which numbers received it.')}
-    <div class="card pad" id="smsRecent">${r.messages.length ? r.messages.map(smsRow).join('') : emptyState('fa-comment-sms', 'No messages yet', 'Messages you send will show here with their delivery report.', '<button class="btn btn-primary" data-go="app/sms?v=compose">Send SMS</button>')}
+    ${smsHead('Sent messages', 'Tap a message for its delivery report.')}
+    <div id="smsRecent">${r.messages.length ? `<div class="smsh-list">${r.messages.map(smsRow).join('')}</div>` : `<div class="card pad">${emptyState('fa-comment-sms', 'No messages yet', 'Messages you send will show here with their delivery report.', '<button class="btn btn-primary" data-go="app/sms?v=compose">Send SMS</button>')}</div>`}
       ${page > 1 || r.more ? `<div style="display:flex;justify-content:space-between;margin-top:1rem">${page > 1 ? `<button class="btn btn-ghost btn-sm" data-go="app/sms?v=sent&page=${page - 1}">Newer</button>` : '<span></span>'}${r.more ? `<button class="btn btn-ghost btn-sm" data-go="app/sms?v=sent&page=${page + 1}">Older</button>` : ''}</div>` : ''}</div>`;
   $('#smsRecent').addEventListener('click', e => { const b = e.target.closest('[data-sms]'); if (b) smsReport(r.messages.find(x => x.ref === b.dataset.sms)); });
 }
 async function smsReport(m) {
   if (!m) return;
-  const box = openModal(`<div class="sheet-head">${svcIcon('sms')}<div><h3>Delivery report</h3><p>${esc(m.sender)} · ${esc(timeAgo(m.createdAt))} · ${fmt2(m.total)}</p></div></div>
-    <div class="secret-box" style="white-space:pre-wrap;font-size:.88rem">${esc(m.message)}</div><div id="smsRep">${loadingView()}</div>
-    <button class="btn btn-ghost btn-block" style="margin-top:1rem" id="smsAgain"><i class="fa-solid fa-rotate-right"></i> Send this message again</button>`);
-  $('#smsAgain', box).addEventListener('click', async () => {
-    try { const r = await api('/sms/saved', { method: 'POST', body: { kind: 'draft', name: smsPreview(m.message, 40), sender: m.sender, numbers: '', body: m.message } }); closeModal(); location.hash = `app/sms?v=compose&draft=${encodeURIComponent(r.item.id)}`; }
+  const box = openModal(`<div class="sheet-head">${svcIcon('sms')}<div><h3>Delivery report</h3><p>${esc(timeAgo(m.createdAt))} · ${m.recipients.toLocaleString()} number${m.recipients === 1 ? '' : 's'} · ${fmt2(m.total)}</p></div></div>
+    <div class="smsr-msg"><div class="smsr-from"><span class="phone-av">${esc((m.sender || 'S').charAt(0).toUpperCase())}</span><b>${esc(m.sender)}</b><small>${m.pages} page${m.pages === 1 ? '' : 's'}</small></div>
+      <div class="bubble">${esc(m.message).replace(/\n/g, '<br>')}</div></div>
+    <div id="smsRep">${loadingView()}</div>
+    <div class="smsr-btns"><button class="btn btn-ghost" id="smsCopy"><i class="fa-regular fa-copy"></i> Copy message</button><button class="btn btn-soft" id="smsAgain"><i class="fa-solid fa-rotate-right"></i> Send again</button></div>`, { wide: true });
+  const toCompose = async numbers => {
+    try { const r = await api('/sms/saved', { method: 'POST', body: { kind: 'draft', name: smsPreview(m.message, 40), sender: m.sender, numbers, body: m.message } }); closeModal(); location.hash = `app/sms?v=compose&draft=${encodeURIComponent(r.item.id)}`; }
     catch (err) { toast(err.message, 'error'); }
-  });
+  };
+  $('#smsAgain', box).addEventListener('click', () => toCompose(''));
+  $('#smsCopy', box).addEventListener('click', () => copyText(m.message, 'Message copied'));
   try {
     const r = await api('/sms/report/' + encodeURIComponent(m.ref));
     const el = $('#smsRep', box); if (!el) return;
-    if (r.refunded) { el.innerHTML = '<p class="faint" style="margin-top:1rem">This message was not sent, and the money went back to your wallet.</p>'; return; }
-    const sm = r.report.summary, lbl = { delivered: 'Delivered', pending: 'Waiting', failed: 'Not delivered' }, cls = { delivered: 'success', pending: 'pending', failed: 'failed' };
-    const pct = sm.total ? Math.round(sm.delivered / sm.total * 100) : 0;
-    el.innerHTML = `<div class="sms-meter" style="margin-top:1rem"><div style="width:${pct}%"></div></div>
-      <div class="kv" style="margin-top:.6rem"><div><span>Delivered</span><strong>${sm.delivered} of ${sm.total} (${pct}%)</strong></div><div><span>Waiting</span><strong>${sm.pending}</strong></div><div><span>Not delivered</span><strong>${sm.failed}</strong></div></div>
-      <div class="kv" style="margin-top:.8rem;max-height:40vh;overflow:auto">${r.report.items.slice(0, 500).map(i => `<div><span class="mono">${esc(i.phone)}</span><strong><span class="pill ${cls[i.state]}">${lbl[i.state]}</span></strong></div>`).join('')}</div>
-      ${sm.pending ? '<p class="faint" style="font-size:.78rem;margin-top:.6rem">Reports can take a few minutes. Phones that are off get the message when they come back on.</p>' : ''}`;
+    if (r.refunded) { el.innerHTML = '<div class="smsr-note"><i class="fa-solid fa-rotate-left"></i> This message was not sent, and the money went back to your wallet.</div>'; return; }
+    const sm = r.report.summary, items = r.report.items;
+    const lbl = { delivered: 'Delivered', pending: 'Waiting', failed: 'Not delivered' }, cls = { delivered: 'success', pending: 'pending', failed: 'failed' };
+    const pct = k => (sm.total ? Math.round(sm[k] / sm.total * 100) : 0);
+    el.innerHTML = `
+      <div class="smsr-bar">${['delivered', 'pending', 'failed'].map(k => sm[k] ? `<i class="${k}" style="width:${pct(k)}%"></i>` : '').join('')}</div>
+      <div class="smsr-stats">
+        <div class="delivered"><b>${sm.delivered.toLocaleString()}</b><span>Delivered · ${pct('delivered')}%</span></div>
+        <div class="pending"><b>${sm.pending.toLocaleString()}</b><span>Waiting</span></div>
+        <div class="failed"><b>${sm.failed.toLocaleString()}</b><span>Not delivered${m.refunded ? ` · ${fmt2(m.refunded)} refunded` : ''}</span></div>
+      </div>
+      <div class="smsr-filter"><div class="seg" id="smsrSeg">${['all', 'delivered', 'pending', 'failed'].map(k => `<button type="button" data-f="${k}" class="${k === 'all' ? 'active' : ''}">${k === 'all' ? `All ${sm.total}` : `${lbl[k]} ${sm[k]}`}</button>`).join('')}</div>
+        <input class="input" id="smsrQ" inputmode="numeric" placeholder="Find a number"></div>
+      <div class="smsr-list" id="smsrList"></div>
+      ${sm.failed ? `<button class="btn btn-outline btn-block btn-sm" id="smsRetry" style="margin-top:.7rem"><i class="fa-solid fa-paper-plane"></i> Send again to the ${sm.failed} number${sm.failed === 1 ? '' : 's'} not delivered</button>` : ''}
+      ${sm.pending ? '<p class="faint" style="font-size:.76rem;margin:.6rem 0 0">Reports can take a few minutes. Phones that are off get the message when they come back on.</p>' : ''}`;
+    let f = 'all';
+    const list = () => {
+      const q = ($('#smsrQ', box)?.value || '').replace(/\D/g, '');
+      const rows = items.filter(i => (f === 'all' || i.state === f) && (!q || i.phone.includes(q)));
+      $('#smsrList', box).innerHTML = rows.length ? rows.slice(0, 500).map(i => { const n = detectNet(i.phone);
+        return `<div class="smsr-row">${n && NET_STYLE[n] ? netLogo(n, 'sm') : '<span class="smsr-dot"></span>'}<span class="mono">${esc(i.phone)}</span><span class="pill ${cls[i.state]}">${lbl[i.state]}</span></div>`; }).join('')
+        : '<p class="faint" style="margin:.6rem 0">No numbers here.</p>';
+    };
+    $('#smsrSeg', box).addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; f = b.dataset.f; $$('#smsrSeg button', box).forEach(x => x.classList.toggle('active', x === b)); list(); });
+    $('#smsrQ', box).addEventListener('input', list);
+    $('#smsRetry', box)?.addEventListener('click', () => toCompose(items.filter(i => i.state === 'failed').map(i => i.phone).join('\n')));
+    list();
   } catch (err) { const el = $('#smsRep', box); if (el) el.innerHTML = `<p class="faint" style="margin-top:1rem">${esc(err.message)}</p>`; }
 }
 
@@ -7447,7 +7554,12 @@ document.addEventListener('click', e => {
   const sc = t.closest('[data-scroll]');
   if (sc) {
     const id = sc.dataset.scroll;
-    const doScroll = () => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const net = sc.dataset.net;
+    const doScroll = () => {
+      // "See all MTN plans": open the price list on that network, not the first one.
+      if (net) $(`#homePx [data-px="net"] [data-v="${CSS.escape(net)}"]`)?.click();
+      (net && document.getElementById('homePx') || document.getElementById(id))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
     if (parseHash().parts[0]) { go(''); setTimeout(doScroll, 80); } else doScroll();
     return;
   }

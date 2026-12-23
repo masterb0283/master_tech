@@ -344,5 +344,5 @@ export function monthStats(userId) {
 }
 
 export const publicSms = r => r && ({
-  ref: r.ref, sender: r.sender, message: r.body, pages: r.pages, recipients: r.recipients, status: r.status, total: r.total_kobo / 100, createdAt: r.created_at,
+  ref: r.ref, sender: r.sender, message: r.body, pages: r.pages, recipients: r.recipients, status: r.status, total: r.total_kobo / 100, createdAt: r.created_at, refunded: (r.refunded_kobo || 0) / 100,
 });
