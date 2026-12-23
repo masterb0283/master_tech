@@ -349,7 +349,7 @@ export async function checkPin(user, pin) {
  */
 export async function performPurchase(user, b, { pinChecked = false, quiet = false, deals = false } = {}) {
   b = b || {};
-  const build = builders[b.service];
+  const build = Object.hasOwn(builders, String(b.service)) ? builders[b.service] : null;
   if (!build) throw bad('Unknown service.', 'service');
   if (config.maintenance && user.role !== 'admin') throw new HttpError(503, 'We’re doing quick maintenance. Purchases are paused for a few minutes.', { code: 'MAINTENANCE' });
   if (config.services[b.service] === false) throw new HttpError(503, 'This service is temporarily unavailable. Please try again later.', { code: 'SERVICE_OFF' });

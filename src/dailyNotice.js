@@ -10,6 +10,8 @@ import { dvaOn } from './dva.js';
 import { boostReady } from './boost.js';
 import { otpReady } from './otp.js';
 import { smsReady } from './sms.js';
+import { accountsReady } from './accounts.js';
+import { getCheckinSettings } from './checkin.js';
 
 const dvaReady = () => { try { return dvaOn(); } catch { return false; } };
 
@@ -51,6 +53,9 @@ function topics() {
   const pct = Math.round((config.fees.airtimeDiscount || 0) * 1000) / 10;
   const sell = config.sellAirtime || {};
   const sellOpen = sell.enabled && Object.values(sell.networks || {}).some(n => n.enabled && n.number);
+  const agent = config.rewards?.enabled && config.rewards.agent?.enabled ? config.rewards.agent : null;
+  const agentData = agent ? Math.round((agent.discounts?.data || 0) * 100) : 0;
+  const checkinOn = () => { try { return config.rewards?.enabled !== false && getCheckinSettings().enabled; } catch { return false; } };
   return [
     ['data', data('📶 Today’s data prices')],
     ['airtime', () => on('airtime') && { title: pct > 0 ? `📱 Airtime at ${pct}% off` : '📱 Top up airtime in seconds', body: 'Recharge any network from ₦50. It lands instantly, even at midnight.', link: 'app/airtime' }],
@@ -64,9 +69,14 @@ function topics() {
     ['data-cheap', data('📶 Cheapest 1GB data today')],
     ['otp', () => on('otp') && otpReady() && { title: '🔐 Get a number for WhatsApp or Telegram codes', body: 'Rent a virtual number for verification codes in minutes. Not received? You’re refunded automatically.', link: 'app/numbers' }],
     ['betting', () => on('betting') && { title: '⚽ Fund your betting wallet instantly', body: 'Top up Bet9ja, SportyBet, 1xBet and more straight from your Master VTU wallet.', link: 'app/betting' }],
+    ['accounts', () => on('accounts') && accountsReady() && { title: '👤 Buy ready-made social media accounts', body: 'Instagram, Facebook, TikTok, X and more, delivered to your screen right after payment. Search for the one you need.', link: 'app/accounts' }],
+    ['bulk', () => (on('data') || on('airtime')) && { title: '📦 Buy for many numbers at once', body: 'Bulk buy sends data or airtime to your whole family, staff or customers in one go. Save them as a group and reuse it anytime.', link: 'app/bulk' }],
+    ['checkin', () => checkinOn() && { title: '🎯 Claim your daily points', body: 'Check in every day to collect points, keep your streak going and use the points to pay less on your next purchase.', link: 'app/earn' }],
     ['sms', () => on('sms') && smsReady() && { title: '✉️ Send bulk SMS with your own name', body: 'Reach your customers, church or class at once, with your business name as the sender.', link: 'app/sms' }],
     ['sell', () => sellOpen && { title: '💸 Turn extra airtime into cash', body: 'Too much airtime? Sell it and get paid to your wallet or your bank account.', link: 'app/sell' }],
     ['data-weekend', data('📶 Stock up on data today')],
+    ['auto', () => (on('data') || on('airtime')) && { title: '🔁 Never run out of data again', body: 'Set an auto top-up once and we renew your data or airtime for you every day, week or month from your wallet.', link: 'app/auto' }],
+    ['agent', () => agent && { title: '🏪 Resell and earn as an agent', body: `Upgrade to agent${agent.fee > 0 ? ` for ${naira(agent.fee * 100)}` : ' for free'} and buy cheaper${agentData ? ` (up to ${agentData}% off data)` : ''}, so you make profit on every sale.`, link: 'app/earn' }],
     ['send', () => config.transfer?.enabled && { title: '📤 Send money to friends for free', body: 'Move money from your wallet to any Master VTU user instantly, with no charge.', link: 'app/send' }],
     ['refer', () => config.fees.referralBonus > 0 && { title: `🎁 Invite friends, earn ${naira(config.fees.referralBonus * 100)}`, body: 'Share your link. When a friend you invited starts buying, the bonus lands in your wallet.', link: 'app/referrals' }],
   ];

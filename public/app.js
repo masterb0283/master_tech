@@ -824,6 +824,7 @@ function bindQuickBuy() {
     if (!v) hint('We’ll detect the network as you type.');
     else if (det) hint(`<i class="fa-solid fa-circle-check"></i> ${esc(det)} number detected`, 'ok');
     else if (v.length >= 4) hint('<i class="fa-solid fa-circle-question"></i> Network not recognised. Pick it below.', 'warn');
+    if (st.waitPhone && isPhone(v) && (st.mode !== 'data' || st.plan)) { st.waitPhone = false; phone.blur(); setTimeout(() => { if (phone.isConnected) $('#qbGo')?.click(); }, 250); }
   });
   root.addEventListener('click', e => {
     const m = e.target.closest('[data-mode]'); if (m) { st.mode = m.dataset.mode; return draw(); }
@@ -834,12 +835,13 @@ function bindQuickBuy() {
   $('#qbGo').addEventListener('click', () => {
     const v = phone.value;
     if (!isPhone(v)) {
-      hint('<i class="fa-solid fa-triangle-exclamation"></i> Enter a valid 11-digit number, e.g. 08031234567.', 'bad');
+      st.waitPhone = true;
+      hint('<i class="fa-solid fa-triangle-exclamation"></i> Enter a valid 11-digit number, e.g. 08031234567. We’ll continue as soon as it’s complete.', 'bad');
       phone.classList.remove('shake'); void phone.offsetWidth; phone.classList.add('shake'); phone.focus();
       return;
     }
     const q = `net=${encodeURIComponent(st.net)}&phone=${v}`;
-    startOrder(st.mode === 'data' ? `app/data?plan=${encodeURIComponent(st.plan.id)}&${q}` : `app/airtime?amount=${st.amount}&${q}`);
+    startOrder(st.mode === 'data' ? `app/data?plan=${encodeURIComponent(st.plan.id)}&${q}&go=1` : `app/airtime?amount=${st.amount}&${q}&go=1`);
   });
   draw();
 }
@@ -2454,6 +2456,14 @@ function pageData(params) {
   const updatePhone = bindPhone(form, st, drawPlans);
   form.elements.phone.addEventListener('input', drawSummary);
   form.elements.phone.addEventListener('change', drawSummary);
+  // A plan was tapped before the number was typed: once a full, valid number is in, carry on to payment by itself.
+  const autoGo = () => {
+    if (!st.waitPhone || !st.plan || !isPhone(normalizePhone(form.elements.phone.value))) return;
+    st.waitPhone = false; form.elements.phone.blur();
+    setTimeout(() => { if (form.isConnected) form.requestSubmit(); }, 250);
+  };
+  form.elements.phone.addEventListener('input', autoGo);
+  form.elements.phone.addEventListener('change', autoGo);
   bindBenef(form, b => { form.elements.phone.value = b.number; st.net = b.network || st.net; st.netManual = true; drawPlans(); updatePhone(); });
   drawPlans();
   loadDeals().then(() => { if ($('#planGrid') && liveDeals('data').some(d => d.planId)) drawPlans(); }).catch(() => {});
@@ -2461,7 +2471,8 @@ function pageData(params) {
     e.preventDefault(); clearErrors(form);
     const phone = normalizePhone(form.elements.phone.value);
     if (!isPhone(phone)) {
-      fieldError(form, 'phone', st.plan ? 'Enter the phone number to send this plan to, then tap Continue.' : 'Enter a valid 11-digit Nigerian number.');
+      st.waitPhone = !!st.plan;
+      fieldError(form, 'phone', st.plan ? 'Enter the phone number to send this plan to. We’ll continue as soon as it’s complete.' : 'Enter a valid 11-digit Nigerian number.');
       form.elements.phone.scrollIntoView({ behavior: 'smooth', block: 'center' }); form.elements.phone.focus({ preventScroll: true }); return;
     }
     if (!st.plan) { pointTo($('#planGrid'), 'Choose a data plan.'); return; }
@@ -2472,6 +2483,11 @@ function pageData(params) {
       payload: { planId: p.id, phone, saveBeneficiary: form.elements.save.checked },
     });
   });
+  // From the home quick-buy box (…&go=1) with everything filled in: open the payment screen straight away.
+  if (params.get('go') === '1' && st.plan && isPhone(normalizePhone(form.elements.phone.value))) {
+    history.replaceState(null, '', location.hash.replace(/[?&]go=1\b/, ''));
+    setTimeout(() => { if (form.isConnected) form.requestSubmit(); }, 300);
+  }
 }
 
 function pageAirtime(params) {
@@ -2527,6 +2543,11 @@ function pageAirtime(params) {
       payload: { network: st.net, phone, amount: String(a), saveBeneficiary: form.elements.save.checked },
     });
   });
+  // From the home quick-buy box (…&go=1) with everything filled in: open the payment screen straight away.
+  if (params.get('go') === '1' && amt() && isPhone(normalizePhone(form.elements.phone.value))) {
+    history.replaceState(null, '', location.hash.replace(/[?&]go=1\b/, ''));
+    setTimeout(() => { if (form.isConnected) form.requestSubmit(); }, 300);
+  }
 }
 
 /* =====================================================================

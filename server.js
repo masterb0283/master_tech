@@ -63,6 +63,16 @@ app.use(express.json({ limit: '100kb', verify: (req, _res, buf) => { req.rawBody
 /* ---------------- API ---------------- */
 const api = express.Router();
 api.use(csrfGuard);
+// Names like "constructor" or "__proto__" sent as a value (e.g. service: "constructor") would match built-in object
+// properties in our lookup tables and crash the request. No real input is exactly one of these, so refuse them early.
+const PROTO_NAMES = new Set([...Object.getOwnPropertyNames(Object.prototype), 'prototype']);
+const hasProtoName = (v, depth = 0) => typeof v === 'string' ? PROTO_NAMES.has(v.trim())
+  : v && typeof v === 'object' && depth < 4 ? Object.entries(v).some(([k, x]) => PROTO_NAMES.has(k) || hasProtoName(x, depth + 1)) : false;
+api.use((req, _res, next) => {
+  if (req.path.startsWith('/webhooks/')) return next(); // suppliers' payloads are checked by their own handlers
+  if (hasProtoName(req.body) || hasProtoName(req.query) || Object.values(req.params || {}).some(v => PROTO_NAMES.has(v))) return next(new HttpError(400, 'Some of the details sent aren’t valid.', { code: 'BAD_INPUT' }));
+  next();
+});
 api.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 api.use('/system/import-db', importDbRoutes); // one-time database move to a new server (off unless IMPORT_TOKEN is set)
 api.use('/', publicRoutes);

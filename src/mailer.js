@@ -200,12 +200,12 @@ export function mailNotice(to, { subject, title, intro, rows: list = [], note = 
 /** { kind: 'buyer'|'newbie', subject, message (already filled in), balance (₦), dataFrom (₦ or null), unsubscribe (link) } */
 export const mailWinback = (to, d) => sendMail({ to, ...buildWinback(d) });
 /** The reminder email itself ({ subject, text, html, headers }), also used for the admin's preview. */
-export function buildWinback({ kind = 'buyer', subject, message, balance, dataFrom, unsubscribe }) {
+export function buildWinback({ kind = 'buyer', subject, message, balance, dataFrom, unsubscribe, services }) {
   const naira = n => '₦' + Number(n).toLocaleString('en-NG', { maximumFractionDigits: 2 });
   const lines = [
     balance > 0 ? `You have ${naira(balance)} in your wallet, ready to use.` : null,
     dataFrom ? `1GB data from just ${naira(dataFrom)}.` : null,
-    'Data and airtime for MTN, Airtel, Glo and 9mobile, plus electricity tokens, cable TV and exam PINs, in seconds, any time of day.',
+    ...(services?.length ? services : ['Data and airtime for MTN, Airtel, Glo and 9mobile, plus electricity tokens, cable TV and exam PINs, in seconds, any time of day.']),
   ].filter(Boolean);
   const newbie = kind === 'newbie';
   const link = `${config.publicUrl}/#app${newbie && !(balance > 0) ? '/fund' : ''}`;

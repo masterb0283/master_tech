@@ -15,6 +15,30 @@ import { all, get, run } from './db.js';
 import { SERVICES } from './catalog.js';
 import { buildWinback, mailWinback } from './mailer.js';
 import { now } from './util.js';
+import { smsReady } from './sms.js';
+import { boostReady } from './boost.js';
+import { otpReady } from './otp.js';
+import { accountsReady } from './accounts.js';
+
+/** One line per service that is switched on, for the "everything you can do" list in the email. */
+export function serviceLines() {
+  const on = s => config.services[s] !== false;
+  const ok = f => { try { return f(); } catch { return false; } };
+  const sell = config.sellAirtime || {};
+  return [
+    (on('data') || on('airtime')) && 'Cheap data and airtime for MTN, Airtel, Glo and 9mobile, delivered in seconds.',
+    [on('electricity') && 'electricity tokens', on('cable') && 'cable TV (DStv, GOtv, StarTimes)', on('exam') && 'exam PINs (WAEC, NECO, JAMB)', on('betting') && 'betting wallet top-ups']
+      .filter(Boolean).reduce((t, x, i, a) => (i ? t + (i === a.length - 1 ? ' and ' : ', ') : 'Pay bills: ') + x + (i === a.length - 1 ? '.' : ''), ''),
+    on('recharge') && 'Print recharge cards to resell.',
+    on('sms') && ok(smsReady) && 'Bulk SMS with your own business name as the sender.',
+    on('boost') && ok(boostReady) && 'Social Boost: followers, likes and views for Instagram, TikTok and YouTube.',
+    on('otp') && ok(otpReady) && 'Virtual numbers for WhatsApp and Telegram codes.',
+    on('accounts') && ok(accountsReady) && 'Buy ready-made social media accounts.',
+    sell.enabled && Object.values(sell.networks || {}).some(n => n.enabled && n.number) && 'Turn extra airtime into cash.',
+    (on('data') || on('airtime')) && 'Bulk buy for many numbers at once, and auto top-ups so you never run out.',
+    config.rewards?.enabled && 'Daily points, cashback and referral bonuses, or upgrade to agent and resell for profit.',
+  ].filter(Boolean);
+}
 
 const PER_RUN = 40; // the job runs every 10 minutes; 40 per run stays far below Brevo's free 300 a day for a small shop
 const lagosHour = () => Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Africa/Lagos' }).format(new Date()));
@@ -47,12 +71,12 @@ const kindOf = u => (u.last_buy === u.created_at ? 'newbie' : 'buyer');
 /* ---------------- Wording (the owner can change it in Admin › Reminders) ---------------- */
 export const DEFAULT_TEMPLATES = {
   buyer: {
-    subject: '{name}, need data or airtime today?',
-    message: 'Hi {name}, it’s been a few days since your last purchase on {brand}.\n\nWhenever you need data, airtime or bills, we’re here, and it only takes a few seconds.',
+    subject: '{name}, need data, airtime or bills today?',
+    message: 'Hi {name}, it’s been a few days since your last purchase on {brand}.\n\nWhenever you need data, airtime, bills, bulk SMS, social boost or virtual numbers, everything is in one wallet and it only takes a few seconds.',
   },
   newbie: {
     subject: '{name}, your first top-up is one tap away',
-    message: 'Hi {name}, welcome to {brand}! You signed up a few days ago but haven’t made your first purchase yet.\n\nFund your wallet once, then buy data, airtime, electricity or cable TV in seconds, any time of day.',
+    message: 'Hi {name}, welcome to {brand}! You signed up a few days ago but haven’t made your first purchase yet.\n\nFund your wallet once, then use it for everything: data, airtime, electricity, cable TV, exam PINs, bulk SMS, social boost and more, any time of day.',
   },
 };
 const LIMITS = { subject: [3, 150], message: [10, 2000] };
@@ -112,7 +136,7 @@ export async function sendWinbacks({ force = false, ids = null, custom = null } 
 /** The email's details for one customer. custom = { subject, message } the admin wrote for just this customer. */
 function emailData(u, dataFrom, unsubscribe, custom = null) {
   const kind = kindOf(u), w = custom || getTemplates()[kind];
-  return { kind, subject: fill(w.subject, u), message: fill(w.message, u), balance: (u.wallet_kobo || 0) / 100, dataFrom: dataFrom ? dataFrom / 100 : null, unsubscribe };
+  return { kind, subject: fill(w.subject, u), message: fill(w.message, u), balance: (u.wallet_kobo || 0) / 100, dataFrom: dataFrom ? dataFrom / 100 : null, unsubscribe, services: serviceLines() };
 }
 
 /** For Admin › Reminders: who is waiting, and each one's exact email. */
@@ -136,7 +160,7 @@ export function templateSample(kind, wording) {
   const u = { name: 'Ada Okafor', wallet_kobo: kind === 'buyer' ? 150_000 : 0, created_at: '2026-01-01', last_buy: kind === 'newbie' ? '2026-01-01' : '2026-01-05' };
   const w = checkWording(wording);
   const p = cheapest1GB();
-  return buildWinback({ kind, subject: fill(w.subject, u), message: fill(w.message, u), balance: u.wallet_kobo / 100, dataFrom: p ? p / 100 : null, unsubscribe: `${config.publicUrl}/unsubscribe?t=preview` });
+  return buildWinback({ kind, subject: fill(w.subject, u), message: fill(w.message, u), balance: u.wallet_kobo / 100, dataFrom: p ? p / 100 : null, unsubscribe: `${config.publicUrl}/unsubscribe?t=preview`, services: serviceLines() });
 }
 /** "Not this time": marks them as reminded without an email, so they wait for their next quiet spell. */
 export function skipReminders(ids) {

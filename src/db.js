@@ -698,3 +698,18 @@ if (!get(`SELECT 1 FROM settings WHERE key = 'fix:mtn-2.5gb-750'`)) {
        AND COALESCE(cost_kobo, 0) < 75000`);
   run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('fix:mtn-2.5gb-750', ?, ?, 'owner request')`, at, at);
 }
+
+// Hot deals the owner asked for (23 Dec 2026): MTN 2.5GB 1 day for ₦726 and MTN 2.5GB 2 days for ₦729, for 7 days.
+// A fixed amount off the plan's current price; the deal rules still never sell below the supplier's cost + ₦1.
+if (!get(`SELECT 1 FROM settings WHERE key = 'seed:deals-mtn-2.5gb'`)) {
+  const at = new Date().toISOString(), ends = '2026-12-30T22:59:00.000Z'; // 30 Dec, 11:59pm Nigeria time
+  for (const [validity, target] of [['1 day', 726], ['2 days', 729]]) {
+    const p = get(`SELECT * FROM plans WHERE network = 'MTN' AND size = '2.5GB' AND active = 1 AND (validity = ? OR validity LIKE ?) ORDER BY price_kobo LIMIT 1`,
+      validity, `%${validity}`);
+    if (!p || p.price_kobo <= target * 100 || ends <= at) continue;
+    run(`INSERT INTO deals (id, title, service, target, plan_id, kind, value, starts_at, ends_at, max_uses, per_user, active, note, created_at)
+         VALUES (?, ?, 'data', 'MTN', ?, 'fixed', ?, ?, ?, NULL, NULL, 1, 'Owner request', ?)`,
+      newId('deal'), `MTN 2.5GB (${validity}) for ₦${target}`, p.id, (p.price_kobo - target * 100) / 100, at, ends, at);
+  }
+  run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('seed:deals-mtn-2.5gb', ?, ?, 'owner request')`, at, at);
+}

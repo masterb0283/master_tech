@@ -295,3 +295,12 @@ test('Bigisub: a message it fails at once is refunded; numbers it fails later ar
     assert.equal(await sms.checkSmsMessages({ force: true }), 0, 'settled once');
   } finally { config.bigisub.key = ''; setBigisubFetch(null); }
 });
+
+test('built-in object names sent as values are refused cleanly, never a server error', async () => {
+  for (const service of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    const r = await send({ service });
+    assert.equal(r.status, 400, `${service}: ${JSON.stringify(r.data)}`);
+  }
+  const r = await ada('/purchase', { method: 'POST', body: { service: 'cable', provider: 'constructor', package: 'x', pin: '2580' } });
+  assert.equal(r.status, 400);
+});

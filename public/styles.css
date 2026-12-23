@@ -1767,3 +1767,11 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .smsr-filter .seg button{ white-space:nowrap; flex-shrink:0; }
 .smsr-stats span{ display:block; }
 #homePx{ scroll-margin-top:84px; }
+/* Admin on small phones: the Money date range wraps instead of pushing the page wider; long status pills wrap. */
+@media(max-width:520px){
+  .mn-custom{ flex-wrap:wrap; }
+  .mn-custom .input{ flex:1 1 120px; min-width:0; }
+  .mn-custom .btn{ flex:1 1 100%; }
+  .provider-card .card-head{ flex-wrap:wrap; gap:.5rem; }
+  .provider-card .card-head .pill{ white-space:normal; text-align:left; }
+}

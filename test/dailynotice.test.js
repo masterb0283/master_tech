@@ -54,7 +54,7 @@ test('the data notification lists the cheapest 1GB on each network, from the rea
 test('the rotation covers every service, one a day, with data every few days; switched-off ones are skipped', () => {
   const list = dailyTopics();
   const links = new Set(list.map(t => t.link));
-  for (const l of ['app/data', 'app/airtime', 'app/electricity', 'app/cable', 'app/exam', 'app/recharge', 'app/betting', 'app/boost', 'app/numbers', 'app/sms', 'app/send', 'app/referrals']) {
+  for (const l of ['app/data', 'app/airtime', 'app/electricity', 'app/cable', 'app/exam', 'app/recharge', 'app/betting', 'app/boost', 'app/numbers', 'app/sms', 'app/send', 'app/referrals', 'app/accounts', 'app/bulk', 'app/auto', 'app/earn']) {
     assert.ok(links.has(l), `${l} is in the rotation: ${[...links].join(', ')}`);
   }
   assert.ok(!links.has('app/savings'), 'Invest & Earn is never advertised');
@@ -65,6 +65,8 @@ test('the rotation covers every service, one a day, with data every few days; sw
   assert.equal(new Set(days).size, list.length, days.join(' | '));
   assert.equal(dailyMessage(start).title, dailyMessage(start + list.length).title, 'then it starts again');
   assert.match(list.find(t => t.key === 'refer').title, /Invite friends, earn ₦200/);
+  for (const k of ['accounts', 'bulk', 'auto', 'checkin', 'agent']) assert.ok(list.some(t => t.key === k), `${k} is in the rotation`);
+  assert.match(list.find(t => t.key === 'agent').body, /Upgrade to agent/);
   config.services.cable = false;
   try {
     assert.ok(!dailyTopics().some(t => t.link === 'app/cable'), 'cable switched off: left out');

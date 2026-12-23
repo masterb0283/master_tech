@@ -61,7 +61,9 @@ test('a quiet customer gets one reminder with their balance; recent buyers, the 
   const r = await sendWinbacks({ force: true });
   assert.equal(r.sent, 2, 'Ada and Bola');
   const toAda = mailsTo('ada@wb.test').join('\n');
-  assert.match(toAda, /Subject: Ada, need data or airtime today\?/);
+  assert.match(toAda, /Subject: Ada, need data, airtime or bills today\?/);
+  // Every service that is switched on is listed in the email.
+  for (const re of [/Bulk SMS with your own business name/, /Social Boost/, /Virtual numbers/, /social media accounts/, /Pay bills: electricity tokens, cable TV/, /Bulk buy for many numbers/]) assert.match(toAda, re);
   assert.match(toAda, /it’s been a few days since your last purchase/);
   assert.match(toAda, /You have ₦[\d,.]+ in your wallet/);
   assert.doesNotMatch(toAda, /\d+ days since/, 'no exact day count');
