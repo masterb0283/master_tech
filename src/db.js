@@ -713,3 +713,5 @@ if (!get(`SELECT 1 FROM settings WHERE key = 'seed:deals-mtn-2.5gb'`)) {
   }
   run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('seed:deals-mtn-2.5gb', ?, ?, 'owner request')`, at, at);
 }
+// The 2-day plan costs more than ₦729 at the supplier, so its deal stops at cost + ₦1: don't promise ₦729 in the name.
+run(`UPDATE deals SET title = 'MTN 2.5GB (2 days) deal' WHERE title = 'MTN 2.5GB (2 days) for ₦729'`);
