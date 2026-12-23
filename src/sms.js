@@ -244,9 +244,10 @@ function refundSms(row, share, why) {
 }
 
 /** Follows sent messages (each at most every 10 minutes, for 3 days): when every number has a final state, refunds
- *  the numbers that failed. Bigisub can accept a message and fail it afterwards (e.g. when its own SMS credit runs out). */
+ *  the numbers that failed (Bigisub, Termii and BulkSMSNigeria). A supplier can accept a message and fail it afterwards
+ *  (e.g. Bigisub when its own SMS credit runs out, or numbers on DND). */
 export async function checkSmsMessages({ limit = 30, force = false } = {}) {
-  const followed = ['bigisub', 'termii'].filter(v => v === 'bigisub' ? bigisubReady() : termiiReady());
+  const followed = ['bigisub', 'termii', 'bulksmsnigeria'].filter(v => v === 'bigisub' ? bigisubReady() : v === 'termii' ? termiiReady() : !!config.sms.token);
   if (!followed.length) return 0;
   const since = new Date(Date.now() - 3 * 86_400_000).toISOString(), stale = new Date(Date.now() - (force ? 0 : 10 * 60_000)).toISOString();
   // Old rows (before the supplier was saved) were all sent through Bigisub when Bigisub was the SMS company.
@@ -256,7 +257,7 @@ export async function checkSmsMessages({ limit = 30, force = false } = {}) {
   for (const row of rows) {
     let states, why = '';
     try {
-      if ((row.supplier || 'bigisub') === 'termii') {
+      if ((row.supplier || 'bigisub') !== 'bigisub') { // Termii, BulkSMSNigeria: from their delivery reports
         const rep = await deliveryReport(row);
         states = rep.items.map(i => i.state);
         if (rep.summary.failed) why = 'The network did not deliver to some numbers (e.g. numbers on DND)';

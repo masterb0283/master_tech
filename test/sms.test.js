@@ -187,6 +187,31 @@ test('BulkSMSNigeria client: sends in international format, and reads success, e
   await assert.rejects(() => { config.sms.token = 'real'; return sms.smsBalance().finally(() => { config.sms.token = ''; }); }, /tests must never call/);
 });
 
+test('BulkSMSNigeria: numbers it couldn’t deliver are refunded once every number has a final state', async () => {
+  config.sms.token = 'test-token';
+  const reply = (status, body) => ({ status, text: async () => JSON.stringify(body) });
+  let reports = [];
+  sms.setSmsFetch(async url => (String(url).includes('/delivery-reports')
+    ? reply(200, { status: 'success', data: { reports, pagination: { last_page: 1 } } })
+    : reply(200, { status: 'success', code: 'BSNG-0000', data: { message_id: 'bsn-777', cost: 13.96 } })));
+  try {
+    const r = await send({ numbers: '08031234567, 08051234567' });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    const ref = r.data.transaction.ref;
+    const { get } = await import('../src/db.js');
+    assert.equal(get('SELECT supplier FROM sms_messages WHERE ref = ?', ref).supplier, 'bulksmsnigeria');
+    const w = (await me(ada)).wallet;
+    reports = [{ recipient: '2348031234567', delivery_status: 'delivrd' }];
+    await sms.checkSmsMessages({ force: true });
+    assert.equal((await me(ada)).wallet, w, 'one number still on its way: wait');
+    reports.push({ recipient: '2348051234567', delivery_status: 'undeliv' });
+    await sms.checkSmsMessages({ force: true });
+    assert.equal((await me(ada)).wallet - w, 7.5, 'the undelivered number refunded');
+    await sms.checkSmsMessages({ force: true });
+    assert.equal((await me(ada)).wallet - w, 7.5, 'only once');
+  } finally { config.sms.token = ''; sms.setSmsFetch(null); }
+});
+
 test('phone groups, templates and drafts: saved per customer, checked, editable and private', async () => {
   const g = await ada('/sms/saved', { method: 'POST', body: { kind: 'group', name: 'Choir', numbers: '08031234567, 0805 123 4567\n08031234567' } });
   assert.equal(g.status, 201);
