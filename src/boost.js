@@ -88,6 +88,9 @@ export function boostPrice(svc, quantity) {
   return { costKobo, priceKobo };
 }
 const per1000Price = svc => per1000Kobo(svc) / 100;
+export const BIGISUB_MIN_ORDER_KOBO = 2500; // "Minimum order value is N25" (Bigisub's own cost, not our price)
+/** The smallest quantity Bigisub accepts for this service: its own minimum, raised so the order is worth at least ₦25. */
+export const boostMinQty = svc => Math.min(svc.max, Math.max(svc.min, svc.costPer1000Kobo > 0 ? Math.ceil(BIGISUB_MIN_ORDER_KOBO * 1000 / svc.costPer1000Kobo) : svc.min));
 
 /** Platforms with their services, for the Social Boost page. */
 export async function publicBoost() {
@@ -100,7 +103,7 @@ export async function publicBoost() {
     .map(([p, items]) => {
       const [label, icon] = platformInfo(p);
       return { id: p, label, icon, services: items.sort((a, b) => a.category.localeCompare(b.category) || per1000Price(a) - per1000Price(b))
-        .map(s => ({ id: s.id, name: s.name, category: s.category, description: s.description, per1000: per1000Price(s), min: s.min, max: s.max, refill: s.refill })) };
+        .map(s => ({ id: s.id, name: s.name, category: s.category, description: s.description, per1000: per1000Price(s), min: boostMinQty(s), max: s.max, refill: s.refill })) };
     });
 }
 
@@ -110,7 +113,8 @@ export async function planBoost(b) {
   const svc = (await boostCatalog()).find(s => s.id === Number(b.serviceId));
   if (!svc) throw bad('That boost is no longer available. Please pick another.', 'service');
   const quantity = parseInt(b.quantity, 10);
-  if (!(quantity >= svc.min && quantity <= svc.max)) throw bad(`Enter a quantity from ${svc.min.toLocaleString()} to ${svc.max.toLocaleString()}.`, 'quantity');
+  const minQty = boostMinQty(svc);
+  if (!(quantity >= minQty && quantity <= svc.max)) throw bad(`Enter a quantity from ${minQty.toLocaleString()} to ${svc.max.toLocaleString()}.`, 'quantity');
   let url;
   try { url = new URL(String(b.link || '').trim()); } catch { throw bad('Paste the full link, starting with https://', 'link'); }
   if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw bad('Paste the full link, starting with https://', 'link');

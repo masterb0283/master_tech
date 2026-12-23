@@ -48,14 +48,23 @@ export async function bgSendSms({ sender, numbers, message }) {
   const x = d?.data ?? {};
   const id = x.job_id ?? x.transaction_id;
   if (!id) throw new ProviderError('Bigisub accepted the SMS but sent no job ID.', { definite: false });
+  // Sending is synchronous at Bigisub for now: a job that comes back "failed" with nothing sent was not delivered to anyone.
+  if (String(x.status).toLowerCase() === 'failed' && !(Number(x.sent_count) > 0)) {
+    let why = '';
+    try { why = (await bgSmsJob(String(id), { full: true })).error; } catch { /* reason unknown */ }
+    throw new ProviderError(`Bigisub could not send the SMS${why ? `: ${why}` : ''}`, { definite: true, smsCredits: /credit/i.test(why) });
+  }
   return { messageId: String(id), cost: Number(x.total_cost) || null };
 }
 /** Delivery per number: [{ phone: '080…', status }] (statuses: pending, sent, delivered, failed). */
-export async function bgSmsJob(jobId) {
+// With { full: true }: { status, error, recipients } (error = the first recipient's failure reason, e.g. "Insufficient SMS credits").
+export async function bgSmsJob(jobId, { full = false } = {}) {
   const d = await bgCall('GET', `/api/v2/communications/sms/job/${encodeURIComponent(jobId)}/status/`, null, { timeoutMs: 20_000 });
   const x = d?.data ?? d ?? {};
   const list = x.recipients || x.results || x.messages || x.items || [];
-  return (Array.isArray(list) ? list : []).map(r => ({ phone: String(r.phone_number ?? r.recipient ?? r.phone ?? r.number ?? ''), status: String(r.status ?? r.delivery_status ?? '') }));
+  const recipients = (Array.isArray(list) ? list : []).map(r => ({ phone: String(r.phone_number ?? r.recipient ?? r.phone ?? r.number ?? ''), status: String(r.status ?? r.delivery_status ?? ''), error: String(r.error || '') }));
+  if (!full) return recipients;
+  return { status: String(x.status || ''), error: (recipients.find(r => r.error) || {}).error || '', recipients };
 }
 
 /* ---------------- Social Boost (Marketing Hub) ---------------- */

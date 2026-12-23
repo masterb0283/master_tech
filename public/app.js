@@ -3665,8 +3665,8 @@ async function smsCompose(d, params, isStale) {
     <div class="two-col">
       <form class="card pad" id="smsForm" novalidate>
         <div class="step-label"><span>1</span>Sender name</div>
-        <div class="field"><select class="select input" name="sender">${d.senders.map(x => `<option value="${esc(x)}" ${draft?.sender === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><div class="err"></div>
-          <div class="hint">What people see as the sender. <button type="button" class="promo-link" data-go="app/sms?v=senders">Get your own name</button></div></div>
+        <div class="field"><input class="input" name="sender" maxlength="11" autocomplete="off" autocapitalize="characters" list="smsSenderList" value="${esc(draft?.sender || d.senders[0] || '')}" placeholder="e.g. ADASHOP"><datalist id="smsSenderList">${d.senders.map(x => `<option value="${esc(x)}"></option>`).join('')}</datalist><div class="err"></div>
+          <div class="hint">Type your business, church or school name: 3 to 11 letters or numbers. It’s what people see as the sender. Names of banks, networks or government offices aren’t allowed.</div></div>
         <div class="step-label"><span>2</span>Phone numbers</div>
         ${groups.length ? `<div class="field" style="margin-bottom:.5rem"><select class="select input" id="smsAddGroup"><option value="">+ Add numbers from a group…</option>${groups.map(g => `<option value="${esc(g.id)}">${esc(g.name)} (${g.numbers.length})</option>`).join('')}</select></div>` : ''}
         <div class="field"><textarea class="input mono" name="numbers" rows="6" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="One per line, or separated by commas&#10;08031234567&#10;08051234567">${esc(startNumbers)}</textarea><div class="err"></div><div class="hint" id="smsCount">0 numbers</div></div>
@@ -3720,6 +3720,8 @@ async function smsCompose(d, params, isStale) {
     if (!st.ok.length) return fieldError(form, 'numbers', 'Add at least one phone number.');
     if (st.ok.length > d.maxNumbers) return fieldError(form, 'numbers', `Up to ${d.maxNumbers} numbers per message. Split the list and send again.`);
     if (st.ok.length > d.dailyLeft) return fieldError(form, 'numbers', d.dailyLeft ? `You can send to ${d.dailyLeft} more numbers today.` : 'You’ve reached today’s SMS limit. Please try again tomorrow.');
+    const snd = form.elements.sender.value.trim();
+    if (!d.senders.includes(snd) && (!/^[A-Za-z0-9 ]{3,11}$/.test(snd) || !/[A-Za-z]/.test(snd))) return fieldError(form, 'sender', 'Sender names are 3 to 11 letters or numbers, with at least one letter.');
     if (st.len < 2) return fieldError(form, 'message', 'Type your message.');
     if (st.len > maxChars) return fieldError(form, 'message', `Your message is too long. Keep it under ${maxChars} characters.`);
     const n = st.ok.length;

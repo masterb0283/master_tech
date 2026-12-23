@@ -129,7 +129,7 @@ test('customers ask for a sender name; the admin approves it and then it can be 
   assert.equal(r.status, 201);
   assert.equal(r.data.request.status, 'pending');
   assert.equal((await ada('/sms/senders', { method: 'POST', body: { sender: 'adashop', purpose: 'Price updates for my shop customers' } })).status, 400, 'no duplicates');
-  assert.equal((await send({ sender: 'ADASHOP' })).data.field, 'sender', 'not usable until approved');
+  assert.equal((await send({ sender: 'GTBank' })).data.field, 'sender', 'bank names are never allowed, approved or typed');
 
   assert.equal((await ada('/admin/sms')).status, 403, 'customers can’t see the admin list');
   assert.equal((await owner('/admin/sms')).status, 403, 'admin panel must be unlocked');
@@ -224,4 +224,49 @@ test('dashboard figures and full history count sent messages, not refunded ones'
   assert.equal(page.month.spent, sent.reduce((n, m) => n + m.total, 0));
   assert.equal(page.month.allTime, sent.length);
   assert.equal(h.more, false);
+});
+
+test('customers can type their own sender name (checked), or leave it empty for the shop name', async () => {
+  const r = await send({ sender: 'Grace Hub' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.transaction.fields.find(([k]) => k === 'Sender name')[1], 'Grace Hub');
+  assert.equal((await send({ sender: 'AB' })).data.field, 'sender', 'too short');
+  assert.equal((await send({ sender: 'MTN Promo' })).data.field, 'sender', 'network names are refused');
+  const e = await send({ sender: '' });
+  assert.equal(e.status, 200);
+  assert.equal(e.data.transaction.fields.find(([k]) => k === 'Sender name')[1], 'MasterVTU');
+});
+
+test('Bigisub: a message it fails at once is refunded; numbers it fails later are refunded by the checker', async () => {
+  const { setBigisubFetch } = await import('../src/providers/bigisub.js');
+  const ok = (data) => ({ ok: true, status: 200, text: async () => JSON.stringify({ success: true, data }) });
+  const jobs = {
+    J1: { status: 'failed', recipients: [{ number: '08031234567', status: 'failed', error: 'Insufficient SMS credits in account' }, { number: '08051234567', status: 'failed', error: 'Insufficient SMS credits in account' }] },
+    J2: { status: 'processing', recipients: [{ number: '08031234567', status: 'pending' }, { number: '08051234567', status: 'pending' }] },
+  };
+  let next = 'J1';
+  setBigisubFetch(async (url, opt) => {
+    if (url.endsWith('/sms/send/')) return ok({ job_id: next, status: jobs[next].status, sent_count: 0, total_cost: 13 });
+    const id = /job\/([^/]+)\/status/.exec(url)?.[1];
+    return ok({ job_id: id, ...jobs[id] });
+  });
+  config.bigisub.key = 'test-key';
+  try {
+    assert.equal(sms.smsVia(), 'bigisub');
+    const w = (await me(ada)).wallet;
+    const f = await send({});
+    assert.equal(f.status, 502);
+    assert.equal(f.data.transaction.status, 'failed');
+    assert.equal((await me(ada)).wallet, w, 'refunded at once');
+
+    next = 'J2';
+    const p = await send({});
+    assert.equal(p.status, 200);
+    const paid = p.data.transaction.total;
+    assert.equal(await sms.checkSmsMessages({ force: true }), 0, 'still sending: nothing settled');
+    jobs.J2.recipients = [{ number: '08031234567', status: 'sent' }, { number: '08051234567', status: 'failed', error: 'Insufficient SMS credits in account' }];
+    assert.equal(await sms.checkSmsMessages({ force: true }), 1);
+    assert.equal((await me(ada)).wallet, Math.round((w - paid / 2) * 100) / 100, 'half refunded: one of two numbers failed');
+    assert.equal(await sms.checkSmsMessages({ force: true }), 0, 'settled once');
+  } finally { config.bigisub.key = ''; setBigisubFetch(null); }
 });

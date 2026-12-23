@@ -151,3 +151,12 @@ test('Bulk SMS goes through Bigisub when there is no BulkSMSNigeria token', asyn
   const rep = await ada('/sms/report/' + ref);
   assert.deepEqual(rep.data.report.summary, { total: 2, delivered: 1, pending: 0, failed: 1 });
 });
+
+test('the smallest quantity is raised so every order is worth at least ₦25 to Bigisub', async () => {
+  const { boostMinQty } = await import('../src/boost.js');
+  assert.equal(boostMinQty({ min: 10, max: 5000, costPer1000Kobo: 100_000 }), 25, '₦1,000 per 1,000 → 25 needed for ₦25');
+  assert.equal(boostMinQty({ min: 100, max: 5000, costPer1000Kobo: 100_000 }), 100, 'own minimum already enough');
+  assert.equal(boostMinQty({ min: 10, max: 20, costPer1000Kobo: 100_000 }), 20, 'never above the maximum');
+  const q = boostMinQty({ min: 10, max: 5000, costPer1000Kobo: 1_100 }); // ₦11 per 1,000 (the failed order)
+  assert.ok(q * 1_100 / 1000 >= 2500);
+});

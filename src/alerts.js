@@ -24,6 +24,7 @@ import { inbox } from './inbox.js';
 import { payDueReferralBonuses } from './gift.js';
 import { sendDailyNotice } from './dailyNotice.js';
 import { checkBoostOrders, boostCatalog } from './boost.js';
+import { checkSmsMessages } from './sms.js';
 
 const STATE_KEY = 'alertState';
 const getState = () => { try { return JSON.parse(get('SELECT value FROM settings WHERE key = ?', STATE_KEY)?.value || '{}'); } catch { return {}; } };
@@ -141,6 +142,7 @@ export function startAlerts() {
     try { payDueReferralBonuses(); } catch (err) { console.error('[referrals]', err.message); }
     try { sendDailyNotice(); } catch (err) { console.error('[daily-notice]', err.message); }
     checkBoostOrders().catch(err => console.error('[boost]', err.message)); // refunds for cancelled / partly delivered boosts
+    checkSmsMessages().catch(err => console.error('[sms]', err.message)); // refunds for SMS the gateway failed to send
     boostCatalog().catch(() => {}); // keeps the Social Boost list fresh (hourly)
   };
   setTimeout(tick, 30_000).unref();

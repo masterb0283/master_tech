@@ -7,7 +7,11 @@
 //   - Anti-scam: banks/networks/government names can't be sender names, messages asking for BVN/PIN/OTP/passwords
 //     or saying an account is blocked are refused, link shorteners are refused, and new accounts have a daily cap.
 import config from './config.js';
-import { all, get, run } from './db.js';
+import { all, get, run, tx } from './db.js';
+import { creditWallet } from './ledger.js';
+import { reverseForTxn } from './rewards.js';
+import { notify } from './notify.js';
+import { tgAlert } from './telegram.js';
 import { HttpError, ProviderError, bad, newId, now } from './util.js';
 import { parseNumbers } from './bulk.js';
 import { bigisubReady, bgSendSms, bgSmsJob, bigisubBalance } from './providers/bigisub.js';
@@ -114,9 +118,12 @@ export const smsCostKobo = () => Math.round(Number(config.fees.smsCost) * 100);
 /** Checks a send request and works out the price. Throws a friendly error for anything wrong. */
 export function planSms(user, b) {
   if (!smsReady()) throw new HttpError(503, 'Bulk SMS is not available right now.', { code: 'SERVICE_OFF' });
+  // Customers type their own sender name (checked: 3–11 letters/numbers, not a bank, network, government office…).
+  // Empty = the shop's own name. Approved names and the shop's name are always allowed.
   const senders = sendersFor(user.id);
-  const sender = String(b.sender ?? '').trim();
-  if (!senders.includes(sender)) throw bad(senders.length ? 'Choose one of your sender names.' : 'Ask for a sender name first.', 'sender');
+  let sender = String(b.sender ?? '').trim().replace(/\s+/g, ' ');
+  if (!sender && senders.length) sender = senders[0];
+  if (!senders.includes(sender)) sender = checkSender(sender);
   const { numbers, invalid } = parseNumbers(b.numbers);
   if (invalid.length) throw bad(`These don’t look like Nigerian phone numbers: ${invalid.slice(0, 5).join(', ')}${invalid.length > 5 ? '…' : ''}`, 'numbers');
   if (!numbers.length) throw bad('Add at least one phone number.', 'numbers');
@@ -200,6 +207,55 @@ export async function deliveryReport(row) {
   const items = numbers.map(phone => ({ phone, state: byPhone.get(phone) || 'pending' }));
   const count = st => items.filter(i => i.state === st).length;
   return { summary: { total: items.length, delivered: count('delivered'), pending: count('pending'), failed: count('failed') }, items };
+}
+
+/* ---------------- Refunds for numbers the gateway couldn't send to ---------------- */
+/** Refunds the failed share of a sent message (once). */
+function refundSms(row, share, why) {
+  let amt = 0;
+  tx(() => {
+    const r = get('SELECT m.*, t.id AS txn_id, t.status AS txn_status, t.total_kobo FROM sms_messages m JOIN transactions t ON t.ref = m.ref WHERE m.ref = ?', row.ref);
+    if (!r || r.refunded_kobo > 0 || r.txn_status !== 'success') return;
+    amt = Math.min(r.total_kobo, Math.max(0, Math.round(r.total_kobo * share)));
+    if (amt <= 0) return;
+    creditWallet(r.user_id, amt, { service: 'refund', title: 'Refund: SMS not sent', fields: [['Order', r.ref], ['Reason', why]] });
+    run('UPDATE sms_messages SET refunded_kobo = ? WHERE ref = ?', amt, r.ref);
+    if (amt === r.total_kobo) { run(`UPDATE transactions SET status = 'refunded' WHERE id = ?`, r.txn_id); reverseForTxn(r.txn_id); }
+  });
+  if (amt > 0) notify(row.user_id, 'orderRefunded', { title: 'SMS not sent', amount: amt / 100, ref: row.ref, balance: (get('SELECT wallet_kobo FROM users WHERE id = ?', row.user_id).wallet_kobo) / 100 });
+  return amt;
+}
+
+/** Follows sent messages (each at most every 10 minutes, for 3 days): when every number has a final state, refunds
+ *  the numbers that failed. Bigisub can accept a message and fail it afterwards (e.g. when its own SMS credit runs out). */
+export async function checkSmsMessages({ limit = 30, force = false } = {}) {
+  if (smsVia() !== 'bigisub') return 0;
+  const since = new Date(Date.now() - 3 * 86_400_000).toISOString(), stale = new Date(Date.now() - (force ? 0 : 10 * 60_000)).toISOString();
+  const rows = all(`SELECT * FROM sms_messages WHERE message_id IS NOT NULL AND settled_at IS NULL AND created_at >= ? AND COALESCE(checked_at, '') <= ?
+    ORDER BY checked_at LIMIT ?`, since, stale, limit);
+  let n = 0;
+  for (const row of rows) {
+    let job;
+    try { job = await bgSmsJob(row.message_id, { full: true }); } catch (err) { console.error('[sms] status', row.ref, err.message); run('UPDATE sms_messages SET checked_at = ? WHERE ref = ?', now(), row.ref); continue; }
+    run('UPDATE sms_messages SET checked_at = ? WHERE ref = ?', now(), row.ref);
+    const states = job.recipients.map(r => stateOf(r.status === 'sent' ? 'delivered' : r.status));
+    if (!states.length || states.includes('pending')) continue;
+    n++;
+    const failed = states.filter(s => s === 'failed').length;
+    if (failed) {
+      refundSms(row, failed / row.recipients, job.error || 'The network did not accept the message');
+      if (/credit/i.test(job.error)) smsCreditAlert(job.error);
+    }
+    run('UPDATE sms_messages SET settled_at = ? WHERE ref = ?', now(), row.ref);
+  }
+  return n;
+}
+let lastCreditAlert = 0;
+/** Tells the owner (at most every 3 hours) that the SMS supplier has run out of SMS credit. */
+export function smsCreditAlert(why) {
+  if (Date.now() - lastCreditAlert < 3 * 3600_000) return;
+  lastCreditAlert = Date.now();
+  tgAlert('failedOrders', '⚠️ Bulk SMS not sending', [`Bigisub: ${why || 'out of SMS credits'}`, 'Customers are refunded automatically. Ask Bigisub support to top up their SMS route, or pause Bulk SMS in Admin › Settings.'], 'admin/settings');
 }
 
 /** Your BulkSMSNigeria balance in ₦ (null when unknown). */

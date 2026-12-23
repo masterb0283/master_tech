@@ -17,7 +17,7 @@ import { findDeal, recordDealUse } from '../deals.js';
 import { pointsDiscount, spendPoints, returnPointsForTxn } from '../checkin.js';
 import { REPEATABLE, createSchedule, listSchedules } from '../schedules.js';
 import { BULK_MAX, parseNumbers, createJob, processJobs, publicJob } from '../bulk.js';
-import { planSms, sendSms } from '../sms.js';
+import { planSms, sendSms, smsCreditAlert } from '../sms.js';
 import { planBoost } from '../boost.js';
 import { planOtp } from '../otp.js';
 import { pxOtpPurchase, peyflexReady } from '../providers/peyflex.js';
@@ -195,7 +195,9 @@ const builders = {
       fulfil: async ref => {
         run(`INSERT INTO sms_messages (ref, user_id, sender, numbers, body, pages, recipients, created_at) VALUES (?,?,?,?,?,?,?,?)`,
           ref, user.id, p.sender, JSON.stringify(p.numbers), p.message, p.pages, n, now());
-        const r = await sendSms({ sender: p.sender, numbers: p.numbers, message: p.message, ref });
+        let r;
+        try { r = await sendSms({ sender: p.sender, numbers: p.numbers, message: p.message, ref }); }
+        catch (err) { if (err.smsCredits) smsCreditAlert(err.message); throw err; }
         run('UPDATE sms_messages SET message_id = ? WHERE ref = ?', r.messageId, ref);
         return { providerRef: r.messageId, cost: r.cost };
       },
