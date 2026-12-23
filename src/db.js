@@ -684,3 +684,12 @@ if (config.adminEmail) {
 run('DELETE FROM sessions WHERE expires_at < ?', new Date().toISOString());
 run('DELETE FROM password_resets WHERE expires_at < ? OR used = 1', new Date().toISOString());
 run('DELETE FROM codes WHERE expires_at < ? OR used = 1', new Date(Date.now() - 86400_000).toISOString());
+
+// One-time price fix the owner asked for (23 Dec 2026): MTN 2.5GB 1-day at ₦750. Marked as an admin price, so the
+// syncs keep it (they only raise it if the cheapest supplier's cost ever leaves less than the minimum profit).
+if (!get(`SELECT 1 FROM settings WHERE key = 'fix:mtn-2.5gb-750'`)) {
+  const at = new Date().toISOString();
+  run(`UPDATE plans SET price_kobo = 75000, price_manual = 1 WHERE network = 'MTN' AND size = '2.5GB' AND validity = '1 day' AND active = 1
+       AND COALESCE(cost_kobo, 0) < 75000`);
+  run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('fix:mtn-2.5gb-750', ?, ?, 'owner request')`, at, at);
+}
