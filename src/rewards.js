@@ -28,6 +28,11 @@ export function airtimeDiscount(user) {
   const normal = config.fees.airtimeDiscount;
   return isAgent(user) ? Math.max(normal, config.rewards.agent.discounts.airtime || 0) : normal;
 }
+/** What a customer pays for airtime (kobo): the face value less their discount, but never below what it costs us. */
+export function airtimePayKobo(user, faceKobo, costKobo) {
+  const pay = Math.round(faceKobo * (1 - airtimeDiscount(user)));
+  return costKobo == null ? pay : Math.max(pay, Math.min(faceKobo, costKobo));
+}
 export const electricityFeeKobo = user => (isAgent(user) && config.rewards.agent.waiveElectricityFee ? 0 : Math.round(config.fees.electricityFee * 100));
 
 /* ---------------- Awards ---------------- */

@@ -128,6 +128,12 @@ const routes = {
 // Only wrap what the main provider has (the mock provider, for example, has no order check).
 for (const k of Object.keys(routes)) if (typeof base[k] !== 'function') delete routes[k];
 // The lowest airtime customers can buy: Pairgate's ₦50 while it is on, else the main provider's own minimum.
+// The airtime discount of the supplier that will deliver this amount (₦50–₦99 go to Pairgate, which gives less).
+// null when that supplier's rates aren't known (e.g. the mock provider).
+routes.airtimeCashbackFor = { enumerable: true, configurable: true, value: function airtimeCashbackFor(network, amount) {
+  const table = pairgateAirtime() && typeof base.buyAirtime === 'function' && Number(amount) < (base.minAirtime || 0) ? pairgate.airtimeCashback : this.airtimeCashback;
+  return table ? table[network] || 0 : null;
+} };
 routes.minAirtime = { enumerable: true, configurable: true, get: () => (pairgateAirtime() && typeof base.buyAirtime === 'function' ? Math.min(base.minAirtime || 50, pairgate.minAirtime) : base.minAirtime) };
 const provider = Object.create(base, routes);
 

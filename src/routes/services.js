@@ -5,7 +5,7 @@ import provider from '../providers/index.js';
 import { requireAuth, requireVerified, verifySecret, rateLimit } from '../security.js';
 import { debitWallet, getTxn, getUser, publicTxn, publicUser } from '../ledger.js';
 import { sendReceipt } from '../alerts.js';
-import { agentPrice, airtimeDiscount, electricityFeeKobo, awardForPurchase } from '../rewards.js';
+import { agentPrice, airtimePayKobo, electricityFeeKobo, awardForPurchase } from '../rewards.js';
 import { NETWORKS, DISCOS, CABLE, EXAMS } from '../catalog.js';
 import { bettingCompany } from '../betting.js';
 import { internetReady, smileCatalog, smilePlan } from '../internet.js';
@@ -102,14 +102,16 @@ const builders = {
     const amount = parseAmount(b.amount);
     const min = provider.minAirtime || 50;
     if (!(amount >= min && amount <= 50_000)) throw bad(`Enter an amount between ₦${min} and ₦50,000.`, 'amount');
-    const payKobo = Math.round(toKobo(amount) * (1 - airtimeDiscount(user)));
+    // The provider charges the airtime value and pays its cashback afterwards: real cost = value − cashback.
+    const cb = provider.airtimeCashbackFor(network, amount);
+    const costKobo = Math.round(toKobo(amount) * (1 - (cb || 0)));
+    const payKobo = airtimePayKobo(user, toKobo(amount), cb == null ? null : costKobo);
     return {
       title: `${network} airtime ₦${amount.toLocaleString()}`, amountKobo: payKobo, feeKobo: 0,
       fields: [['Network', network], ['Phone number', phone], ['Airtime value', `₦${amount.toLocaleString()}`]],
       again: `app/airtime?net=${encodeURIComponent(network)}&phone=${phone}&amount=${amount}`,
       beneficiary: { kind: 'phone', number: phone, network, provider: network, label: maskPhone(phone) },
-      // The provider charges the airtime value and pays its cashback afterwards: real cost = value − cashback.
-      costKobo: Math.round(toKobo(amount) * (1 - (provider.airtimeCashback?.[network] || 0))),
+      costKobo,
       dealKey: { target: network },
       fulfil: async ref => { const r = await provider.buyAirtime({ network, phone, amount, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
     };
@@ -525,7 +527,7 @@ router.post('/bulk', buyLimit, requireVerified, async (req, res) => {
     if (!(amount >= min && amount <= 50_000)) throw bad(`Enter an amount between ₦${min} and ₦50,000.`, 'amount');
     if (numbers.some(n => !n.network)) throw bad('We couldn’t tell the network of some numbers. Remove them or buy them one by one.', 'numbers');
     spec = { amount }; title = `Airtime ₦${amount.toLocaleString()} × ${numbers.length}`;
-    each = Math.round(toKobo(amount) * (1 - airtimeDiscount(req.user)));
+    each = Math.max(...numbers.map(n => { const cb = provider.airtimeCashbackFor(n.network, amount); return airtimePayKobo(req.user, toKobo(amount), cb == null ? null : Math.round(toKobo(amount) * (1 - cb))); }));
   }
   const totalKobo = each * numbers.length;
   if (getUser(req.user.id).wallet_kobo < totalKobo) throw new HttpError(402, 'Insufficient wallet balance for all the numbers.', { code: 'INSUFFICIENT', extra: { balance: toNaira(getUser(req.user.id).wallet_kobo), total: toNaira(totalKobo) } });
@@ -564,7 +566,7 @@ function quoteFor(user, b) {
     if (plan) q = { target: plan.network, planId: plan.id, amountKobo: agentPrice(user, 'data', plan.price_kobo, plan.cost_kobo), costKobo: plan.cost_kobo ?? null };
   } else if (b.service === 'airtime') {
     const amount = parseAmount(b.amount);
-    if (NETWORKS[b.network] && amount > 0) q = { target: b.network, amountKobo: Math.round(toKobo(amount) * (1 - airtimeDiscount(user))), costKobo: Math.round(toKobo(amount) * (1 - (provider.airtimeCashback?.[b.network] || 0))) };
+    if (NETWORKS[b.network] && amount > 0) { const cb = provider.airtimeCashbackFor(b.network, amount), costKobo = Math.round(toKobo(amount) * (1 - (cb || 0))); q = { target: b.network, amountKobo: airtimePayKobo(user, toKobo(amount), cb == null ? null : costKobo), costKobo }; }
   } else if (b.service === 'electricity') {
     const amount = parseAmount(b.amount);
     if (DISCOS.some(d => d.id === b.disco) && amount > 0) q = { target: b.disco, amountKobo: toKobo(amount), feeKobo: electricityFeeKobo(user), costKobo: toKobo(amount) };
