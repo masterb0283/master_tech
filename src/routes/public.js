@@ -81,6 +81,7 @@ export function publicConfig(user = null) {
     paystack: paystackEnabled(),
     dva: dvaOn() ? { percent: config.dva.feePercent, cap: config.dva.feeCap, min: config.dva.feeMin } : null, // own bank account for transfers
     airtimeMin: provider.minAirtime || 50,
+    airtimeSmall: provider.airtimeSmallRule?.() || null,
     savings: { enabled: config.savings.enabled, bestRate: Math.max(0, ...config.savings.plans.map(p => p.rate)) },
     sellAirtime: (() => { const s = publicSellConfig(); return { enabled: s.enabled, bestRate: Math.max(0, ...Object.values(s.networks).map(n => n.rate)) }; })(),
   };

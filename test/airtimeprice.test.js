@@ -24,3 +24,8 @@ test('discount bigger than the supplier gives: price held at cost (no loss)', ()
 test('cost unknown: plain discount', () => {
   assert.equal(airtimePayKobo(customer, 50_00, null), 49_00);
 });
+
+test('small top-ups keep a 1% margin: ₦50 MTN via Pairgate (2%) costs ₦49, sells for ₦49.50', () => {
+  assert.equal(airtimePayKobo(customer, 50_00, 49_00, 0.01), 49_50);
+  assert.equal(airtimePayKobo(customer, 50_00, 48_00, 0.01), 49_00, 'Glo (4%): the normal 2% off already leaves more than 1%');
+});

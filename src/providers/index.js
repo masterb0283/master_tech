@@ -130,8 +130,15 @@ for (const k of Object.keys(routes)) if (typeof base[k] !== 'function') delete r
 // The lowest airtime customers can buy: Pairgate's ₦50 while it is on, else the main provider's own minimum.
 // The airtime discount of the supplier that will deliver this amount (₦50–₦99 go to Pairgate, which gives less).
 // null when that supplier's rates aren't known (e.g. the mock provider).
+const smallAirtime = amount => pairgateAirtime() && typeof base.buyAirtime === 'function' && Number(amount) < (base.minAirtime || 0);
+// ₦50–₦99 airtime (Pairgate) keeps at least 1% of the face value as profit, since Pairgate's own discount is small.
+routes.airtimeMinMargin = { enumerable: true, configurable: true, value: amount => (smallAirtime(amount) ? 0.01 : 0) };
+// For the app's price display: below `below`, the discount is at most maxDiscount[network].
+routes.airtimeSmallRule = { enumerable: true, configurable: true, value: () => (smallAirtime(0)
+  ? { below: base.minAirtime, maxDiscount: Object.fromEntries(Object.entries(pairgate.airtimeCashback).map(([n, c]) => [n, Math.max(0, Math.round((c - 0.01) * 10000) / 10000)])) }
+  : null) };
 routes.airtimeCashbackFor = { enumerable: true, configurable: true, value: function airtimeCashbackFor(network, amount) {
-  const table = pairgateAirtime() && typeof base.buyAirtime === 'function' && Number(amount) < (base.minAirtime || 0) ? pairgate.airtimeCashback : this.airtimeCashback;
+  const table = smallAirtime(amount) ? pairgate.airtimeCashback : this.airtimeCashback;
   return table ? table[network] || 0 : null;
 } };
 routes.minAirtime = { enumerable: true, configurable: true, get: () => (pairgateAirtime() && typeof base.buyAirtime === 'function' ? Math.min(base.minAirtime || 50, pairgate.minAirtime) : base.minAirtime) };

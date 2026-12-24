@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import config from './config.js';
 import { all, get, run } from './db.js';
 import { getUser } from './ledger.js';
-import { agentPrice, airtimeDiscount } from './rewards.js';
+import { agentPrice, airtimePayKobo } from './rewards.js';
 import { canUseBusiness } from './business.js';
 import { NETWORKS } from './catalog.js';
 import { inbox } from './inbox.js';
@@ -42,7 +42,12 @@ function itemCost(user, l) {
     if (!p) return null;
     return agentPrice(user, 'data', p.price_kobo, p.cost_kobo);
   }
-  return Math.round(l.amount_kobo * (1 - airtimeDiscount(user)));
+  // The customer picks the network when paying: use the dearest network's price.
+  const amount = l.amount_kobo / 100;
+  return Math.max(...Object.keys(NETWORKS).map(n => {
+    const cb = provider.airtimeCashbackFor?.(n, amount) ?? null;
+    return airtimePayKobo(user, l.amount_kobo, cb == null ? null : Math.round(l.amount_kobo * (1 - cb)), provider.airtimeMinMargin?.(amount) || 0);
+  }));
 }
 
 export function canSell(user) {

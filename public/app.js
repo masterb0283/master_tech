@@ -122,6 +122,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const fmt = n => '₦' + Number(n || 0).toLocaleString('en-NG', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const fmt2 = n => '₦' + Number(n || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const round2 = n => Math.round(n * 100) / 100;
+/** Airtime discount for this amount and network (small top-ups get a smaller one; see airtimeSmall). */
+const airDisc = (a, net) => { const d = CFG.fees?.airtimeDiscount || 0, s = CFG.airtimeSmall; return s && a < s.below ? Math.min(d, net ? s.maxDiscount?.[net] ?? d : Math.min(d, ...Object.values(s.maxDiscount || {}))) : d; };
+const airPay = (a, net) => round2(a * (1 - airDisc(a, net)));
 const delay = ms => new Promise(r => setTimeout(r, ms));
 const initials = name => String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase() || '').join('') || '?';
 const firstName = name => String(name || '').trim().split(/\s+/)[0] || 'there';
@@ -821,7 +824,7 @@ function bindQuickBuy() {
       go.disabled = !st.plan;
       go.innerHTML = st.plan ? `Buy ${esc(st.net)} ${esc(planName(st.plan))} · ${fmt(st.plan.price)} <i class="fa-solid fa-arrow-right"></i>` : 'No plans available';
     } else {
-      const pay = round2(st.amount * (1 - disc));
+      const pay = airPay(st.amount, st.net);
       $('#qbBody').innerHTML = `<div class="qb-amts">${[50, 100, 200, 500, 1000, 2000].map(v => `<button type="button" class="qb-plan qb-amt ${st.amount === v ? 'active' : ''}" data-qamt="${v}"><strong class="mono">${fmt(v)}</strong></button>`).join('')}</div>
         <div class="qb-pay"><span>You pay <strong class="mono">${fmt2(pay)}</strong></span>${disc > 0 ? `<span class="pill success">Save ${fmt2(st.amount - pay)}</span>` : ''}</div>`;
       go.disabled = false;
@@ -2567,7 +2570,7 @@ function pageAirtime(params) {
   const amt = () => parseInt(form.elements.amount.value || '0', 10);
   const draw = () => {
     $('#netRow').innerHTML = netOptions(st);
-    const a = amt(), pay = round2(a * (1 - disc));
+    const a = amt(), pay = airPay(a, st.net);
     $$('#amtChips .chip').forEach(c => c.classList.toggle('active', +c.dataset.amt === a));
     $('#sum').innerHTML = `<div class="kv"><div><span>Network</span><strong>${esc(st.net)}</strong></div><div><span>Phone</span><strong class="mono">${esc(form.elements.phone.value || '—')}</strong></div><div><span>Airtime value</span><strong class="mono">${fmt2(a)}</strong></div><div><span>Discount</span><strong class="mono" style="color:var(--success)">−${fmt2(a - pay)}</strong></div></div><div class="total-row"><span>You pay</span><strong>${fmt2(pay)}</strong></div>`;
     $('#payBtn').innerHTML = a ? `Continue · ${fmt2(pay)}` : 'Continue';
@@ -2587,7 +2590,7 @@ function pageAirtime(params) {
     if (!isPhone(phone)) { fieldError(form, 'phone', 'Enter a valid 11-digit Nigerian number.'); ok = false; }
     if (!a || a < (CFG.airtimeMin || 50) || a > 50000) { fieldError(form, 'amount', `Enter an amount between ${fmt(CFG.airtimeMin || 50)} and ₦50,000.`); ok = false; }
     if (!ok) return;
-    const pay = round2(a * (1 - disc));
+    const pay = airPay(a, st.net);
     checkout({
       service: 'airtime', title: `${st.net} airtime ${fmt(a)}`, amount: pay, fee: 0, saved: round2(a - pay),
       fields: [['Network', st.net], ['Phone number', phone], ['Airtime value', fmt2(a)]],
@@ -2856,7 +2859,7 @@ async function pageBulk(params, isStale) {
     $('#bulkCount').innerHTML = `${ok.length} number${ok.length === 1 ? '' : 's'}${dup ? ` · ${dup} duplicate${dup === 1 ? '' : 's'} removed` : ''}${bad.length ? ` · <span style="color:var(--danger)">${bad.length} invalid: ${esc(bad.slice(0, 3).join(', '))}</span>` : ''}`;
     let each = 0, label = '';
     if (st.service === 'data') { const p = CAT.plans.find(x => x.id === st.planId); if (p) { each = p.price; label = `${p.network} ${p.size} ${p.type}`; } }
-    else { const a = parseInt(form.elements.amount?.value || '0', 10); if (a) { each = round2(a * (1 - CFG.fees.airtimeDiscount)); label = `Airtime ${fmt(a)}`; } }
+    else { const a = parseInt(form.elements.amount?.value || '0', 10); if (a) { each = Math.max(...(ok.length ? ok : [{}]).map(n => airPay(a, n.network))); label = `Airtime ${fmt(a)}`; } }
     const total = round2(each * ok.length);
     const mismatch = st.service === 'data' ? ok.filter(n => n.network && n.network !== st.net).length : 0;
     $('#bulkSum').innerHTML = `<div class="kv"><div><span>What</span><strong>${esc(label || '—')}</strong></div><div><span>Numbers</span><strong>${ok.length}</strong></div>
@@ -3662,7 +3665,7 @@ async function pagePayLinks(params, isStale) {
         ${d.sales.length ? `<div class="card pad" style="margin-top:1rem"><div class="card-head"><h3>Recent sales</h3></div>${d.sales.map(s => `<div class="gift-row"><div class="gift-main"><strong>${esc(s.title)}</strong><small>${esc(s.phone)} · ${fmt2(s.price)}${s.error ? ' · ' + esc(s.error) : ''}</small></div><span class="pill ${saleTxt[s.status]?.[1] || ''}">${esc(saleTxt[s.status]?.[0] || s.status)}</span></div>`).join('')}</div>` : ''}</aside>
     </div>`;
   const form = $('#plForm');
-  const cost = () => { if (st.kind === 'data') return CAT.plans.find(p => p.id === st.planId)?.price || 0; const a = parseInt(form.elements.amount?.value || '0', 10); return a ? Math.round(a * (1 - (CFG.fees.airtimeDiscount || 0)) * 100) / 100 : 0; };
+  const cost = () => { if (st.kind === 'data') return CAT.plans.find(p => p.id === st.planId)?.price || 0; const a = parseInt(form.elements.amount?.value || '0', 10); return a ? airPay(a) : 0; };
   const hint = () => { const c = cost(), p = parseInt(form.elements.price.value || '0', 10); $('#plHint').innerHTML = c ? `It costs you ${fmt2(c)}.${p ? (p >= c ? ` You earn <b style="color:var(--success)">${fmt2(p - c)}</b> per sale.` : ' <span style="color:var(--danger)">Your price is below your cost.</span>') : ''}` : ''; };
   const draw = () => {
     $$('#plKind [data-k]').forEach(b => b.classList.toggle('active', b.dataset.k === st.kind));

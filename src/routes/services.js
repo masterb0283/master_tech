@@ -77,6 +77,13 @@ router.post('/verify/smartcard', verifyLimit, async (req, res) => {
 
 /* ---------------- Order builders ----------------
    Prices are ALWAYS computed here from the catalog/database — never trusted from the client. */
+/** Airtime price and real cost (kobo) for this customer, network and amount. */
+function airtimeQuote(user, network, amount) {
+  const face = toKobo(amount), cb = provider.airtimeCashbackFor?.(network, amount) ?? null;
+  const costKobo = Math.round(face * (1 - (cb || 0)));
+  return { costKobo, payKobo: airtimePayKobo(user, face, cb == null ? null : costKobo, provider.airtimeMinMargin?.(amount) || 0) };
+}
+
 const builders = {
   data(b, user) {
     const plan = get('SELECT * FROM plans WHERE id = ? AND active = 1', String(b.planId || ''));
@@ -103,9 +110,7 @@ const builders = {
     const min = provider.minAirtime || 50;
     if (!(amount >= min && amount <= 50_000)) throw bad(`Enter an amount between ₦${min} and ₦50,000.`, 'amount');
     // The provider charges the airtime value and pays its cashback afterwards: real cost = value − cashback.
-    const cb = provider.airtimeCashbackFor(network, amount);
-    const costKobo = Math.round(toKobo(amount) * (1 - (cb || 0)));
-    const payKobo = airtimePayKobo(user, toKobo(amount), cb == null ? null : costKobo);
+    const { costKobo, payKobo } = airtimeQuote(user, network, amount);
     return {
       title: `${network} airtime ₦${amount.toLocaleString()}`, amountKobo: payKobo, feeKobo: 0,
       fields: [['Network', network], ['Phone number', phone], ['Airtime value', `₦${amount.toLocaleString()}`]],
@@ -527,7 +532,7 @@ router.post('/bulk', buyLimit, requireVerified, async (req, res) => {
     if (!(amount >= min && amount <= 50_000)) throw bad(`Enter an amount between ₦${min} and ₦50,000.`, 'amount');
     if (numbers.some(n => !n.network)) throw bad('We couldn’t tell the network of some numbers. Remove them or buy them one by one.', 'numbers');
     spec = { amount }; title = `Airtime ₦${amount.toLocaleString()} × ${numbers.length}`;
-    each = Math.max(...numbers.map(n => { const cb = provider.airtimeCashbackFor(n.network, amount); return airtimePayKobo(req.user, toKobo(amount), cb == null ? null : Math.round(toKobo(amount) * (1 - cb))); }));
+    each = Math.max(...numbers.map(n => airtimeQuote(req.user, n.network, amount).payKobo));
   }
   const totalKobo = each * numbers.length;
   if (getUser(req.user.id).wallet_kobo < totalKobo) throw new HttpError(402, 'Insufficient wallet balance for all the numbers.', { code: 'INSUFFICIENT', extra: { balance: toNaira(getUser(req.user.id).wallet_kobo), total: toNaira(totalKobo) } });
@@ -566,7 +571,7 @@ function quoteFor(user, b) {
     if (plan) q = { target: plan.network, planId: plan.id, amountKobo: agentPrice(user, 'data', plan.price_kobo, plan.cost_kobo), costKobo: plan.cost_kobo ?? null };
   } else if (b.service === 'airtime') {
     const amount = parseAmount(b.amount);
-    if (NETWORKS[b.network] && amount > 0) { const cb = provider.airtimeCashbackFor(b.network, amount), costKobo = Math.round(toKobo(amount) * (1 - (cb || 0))); q = { target: b.network, amountKobo: airtimePayKobo(user, toKobo(amount), cb == null ? null : costKobo), costKobo }; }
+    if (NETWORKS[b.network] && amount > 0) { const a = airtimeQuote(user, b.network, amount); q = { target: b.network, amountKobo: a.payKobo, costKobo: a.costKobo }; }
   } else if (b.service === 'electricity') {
     const amount = parseAmount(b.amount);
     if (DISCOS.some(d => d.id === b.disco) && amount > 0) q = { target: b.disco, amountKobo: toKobo(amount), feeKobo: electricityFeeKobo(user), costKobo: toKobo(amount) };
