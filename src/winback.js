@@ -19,6 +19,7 @@ import { smsReady } from './sms.js';
 import { boostReady } from './boost.js';
 import { otpReady } from './otp.js';
 import { accountsReady } from './accounts.js';
+import { internetReady } from './internet.js';
 
 /** One line per service that is switched on, for the "everything you can do" list in the email. */
 export function serviceLines() {
@@ -27,7 +28,7 @@ export function serviceLines() {
   const sell = config.sellAirtime || {};
   return [
     (on('data') || on('airtime')) && 'Cheap data and airtime for MTN, Airtel, Glo and 9mobile, delivered in seconds.',
-    [on('electricity') && 'electricity tokens', on('cable') && 'cable TV (DStv, GOtv, StarTimes)', on('exam') && 'exam PINs (WAEC, NECO, JAMB)', on('betting') && 'betting wallet top-ups']
+    [on('electricity') && 'electricity tokens', on('cable') && 'cable TV (DStv, GOtv, StarTimes)', on('exam') && 'exam PINs (WAEC, NECO, JAMB)', on('betting') && 'betting wallet top-ups', on('internet') && internetReady() && 'Smile internet renewals']
       .filter(Boolean).reduce((t, x, i, a) => (i ? t + (i === a.length - 1 ? ' and ' : ', ') : 'Pay bills: ') + x + (i === a.length - 1 ? '.' : ''), ''),
     on('recharge') && 'Print recharge cards to resell.',
     on('sms') && ok(smsReady) && 'Bulk SMS with your own business name as the sender.',

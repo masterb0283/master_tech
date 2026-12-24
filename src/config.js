@@ -104,7 +104,7 @@ const config = {
   adminSessionMinutes: Math.max(5, num(env.ADMIN_SESSION_MINUTES, 15)),
   adminIps: str(env.ADMIN_IPS, '').split(',').map(s => s.trim()).filter(Boolean),
   // Editable from Admin › Settings at runtime (these are the defaults)
-  services: { data: true, airtime: true, electricity: true, cable: true, exam: true, recharge: true, betting: true, sms: true, boost: true, otp: true, accounts: true },
+  services: { data: true, airtime: true, electricity: true, cable: true, exam: true, recharge: true, betting: true, internet: true, sms: true, boost: true, otp: true, accounts: true },
   // Recharge card printing: your profit per card (at least ₦3), which networks are sold, and the provider's cost
   // rates (filled in by Sync from ClubKonnect; null = the built-in rates in src/recharge.js).
   recharge: { profit: Math.max(3, num(env.RECHARGE_PROFIT, 3)), networks: { MTN: true, Glo: true, Airtel: true, '9mobile': true }, rates: null },

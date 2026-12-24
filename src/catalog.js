@@ -49,10 +49,11 @@ export const EXAMS = [
   { id: 'waec', name: 'WAEC Result Checker', short: 'WAEC', price: 3900 },
   { id: 'neco', name: 'NECO Result Token', short: 'NECO', price: 1300 },
   { id: 'nabteb', name: 'NABTEB Result Checker', short: 'NABTEB', price: 1000 },
-  { id: 'jamb', name: 'JAMB UTME e-PIN', short: 'JAMB', price: 7700 },
+  { id: 'jamb', name: 'JAMB UTME e-PIN', short: 'JAMB', price: 7700, jamb: true },
+  { id: 'jambmock', name: 'JAMB UTME e-PIN with mock exam', short: 'JAMB + mock', price: 9200, jamb: true },
 ];
 
-export const SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'recharge', 'betting', 'sms', 'boost', 'otp', 'accounts'];
+export const SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'recharge', 'betting', 'internet', 'sms', 'boost', 'otp', 'accounts'];
 export const ALL_TXN_SERVICES = [...SERVICES, 'transfer', 'withdrawal', 'funding', 'bonus', 'referral', 'refund', 'admin', 'sellairtime', 'savings', 'rewards', 'agent', 'reserve'];
 
 /* ---------------- Airtime to cash ----------------

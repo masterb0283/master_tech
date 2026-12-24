@@ -8,6 +8,7 @@ import { sendReceipt } from '../alerts.js';
 import { agentPrice, airtimeDiscount, electricityFeeKobo, awardForPurchase } from '../rewards.js';
 import { NETWORKS, DISCOS, CABLE, EXAMS } from '../catalog.js';
 import { bettingCompany } from '../betting.js';
+import { internetReady, smileCatalog, smilePlan } from '../internet.js';
 import { RECHARGE_VALUES, RECHARGE_MAX_QTY, rechargeCostKobo, rechargePriceKobo, rechargeNetworkOn, rechargeSecret } from '../recharge.js';
 import { HttpError, ProviderError, bad, isPhone, normalizePhone, maskPhone, newId, now, parseAmount, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
@@ -54,6 +55,17 @@ function bettingOf(b) {
   if (!/^[A-Za-z0-9_-]{3,30}$/.test(customerId)) throw bad('Enter your betting customer ID (user ID) as shown in your betting account.', 'customerId');
   return { co, customerId };
 }
+function smileOf(b) {
+  if (!internetReady() || typeof provider.buySmile !== 'function') throw new HttpError(503, 'Internet subscriptions are not available right now.', { code: 'SERVICE_OFF' });
+  if (String(b?.provider || 'smile') !== 'smile') throw bad('Choose an internet provider.', 'provider');
+  const account = String(b?.account || '').replace(/\s+/g, '');
+  if (!/^\d{6,15}$/.test(account)) throw bad('Enter your Smile account ID (the number on your Smile router or SIM pack).', 'account');
+  return account;
+}
+router.post('/verify/smile', verifyLimit, async (req, res) => {
+  const account = smileOf(req.body);
+  res.json(await provider.verifySmile({ account }));
+});
 router.post('/verify/betting', verifyLimit, async (req, res) => {
   const { co, customerId } = bettingOf(req.body);
   res.json(await provider.verifyBetting({ company: co.code, customerId }));
@@ -150,17 +162,17 @@ const builders = {
     if (!exam) throw bad('Choose an exam.', 'exam');
     if (provider.supportsExam && !provider.supportsExam(exam.id)) throw new HttpError(503, `${exam.short} PINs are not available right now.`, { code: 'SERVICE_OFF' });
     const quantity = parseInt(b.quantity, 10);
-    const max = exam.id === 'jamb' ? 1 : 10;
+    const max = exam.jamb ? 1 : 10;
     if (!(quantity >= 1 && quantity <= max)) throw bad(`Quantity must be between 1 and ${max}.`, 'quantity');
     const fields = [['Exam', exam.name], ['Quantity', String(quantity)]];
     let profileCode = null;
-    if (exam.id === 'jamb') {
+    if (exam.jamb) {
       profileCode = String(b.profileCode || '').trim();
       if (!/^\d{10}$/.test(profileCode)) throw bad('Enter your 10-digit JAMB profile code.', 'profile');
       fields.push(['Profile code', profileCode]);
     }
     return {
-      title: `${exam.short} ${exam.id === 'jamb' ? 'e-PIN' : 'PIN'}${quantity > 1 ? ' × ' + quantity : ''}`,
+      title: `${exam.short} ${exam.jamb ? 'e-PIN' : 'PIN'}${quantity > 1 ? ' × ' + quantity : ''}`,
       amountKobo: agentPrice(user, 'exam', toKobo(exam.price), (config.examCosts?.[exam.id] || 0) * 100 || null) * quantity, feeKobo: 0, fields, again: `app/exam?exam=${exam.id}`,
       costKobo: config.examCosts?.[exam.id] ? toKobo(config.examCosts[exam.id]) * quantity : null,
       dealKey: { target: exam.id },
@@ -183,6 +195,37 @@ const builders = {
       beneficiary: { kind: 'betting', number: customerId, provider: co.code, label: `${co.name} · ${customerId}` },
       costKobo: Math.round(toKobo(amount) * (co.rate || 1)),
       fulfil: async ref => { const r = await provider.fundBetting({ company: co.code, customerId, amount, phone: user.phone, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
+    };
+  },
+
+  // Internet subscription (Smile): a plan from the synced list, or Smile airtime. Sold at face value.
+  async internet(b, user) {
+    const account = smileOf(b);
+    const cat = smileCatalog();
+    let title, amountKobo, costKobo, label, code = null, amount = null;
+    if (String(b.plan || '') === 'airtime') {
+      const a = cat.airtime;
+      amount = parseAmount(b.amount);
+      if (!a) throw bad('Smile airtime is not available right now.', 'plan');
+      if (!(amount >= a.min && amount <= a.max)) throw bad(`Enter an amount from ₦${a.min.toLocaleString()} to ₦${a.max.toLocaleString()}.`, 'amount');
+      title = `Smile airtime ₦${amount.toLocaleString()}`; label = 'Airtime';
+      amountKobo = toKobo(amount); costKobo = Math.round(amountKobo * (1 - (a.rate || 0)));
+    } else {
+      const p = smilePlan(b.plan);
+      if (!p) throw bad('Choose a plan.', 'plan');
+      code = p.code;
+      title = `Smile ${p.name}`; label = p.validity ? `${p.name} · ${p.validity}` : p.name;
+      costKobo = toKobo(p.cost);
+      amountKobo = agentPrice(user, 'internet', toKobo(p.price), costKobo);
+    }
+    const customer = await provider.verifySmile({ account }); // never pay into an unknown account
+    return {
+      title, amountKobo, feeKobo: 0,
+      fields: [['Provider', 'Smile'], ['Plan', label], ['Account ID', account], ['Customer', customer.name]],
+      again: `app/internet?account=${account}`,
+      beneficiary: { kind: 'internet', number: account, provider: 'smile', label: `Smile · ${account.slice(-4)}` },
+      costKobo,
+      fulfil: async ref => { const r = await provider.buySmile({ account, code, amount, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
     };
   },
 
@@ -573,4 +616,5 @@ router.post('/purchase', buyLimit, requireVerified, async (req, res) => {
   res.status(r.status).json(r.body);
 });
 
+export { builders };
 export default router;

@@ -131,7 +131,7 @@ img,svg{ display:block; max-width:100%; }
 .card-head h3{ font-size:1rem; }
 .pill{ display:inline-flex; align-items:center; gap:.3rem; height:22px; padding:0 .55rem; border-radius:999px; font-size:.68rem; font-weight:800; letter-spacing:.02em; text-transform:uppercase; white-space:nowrap; }
 .pill.success{ background:var(--success-50); color:var(--success); }
-.pill.refunded,.pill.pending{ background:var(--warn-50); color:var(--warn); }
+.pill.refunded,.pill.pending,.pill.held{ background:var(--warn-50); color:var(--warn); }
 .pill.failed,.pill.suspended{ background:var(--danger-50); color:var(--danger); }
 .pill.brand,.pill.admin{ background:var(--brand-50); color:var(--brand); }
 .pill.neutral,.pill.active,.pill.user{ background:var(--surface-2); color:var(--text-2); }
@@ -1775,3 +1775,12 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
   .provider-card .card-head{ flex-wrap:wrap; gap:.5rem; }
   .provider-card .card-head .pill{ white-space:normal; text-align:left; }
 }
+
+/* Gift by link */
+.gift-row{ display:flex; align-items:center; gap:.7rem; padding:.6rem 0; border-bottom:1px solid var(--border); }
+.gift-row:last-child{ border-bottom:0; }
+.gift-main{ flex:1; min-width:0; display:flex; flex-direction:column; }
+.gift-main small{ color:var(--text-3); font-size:.78rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gift-row .pill{ white-space:nowrap; font-size:.72rem; }
+.gift-msg{ font-style:italic; margin:.4rem auto 0; max-width:34ch; color:var(--text-2); }
+@media (max-width:420px){ .gift-row{ flex-wrap:wrap; } .gift-row .pill{ order:3; margin-left:calc(40px + .7rem); } }

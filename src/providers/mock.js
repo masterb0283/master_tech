@@ -37,6 +37,12 @@ export default {
     return { name: pseudoPick(customerId, NAMES) };
   },
   async fundBetting() { return { providerRef: await deliver() }; },
+  async verifySmile({ account }) {
+    await latency();
+    if (account.startsWith('000')) throw new HttpError(404, 'Smile account not found. Check the number and try again.', { field: 'account' });
+    return { name: pseudoPick(account, NAMES) };
+  },
+  async buySmile() { return { providerRef: await deliver() }; },
   async buyAirtime() { return { providerRef: await deliver() }; },
 
   async payElectricity({ type, amount }) {

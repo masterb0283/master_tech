@@ -1,0 +1,115 @@
+// Gift by link: paid now, claimed by a friend with their own number, refunded if never claimed.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-gift-'));
+Object.assign(process.env, {
+  VTU_PROVIDER: 'mock', CLUBKONNECT_USER_ID: '', CLUBKONNECT_API_KEY: '', PAYSTACK_SECRET_KEY: '',
+  DB_FILE: path.join(tmp, 'g.db'), DEMO_MODE: 'true', ADMIN_EMAIL: 'owner@gift.test', BACKUP_KEEP: '0',
+  REQUIRE_EMAIL_VERIFICATION: 'true', MAIL_PROVIDER: 'console', BREVO_API_KEY: '', RESEND_API_KEY: '',
+  WELCOME_BONUS: '0', REFERRAL_BONUS: '0', GEMINI_API_KEY: '', GROQ_API_KEY: '', ANTHROPIC_API_KEY: '',
+});
+const realLog = console.log;
+console.log = (...a) => { if (!String(a[0]).includes('[mail]')) realLog(...a); };
+const { app } = await import('../server.js');
+const { get, run, all } = await import('../src/db.js');
+let server, base;
+after(() => { server.close(); console.log = realLog; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows */ } });
+
+function client() {
+  let cookie = '';
+  return async (p, { method = 'GET', body } = {}) => {
+    const res = await fetch(base + p, { method, headers: { 'X-MT-Client': 'web', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const set = res.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    let data = null; try { data = await res.json(); } catch { /* empty */ }
+    return { status: res.status, data };
+  };
+}
+const ada = client(), bola = client();
+const config = (await import('../src/config.js')).default;
+const { expireGifts } = await import('../src/giftLinks.js');
+const pub = client(); // the friend: not logged in
+let plan;
+before(async () => {
+  await new Promise(r => { server = app.listen(0, () => { base = `http://127.0.0.1:${server.address().port}/api`; r(); }); });
+  for (const [c, name, email, phone] of [[ada, 'Ada Okafor', 'ada@gift.test', '08031234567'], [bola, 'Bola Ade', 'bola@gift.test', '08031234568']]) {
+    const s = await c('/auth/signup', { method: 'POST', body: { name, email, phone, password: 'Secret123!', agree: true } });
+    await c('/auth/verify', { method: 'POST', body: { code: s.data.verification.devCode } });
+    await c('/me/pin', { method: 'POST', body: { pin: '2580' } });
+  }
+  await ada('/wallet/fund', { method: 'POST', body: { amount: '10000' } });
+  plan = get(`SELECT * FROM plans WHERE active = 1 AND network = 'MTN' ORDER BY price_kobo LIMIT 1`);
+});
+const me = async c => (await c('/me')).data.user;
+const tokenOf = link => link.split('#gift/')[1];
+
+test('creating a gift needs the PIN and takes the money now; the order waits as “held”', async () => {
+  assert.equal((await ada('/gifts', { method: 'POST', body: { service: 'data', planId: plan.id, pin: '0000' } })).status, 401);
+  const w = (await me(ada)).wallet;
+  const r = await ada('/gifts', { method: 'POST', body: { service: 'data', planId: plan.id, message: 'Happy birthday <b>Tobi</b>!', pin: '2580' } });
+  assert.equal(r.status, 201);
+  assert.match(r.data.gift.link, /#gift\/[A-Za-z0-9_-]{20,}$/);
+  assert.equal((await me(ada)).wallet, w - plan.price_kobo / 100);
+  const t = get(`SELECT * FROM transactions WHERE id = (SELECT txn_id FROM gift_links WHERE id = ?)`, r.data.gift.id);
+  assert.equal(t.status, 'held');
+  const info = (await pub(`/gift/${tokenOf(r.data.gift.link)}`)).data.gift;
+  assert.equal(info.from, 'Ada');
+  assert.equal(info.network, 'MTN');
+  assert.ok(!info.message.includes('<'), 'message is cleaned');
+  assert.equal((await pub('/gift/not-a-real-token-at-all-xx')).status, 404);
+});
+
+test('the friend claims it with their number (no login); it is delivered once', async () => {
+  const r = await ada('/gifts', { method: 'POST', body: { service: 'airtime', amount: '500', pin: '2580' } });
+  const tk = tokenOf(r.data.gift.link);
+  assert.equal((await pub(`/gift/${tk}/claim`, { method: 'POST', body: { phone: '123' } })).data.field, 'phone');
+  assert.equal((await pub(`/gift/${tk}/claim`, { method: 'POST', body: { phone: '08051234567' } })).data.field, 'network');
+  const c = await pub(`/gift/${tk}/claim`, { method: 'POST', body: { phone: '08051234567', network: 'Glo' } });
+  assert.equal(c.status, 200);
+  assert.equal(c.data.status, 'delivered');
+  const t = get(`SELECT * FROM transactions WHERE id = (SELECT txn_id FROM gift_links WHERE id = ?)`, r.data.gift.id);
+  assert.equal(t.status, 'success');
+  assert.ok(JSON.parse(t.fields).some(([k, v]) => k === 'Phone number' && v === '08051234567'));
+  assert.equal((await pub(`/gift/${tk}/claim`, { method: 'POST', body: { phone: '08051234567', network: 'Glo' } })).data.code, 'GIFT_CLAIMED');
+  assert.equal((await ada('/gifts')).data.gifts.find(g => g.id === r.data.gift.id).status, 'claimed');
+});
+
+test('a refused number can try again; after 3 refusals the sender is refunded', async () => {
+  const r = await ada('/gifts', { method: 'POST', body: { service: 'airtime', amount: '200', pin: '2580' } });
+  const tk = tokenOf(r.data.gift.link);
+  const w = (await me(ada)).wallet;
+  config.mockFailureRate = 1;
+  const a = await pub(`/gift/${tk}/claim`, { method: 'POST', body: { phone: '08051234567', network: 'Glo' } });
+  assert.equal(a.data.code, 'GIFT_RETRY');
+  assert.equal((await pub(`/gift/${tk}`)).data.gift.status, 'open');
+  await pub(`/gift/${tk}/claim`, { method: 'POST', body: { phone: '08051234567', network: 'Glo' } });
+  const c = await pub(`/gift/${tk}/claim`, { method: 'POST', body: { phone: '08051234567', network: 'Glo' } });
+  config.mockFailureRate = 0;
+  assert.equal(c.data.code, 'GIFT_GONE');
+  assert.equal((await me(ada)).wallet, w + 200 * (1 - (config.fees.airtimeDiscount || 0)));
+  const t = get(`SELECT * FROM transactions WHERE id = (SELECT txn_id FROM gift_links WHERE id = ?)`, r.data.gift.id);
+  assert.equal(t.status, 'refunded');
+});
+
+test('the sender can cancel an open gift (refunded); others can’t touch it', async () => {
+  const r = await ada('/gifts', { method: 'POST', body: { service: 'data', planId: plan.id, pin: '2580' } });
+  assert.equal((await bola(`/gifts/${r.data.gift.id}`, { method: 'DELETE' })).status, 404);
+  const w = (await me(ada)).wallet;
+  assert.equal((await ada(`/gifts/${r.data.gift.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await me(ada)).wallet, w + plan.price_kobo / 100);
+  assert.equal((await pub(`/gift/${tokenOf(r.data.gift.link)}/claim`, { method: 'POST', body: { phone: '08031234560' } })).data.code, 'GIFT_GONE');
+  assert.equal((await ada(`/gifts/${r.data.gift.id}`, { method: 'DELETE' })).data.code, 'GIFT_CLOSED');
+});
+
+test('unclaimed gifts are refunded after 7 days', async () => {
+  const r = await ada('/gifts', { method: 'POST', body: { service: 'data', planId: plan.id, pin: '2580' } });
+  const w = (await me(ada)).wallet;
+  run(`UPDATE gift_links SET expires_at = ? WHERE id = ?`, new Date(Date.now() - 1000).toISOString(), r.data.gift.id);
+  assert.equal((await pub(`/gift/${tokenOf(r.data.gift.link)}`)).data.gift.status, 'expired');
+  assert.equal(expireGifts(), 1);
+  assert.equal(expireGifts(), 0);
+  assert.equal((await me(ada)).wallet, w + plan.price_kobo / 100);
+});

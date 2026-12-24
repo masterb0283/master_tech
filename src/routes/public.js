@@ -18,6 +18,7 @@ import { publicDeals } from '../deals.js';
 import provider from '../providers/index.js';
 import { publicRecharge } from '../recharge.js';
 import { publicBetting } from '../betting.js';
+import { publicInternet, internetReady } from '../internet.js';
 import { paystackEnabled } from '../paystack.js';
 import { assistantAvailable } from '../assistant.js';
 import { publicRewardsConfig, isAgent, agentPrice, airtimeDiscount, electricityFeeKobo } from '../rewards.js';
@@ -41,6 +42,7 @@ export function publicCatalog(user = null) {
       .filter(e => !provider.supportsExam || provider.supportsExam(e.id)),
     recharge: typeof provider.buyRechargePins === 'function' ? publicRecharge() : null,
     betting: typeof provider.fundBetting === 'function' ? publicBetting() : null,
+    internet: typeof provider.buySmile === 'function' ? publicInternet() : null, // Smile internet renewals
     reviews: all('SELECT name, location, text, rating FROM reviews WHERE active = 1 ORDER BY created_at DESC LIMIT 9'),
   };
 }
@@ -51,7 +53,7 @@ let statsCache = { at: 0, value: null };
 export function publicStats(now = Date.now()) {
   if (now - statsCache.at < 10 * 60_000) return statsCache.value;
   const r = get(`SELECT COUNT(*) AS orders, COUNT(DISTINCT user_id) AS customers FROM transactions
-    WHERE direction = 'debit' AND status = 'success' AND service IN ('data','airtime','electricity','cable','exam','recharge','betting')`) || { orders: 0, customers: 0 };
+    WHERE direction = 'debit' AND status = 'success' AND service IN ('data','airtime','electricity','cable','exam','recharge','betting','internet')`) || { orders: 0, customers: 0 };
   const value = { orders: r.orders >= STATS_MIN.orders ? r.orders : null, customers: r.customers >= STATS_MIN.customers ? r.customers : null };
   statsCache = { at: now, value };
   return value;
@@ -74,6 +76,7 @@ export function publicConfig(user = null) {
     smsReady: smsReady(),
     boostReady: boostReady() && config.services.boost !== false, // Social Boost (Bigisub)
     accountsReady: accountsReady() && config.services.accounts !== false, // Buy accounts (Sizzle)
+    internetReady: typeof provider.buySmile === 'function' && internetReady(), // Smile internet (plans loaded)
     otpReady: otpReady() && config.services.otp !== false, // Virtual numbers (Peyflex) // Bulk SMS has an API token (hidden from menus until it does)
     paystack: paystackEnabled(),
     dva: dvaOn() ? { percent: config.dva.feePercent, cap: config.dva.feeCap, min: config.dva.feeMin } : null, // own bank account for transfers

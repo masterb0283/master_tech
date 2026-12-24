@@ -16,6 +16,9 @@ import { tgAlert, telegramSettings } from './telegram.js';
 
 const API = 'https://api.paystack.co';
 export const paystackEnabled = () => !!config.paystack.secretKey;
+// Called after a payment is credited (used by payment links, src/payLinks.js, to buy the customer's order).
+let paidHook = null;
+export const setPaidHook = fn => { paidHook = fn; };
 
 /** Funding charge in kobo for crediting `amountKobo` (covers the gateway fee). */
 export function fundingFeeKobo(amountKobo) {
@@ -108,6 +111,7 @@ export async function confirmPayment(reference) {
       creditedTxn = txnId;
       return true;
     });
+    if (creditedTxn && paidHook && p.reference.startsWith('MTP')) paidHook(p.reference, creditedTxn);
     if (creditedTxn) {
       sendReceipt(creditedTxn);
       if (p.amount_kobo >= (telegramSettings().depositMin || 0) * 100) {

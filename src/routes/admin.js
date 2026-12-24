@@ -18,6 +18,7 @@ import { husmodataReady, husmodataOn } from '../providers/husmodata.js';
 import { closeDva } from '../dva.js';
 import { lastHusmodataSync } from '../providers/husmodataSync.js';
 import { syncFromClubKonnect, lastSync } from '../providers/clubkonnectSync.js';
+import { refreshCkExtras } from '../internet.js';
 import { checkPendingOrders } from '../pending.js';
 import { moneyReport, moneyNow } from '../finance.js';
 import { mailIsLive, mailSaleUpdate, mailTicketReply } from '../mailer.js';
@@ -327,7 +328,7 @@ router.post('/provider/sync', async (req, res) => {
   if (!(markupPercent >= 0 && markupPercent <= 100)) throw bad('Markup must be 0–100%.', 'markupPercent');
   if (!(minProfit >= 0 && minProfit <= 10_000)) throw bad('Minimum profit must be ₦0–₦10,000.', 'minProfit');
   let summary;
-  try { summary = await syncFromClubKonnect({ markupPercent, minProfit, updatePrices: !!b.updatePrices }); }
+  try { summary = await syncFromClubKonnect({ markupPercent, minProfit, updatePrices: !!b.updatePrices }); Object.assign(summary, await refreshCkExtras().catch(err => ({ extrasError: err.message }))); }
   catch (err) { throw new HttpError(502, `Couldn’t load from ClubKonnect: ${err.message}`); }
   audit(req, 'provider.sync', 'clubkonnect', { markupPercent, minProfit, updatePrices: !!b.updatePrices, ...summary });
   res.json({ summary, plans: all('SELECT * FROM plans').map(publicPlan) });

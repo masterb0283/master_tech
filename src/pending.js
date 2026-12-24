@@ -20,8 +20,11 @@ const svcList = SERVICES.filter(s => !['sms', 'boost', 'otp', 'accounts'].includ
 
 export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_400_000 } = {}) {
   if (typeof provider.checkOrder !== 'function') return { checked: 0, completed: 0, refunded: 0 };
-  const rows = all(`SELECT * FROM transactions WHERE status = 'pending' AND direction = 'debit' AND service IN (${svcList})
-                    AND created_at <= ? AND created_at >= ? ORDER BY created_at LIMIT 50`,
+  // A gift (src/giftLinks.js) is ordered when it's claimed, not when it was paid for: its age counts from the claim,
+  // and one being claimed right now is left alone.
+  const rows = all(`SELECT t.*, COALESCE(g.claiming_at, t.created_at) AS started_at FROM transactions t LEFT JOIN gift_links g ON g.txn_id = t.id
+                    WHERE t.status = 'pending' AND t.direction = 'debit' AND t.service IN (${svcList}) AND (g.id IS NULL OR g.status <> 'claiming')
+                    AND COALESCE(g.claiming_at, t.created_at) <= ? AND COALESCE(g.claiming_at, t.created_at) >= ? ORDER BY started_at LIMIT 50`,
   new Date(Date.now() - minAgeMs).toISOString(), new Date(Date.now() - maxAgeMs).toISOString());
   let completed = 0, refunded = 0;
   for (const t of rows) {
@@ -50,7 +53,7 @@ export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_
         completed++;
       });
       sendReceipt(t.id);
-    } else if (r.state === 'failed' || (r.state === 'notfound' && Date.now() - Date.parse(t.created_at) > 15 * 60_000)) {
+    } else if (r.state === 'failed' || (r.state === 'notfound' && Date.now() - Date.parse(t.started_at) > 15 * 60_000)) {
       tx(() => {
         const cur = get('SELECT * FROM transactions WHERE id = ?', t.id);
         if (cur.status !== 'pending') return;

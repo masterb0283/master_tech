@@ -19,7 +19,7 @@ export const NETWORK_CODES = { MTN: '01', Glo: '02', '9mobile': '03', Airtel: '0
 export const DISCO_CODES = { ekedc: '01', ikedc: '02', aedc: '03', kedco: '04', phed: '05', jed: '06', ibedc: '07', kaedco: '08', eedc: '09', bedc: '10' };
 export const CABLE_CODES = { DStv: 'dstv', GOtv: 'gotv', StarTimes: 'startimes' };
 // Exam PINs ClubKonnect sells: endpoint + ExamType. NECO and NABTEB are not offered by ClubKonnect.
-const EXAMS = { waec: { endpoint: 'APIWAECV1.asp', type: 'waecdirect' }, jamb: { endpoint: 'APIJAMBV1.asp', type: 'utme-no-mock' } };
+const EXAMS = { waec: { endpoint: 'APIWAECV1.asp', type: 'waecdirect' }, jamb: { endpoint: 'APIJAMBV1.asp', type: 'utme-no-mock' }, jambmock: { endpoint: 'APIJAMBV1.asp', type: 'utme-mock' } };
 
 const DONE = 'ORDER_COMPLETED';
 const WAITING = new Set(['ORDER_RECEIVED', 'ORDER_PROCESSING', 'ORDER_ONHOLD']);
@@ -156,6 +156,19 @@ export default {
     const name = String(d.customer_name || '').trim();
     if (!name || /^error|invalid|not.?found|missing/i.test(name)) throw new HttpError(404, 'Betting account not found. Check the customer ID and company.', { field: 'customerId' });
     return { name };
+  },
+
+  /** Smile internet account check: { name } or a 404 for an unknown account. */
+  async verifySmile({ account }) {
+    const d = await ckCall('APIVerifySmileV1.asp', { MobileNetwork: 'smile-direct', MobileNumber: account }, { timeoutMs: 20_000 })
+      .catch(err => { throw new HttpError(503, 'We couldn’t check the Smile account right now. Please try again.', { field: 'account', extra: { reason: err.message } }); });
+    return { name: verified(d, 'account', 'Smile account') };
+  },
+
+  /** Smile plan (code) or Smile airtime (amount). ClubKonnect charges the face value minus its discount. */
+  async buySmile({ account, code, amount, ref }) {
+    const d = await placeAndWait('APISmileV1.asp', { MobileNetwork: 'smile-direct', DataPlan: code || 'airtime', ...(code ? {} : { Amount: amount }), MobileNumber: account }, ref);
+    return { providerRef: d.orderid, cost: chargedOf(d) };
   },
 
   async fundBetting({ company, customerId, amount, ref }) {

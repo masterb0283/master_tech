@@ -250,6 +250,7 @@ function apply(s) {
   config.providerExams = Array.isArray(s.providerExams) ? s.providerExams : null; // set by the provider sync
   config.examCosts = s.examCosts || {};
   config.bettingCompanies = Array.isArray(s.bettingCompanies) ? s.bettingCompanies : null; // set by the provider sync
+  config.internet = s.internet && typeof s.internet === 'object' ? s.internet : null; // Smile plans, set by the daily refresh
   config.savings = { ...clone(DEFAULTS.savings), ...(s.savings || {}) };
   const rw = s.rewards || {};
   config.rewards = {

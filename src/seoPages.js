@@ -161,6 +161,6 @@ function examPage() {
 }
 
 /** Plain links for the home page, so search engines can find these pages from the front door. */
-export const seoLinksHTML = () => `<nav aria-label="Prices" class="seo-links"><h2>${esc(config.brand)}: cheap data, airtime and bills in Nigeria</h2><p>Buy cheap data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity and cable TV bills, get exam PINs, fund betting, send bulk SMS, boost your social media and get virtual numbers, all from one wallet.</p><ul>`
+export const seoLinksHTML = () => `<nav aria-label="Prices" class="seo-links"><h2>${esc(config.brand)}: cheap data, airtime and bills in Nigeria</h2><p>Buy cheap data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity, cable TV and Smile internet bills, get exam PINs, fund betting, send bulk SMS, boost your social media and get virtual numbers, all from one wallet.</p><ul>`
   + [['data-prices', 'Data prices today'], ['mtn-data-plans', 'MTN data plans'], ['airtel-data-plans', 'Airtel data plans'], ['glo-data-plans', 'Glo data plans'], ['9mobile-data-plans', '9mobile data plans'], ['buy-airtime', 'Buy airtime'], ['pay-electricity-bill', 'Pay electricity bills'], ['cable-tv-subscription', 'DStv, GOtv & StarTimes'], ['exam-pins', 'Exam PINs'], ['help', 'Help centre']]
     .map(([s, l]) => `<li><a href="/${s}">${esc(l)}</a></li>`).join('') + '</ul></nav>';

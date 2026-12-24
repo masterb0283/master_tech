@@ -685,6 +685,15 @@ if (config.adminEmail) {
   console.warn('[config] ADMIN_EMAIL is not set: no account can become the store owner. Set it in .env.');
 }
 
+// Gift by link (src/giftLinks.js). Created here because the pending-order checker reads it too.
+run(`CREATE TABLE IF NOT EXISTS gift_links (
+  id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL REFERENCES users(id), txn_id TEXT NOT NULL,
+  service TEXT NOT NULL, plan_id TEXT, network TEXT, amount_kobo INTEGER, label TEXT NOT NULL, message TEXT,
+  status TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, expires_at TEXT NOT NULL, created_at TEXT NOT NULL,
+  claimed_at TEXT, claim_phone TEXT, claiming_at TEXT)`);
+run('CREATE INDEX IF NOT EXISTS gift_links_user ON gift_links (user_id, created_at)');
+run('CREATE INDEX IF NOT EXISTS gift_links_status ON gift_links (status, expires_at)');
+
 // Housekeeping: drop expired sessions and reset tokens on start-up.
 run('DELETE FROM sessions WHERE expires_at < ?', new Date().toISOString());
 run('DELETE FROM password_resets WHERE expires_at < ? OR used = 1', new Date().toISOString());

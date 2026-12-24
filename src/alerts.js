@@ -29,6 +29,9 @@ import { refreshTermiiSenders } from './providers/termii.js';
 import { anOn } from './providers/airtimenigeria.js';
 import { syncAirtimeNigeria, lastAnSync, AN_SYNC_VERSION } from './providers/airtimenigeriaSync.js';
 import { checkAccountOrders } from './accounts.js';
+import { refreshCkExtras } from './internet.js';
+import { checkPriceAlerts } from './priceAlerts.js';
+import { expireGifts } from './giftLinks.js';
 
 const STATE_KEY = 'alertState';
 const getState = () => { try { return JSON.parse(get('SELECT value FROM settings WHERE key = ?', STATE_KEY)?.value || '{}'); } catch { return {}; } };
@@ -133,6 +136,11 @@ export async function dailyJobs() {
     anTriedAt = Date.now();
     await syncAirtimeNigeria().catch(err => console.error('[airtimenigeria]', err.message));
   }
+  // Smile internet plans and JAMB e-PIN types: once a day (and soon after start-up the first time).
+  if (config.provider === 'clubkonnect' && state.ckExtrasDate !== today && (hour >= 5 || !state.ckExtrasDate)) {
+    setState({ ckExtrasDate: today });
+    await refreshCkExtras().catch(err => console.error('[ck-extras]', err.message));
+  }
   if (config.alerts.priceGuard !== 'off' && hour >= 6 && state.priceDate !== today) {
     setState({ priceDate: today });
     await checkPrices().catch(err => console.error('[prices]', err.message));
@@ -157,6 +165,8 @@ export function startAlerts() {
     sendWinbacks().catch(err => console.error('[winback]', err.message));
     try { payDueReferralBonuses(); } catch (err) { console.error('[referrals]', err.message); }
     try { sendDailyNotice(); } catch (err) { console.error('[daily-notice]', err.message); }
+    try { checkPriceAlerts(); } catch (err) { console.error('[price-alerts]', err.message); }
+    try { expireGifts(); } catch (err) { console.error('[gifts]', err.message); }
     checkBoostOrders().catch(err => console.error('[boost]', err.message)); // refunds for cancelled / partly delivered boosts
     refreshTermiiSenders().catch(err => console.error('[termii] senders', err.message)); // approved sender names
     checkSmsMessages().catch(err => console.error('[sms]', err.message)); // refunds for SMS the gateway failed to send

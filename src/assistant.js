@@ -19,6 +19,7 @@ import { toNaira } from './util.js';
 import provider from './providers/index.js';
 import { publicRecharge } from './recharge.js';
 import { publicBetting } from './betting.js';
+import { publicInternet } from './internet.js';
 import { giftStatus } from './gift.js';
 import { smsReady, SMS_MAX_NUMBERS } from './sms.js';
 import { BULK_MAX } from './bulk.js';
@@ -216,7 +217,7 @@ export function storeKnowledge() {
 Status: ${config.maintenance ? 'MAINTENANCE: purchases are paused for a few minutes.' : 'open.'}${off.length ? ` Temporarily paused services: ${off.join(', ')}.` : ''}${config.announcement ? `\nCurrent announcement: ${config.announcement}` : ''}
 
 App links (use only these):
-- [Dashboard](#app), [Wallet / fund wallet](#app/fund), [Transactions](#app/history), [Buy data](#app/data), [Buy airtime](#app/airtime), [Electricity](#app/electricity), [Cable TV](#app/cable), [Exam PINs](#app/exam), [Fund betting](#app/betting), [Print recharge card](#app/recharge), [Sell airtime](#app/sell), [Earn & rewards](#app/earn), [Refer & earn](#app/referrals), [Bulk buy](#app/bulk), [Send money](#app/send), [Withdraw](#app/withdraw), [Auto top-ups](#app/auto), [Today’s deals](#app/deals), [My Business](#app/business),${boostOn() ? ' [Social Boost](#app/boost),' : ''}${otpOn() ? ' [Virtual numbers](#app/numbers),' : ''}${smsReady() && config.services.sms !== false ? ' [Bulk SMS](#app/sms),' : ''} [Settings (profile, password, PIN)](#app/profile), [Help & support](#app/support) (customers report a problem there, or from an order's receipt with "Problem with this order? Report it"; replies come by email and on that page), [About us](#app/about)
+- [Dashboard](#app), [Wallet / fund wallet](#app/fund), [Transactions](#app/history), [Buy data](#app/data), [Buy airtime](#app/airtime), [Electricity](#app/electricity), [Cable TV](#app/cable), [Exam PINs](#app/exam), [Fund betting](#app/betting),${typeof provider.buySmile === 'function' && publicInternet() ? ' [Internet (Smile)](#app/internet),' : ''} [Print recharge card](#app/recharge), [Sell airtime](#app/sell), [Earn & rewards](#app/earn), [Refer & earn](#app/referrals), [Bulk buy](#app/bulk), [Send money](#app/send), [Withdraw](#app/withdraw), [Auto top-ups](#app/auto), [Today’s deals](#app/deals), [My Business](#app/business),${boostOn() ? ' [Social Boost](#app/boost),' : ''}${otpOn() ? ' [Virtual numbers](#app/numbers),' : ''}${smsReady() && config.services.sms !== false ? ' [Bulk SMS](#app/sms),' : ''} [Settings (profile, password, PIN)](#app/profile), [Help & support](#app/support) (customers report a problem there, or from an order's receipt with "Problem with this order? Report it"; replies come by email and on that page), [About us](#app/about)
 - For visitors who are not signed in: [Create account](#signup), [Log in](#login), [Forgot password](#forgot), [Prices](#pricing)
 
 Accounts:
@@ -243,6 +244,7 @@ Cable TV (monthly, plus a ${naira(f.cableFee)} service fee): ${Object.entries(CA
 Exam PINs: ${EXAMS.map(e => `${e.name} ${naira(e.price)}`).join(', ')}. JAMB needs the 10-digit profile code. PINs show on the receipt and in Transactions.
 
 ${bettingKnowledge()}
+${internetKnowledge()}
 
 ${rechargeKnowledge()}
 
@@ -305,6 +307,14 @@ function checkinKnowledge() {
   const c = getCheckinSettings();
   if (!c.enabled) return 'Daily check-in points: paused right now.';
   return `Daily check-in ([Earn & rewards](#app/earn)): tap "Check in" once a day to collect points (${c.ladder.join(', ')} points over a 7-day streak; missing a day restarts it). Each point is worth ${naira(c.pointValue)} off a future order at checkout (up to ${c.maxPct}% of an order, at most ${naira(c.maxNaira)}).${c.needPurchaseDays ? ` Only customers who bought something in the last ${c.needPurchaseDays} days can check in.` : ''} Tap the points total on the Earn page to see the points history.`;
+}
+
+function internetKnowledge() {
+  const net = typeof provider.buySmile === 'function' ? publicInternet() : null;
+  if (!net) return 'Internet subscriptions (Smile, Spectranet): not available right now.';
+  const s = net.providers[0];
+  const cheap = s.plans.filter(p => p.type === 'data').slice(0, 4).map(p => `${p.name}${p.validity ? ' (' + p.validity + ')' : ''} ${naira(p.price)}`).join(', ');
+  return `Internet subscriptions ([Internet](#app/internet)): renew a Smile home or office internet account. The customer enters their Smile account ID (on the router, SIM pack or Smile app), the account name is checked, then they choose a data plan, a voice bundle${s.airtime ? ` or Smile airtime (${naira(s.airtime.min)} to ${naira(s.airtime.max)})` : ''}. ${s.plans.length} plans, e.g. ${cheap}. Spectranet is not available yet.`;
 }
 
 function bettingKnowledge() {

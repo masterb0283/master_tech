@@ -11,6 +11,7 @@ import { boostReady } from './boost.js';
 import { otpReady } from './otp.js';
 import { smsReady } from './sms.js';
 import { accountsReady } from './accounts.js';
+import { internetReady } from './internet.js';
 import { getCheckinSettings } from './checkin.js';
 
 const dvaReady = () => { try { return dvaOn(); } catch { return false; } };
@@ -69,6 +70,7 @@ function topics() {
     ['data-cheap', data('📶 Cheapest 1GB data today')],
     ['otp', () => on('otp') && otpReady() && { title: '🔐 Get a number for WhatsApp or Telegram codes', body: 'Rent a virtual number for verification codes in minutes. Not received? You’re refunded automatically.', link: 'app/numbers' }],
     ['betting', () => on('betting') && { title: '⚽ Fund your betting wallet instantly', body: 'Top up Bet9ja, SportyBet, 1xBet and more straight from your Master VTU wallet.', link: 'app/betting' }],
+    ['internet', () => on('internet') && internetReady() && { title: '🌐 Renew your Smile internet here', body: 'Smile data plans, voice bundles and airtime for your home or office internet. We check the account name before you pay.', link: 'app/internet' }],
     ['accounts', () => on('accounts') && accountsReady() && { title: '👤 Buy ready-made social media accounts', body: 'Instagram, Facebook, TikTok, X and more, delivered to your screen right after payment. Search for the one you need.', link: 'app/accounts' }],
     ['bulk', () => (on('data') || on('airtime')) && { title: '📦 Buy for many numbers at once', body: 'Bulk buy sends data or airtime to your whole family, staff or customers in one go. Save them as a group and reuse it anytime.', link: 'app/bulk' }],
     ['checkin', () => checkinOn() && { title: '🎯 Claim your daily points', body: 'Check in every day to collect points, keep your streak going and use the points to pay less on your next purchase.', link: 'app/earn' }],

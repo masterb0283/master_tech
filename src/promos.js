@@ -4,7 +4,7 @@
 import { all, get, run } from './db.js';
 import { HttpError, newId, now } from './util.js';
 
-const SERVICES_OK = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge'];
+const SERVICES_OK = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'internet'];
 export const cleanCode = c => String(c || '').trim().toUpperCase().replace(/\s+/g, '');
 const usedCount = (code, userId = null) => get(`SELECT COUNT(*) AS n FROM promo_uses u JOIN transactions t ON t.id = u.txn_id
   WHERE u.code = ? AND t.status IN ('success','pending') ${userId ? 'AND u.user_id = ?' : ''}`, ...[code, ...(userId ? [userId] : [])]).n;

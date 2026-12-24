@@ -4,7 +4,7 @@ import { all } from './db.js';
 import { dailyMessage, dayNumber, lagosNow } from './dailyNotice.js';
 import { publicDeals } from './deals.js';
 
-const ROUTES = { data: 'app/data', airtime: 'app/airtime', electricity: 'app/electricity', cable: 'app/cable', exam: 'app/exam', betting: 'app/betting', recharge: 'app/recharge', sms: 'app/sms', boost: 'app/boost', otp: 'app/numbers' };
+const ROUTES = { data: 'app/data', airtime: 'app/airtime', electricity: 'app/electricity', cable: 'app/cable', exam: 'app/exam', betting: 'app/betting', internet: 'app/internet', recharge: 'app/recharge', sms: 'app/sms', boost: 'app/boost', otp: 'app/numbers' };
 const naira = k => '₦' + Math.round(k / 100).toLocaleString('en-NG');
 const mbOf = size => { const m = /([\d.]+)\s*(MB|GB|TB)/i.exec(String(size)); return m ? Number(m[1]) * ({ MB: 1, GB: 1024, TB: 1024 * 1024 })[m[2].toUpperCase()] : null; };
 const emojiOf = title => (/^\p{Extended_Pictographic}\uFE0F?/u.exec(String(title || '')) || [])[0] || '';

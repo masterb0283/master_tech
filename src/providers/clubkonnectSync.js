@@ -122,10 +122,13 @@ export async function syncFromClubKonnect({ markupPercent = 5, minProfit = 10, u
     const exams = [], costs = {};
     const waec = waecData?.EXAM_TYPE?.find(x => x.PRODUCT_CODE === 'waecdirect');
     if (waec) { exams.push('waec'); costs.waec = Number(waec.PRODUCT_AMOUNT); }
-    if (jambData?.EXAM_TYPE?.length) exams.push('jamb');
     summary.exams = exams;
     const save = (key, value) => run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, key, JSON.stringify(value), now(), 'clubkonnect-sync');
+    // JAMB types and costs are added right after by refreshCkExtras (src/internet.js); keep what it found last time.
+    const prevExams = JSON.parse(get(`SELECT value FROM settings WHERE key = 'providerExams'`)?.value || '[]');
+    const prevCosts = JSON.parse(get(`SELECT value FROM settings WHERE key = 'examCosts'`)?.value || '{}');
+    for (const id of ['jamb', 'jambmock']) if (jambData?.EXAM_TYPE?.length && prevExams.includes(id)) { exams.push(id); if (prevCosts[id]) costs[id] = prevCosts[id]; }
     save('providerExams', exams);
     save('examCosts', costs);
     // Make sure no exam PIN sells below cost.

@@ -20,7 +20,7 @@ const NET_STYLE = {
 };
 const NET_KEYS = Object.keys(NET_STYLE);
 const CABLE_COLOR = { DStv: '#0072CE', GOtv: '#00864A', StarTimes: '#B45F06' };
-const EXAM_COLOR = { waec: '#1D4ED8', neco: '#047857', nabteb: '#B45309', jamb: '#5B3BF0' };
+const EXAM_COLOR = { waec: '#1D4ED8', neco: '#047857', nabteb: '#B45309', jamb: '#5B3BF0', jambmock: '#7C3AED' };
 const SVC = {
   data:        { label: 'Data',           icon: 'fa-wifi',                 color: '#5B3BF0', route: 'app/data' },
   airtime:     { label: 'Airtime',        icon: 'fa-mobile-screen-button', color: '#2563EB', route: 'app/airtime' },
@@ -28,6 +28,7 @@ const SVC = {
   cable:       { label: 'Cable TV',       icon: 'fa-tv',                   color: '#DB2777', route: 'app/cable' },
   exam:        { label: 'Exam PINs',      icon: 'fa-graduation-cap',       color: '#059669', route: 'app/exam' },
   betting:     { label: 'Fund betting',   icon: 'fa-futbol',               color: '#16A34A', route: 'app/betting' },
+  internet:    { label: 'Internet',       icon: 'fa-globe',                color: '#E4007C', route: 'app/internet' },
   recharge:    { label: 'Print recharge card', icon: 'fa-print',                color: '#0891B2', route: 'app/recharge' },
   sms:         { label: 'Bulk SMS',       icon: 'fa-comment-sms',          color: '#7C3AED', route: 'app/sms' },
   otp:         { label: 'Virtual numbers', icon: 'fa-sim-card',            color: '#0EA5E9', route: 'app/numbers' },
@@ -44,9 +45,9 @@ const SVC = {
   savings:     { label: 'Invest & Earn',     icon: 'fa-piggy-bank',          color: '#16A34A', route: 'app/savings' },
   reserve:     { label: 'Emergency data (ended)', icon: 'fa-life-ring',    color: '#64748B' },
 };
-const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'sms', 'boost', 'otp', 'accounts'];
+const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'internet', 'exam', 'betting', 'recharge', 'sms', 'boost', 'otp', 'accounts'];
 // What customers see in menus: Bulk SMS only once the SMS account is connected.
-const shownServices = () => BUY_SERVICES.filter(k => (k !== 'sms' || CFG.smsReady) && (k !== 'boost' || CFG.boostReady) && (k !== 'otp' || CFG.otpReady) && (k !== 'accounts' || CFG.accountsReady));
+const shownServices = () => BUY_SERVICES.filter(k => (k !== 'sms' || CFG.smsReady) && (k !== 'boost' || CFG.boostReady) && (k !== 'otp' || CFG.otpReady) && (k !== 'accounts' || CFG.accountsReady) && (k !== 'internet' || (CFG.internetReady && CAT.internet)));
 
 /* =====================================================================
    API CLIENT
@@ -165,7 +166,9 @@ function netLogo(n, size = '') {
   return `<span class="net-logo net-img ${size}" style="background:${x.color};color:${x.ink}" title="${esc(n)}"><img src="${x.logo}" alt="${esc(n)}" loading="lazy" decoding="async"><b>${esc(x.short)}</b></span>`;
 }
 function svcIcon(key, cls = 'txn-ic') { const s = SVC[key] || SVC.admin; return `<span class="${cls}" style="--c:${s.color}"><i class="fa-solid ${s.icon}"></i></span>`; }
-function statusLabel(s) { return { success: 'Successful', refunded: 'Refunded', failed: 'Failed', pending: 'Pending' }[s] || s; }
+// "an MTN line", "a Glo line"
+const anNet = n => `${/^(MTN|Airtel)/.test(n) ? 'an' : 'a'} ${esc(n)}`;
+function statusLabel(s) { return { success: 'Successful', refunded: 'Refunded', failed: 'Failed', pending: 'Pending', held: 'Gift: not claimed yet' }[s] || s; }
 function activePlans(net) { return CAT.plans.filter(p => p.network === net).sort((a, b) => CAT.planTypes.indexOf(a.type) - CAT.planTypes.indexOf(b.type) || a.price - b.price); }
 function copyText(text, msg = 'Copied to clipboard') {
   const done = () => toast(msg, 'success');
@@ -550,7 +553,7 @@ function parseHash() {
   return { parts: decodeURIComponent(path).split('/').filter(Boolean), params: new URLSearchParams(q || '') };
 }
 function go(h) { if (location.hash.slice(1) === h) render(); else location.hash = h; }
-const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', recharge: 'Print recharge card', sms: 'Bulk SMS', boost: 'Social Boost', accounts: 'Buy accounts', numbers: 'Virtual numbers', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
+const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', internet: 'Internet', gift: 'Gift by link', paylinks: 'Payment links', recharge: 'Print recharge card', sms: 'Bulk SMS', boost: 'Social Boost', accounts: 'Buy accounts', numbers: 'Virtual numbers', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
 
 // Page views for the owner's Analytics tab: our own server only, no cookies, no third parties.
 let trackedOnce = false, lastTracked = null;
@@ -591,7 +594,7 @@ async function render() {
     try {
       if (r === 'admin') await pageAdmin(parts[1] || 'overview', isStale);
       else {
-        const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, recharge: pageRecharge, sms: pageSms, boost: pageBoost, accounts: pageAccounts, numbers: pageNumbers, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
+        const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, internet: pageInternet, gift: pageGift, paylinks: pagePayLinks, recharge: pageRecharge, sms: pageSms, boost: pageBoost, accounts: pageAccounts, numbers: pageNumbers, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
         await (pages[parts[1] || ''] || pageDashboard)(params, isStale);
         if (!isStale() && BUY_SERVICES.includes(parts[1])) serviceStatusBanner(parts[1]);
         if (!isStale() && DEAL_SVCS.includes(parts[1])) dealStrip(parts[1], isStale).catch(() => {});
@@ -600,6 +603,14 @@ async function render() {
     } catch (err) {
       if (!isStale() && err.code !== 'AUTH') $('#appMain').innerHTML = errorView(err, location.hash.slice(1));
     }
+  } else if (r === 'pay' && parts[1]) {
+    show('authView');
+    await pagePayLink(parts[1], params, () => seq !== renderSeq);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  } else if (r === 'gift' && parts[1]) {
+    show('authView');
+    await pageClaimGift(parts[1], () => seq !== renderSeq);
+    window.scrollTo({ top: 0, behavior: 'instant' });
   } else if (r === 'verify-link') {
     show('authView');
     $('#authView').innerHTML = `<div class="unlock-wrap fade-in" style="min-height:100vh;display:grid;place-items:center;padding:16px"><div class="card pad unlock-card" style="text-align:center"><div class="verify-ic"><i class="fa-solid fa-envelope-circle-check"></i></div><h1 style="font-size:1.3rem">Verifying your email…</h1><p class="muted" id="vlMsg">One moment.</p></div></div>`;
@@ -910,6 +921,7 @@ function pageHome() {
     svcOn('boost') && ['boost', 'fa-heart', 'Social Boost', 'Followers, likes and views for Instagram, TikTok, YouTube, Facebook and X. Paste your link, pick a package and watch it grow.', 'Grow my page'],
     svcOn('otp') && ['otp', 'fa-sim-card', 'Virtual numbers', 'Get a number for WhatsApp, Telegram and other verification codes in minutes. No code? You’re refunded automatically.', 'Get a number'],
     svcOn('accounts') && ['accounts', 'fa-user-plus', 'Buy social media accounts', 'Ready-made Instagram, Facebook, TikTok, X and more, delivered to your screen right after payment.', 'Browse accounts'],
+    svcOn('internet') && ['internet', 'fa-globe', 'Renew your Smile internet', 'Smile data plans, voice bundles and airtime for your home or office. We check the account name before you pay.', 'Renew internet'],
     svcOn('betting') && ['betting', 'fa-futbol', 'Fund your betting wallet', 'Top up Bet9ja, SportyBet, 1xBet and more instantly. We confirm the customer ID before you pay.', 'Fund betting'],
     svcOn('recharge') && ['recharge', 'fa-print', 'Print recharge cards', 'Generate MTN, Airtel, Glo and 9mobile recharge PINs in bulk and print them to resell in your shop.', 'Print cards'],
   ].filter(Boolean);
@@ -1467,9 +1479,11 @@ function renderShell(parts) {
     ${link('app/airtime', 'fa-mobile-screen-button', 'Airtime')}
     ${link('app/electricity', 'fa-bolt', 'Electricity')}
     ${link('app/cable', 'fa-tv', 'Cable TV')}
+    ${shownServices().includes('internet') ? link('app/internet', 'fa-globe', 'Internet (Smile)') : ''}
     ${link('app/exam', 'fa-graduation-cap', 'Exam PINs')}
     ${link('app/betting', 'fa-futbol', 'Fund betting')}
     ${link('app/recharge', 'fa-print', 'Print recharge card')}
+    ${link('app/gift', 'fa-gift', 'Gift by link')}
     ${CFG.smsReady ? link('app/sms', 'fa-comment-sms', 'Bulk SMS') : ''}
     ${CFG.boostReady ? link('app/boost', 'fa-heart', 'Social Boost') : ''}
     ${CFG.otpReady ? link('app/numbers', 'fa-sim-card', 'Virtual numbers') : ''}
@@ -1479,6 +1493,7 @@ function renderShell(parts) {
     <div class="side-label">Account</div>
     ${CFG.rewards?.enabled ? link('app/earn', 'fa-coins', 'Earn & rewards') : ''}
     ${link('app/business', 'fa-store', 'My Business')}
+    ${link('app/paylinks', 'fa-link', 'Payment links')}
     ${link('app/referrals', 'fa-gift', 'Refer & earn')}
     ${link('app/profile', 'fa-gear', 'Settings')}
     ${link('app/support', 'fa-headset', 'Help & support')}
@@ -1885,7 +1900,7 @@ async function checkout(order) {
 function showReceipt(t, fresh = false) {
   const credit = t.direction === 'credit';
   const owner = !t.userId || t.userId === me?.id;
-  const icon = t.status === 'success' ? 'fa-check' : t.status === 'refunded' ? 'fa-rotate-left' : t.status === 'pending' ? 'fa-hourglass-half' : 'fa-xmark';
+  const icon = t.status === 'success' ? 'fa-check' : t.status === 'refunded' ? 'fa-rotate-left' : t.status === 'pending' ? 'fa-hourglass-half' : t.status === 'held' ? 'fa-gift' : 'fa-xmark';
   const net = (t.fields || []).find(([k]) => k === 'Network')?.[1];
   const rows = [
     ...(t.fields || []).filter(([k]) => k !== 'Note'),
@@ -2055,7 +2070,7 @@ async function receiptImage(t, { owner = true, rows = [], note = '', head = ['',
   // icon + title + amount
   let y = TY + 24; const ix = TX + 22;
   if (logo) { g.save(); rr(ix, y, 56, 56, 14); g.clip(); g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(NET_STYLE[net].color.replace(/var\((--[\w-]+)\)/, '$1')).trim() || '#eee'; g.fillRect(ix, y, 56, 56); g.drawImage(logo, ix, y, 56, 56); g.restore(); }
-  else { const sc = (SVC[t.service] || SVC.admin || {}).color || '#4F2BD9'; rr(ix, y, 56, 56, 14); g.fillStyle = sc; g.fill(); const emo = { electricity: '💡', cable: '📺', exam: '🎓', airtime: '📱', data: '📶', betting: '⚽', recharge: '🖨️', sms: '✉️', funding: '💳', withdrawal: '🏦', transfer: '💸', referral: '🎁', cashback: '🎁' }[t.service]; g.textAlign = 'center'; if (emo) { g.font = `28px ${FONT}`; g.fillText(emo, ix + 28, y + 30); } else { g.fillStyle = '#fff'; g.font = font(900, 22); g.fillText((t.title || '?').trim()[0].toUpperCase(), ix + 28, y + 29); } }
+  else { const sc = (SVC[t.service] || SVC.admin || {}).color || '#4F2BD9'; rr(ix, y, 56, 56, 14); g.fillStyle = sc; g.fill(); const emo = { electricity: '💡', cable: '📺', exam: '🎓', airtime: '📱', data: '📶', betting: '⚽', internet: '🌐', recharge: '🖨️', sms: '✉️', funding: '💳', withdrawal: '🏦', transfer: '💸', referral: '🎁', cashback: '🎁' }[t.service]; g.textAlign = 'center'; if (emo) { g.font = `28px ${FONT}`; g.fillText(emo, ix + 28, y + 30); } else { g.fillStyle = '#fff'; g.font = font(900, 22); g.fillText((t.title || '?').trim()[0].toUpperCase(), ix + 28, y + 29); } }
   g.textAlign = 'left'; g.fillStyle = '#4A5261'; g.fillText(fit(t.title || '', TW - 110, 700, 14), ix + 70, y + 16);
   g.fillStyle = t.status === 'failed' ? '#98A2B3' : credit ? '#079455' : '#0B0D12'; g.font = font(900, 27, true);
   const amt = `${credit ? '+' : '−'}${fmt2(t.total)}`; g.fillText(fit(amt, TW - 110, 900, 27, true), ix + 70, y + 42);
@@ -2452,8 +2467,10 @@ function pageData(params) {
   const drawSummary = () => {
     $('#sum').innerHTML = `<div class="kv"><div><span>Network</span><strong>${esc(st.net)}</strong></div><div><span>Phone</span><strong class="mono">${esc(form.elements.phone.value || '—')}</strong></div><div><span>Plan</span><strong>${st.plan ? esc(planName(st.plan) + ' · ' + st.plan.type) : '—'}</strong></div><div><span>Validity</span><strong>${st.plan ? esc(st.plan.validity) : '—'}</strong></div></div>
       <div class="total-row"><span>Total</span><strong>${fmt2(st.plan?.price || 0)}</strong></div>`;
+    if (st.plan) $('#sum').insertAdjacentHTML('beforeend', `<button type="button" class="btn btn-ghost btn-sm btn-block" id="alertBtn" style="margin-top:.6rem"><i class="fa-regular fa-bell"></i> Tell me when it’s cheaper</button>`);
     const btn = $('#payBtn'); btn.disabled = false; /* pressing it without a plan points to the plans */ btn.innerHTML = st.plan ? `Continue · ${fmt2(st.plan.price)}` : 'Select a plan';
   };
+  $('#sum').addEventListener('click', e => { if (e.target.closest('#alertBtn') && st.plan) priceAlertModal(st.plan); });
   const drawPlans = () => {
     $('#netRow').innerHTML = netOptions(st);
     const plans = activePlans(st.net);
@@ -2748,11 +2765,11 @@ function pageExam(params) {
   const form = $('#svcForm');
   const exam = () => CAT.exams.find(x => x.id === st.exam);
   const draw = () => {
-    $('#examRow').innerHTML = CAT.exams.map(x => `<button type="button" class="opt ${st.exam === x.id ? 'active' : ''}" data-e="${x.id}"><span class="net-logo" style="background:${EXAM_COLOR[x.id] || 'var(--brand)'};color:#fff;font-size:.6rem">${esc(x.short)}</span><span>${esc(x.name)}<small>${fmt(x.price)}</small></span></button>`).join('');
+    $('#examRow').innerHTML = CAT.exams.map(x => `<button type="button" class="opt ${st.exam === x.id ? 'active' : ''}" data-e="${x.id}"><span class="net-logo" style="background:${EXAM_COLOR[x.id] || 'var(--brand)'};color:#fff;font-size:.6rem">${esc(x.short.split(' ')[0])}</span><span>${esc(x.name)}<small>${fmt(x.price)}</small></span></button>`).join('');
     const jb = $('#jambBox');
-    if (st.exam === 'jamb' && !jb.innerHTML) jb.innerHTML = '<div class="field" style="margin-top:1rem"><label>JAMB profile code</label><input class="input mono" name="profile" data-digits maxlength="10" inputmode="numeric" placeholder="10-digit profile code"><div class="hint">Text your NIN to 55019 to get your profile code.</div><div class="err"></div></div>';
-    if (st.exam !== 'jamb') jb.innerHTML = '';
-    if (st.exam === 'jamb') st.qty = 1;
+    if (exam().jamb && !jb.innerHTML) jb.innerHTML = '<div class="field" style="margin-top:1rem"><label>JAMB profile code</label><input class="input mono" name="profile" data-digits maxlength="10" inputmode="numeric" placeholder="10-digit profile code"><div class="hint">Text your NIN to 55019 to get your profile code.</div><div class="err"></div></div>';
+    if (!exam().jamb) jb.innerHTML = '';
+    if (exam().jamb) st.qty = 1;
     $('#qty').textContent = st.qty;
     const total = exam().price * st.qty;
     $('#sum').innerHTML = `<div class="kv"><div><span>Exam</span><strong>${esc(exam().name)}</strong></div><div><span>Unit price</span><strong class="mono">${fmt2(exam().price)}</strong></div><div><span>Quantity</span><strong>${st.qty}</strong></div></div><div class="total-row"><span>Total</span><strong>${fmt2(total)}</strong></div>`;
@@ -2761,8 +2778,8 @@ function pageExam(params) {
   $('#examRow').addEventListener('click', e => { const b = e.target.closest('[data-e]'); if (!b) return; st.exam = b.dataset.e; draw(); });
   form.addEventListener('click', e => {
     const b = e.target.closest('[data-q]'); if (!b) return;
-    const max = st.exam === 'jamb' ? 1 : 10;
-    if (st.exam === 'jamb' && +b.dataset.q > 0) toast('JAMB e-PINs are one per profile code.', 'info');
+    const max = exam().jamb ? 1 : 10;
+    if (exam().jamb && +b.dataset.q > 0) toast('JAMB e-PINs are one per profile code.', 'info');
     st.qty = Math.min(max, Math.max(1, st.qty + +b.dataset.q)); draw();
   });
   draw();
@@ -2771,12 +2788,12 @@ function pageExam(params) {
     const x = exam(), q = st.qty;
     const fields = [['Exam', x.name], ['Quantity', String(q)]];
     const payload = { exam: x.id, quantity: q };
-    if (x.id === 'jamb') {
+    if (x.jamb) {
       const pc = form.elements.profile.value;
       if (!/^\d{10}$/.test(pc)) return fieldError(form, 'profile', 'Enter your 10-digit profile code.');
       fields.push(['Profile code', pc]); payload.profileCode = pc;
     }
-    checkout({ service: 'exam', title: `${x.short} ${x.id === 'jamb' ? 'e-PIN' : 'PIN'}${q > 1 ? ' × ' + q : ''}`, amount: x.price * q, fee: 0, fields, payload });
+    checkout({ service: 'exam', title: `${x.short} ${x.jamb ? 'e-PIN' : 'PIN'}${q > 1 ? ' × ' + q : ''}`, amount: x.price * q, fee: 0, fields, payload });
   });
 }
 
@@ -3380,6 +3397,358 @@ function pageSend(params) {
 /* =====================================================================
    FUND BETTING
    ===================================================================== */
+function pageInternet(params) {
+  const I = CAT.internet;
+  const S = I?.providers?.[0];
+  if (!S) {
+    $('#appMain').innerHTML = `<div class="page-head"><div><h1>Internet</h1></div></div><div class="card pad">${emptyState('fa-globe', 'Internet renewals are not available right now', 'Please check back later.')}</div>`;
+    return;
+  }
+  const tabs = [['data', 'Data plans'], ['voice', 'Voice'], ...(S.airtime ? [['airtime', 'Airtime']] : [])].filter(([k]) => k === 'airtime' || S.plans.some(p => p.type === k));
+  const st = { tab: tabs[0][0], plan: null, verified: null, verifying: 0 };
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Internet</h1><p>Renew your Smile home or office internet: data plans, voice bundles and airtime.</p></div></div>
+    ${needPinBanner()}
+    <div class="two-col">
+      <form class="card pad" id="svcForm" novalidate>
+        <div class="step-label"><span>1</span>Provider</div>
+        <div class="net-row" id="provRow"><button type="button" class="opt active"><span class="net-logo" style="background:${S.color};color:#fff">Sm</span><span>Smile</span></button><button type="button" class="opt" disabled title="Coming soon" style="opacity:.55"><span class="net-logo" style="background:#0B5ED7;color:#fff">Sp</span><span>Spectranet<small>Coming soon</small></span></button></div>
+        <div class="step-label"><span>2</span>Smile account ID</div>
+        ${benefChips('internet')}
+        <div class="field"><div class="input-group"><input class="input mono" name="account" data-digits maxlength="15" inputmode="numeric" autocomplete="off" placeholder="Your Smile account ID" value="${esc(params.get('account') || '')}"><button type="button" class="btn btn-soft" id="verifyBtn" style="height:48px">Verify</button></div>
+          <div class="hint">It’s on your Smile router, SIM pack or the Smile app. We check the name before you pay.</div><div class="err"></div></div>
+        <div id="verifiedBox"></div>
+        <div class="step-label"><span>3</span>Choose what to buy</div>
+        <div class="seg" id="netTabs" role="tablist" style="margin-bottom:.8rem">${tabs.map(([k, l]) => `<button type="button" role="tab" data-tab="${k}">${l}</button>`).join('')}</div>
+        <div id="planBox"></div>
+        <label class="check"><input type="checkbox" name="save"> Save this account</label>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="payBtn">Verify account to continue</button>
+      </form>
+      <aside class="sticky-side"><div class="card pad summary"><div class="card-head"><h3>Order summary</h3></div><div id="sum"></div></div></aside>
+    </div>`;
+  const form = $('#svcForm');
+  const amt = () => parseInt(form.elements.amount?.value || '0', 10);
+  const drawPlans = () => {
+    $$('#netTabs [data-tab]').forEach(b => { b.classList.toggle('active', b.dataset.tab === st.tab); b.setAttribute('aria-selected', b.dataset.tab === st.tab); });
+    $('#planBox').innerHTML = st.tab === 'airtime'
+      ? `<div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="5" inputmode="numeric" placeholder="${fmt(S.airtime.min)} – ${fmt(S.airtime.max)}"></div><div class="err"></div>
+          <div class="chips" id="amtChips">${[500, 1000, 2000, 5000, 10000].filter(v => v >= S.airtime.min && v <= S.airtime.max).map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div></div>`
+      : `<div class="plan-grid" id="pkgGrid">${S.plans.filter(p => p.type === st.tab).map(p => `<button type="button" class="plan ${st.plan?.code === p.code ? 'active' : ''}" data-code="${esc(p.code)}"><div class="p-size" style="font-size:.95rem">${esc(p.name)}</div><div class="p-val">${esc(p.validity || '')}</div><div class="p-price">${fmt(p.price)}</div></button>`).join('')}</div>`;
+  };
+  const draw = () => {
+    $('#verifiedBox').innerHTML = st.verified ? `<div class="verified"><i class="fa-solid fa-circle-check"></i><div><strong>${esc(st.verified.name)}</strong>Smile account found</div></div>` : '';
+    $$('#amtChips .chip').forEach(c => c.classList.toggle('active', +c.dataset.amt === amt()));
+    const price = st.tab === 'airtime' ? amt() : st.plan?.price || 0;
+    const what = st.tab === 'airtime' ? (price ? `Airtime ${fmt(price)}` : 'Airtime') : st.plan ? `${st.plan.name}${st.plan.validity ? ' · ' + st.plan.validity : ''}` : '—';
+    $('#sum').innerHTML = `<div class="kv"><div><span>Provider</span><strong>Smile</strong></div><div><span>Account ID</span><strong class="mono">${esc(form.elements.account.value || '—')}</strong></div><div><span>Customer</span><strong>${esc(st.verified?.name || 'Not verified')}</strong></div><div><span>Plan</span><strong>${esc(what)}</strong></div></div><div class="total-row"><span>Total</span><strong>${fmt2(price)}</strong></div>`;
+    $('#payBtn').innerHTML = !st.verified ? 'Verify account to continue' : price ? `Continue · ${fmt2(price)}` : st.tab === 'airtime' ? 'Enter an amount' : 'Choose a plan';
+  };
+  const verify = async () => {
+    clearErrors(form);
+    const account = form.elements.account.value.replace(/\s+/g, '');
+    if (!/^\d{6,15}$/.test(account)) { fieldError(form, 'account', 'Enter your Smile account ID.'); return false; }
+    const token = ++st.verifying;
+    const btn = $('#verifyBtn'); setBusy(btn, true, '');
+    try {
+      const r = await api('/verify/smile', { method: 'POST', body: { provider: 'smile', account } });
+      if (token !== st.verifying) return false;
+      st.verified = r; draw(); return true;
+    } catch (err) {
+      if (token === st.verifying) { st.verified = null; draw(); fieldError(form, 'account', err.message); }
+      return false;
+    } finally { setBusy(btn, false); }
+  };
+  $('#netTabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; st.tab = b.dataset.tab; st.plan = null; drawPlans(); draw(); });
+  $('#planBox').addEventListener('click', e => {
+    const p = e.target.closest('[data-code]'); if (p) { st.plan = S.plans.find(x => x.code === p.dataset.code) || null; drawPlans(); draw(); return; }
+    const a = e.target.closest('[data-amt]'); if (a) { form.elements.amount.value = a.dataset.amt; draw(); }
+  });
+  $('#planBox').addEventListener('input', draw);
+  form.elements.account.addEventListener('input', () => { st.verified = null; st.verifying++; draw(); });
+  form.elements.account.addEventListener('change', () => { if (form.elements.account.value.trim()) verify(); });
+  $('#verifyBtn').addEventListener('click', verify);
+  bindBenef(form, b => { form.elements.account.value = b.number; st.verified = null; draw(); verify(); });
+  drawPlans(); draw();
+  if (form.elements.account.value) verify();
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!st.verified && !(await verify())) return;
+    const account = form.elements.account.value.replace(/\s+/g, '');
+    const save = form.elements.save.checked;
+    if (st.tab === 'airtime') {
+      const a = amt();
+      if (!(a >= S.airtime.min && a <= S.airtime.max)) return fieldError(form, 'amount', `Enter an amount from ${fmt(S.airtime.min)} to ${fmt(S.airtime.max)}.`);
+      return checkout({
+        service: 'internet', title: `Smile airtime ${fmt(a)}`, amount: a, fee: 0,
+        fields: [['Provider', 'Smile'], ['Plan', 'Airtime'], ['Account ID', account], ['Customer', st.verified.name]],
+        payload: { provider: 'smile', account, plan: 'airtime', amount: String(a), saveBeneficiary: save },
+      });
+    }
+    if (!st.plan) { pointTo($('#pkgGrid'), 'Choose a plan.'); return; }
+    const p = st.plan;
+    checkout({
+      service: 'internet', title: `Smile ${p.name}`, amount: p.price, fee: 0,
+      fields: [['Provider', 'Smile'], ['Plan', p.validity ? `${p.name} · ${p.validity}` : p.name], ['Account ID', account], ['Customer', st.verified.name]],
+      payload: { provider: 'smile', account, plan: p.code, saveBeneficiary: save },
+    });
+  });
+}
+
+/* =====================================================================
+   GIFT BY LINK: pay for data or airtime now, send a link, the friend claims it with their own number
+   ===================================================================== */
+async function pageGift(params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const d = await api('/gifts');
+  if (isStale()) return;
+  const st = { kind: params.get('kind') === 'airtime' ? 'airtime' : 'data', net: 'MTN', planId: null, gifts: d.gifts };
+  const statusTxt = g => ({ open: ['Waiting to be claimed', 'pending'], claimed: [`Claimed${g.claimedBy ? ' by ' + g.claimedBy : ''}`, 'success'], refunded: ['Refunded', 'refunded'] }[g.status] || [g.status, '']);
+  const listHtml = () => st.gifts.length ? st.gifts.map(g => { const [txt, cls] = statusTxt(g); return `<div class="gift-row">
+      <span class="txn-ic" style="--c:#FF6A3D"><i class="fa-solid fa-gift"></i></span>
+      <div class="gift-main"><strong>${esc(g.label)}</strong><small>${fmt2(g.amount)} · ${esc(new Date(g.createdAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }))}${g.message ? ' · “' + esc(g.message) + '”' : ''}</small></div>
+      <span class="pill ${cls}">${esc(txt)}</span>
+      ${g.status === 'open' ? `<button class="icon-btn" data-gift-cancel="${esc(g.id)}" title="Cancel and refund" aria-label="Cancel and refund"><i class="fa-solid fa-xmark"></i></button>` : ''}</div>`; }).join('')
+    : `<p class="faint" style="margin:0">Gifts you create show here, with who claimed them.</p>`;
+  $('#appMain').innerHTML = `
+    <div class="page-head"><div><h1>Gift by link</h1><p>Pay for data or airtime now and send a link. Your friend opens it and enters their own number to receive it. Great for birthdays, staff and promotions.</p></div></div>
+    ${needPinBanner()}
+    <div class="two-col">
+      <form class="card pad" id="giftForm" novalidate>
+        <div class="seg" id="giftKind" style="margin-bottom:1rem"><button type="button" data-k="data"><i class="fa-solid fa-wifi"></i> Data</button><button type="button" data-k="airtime"><i class="fa-solid fa-mobile-screen-button"></i> Airtime</button></div>
+        <div id="giftWhat"></div>
+        <div class="field"><label>Message (optional)</label><input class="input" name="message" maxlength="140" placeholder="Happy birthday! 🎉" autocomplete="off"><div class="err"></div></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="giftBtn">Create gift link</button>
+        <p class="faint" style="font-size:.78rem;margin-top:.8rem;text-align:center"><i class="fa-solid fa-circle-info"></i> The money leaves your wallet now. Not claimed in ${d.days} days? It all comes back to your wallet. You can cancel any time before it’s claimed.</p>
+      </form>
+      <aside class="sticky-side"><div class="card pad"><div class="card-head"><h3>Your gifts</h3></div><div id="giftList">${listHtml()}</div></div></aside>
+    </div>`;
+  const form = $('#giftForm');
+  const plan = () => CAT.plans.find(p => p.id === st.planId);
+  const draw = () => {
+    $$('#giftKind [data-k]').forEach(b => b.classList.toggle('active', b.dataset.k === st.kind));
+    if (st.kind === 'data') {
+      const plans = activePlans(st.net);
+      if (!plans.some(p => p.id === st.planId)) st.planId = null;
+      $('#giftWhat').innerHTML = `<div class="step-label"><span>1</span>Network</div><div class="net-row" id="giftNet">${netOptions(st)}</div>
+        <div class="step-label"><span>2</span>Data plan</div>
+        <div class="field"><select class="select input" name="plan" id="giftPlan"><option value="">Choose a plan</option>${plans.map(p => `<option value="${esc(p.id)}" ${p.id === st.planId ? 'selected' : ''}>${esc(planName(p))} ${esc(p.type)} · ${esc(p.validity)} · ${fmt(p.price)}</option>`).join('')}</select><div class="hint">Your friend needs ${anNet(st.net)} line to receive it.</div><div class="err"></div></div>`;
+    } else {
+      $('#giftWhat').innerHTML = `<div class="field"><label>Airtime amount</label><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="5" inputmode="numeric" placeholder="100 – 20,000"></div>
+        <div class="hint">Works on any network: your friend chooses theirs.${CFG.fees.airtimeDiscount > 0 ? ` You pay ${Math.round(CFG.fees.airtimeDiscount * 1000) / 10}% less.` : ''}</div><div class="err"></div>
+        <div class="chips" id="giftAmts">${[200, 500, 1000, 2000].map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div></div>`;
+    }
+    const price = st.kind === 'data' ? plan()?.price || 0 : Math.round(parseInt(form.elements.amount?.value || '0', 10) * (1 - (CFG.fees.airtimeDiscount || 0)) * 100) / 100;
+    $('#giftBtn').innerHTML = price ? `Pay ${fmt2(price)} & create link` : 'Create gift link';
+  };
+  const price = () => st.kind === 'data' ? plan()?.price || 0 : Math.round(parseInt(form.elements.amount?.value || '0', 10) * (1 - (CFG.fees.airtimeDiscount || 0)) * 100) / 100;
+  const label = () => $('#giftBtn').innerHTML = price() ? `Pay ${fmt2(price())} & create link` : 'Create gift link';
+  $('#giftKind').addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (!b) return; st.kind = b.dataset.k; draw(); });
+  $('#giftWhat').addEventListener('click', e => {
+    const n = e.target.closest('[data-net]'); if (n) { st.net = n.dataset.net; draw(); return; }
+    const a = e.target.closest('[data-amt]'); if (a) { form.elements.amount.value = a.dataset.amt; label(); }
+  });
+  $('#giftWhat').addEventListener('change', e => { if (e.target.id === 'giftPlan') { st.planId = e.target.value || null; label(); } });
+  $('#giftWhat').addEventListener('input', label);
+  $('#giftList').addEventListener('click', async e => {
+    const b = e.target.closest('[data-gift-cancel]'); if (!b) return;
+    if (!(await confirmDialog({ title: 'Cancel this gift?', message: 'The link stops working and the full amount goes back to your wallet.', okText: 'Cancel gift', danger: true }))) return;
+    try { const r = await api('/gifts/' + encodeURIComponent(b.dataset.giftCancel), { method: 'DELETE' }); st.gifts = r.gifts; me = r.user; refreshChrome(); $('#giftList').innerHTML = listHtml(); toast('Gift cancelled. The money is back in your wallet.', 'success'); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+  draw();
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const body = { service: st.kind, message: form.elements.message.value.trim() };
+    if (st.kind === 'data') { if (!st.planId) return fieldError(form, 'plan', 'Choose a data plan.'); body.planId = st.planId; }
+    else { const a = parseInt(form.elements.amount.value || '0', 10); if (!(a >= 100 && a <= 20000)) return fieldError(form, 'amount', 'Enter an amount from ₦100 to ₦20,000.'); body.amount = String(a); }
+    const total = price();
+    if (me.wallet < total) return insufficientModal(total);
+    if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
+    const what = st.kind === 'data' ? `${st.net} ${planName(plan())}` : `${fmt(+body.amount)} airtime`;
+    const r = await askPin({ title: `Gift ${what}`, sub: `${fmt2(total)} from your wallet. You’ll get a link to send.`, icon: 'fa-gift', button: `Pay ${fmt2(total)}`,
+      onPin: async pin => {
+        try { return await api('/gifts', { method: 'POST', body: { ...body, pin } }); }
+        catch (err) { if (err.code === 'INSUFFICIENT') { closeModal(); insufficientModal(total); return null; } throw err; }
+      } });
+    if (!r) return;
+    me = r.user; refreshChrome(); st.gifts = r.gifts; $('#giftList').innerHTML = listHtml();
+    form.elements.message.value = '';
+    giftLinkModal(r.gift, body.message);
+  });
+}
+function giftLinkModal(g, message) {
+  const text = `🎁 I sent you ${g.label}${message ? `: “${message}”` : ''}. Open this link and enter your number to receive it: ${g.link}`;
+  const box = openModal(`<div style="text-align:center"><div class="verify-ic" style="background:color-mix(in srgb,#FF6A3D 14%,transparent);color:#FF6A3D"><i class="fa-solid fa-gift"></i></div>
+    <h3>Your gift link is ready</h3><p class="m-sub">Send it to your friend. Anyone with the link can claim it once, so share it only with them.</p></div>
+    <div class="field"><div class="input-group"><input class="input mono" id="giftLinkTxt" readonly value="${esc(g.link)}"><button type="button" class="btn btn-soft" id="giftCopy" style="height:48px"><i class="fa-regular fa-copy"></i> Copy</button></div></div>
+    <a class="btn btn-block" style="background:#25D366;color:#fff" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(text)}"><i class="fa-brands fa-whatsapp"></i> Send on WhatsApp</a>
+    ${navigator.share ? '<button type="button" class="btn btn-soft btn-block" id="giftShare" style="margin-top:.5rem"><i class="fa-solid fa-share-nodes"></i> Share another way</button>' : ''}`);
+  $('#giftCopy', box).addEventListener('click', () => copyText(g.link, 'Gift link copied'));
+  $('#giftShare', box)?.addEventListener('click', () => navigator.share({ title: 'A gift for you', text }).catch(() => {}));
+}
+async function pageClaimGift(token, isStale) {
+  const wrap = body => { $('#authView').innerHTML = `<div class="unlock-wrap fade-in" style="min-height:100vh;display:grid;place-items:center;padding:16px"><div class="card pad unlock-card" style="max-width:440px;width:100%">${body}</div></div>`; };
+  wrap(loadingView());
+  let g;
+  try { g = (await api('/gift/' + encodeURIComponent(token))).gift; }
+  catch (err) { if (!isStale()) wrap(`<div style="text-align:center"><div class="verify-ic"><i class="fa-solid fa-link-slash"></i></div><h3>Gift not found</h3><p class="m-sub">${esc(err.message)}</p><button class="btn btn-primary" data-go="">Go to ${esc(CFG.brand?.name || 'Master VTU')}</button></div>`); return; }
+  if (isStale()) return;
+  const head = `<div style="text-align:center"><div class="verify-ic" style="background:color-mix(in srgb,#FF6A3D 14%,transparent);color:#FF6A3D"><i class="fa-solid fa-gift"></i></div>
+    <h3>${esc(g.from)} sent you ${esc(g.label)}</h3>${g.message ? `<p class="gift-msg">“${esc(g.message)}”</p>` : ''}</div>`;
+  const done = (title, sub) => wrap(`${head}<div class="verified" style="margin-top:1rem"><i class="fa-solid fa-circle-check"></i><div><strong>${esc(title)}</strong>${esc(sub)}</div></div>
+    <p class="faint" style="text-align:center;font-size:.85rem;margin-top:1rem">Buy cheap data and airtime yourself on ${esc(CFG.brand?.name || 'Master VTU')}.</p><button class="btn btn-primary btn-block" data-go="${me ? 'app' : 'signup'}">${me ? 'Open dashboard' : 'Create a free account'}</button>`);
+  if (g.status === 'claimed') return done('Already claimed', `This gift was sent to ${g.claimedBy || 'a number'}.`);
+  if (g.status !== 'open') return wrap(`${head}<p class="m-sub" style="text-align:center">This gift is no longer available. It was cancelled or not claimed in time.</p><button class="btn btn-primary btn-block" data-go="">Go to ${esc(CFG.brand?.name || 'Master VTU')}</button>`);
+  const st = { net: g.network || null, netManual: false };
+  wrap(`${head}<form id="claimForm" novalidate style="margin-top:1rem">
+      <div class="field"><label>Your phone number</label><div class="input-wrap"><i class="fa-solid fa-phone lead"></i><input class="input mono" name="phone" data-digits maxlength="13" inputmode="numeric" placeholder="08012345678" autocomplete="tel"></div>
+        <div class="hint">${g.service === 'data' ? `This is ${esc(g.network)} data: use ${anNet(g.network)} number.` : 'Any network.'}</div><div class="err"></div></div>
+      ${g.service === 'airtime' ? `<div class="field"><label>Your network</label><div class="net-row" id="claimNet">${netOptions(st)}</div><div class="err" data-for="network"></div></div>` : ''}
+      <button class="btn btn-primary btn-lg btn-block" type="submit">Receive my gift</button>
+      <p class="faint" style="font-size:.78rem;margin-top:.8rem;text-align:center">Claim by ${esc(new Date(g.expiresAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }))}. Check the number: a gift can be received only once.</p></form>`);
+  const form = $('#claimForm');
+  const drawNet = () => { const r = $('#claimNet'); if (r) r.innerHTML = netOptions(st); };
+  form.elements.phone.addEventListener('input', () => { const n = detectNetwork(normalizePhone(form.elements.phone.value)); if (g.service === 'airtime' && n && !st.netManual && n !== st.net) { st.net = n; drawNet(); } });
+  $('#claimNet')?.addEventListener('click', e => { const b = e.target.closest('[data-net]'); if (!b) return; st.net = b.dataset.net; st.netManual = true; drawNet(); });
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const phone = normalizePhone(form.elements.phone.value);
+    if (!/^0\d{10}$/.test(phone)) return fieldError(form, 'phone', 'Enter your 11-digit number.');
+    if (g.service === 'airtime' && !st.net) return toast('Choose your network.', 'info');
+    const btn = form.querySelector('[type=submit]'); setBusy(btn, true, 'Sending your gift…');
+    try {
+      const r = await api('/gift/' + encodeURIComponent(token) + '/claim', { method: 'POST', body: { phone, network: st.net } });
+      done(r.status === 'delivered' ? 'Delivered!' : 'On its way', r.status === 'delivered' ? `${g.label} has been sent to ${r.phone}.` : `The network is confirming it for ${r.phone}. It usually takes a few minutes.`);
+    } catch (err) {
+      setBusy(btn, false);
+      if (err.code === 'GIFT_RETRY' || err.field) return fieldError(form, 'phone', err.message);
+      wrap(`${head}<p class="m-sub" style="text-align:center">${esc(err.message)}</p>`);
+    }
+  });
+}
+
+/* =====================================================================
+   PAYMENT LINKS (agents): customers pay by card or transfer; the order is bought from the agent's wallet
+   ===================================================================== */
+async function pagePayLinks(params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const d = await api('/paylinks');
+  if (isStale()) return;
+  const head = `<div class="page-head"><div><h1>Payment links</h1><p>Send your customers a link to pay for data or airtime by card, transfer or USSD. We deliver it at once and you keep the profit.</p></div></div>`;
+  if (!d.allowed) { $('#appMain').innerHTML = `${head}<div class="card pad">${emptyState('fa-store', 'For agents', 'Upgrade to an agent account to create payment links and earn on every sale.')}<div style="text-align:center"><button class="btn btn-primary" data-go="app/earn">Become an agent</button></div></div>`; return; }
+  if (!d.paystack) { $('#appMain').innerHTML = `${head}<div class="card pad">${emptyState('fa-credit-card', 'Not available yet', 'Card payments are not switched on yet, so payment links can’t be used.')}</div>`; return; }
+  const st = { kind: 'data', net: 'MTN', planId: null, links: d.links };
+  const saleTxt = { delivered: ['Delivered', 'success'], processing: ['Processing', 'pending'], failed: ['Not delivered', 'failed'] };
+  const listHtml = () => st.links.length ? st.links.map(l => `<div class="gift-row" data-id="${esc(l.id)}">
+      <span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-link"></i></span>
+      <div class="gift-main"><strong>${esc(l.title)} · ${fmt(l.price)}</strong><small>${l.phone ? 'Invoice for ' + esc(l.phone) + ' · ' : ''}${l.sold} sold · earned ${fmt2(l.earned)}</small></div>
+      ${l.status === 'open' ? `<button class="icon-btn" data-copy title="Copy link" aria-label="Copy link"><i class="fa-regular fa-copy"></i></button><a class="icon-btn" target="_blank" rel="noopener" title="Send on WhatsApp" aria-label="Send on WhatsApp" href="https://wa.me/?text=${encodeURIComponent(`Pay for ${l.title} (${fmt(l.price)}) here: ${l.url}`)}"><i class="fa-brands fa-whatsapp"></i></a><button class="icon-btn" data-close title="Close link" aria-label="Close link"><i class="fa-solid fa-xmark"></i></button>` : `<span class="pill ${l.status === 'paid' ? 'success' : ''}">${l.status === 'paid' ? 'Paid' : 'Closed'}</span>`}</div>`).join('')
+    : '<p class="faint" style="margin:0">Your links show here with what each one has sold.</p>';
+  $('#appMain').innerHTML = `${head}
+    <div class="two-col">
+      <form class="card pad" id="plForm" novalidate>
+        <div class="seg" id="plKind" style="margin-bottom:1rem"><button type="button" data-k="data"><i class="fa-solid fa-wifi"></i> Data</button><button type="button" data-k="airtime"><i class="fa-solid fa-mobile-screen-button"></i> Airtime</button></div>
+        <div id="plWhat"></div>
+        <div class="field"><label>Your selling price</label><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="price" data-digits maxlength="6" inputmode="numeric"></div><div class="hint" id="plHint"></div><div class="err"></div></div>
+        <div class="field"><label>Customer’s number (optional)</label><input class="input mono" name="phone" data-digits maxlength="13" inputmode="numeric" placeholder="Leave empty: the customer types it"><div class="hint">With a number it’s an invoice for that customer, paid once.</div><div class="err"></div></div>
+        <div class="field"><label>Note (optional)</label><input class="input" name="note" maxlength="140" placeholder="Thanks for buying from my shop!"><div class="err"></div></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit">Create link</button>
+        <p class="faint" style="font-size:.78rem;margin-top:.8rem;text-align:center"><i class="fa-solid fa-circle-info"></i> Your customer pays your price plus the card charge. The money comes into your wallet and the order is bought from it at your agent price, so the difference is your profit.</p>
+      </form>
+      <aside class="sticky-side"><div class="card pad"><div class="card-head"><h3>Your links</h3></div><div id="plList">${listHtml()}</div></div>
+        ${d.sales.length ? `<div class="card pad" style="margin-top:1rem"><div class="card-head"><h3>Recent sales</h3></div>${d.sales.map(s => `<div class="gift-row"><div class="gift-main"><strong>${esc(s.title)}</strong><small>${esc(s.phone)} · ${fmt2(s.price)}${s.error ? ' · ' + esc(s.error) : ''}</small></div><span class="pill ${saleTxt[s.status]?.[1] || ''}">${esc(saleTxt[s.status]?.[0] || s.status)}</span></div>`).join('')}</div>` : ''}</aside>
+    </div>`;
+  const form = $('#plForm');
+  const cost = () => { if (st.kind === 'data') return CAT.plans.find(p => p.id === st.planId)?.price || 0; const a = parseInt(form.elements.amount?.value || '0', 10); return a ? Math.round(a * (1 - (CFG.fees.airtimeDiscount || 0)) * 100) / 100 : 0; };
+  const hint = () => { const c = cost(), p = parseInt(form.elements.price.value || '0', 10); $('#plHint').innerHTML = c ? `It costs you ${fmt2(c)}.${p ? (p >= c ? ` You earn <b style="color:var(--success)">${fmt2(p - c)}</b> per sale.` : ' <span style="color:var(--danger)">Your price is below your cost.</span>') : ''}` : ''; };
+  const draw = () => {
+    $$('#plKind [data-k]').forEach(b => b.classList.toggle('active', b.dataset.k === st.kind));
+    if (st.kind === 'data') {
+      const plans = activePlans(st.net);
+      if (!plans.some(p => p.id === st.planId)) st.planId = null;
+      $('#plWhat').innerHTML = `<div class="net-row" id="plNet" style="margin-bottom:.8rem">${netOptions(st)}</div>
+        <div class="field"><label>Data plan</label><select class="select input" name="plan" id="plPlan"><option value="">Choose a plan</option>${plans.map(p => `<option value="${esc(p.id)}" ${p.id === st.planId ? 'selected' : ''}>${esc(planName(p))} ${esc(p.type)} · ${esc(p.validity)} · your price ${fmt(p.price)}</option>`).join('')}</select><div class="err"></div></div>`;
+    } else {
+      $('#plWhat').innerHTML = '<div class="field"><label>Airtime amount</label><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="5" inputmode="numeric" placeholder="100 – 50,000"></div><div class="hint">The customer chooses their network when paying.</div><div class="err"></div></div>';
+    }
+    hint();
+  };
+  $('#plKind').addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (!b) return; st.kind = b.dataset.k; draw(); });
+  $('#plWhat').addEventListener('click', e => { const n = e.target.closest('[data-net]'); if (n) { st.net = n.dataset.net; draw(); } });
+  $('#plWhat').addEventListener('change', e => { if (e.target.id === 'plPlan') { st.planId = e.target.value || null; const c = cost(); if (c && !form.elements.price.value) form.elements.price.value = Math.ceil((c + 50) / 10) * 10; hint(); } });
+  form.addEventListener('input', hint);
+  $('#plList').addEventListener('click', async e => {
+    const row = e.target.closest('[data-id]'); if (!row) return;
+    const l = st.links.find(x => x.id === row.dataset.id); if (!l) return;
+    if (e.target.closest('[data-copy]')) copyText(l.url, 'Payment link copied');
+    if (e.target.closest('[data-close]') && await confirmDialog({ title: 'Close this link?', message: 'Customers won’t be able to pay with it any more.', okText: 'Close link', danger: true })) {
+      try { st.links = (await api('/paylinks/' + encodeURIComponent(l.id), { method: 'DELETE' })).links; $('#plList').innerHTML = listHtml(); } catch (err) { toast(err.message, 'error'); }
+    }
+  });
+  draw();
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const body = { service: st.kind, price: form.elements.price.value, phone: form.elements.phone.value, note: form.elements.note.value };
+    if (st.kind === 'data') { if (!st.planId) return fieldError(form, 'plan', 'Choose a data plan.'); body.planId = st.planId; } else body.amount = form.elements.amount.value;
+    const btn = form.querySelector('[type=submit]'); setBusy(btn, true, 'Creating…');
+    try {
+      const r = await api('/paylinks', { method: 'POST', body });
+      st.links = r.links; $('#plList').innerHTML = listHtml(); form.elements.phone.value = ''; form.elements.note.value = '';
+      const text = `Pay for ${r.link.title} (${fmt(r.link.price)}) here: ${r.link.url}`;
+      const box = openModal(`<h3>Your payment link is ready</h3><p class="m-sub">Send it to your customer. They pay ${fmt(r.link.price)} plus the card charge, and get it at once.</p>
+        <div class="field"><div class="input-group"><input class="input mono" readonly value="${esc(r.link.url)}"><button type="button" class="btn btn-soft" id="plCopy" style="height:48px"><i class="fa-regular fa-copy"></i> Copy</button></div></div>
+        <a class="btn btn-block" style="background:#25D366;color:#fff" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(text)}"><i class="fa-brands fa-whatsapp"></i> Send on WhatsApp</a>`);
+      $('#plCopy', box).addEventListener('click', () => copyText(r.link.url, 'Payment link copied'));
+    } catch (err) { showFormError(form, err); }
+    finally { setBusy(btn, false); }
+  });
+}
+async function pagePayLink(id, params, isStale) {
+  const brand = esc(CFG.brand?.name || 'Master VTU');
+  const wrap = body => { $('#authView').innerHTML = `<div class="unlock-wrap fade-in" style="min-height:100vh;display:grid;place-items:center;padding:16px"><div class="card pad unlock-card" style="max-width:440px;width:100%">${body}<p class="faint" style="font-size:.75rem;text-align:center;margin:1rem 0 0"><i class="fa-solid fa-lock"></i> Payments secured by Paystack · ${brand}</p></div></div>`; };
+  wrap(loadingView());
+  let l;
+  try { l = (await api('/pay/' + encodeURIComponent(id))).link; }
+  catch (err) { if (!isStale()) wrap(`<div style="text-align:center"><div class="verify-ic"><i class="fa-solid fa-link-slash"></i></div><h3>Link not found</h3><p class="m-sub">${esc(err.message)}</p></div>`); return; }
+  if (isStale()) return;
+  const head = `<div style="text-align:center"><div class="verify-ic"><i class="fa-solid ${l.service === 'data' ? 'fa-wifi' : 'fa-mobile-screen-button'}"></i></div>
+    <p class="faint" style="margin:0 0 .2rem">${esc(l.seller)} is asking you to pay for</p><h3 style="margin:0">${esc(l.title)}</h3>${l.note ? `<p class="gift-msg">“${esc(l.note)}”</p>` : ''}</div>`;
+  const ref = params.get('ref');
+  if (ref) { // back from Paystack
+    const show_ = r => wrap(`${head}<div class="${r.status === 'failed' ? 'banner' : 'verified'}" style="margin-top:1rem"><i class="fa-solid ${r.status === 'delivered' ? 'fa-circle-check' : r.status === 'failed' ? 'fa-triangle-exclamation' : 'fa-hourglass-half'}"></i><div><strong>${r.status === 'delivered' ? 'Paid and delivered' : r.status === 'failed' ? 'Paid, not delivered yet' : r.status === 'awaiting' ? 'Waiting for your payment' : 'Paid: delivering now'}</strong>${r.status === 'delivered' ? `Sent to ${esc(r.phone)}. Thank you!` : r.status === 'failed' ? esc(r.error) : r.status === 'awaiting' ? 'If you paid, this updates in a moment.' : `Sending to ${esc(r.phone)}…`}</div></div>`);
+    for (let i = 0; i < 20 && !isStale(); i++) {
+      let r; try { r = await api('/pay/' + encodeURIComponent(id) + '/check', { method: 'POST', body: { reference: ref } }); } catch (err) { wrap(`${head}<p class="m-sub" style="text-align:center">${esc(err.message)}</p>`); return; }
+      if (isStale()) return;
+      show_(r);
+      if (r.status === 'delivered' || r.status === 'failed') return;
+      await new Promise(res => setTimeout(res, 3000));
+    }
+    return;
+  }
+  if (l.status !== 'open') return wrap(`${head}<p class="m-sub" style="text-align:center;margin-top:1rem">${l.status === 'paid' ? 'This invoice has already been paid. Thank you!' : 'This payment link is closed. Ask the seller for a new one.'}</p>`);
+  const st = { net: l.network || null, netManual: false };
+  wrap(`${head}<form id="payForm" novalidate style="margin-top:1rem">
+      ${l.fixedPhone ? `<div class="kv"><div><span>Phone number</span><strong class="mono">${esc(l.phone)}</strong></div></div>` : `<div class="field"><label>Phone number to top up</label><div class="input-wrap"><i class="fa-solid fa-phone lead"></i><input class="input mono" name="phone" data-digits maxlength="13" inputmode="numeric" placeholder="08012345678" autocomplete="tel"></div>${l.network ? `<div class="hint">${esc(l.network)} data: use ${anNet(l.network)} number.</div>` : ''}<div class="err"></div></div>`}
+      ${l.service === 'airtime' ? `<div class="field"><label>Network</label><div class="net-row" id="payNet">${netOptions(st)}</div></div>` : ''}
+      <div class="field"><label>Your email (for the receipt)</label><input class="input" name="email" type="email" autocomplete="email" placeholder="you@example.com"><div class="err"></div></div>
+      <div class="kv" style="margin-bottom:1rem"><div><span>Price</span><strong class="mono">${fmt2(l.price)}</strong></div><div><span>Card / transfer charge</span><strong class="mono">${fmt2(l.fee)}</strong></div></div>
+      <div class="total-row" style="margin-bottom:1rem"><span>Total</span><strong>${fmt2(l.total)}</strong></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit"><i class="fa-solid fa-lock"></i> Pay ${fmt2(l.total)}</button></form>`);
+  const form = $('#payForm');
+  const drawNet = () => { const r = $('#payNet'); if (r) r.innerHTML = netOptions(st); };
+  form.elements.phone?.addEventListener('input', () => { const n = detectNetwork(normalizePhone(form.elements.phone.value)); if (l.service === 'airtime' && n && !st.netManual && n !== st.net) { st.net = n; drawNet(); } });
+  $('#payNet')?.addEventListener('click', e => { const b = e.target.closest('[data-net]'); if (!b) return; st.net = b.dataset.net; st.netManual = true; drawNet(); });
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const phone = form.elements.phone ? normalizePhone(form.elements.phone.value) : null;
+    if (form.elements.phone && !/^0\d{10}$/.test(phone)) return fieldError(form, 'phone', 'Enter the 11-digit number.');
+    if (l.service === 'airtime' && !st.net) return toast('Choose the network.', 'info');
+    const btn = form.querySelector('[type=submit]'); setBusy(btn, true, 'Opening Paystack…');
+    try { const r = await api('/pay/' + encodeURIComponent(id) + '/start', { method: 'POST', body: { phone, network: st.net, email: form.elements.email.value } }); location.href = r.authorizationUrl; }
+    catch (err) { setBusy(btn, false); showFormError(form, err); }
+  });
+}
+
 function pageBetting(params) {
   const B = CAT.betting;
   if (!B || !B.companies.length) {
@@ -3485,6 +3854,8 @@ const SMS_VIEWS = {
   sent:      ['Sent & delivery reports', 'fa-chart-column', '#1D4ED8'],
   senders:   ['Sender names', 'fa-id-badge', '#7C3AED'],
   drafts:    ['Saved drafts', 'fa-floppy-disk', '#475569'],
+  scheduled: ['Scheduled', 'fa-clock', '#0891B2'],
+  birthdays: ['Birthday messages', 'fa-cake-candles', '#DB2777'],
 };
 const smsHead = (title, sub = '') => `<div class="page-head"><div><button class="sms-back" data-go="app/sms"><i class="fa-solid fa-arrow-left"></i> Bulk SMS</button><h1>${esc(title)}</h1>${sub ? `<p>${sub}</p>` : ''}</div></div>`;
 const smsPreview = (s, n = 60) => (s.length > n ? s.slice(0, n - 2) + '…' : s);
@@ -3772,7 +4143,7 @@ async function pageSms(params, isStale) {
     return;
   }
   const v = params.get('v') || '';
-  const view = { compose: smsCompose, groups: smsSavedList, templates: smsSavedList, drafts: smsSavedList, sent: smsSent, senders: smsSenders }[v];
+  const view = { compose: smsCompose, groups: smsSavedList, templates: smsSavedList, drafts: smsSavedList, sent: smsSent, senders: smsSenders, scheduled: smsScheduled, birthdays: smsBirthdays }[v];
   if (view) return view(d, params, isStale, v);
   smsHome(d);
 }
@@ -3849,6 +4220,11 @@ async function smsCompose(d, params, isStale) {
           <div class="field"><textarea class="input smsc-area smsc-msg" name="message" rows="6" maxlength="${maxChars + 200}" placeholder="e.g. Dear parent, school resumes on Monday 8th by 7:30am. Thank you.">${esc(startBody)}</textarea><div class="err"></div></div>
           <div class="smsc-meter" id="smsMeter"></div>
           <p class="smsc-tip"><i class="fa-solid fa-shield-halved"></i> To stop scams, messages can’t ask for BVN, PIN, OTP, passwords or card details, or say an account is blocked. Numbers on Do-Not-Disturb may not get promo messages; any number that isn’t delivered is refunded.</p>
+        </section>
+
+        <section class="smsc-sec">
+          <label class="check" style="margin:0"><input type="checkbox" name="later" id="smsLater"> <span><b>Send later</b> · choose a date and time</span></label>
+          <div class="field" id="smsWhen" hidden style="margin-top:.7rem"><input class="input" type="datetime-local" name="sendAt"><div class="hint">Your wallet is charged when it goes out, so keep enough money in it.</div><div class="err"></div></div>
         </section>
 
         <button class="btn btn-primary btn-lg btn-block" type="submit" id="smsBtn">Continue</button>
@@ -3947,7 +4323,15 @@ async function smsCompose(d, params, isStale) {
     try { await api(draft ? '/sms/saved/' + encodeURIComponent(draft.id) : '/sms/saved', { method: draft ? 'PUT' : 'POST', body }); toast('Draft saved.'); location.hash = 'app/sms?v=drafts'; }
     catch (err) { setBusy(btn, false); toast(err.message, 'error'); }
   });
-  form.addEventListener('submit', e => {
+  const pad2 = x => String(x).padStart(2, '0');
+  const localInput = t => { const x = new Date(t); return `${x.getFullYear()}-${pad2(x.getMonth() + 1)}-${pad2(x.getDate())}T${pad2(x.getHours())}:${pad2(x.getMinutes())}`; };
+  $('#smsLater').addEventListener('change', e => {
+    $('#smsWhen').hidden = !e.target.checked;
+    const w = form.elements.sendAt; w.min = localInput(Date.now() + 5 * 60_000); w.max = localInput(Date.now() + 60 * 86400_000);
+    if (e.target.checked && !w.value) w.value = localInput(Math.ceil((Date.now() + 3600_000) / 900_000) * 900_000);
+    $('#smsBtn').textContent = e.target.checked ? 'Schedule message' : 'Continue';
+  });
+  form.addEventListener('submit', async e => {
     e.preventDefault(); clearErrors(form);
     if (st.bad.length) return fieldError(form, 'numbers', `Fix or remove these numbers: ${st.bad.slice(0, 5).join(', ')}`);
     if (!st.ok.length) return fieldError(form, 'numbers', 'Add at least one phone number.');
@@ -3958,11 +4342,105 @@ async function smsCompose(d, params, isStale) {
     if (st.len < 2) return fieldError(form, 'message', 'Type your message.');
     if (st.len > maxChars) return fieldError(form, 'message', `Your message is too long. Keep it under ${maxChars} characters.`);
     const n = st.ok.length;
+    if (form.elements.later.checked) {
+      const at = new Date(form.elements.sendAt.value);
+      if (!form.elements.sendAt.value || !(at.getTime() > Date.now() + 4 * 60_000)) return fieldError(form, 'sendAt', 'Choose a time at least 5 minutes from now.');
+      if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
+      const whenTxt = at.toLocaleString('en-NG', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+      const r = await askPin({ title: `Schedule SMS to ${n} number${n === 1 ? '' : 's'}`, sub: `Sends ${whenTxt}. About ${fmt2(st.total)} will be taken from your wallet then.`, icon: 'fa-clock', button: 'Schedule',
+        onPin: pin => api('/sms/scheduled', { method: 'POST', body: { sender: form.elements.sender.value, numbers: form.elements.numbers.value, message: st.msg, sendAt: at.toISOString(), pin } }) });
+      if (!r) return;
+      toast(`Scheduled for ${whenTxt}.`, 'success'); location.hash = 'app/sms?v=scheduled'; return;
+    }
     checkout({
       service: 'sms', title: `SMS to ${n} number${n === 1 ? '' : 's'}`, amount: st.total, fee: 0,
       fields: [['Sender name', form.elements.sender.value], ['Numbers', String(n)], ['Pages', String(st.pages)], ['Message', st.msg.length > 80 ? st.msg.slice(0, 77) + '...' : st.msg]],
       payload: { sender: form.elements.sender.value, numbers: form.elements.numbers.value, message: st.msg },
     });
+  });
+}
+
+/* ---- Scheduled messages ---- */
+async function smsScheduled(d, params, isStale) {
+  const { items } = await api('/sms/scheduled');
+  if (isStale()) return;
+  const lbl = { scheduled: ['Waiting', 'pending'], sending: ['Sending', 'pending'], sent: ['Sent', 'success'], failed: ['Not sent', 'failed'], cancelled: ['Cancelled', 'failed'] };
+  const when = t => new Date(t).toLocaleString('en-NG', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  $('#appMain').innerHTML = `
+    ${smsHead('Scheduled messages', 'Messages waiting to go out at the time you chose. Your wallet is charged when each one is sent.')}
+    <div class="card pad" id="schBox">
+      <div class="card-head"><h3>${items.filter(x => x.status === 'scheduled').length} waiting</h3><button class="btn btn-primary btn-sm" data-go="app/sms?v=compose"><i class="fa-solid fa-plus"></i> New message</button></div>
+      ${items.length ? `<div class="ticket-list">${items.map(x => `<div class="ticket" data-id="${esc(x.id)}">
+        <div class="ticket-top"><div><strong>${esc(when(x.sendAt))}</strong><small>From ${esc(x.sender)} · ${x.numbers} number${x.numbers === 1 ? '' : 's'}</small></div><span class="pill ${lbl[x.status]?.[1] || ''}">${esc(lbl[x.status]?.[0] || x.status)}</span></div>
+        <div class="ticket-txn" style="white-space:pre-wrap">${esc(smsPreview(x.body, 160))}</div>
+        ${x.error ? `<p class="faint" style="font-size:.8rem;margin:.4rem 0 0;color:var(--danger)">${esc(x.error)}</p>` : ''}
+        ${x.status === 'scheduled' ? '<div class="ticket-actions"><button class="btn btn-ghost btn-sm" data-cancel>Cancel</button></div>' : ''}</div>`).join('')}</div>`
+      : emptyState('fa-clock', 'Nothing scheduled', 'Write a message, tick “Send later” and choose when it should go out.')}
+    </div>`;
+  $('#schBox').addEventListener('click', async e => {
+    const card = e.target.closest('[data-id]'); if (!card || !e.target.closest('[data-cancel]')) return;
+    if (!(await confirmDialog({ title: 'Cancel this message?', message: 'It won’t be sent. Nothing has been charged for it.', okText: 'Cancel message', danger: true }))) return;
+    try { await api('/sms/scheduled/' + encodeURIComponent(card.dataset.id), { method: 'DELETE' }); toast('Cancelled.'); render(); } catch (err) { toast(err.message, 'error'); }
+  });
+}
+
+/* ---- Birthday messages ---- */
+async function smsBirthdays(d, params, isStale) {
+  const r = await api('/sms/birthdays');
+  if (isStale()) return;
+  const s = r.settings;
+  const today = new Date(Date.now() + 3600_000), tm = today.getUTCMonth() + 1, td = today.getUTCDate();
+  $('#appMain').innerHTML = `
+    ${smsHead('Birthday messages', `Add your customers’, members’ or staff birthdays once. On the day, each person gets your message with their name in it, at about ${s.hour}am.`)}
+    <div class="two-col">
+      <form class="card pad" id="bdForm" novalidate>
+        <div class="card-head"><h3>Message</h3><span class="pill ${s.enabled ? 'success' : ''}">${s.enabled ? 'On' : 'Off'}</span></div>
+        <div class="field"><label>Sender name</label><input class="input" name="sender" maxlength="11" list="bdSenders" value="${esc(s.sender)}" placeholder="e.g. ADASHOP"><datalist id="bdSenders">${d.senders.map(x => `<option value="${esc(x)}"></option>`).join('')}</datalist><div class="err"></div></div>
+        <div class="field"><label>Message</label><textarea class="input" name="body" rows="4" style="height:auto;padding:.8rem .95rem;resize:vertical">${esc(s.body)}</textarea><div class="hint">Write <b>{name}</b> where the person’s first name should go. ${fmt2(d.price)} per page, charged when each one is sent.</div><div class="err"></div></div>
+        <button class="btn btn-primary btn-block" type="submit" name="on">${s.enabled ? 'Save message' : 'Save and turn on'}</button>
+        ${s.enabled ? '<button class="btn btn-ghost btn-block" type="button" id="bdOff" style="margin-top:.5rem">Turn off</button>' : ''}
+      </form>
+      <div class="card pad" id="bdList">
+        <div class="card-head"><h3>${r.contacts.length} birthday${r.contacts.length === 1 ? '' : 's'}</h3><button class="btn btn-primary btn-sm" id="bdAdd"><i class="fa-solid fa-plus"></i> Add</button></div>
+        ${r.contacts.length ? r.contacts.map(c => `<div class="gift-row" data-id="${esc(c.id)}"><span class="txn-ic" style="--c:#DB2777"><i class="fa-solid fa-cake-candles"></i></span>
+          <div class="gift-main"><strong>${esc(c.name)}${c.month === tm && c.day === td ? ' 🎉 today' : ''}</strong><small class="mono">${esc(c.phone)} · ${esc(c.label)}</small></div>
+          <button class="icon-btn" data-del title="Remove" aria-label="Remove ${esc(c.name)}"><i class="fa-solid fa-trash"></i></button></div>`).join('')
+        : emptyState('fa-cake-candles', 'No birthdays yet', 'Add people one by one, or paste a list: name, phone number and birthday on each line.')}
+      </div>
+    </div>`;
+  const form = $('#bdForm');
+  const save = async enabled => {
+    clearErrors(form);
+    const body = { enabled, sender: form.elements.sender.value, body: form.elements.body.value };
+    if (enabled && !s.enabled) {
+      if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
+      const ok = await askPin({ title: 'Turn on birthday messages', sub: 'Each birthday message is charged from your wallet when it is sent.', icon: 'fa-cake-candles', button: 'Turn on',
+        onPin: pin => api('/sms/birthdays/settings', { method: 'PUT', body: { ...body, pin } }) });
+      if (!ok) return;
+    } else {
+      try { await api('/sms/birthdays/settings', { method: 'PUT', body }); } catch (err) { if (err.field && form.elements[err.field]) return fieldError(form, err.field, err.message); return toast(err.message, 'error'); }
+    }
+    toast(enabled ? 'Birthday messages are on.' : 'Birthday messages are off.', 'success'); render();
+  };
+  form.addEventListener('submit', e => { e.preventDefault(); save(true); });
+  $('#bdOff')?.addEventListener('click', () => save(false));
+  $('#bdAdd').addEventListener('click', () => {
+    const box = openModal(`<h3>Add birthdays</h3><p class="m-sub">One person per line: <b>name, phone number, birthday</b> (day/month). For example:<br><span class="mono">Ada Obi, 08031234567, 14/03</span></p>
+      <form id="bdAddForm" novalidate><div class="field"><textarea class="input mono" name="lines" rows="8" style="height:auto;padding:.8rem .95rem;resize:vertical" placeholder="Ada Obi, 08031234567, 14/03&#10;Tunde Bello, 08051234567, 2 Nov"></textarea><div class="err"></div></div>
+      <button class="btn btn-primary btn-block" type="submit">Save</button></form>`);
+    const f = $('#bdAddForm', box);
+    f.addEventListener('submit', async e => {
+      e.preventDefault(); clearErrors(f);
+      const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+      try {
+        const x = await api('/sms/birthdays/contacts', { method: 'POST', body: { lines: f.elements.lines.value } });
+        closeModal(); toast(`Saved ${x.added} birthday${x.added === 1 ? '' : 's'}.${x.skipped.length ? ` ${x.skipped.length} line${x.skipped.length === 1 ? '' : 's'} skipped: ${x.skipped[0]}` : ''}`, x.skipped.length ? 'info' : 'success'); render();
+      } catch (err) { setBusy(btn, false); fieldError(f, 'lines', err.message); }
+    });
+  });
+  $('#bdList').addEventListener('click', async e => {
+    const row = e.target.closest('[data-id]'); if (!row || !e.target.closest('[data-del]')) return;
+    try { await api('/sms/birthdays/contacts/' + encodeURIComponent(row.dataset.id), { method: 'DELETE' }); row.remove(); toast('Removed.'); } catch (err) { toast(err.message, 'error'); }
   });
 }
 
@@ -5131,7 +5609,7 @@ async function adminDeals(isStale) {
 async function adminPromos(isStale) {
   const { promos } = await api('/admin/promos');
   if (isStale()) return;
-  const SVCS = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge'];
+  const SVCS = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'internet'];
   const when = v => (v ? new Date(v).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
   $('#adminBody').innerHTML = `
     <div class="adm-grid">
@@ -5336,7 +5814,7 @@ function pageProfile() {
     });
   });
 
-  const kindIcon = b => b.network ? netLogo(b.network) : svcIcon(b.kind === 'meter' ? 'electricity' : b.kind === 'betting' ? 'betting' : 'cable');
+  const kindIcon = b => b.network ? netLogo(b.network) : svcIcon(b.kind === 'meter' ? 'electricity' : b.kind === 'betting' ? 'betting' : b.kind === 'internet' ? 'internet' : 'cable');
   const openBenefs = () => {
     const list = me.beneficiaries || [];
     openModal(`<h3 style="margin-top:0">Saved beneficiaries</h3>
@@ -5767,7 +6245,7 @@ const serviceOff = k => CFG.services?.[k] === false || (CFG.maintenance && me?.r
 const BIZ_RULE_SVCS = [['data', 'Data', 'on top of what you pay'], ['airtime', 'Airtime', 'on top of the airtime value (0 = sell at face value)'], ['electricity', 'Electricity', 'service charge per token'],
   ['cable', 'Cable TV', 'on top of what you pay'], ['exam', 'Exam PINs', 'on top of what you pay'], ['recharge', 'Recharge cards', 'on top of the card value (0 = sell at face value)']];
 const waNumber = n => (/^0\d{10}$/.test(n) ? '234' + n.slice(1) : String(n).replace(/\D/g, ''));
-const bizBuyLink = c => (c.kind === 'phone' ? `app/data?phone=${encodeURIComponent(c.number)}` : c.kind === 'meter' ? `app/electricity?meter=${encodeURIComponent(c.number)}` : c.kind === 'iuc' ? `app/cable?iuc=${encodeURIComponent(c.number)}` : 'app/betting');
+const bizBuyLink = c => (c.kind === 'phone' ? `app/data?phone=${encodeURIComponent(c.number)}` : c.kind === 'meter' ? `app/electricity?meter=${encodeURIComponent(c.number)}` : c.kind === 'iuc' ? `app/cable?iuc=${encodeURIComponent(c.number)}` : c.kind === 'internet' ? `app/internet?account=${encodeURIComponent(c.number)}` : 'app/betting');
 async function pageBusiness(params, isStale) {
   $('#appMain').innerHTML = loadingView();
   const days = [1, 7, 30, 90].includes(Number(params.get('days'))) ? Number(params.get('days')) : 30;
@@ -5798,7 +6276,7 @@ async function pageBusiness(params, isStale) {
   const custName = c => c.label || c.number;
   $('#appMain').innerHTML = `
     <div class="page-head"><div><h1>My Business</h1><p>Your sales, profit and customers${r.agent ? ' at agent prices' : ''}.</p></div>
-      <button class="btn btn-outline btn-sm" id="bizCsv"><i class="fa-solid fa-download"></i> Download report</button></div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap"><button class="btn btn-primary btn-sm" data-go="app/paylinks"><i class="fa-solid fa-link"></i> Payment links</button><button class="btn btn-outline btn-sm" id="bizCsv"><i class="fa-solid fa-download"></i> Download report</button></div></div>
     <div class="seg biz-seg">${Object.entries(per).map(([k, v]) => `<button type="button" data-go="app/business?days=${k}" class="${Number(k) === days ? 'active' : ''}">${v}</button>`).join('')}</div>
     <div class="biz-stats">
       <div class="card stat" style="--c:var(--brand)"><div class="st-lbl"><i class="fa-solid fa-receipt"></i>Orders</div><div class="st-val">${t.orders.toLocaleString()}</div></div>
@@ -6037,18 +6515,52 @@ async function dealStrip(svc, isStale) {
   if (!head) return;
   head.insertAdjacentHTML('afterend', `<div class="deal-strip">${list.slice(0, 3).map(d => `<button class="deal-line" data-go="${esc(dealLink(d))}"><i class="fa-solid fa-fire"></i><span><strong>${esc(d.title)}</strong> · ${d.plan ? `${fmt(d.dealPrice)} instead of ${fmt(d.price)}` : esc(d.label)}${d.target && !d.plan ? ' on ' + esc(dealTargetName(d)) : ''}</span><small data-deal-time="${esc(d.id)}">${esc(dealTimeText(d))}</small></button>`).join('')}</div>`);
 }
+/* Price alerts: "Tell me when MTN 10GB drops below ₦X" (one notification when it does). */
+function priceAlertModal(p) {
+  const box = openModal(`<h3><i class="fa-regular fa-bell" style="color:var(--brand)"></i> Price alert</h3>
+    <p class="m-sub">${esc(p.network)} ${esc(planName(p))} · ${esc(p.validity)} costs <strong>${fmt2(p.price)}</strong> now. We’ll notify you once when it drops to your price or lower.</p>
+    <form id="paForm" novalidate><div class="field"><label>Tell me when it’s</label><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="target" data-digits maxlength="7" inputmode="numeric" placeholder="${Math.max(1, Math.floor(p.price * 0.95))}" autofocus></div><div class="hint">or less</div><div class="err"></div></div>
+    <button class="btn btn-primary btn-block" type="submit">Create alert</button></form>
+    <p class="faint" style="font-size:.78rem;margin-top:.8rem">Turn on notifications so the alert reaches your phone. See all your alerts on <a href="#app/deals" data-close>Today’s deals</a>.</p>`);
+  const form = $('#paForm', box);
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const target = parseInt(form.elements.target.value || '0', 10);
+    if (!(target >= 1)) return fieldError(form, 'target', 'Enter the price you want.');
+    if (target >= p.price) return fieldError(form, 'target', `Enter less than today’s price (${fmt(p.price)}).`);
+    const btn = form.querySelector('[type=submit]'); setBusy(btn, true);
+    try { await api('/price-alerts', { method: 'POST', body: { planId: p.id, target } }); closeModal(); toast(`Alert set. We’ll tell you when it’s ${fmt(target)} or less.`, 'success'); }
+    catch (err) { showFormError(form, err); }
+    finally { setBusy(btn, false); }
+  });
+}
+function priceAlertsHtml(alerts) {
+  if (!alerts?.length) return '';
+  return `<h3 style="margin:1.6rem 0 .8rem"><i class="fa-regular fa-bell"></i> Your price alerts</h3><div class="card pad" id="paList">${alerts.map(a => `<div class="pa-row" style="display:flex;justify-content:space-between;align-items:center;padding:.55rem 0;border-bottom:1px solid var(--border);gap:.6rem">
+      <div><strong>${esc(a.label)}</strong><div class="faint" style="font-size:.8rem">${a.done ? `Reached ${fmt2(a.donePrice)} on ${esc(new Date(a.doneAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }))}` : `Alert at ${fmt(a.target)} or less${a.now ? ` · now ${fmt2(a.now)}` : ' · not on sale now'}`}</div></div>
+      <span style="display:flex;gap:.3rem">${a.done ? `<button class="btn btn-soft btn-sm" data-go="app/data?plan=${encodeURIComponent(a.planId)}">Buy</button>` : ''}<button class="icon-btn" data-pa-del="${esc(a.id)}" title="Delete alert" aria-label="Delete alert"><i class="fa-solid fa-trash"></i></button></span></div>`).join('')}
+    <p class="faint" style="font-size:.78rem;margin:.6rem 0 0">Set an alert from Buy data: choose a plan, then “Tell me when it’s cheaper”.</p></div>`;
+}
+
 async function pageDeals(_params, isStale) {
   $('#appMain').innerHTML = loadingView();
   // Load fresh. If that fails and deals were never loaded, show the error page rather than a
   // misleading "No deals right now".
   try { DEALS.list = (await api('/deals')).deals || []; DEALS.at = Date.now(); } catch (err) { if (!DEALS.at) throw err; }
+  const alerts = me ? await api('/price-alerts').then(r => r.alerts).catch(() => []) : [];
   if (isStale()) return;
   const live = DEALS.list.filter(d => d.live), soon = DEALS.list.filter(d => !d.live);
   $('#appMain').innerHTML = `
     <div class="page-head"><div><h1>Today’s deals</h1><p>Limited-time prices. The discount is applied automatically when you pay.</p></div></div>
     ${live.length ? `<div class="deal-grid">${live.map(d => dealCard(d)).join('')}</div>` : emptyState('fa-fire', 'No deals right now', 'New deals drop often. Turn on notifications so you hear about the next one first.', '<button class="btn btn-primary btn-sm" data-go="app">Back to dashboard</button>')}
     ${soon.length ? `<h3 style="margin:1.6rem 0 .8rem">Coming soon</h3><div class="deal-grid">${soon.map(d => dealCard(d)).join('')}</div>` : ''}
+    ${priceAlertsHtml(alerts)}
     <p class="faint" style="font-size:.8rem;margin-top:1.2rem">Deals can’t be combined with promo codes. They apply to purchases made one at a time in the app, not bulk orders or automatic repeats, and end early when they sell out.</p>`;
+  $('#paList')?.addEventListener('click', async e => {
+    const b = e.target.closest('[data-pa-del]'); if (!b) return;
+    try { await api('/price-alerts/' + encodeURIComponent(b.dataset.paDel), { method: 'DELETE' }); b.closest(".pa-row")?.remove(); toast('Alert deleted.', 'success'); }
+    catch (err) { toast(err.message, 'error'); }
+  });
 }
 
 function serviceStatusBanner(k) {
@@ -6507,6 +7019,7 @@ function printQrPoster({ refCode = null, back = 'admin/settings', overrides = nu
   // Built from what is switched on right now, so new services appear by themselves.
   const autoServices = [['📶', 'Data'], ['📱', disc ? `Airtime ${disc}% off` : 'Airtime'], ['💡', 'Electricity'], ['📺', 'DStv · GOtv'], ['🎓', 'Exam PINs'],
     CFG.services?.betting !== false && CAT.betting ? ['⚽', 'Betting top-up'] : null,
+    shownServices().includes('internet') ? ['🌐', 'Smile internet'] : null,
     CFG.boostReady ? ['❤️', 'Social boost'] : null,
     CFG.otpReady ? ['🔐', 'OTP numbers'] : null,
     CFG.smsReady && CFG.services?.sms !== false ? ['✉️', 'Bulk SMS'] : null,
@@ -7679,8 +8192,10 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
   $('#waFab').href = `https://wa.me/${encodeURIComponent(CFG.support.whatsapp)}`;
   if (!navigator.onLine) $('#offlineBar').hidden = false;
   // Back from Paystack (?reference=…): clean the address bar, open the wallet and confirm the payment.
-  const psRef = new URLSearchParams(location.search).get('reference') || new URLSearchParams(location.search).get('trxref');
-  if (psRef) history.replaceState(null, '', location.pathname + '#app/fund');
+  const qs = new URLSearchParams(location.search);
+  const psRef = qs.get('reference') || qs.get('trxref'), payLinkId = qs.get('paylink');
+  if (psRef && payLinkId && /^[A-Za-z0-9_-]{8,20}$/.test(payLinkId)) history.replaceState(null, '', `${location.pathname}#pay/${payLinkId}?ref=${encodeURIComponent(psRef)}`); // a customer paying an agent's link
+  else if (psRef) history.replaceState(null, '', location.pathname + '#app/fund');
   await render();
-  if (psRef) handlePaystackReturn(psRef);
+  if (psRef && !payLinkId) handlePaystackReturn(psRef);
 })();

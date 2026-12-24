@@ -25,10 +25,14 @@ import { startPaymentReconciler } from './src/paystack.js';
 import { startDva } from './src/dva.js';
 import { startAlerts } from './src/alerts.js';
 import supportRoutes from './src/routes/support.js';
+import priceAlertRoutes from './src/routes/priceAlerts.js';
+import giftLinkRoutes from './src/routes/giftLinks.js';
+import payLinkRoutes from './src/routes/payLinks.js';
 import passkeyRoutes from './src/routes/passkeys.js';
 import transferRoutes from './src/routes/transfer.js';
 import importDbRoutes from './src/routes/importDb.js';
 import { runDueSchedules } from './src/schedules.js';
+import { runSmsExtras } from './src/smsExtras.js';
 import { performPurchase } from './src/routes/services.js';
 import { processJobs } from './src/bulk.js';
 import withdrawRoutes from './src/routes/withdraw.js';
@@ -93,6 +97,9 @@ api.use('/', transferRoutes);  // /transfer (send money)       (auth required)
 api.use('/', otpRoutes);       // /otp (virtual numbers)           (auth required)
 api.use('/', buyAccountRoutes);   // /accounts (Buy accounts listings + orders) (auth required)
 api.use('/', boostRoutes);     // /boost (Social Boost services + orders) (auth required)
+api.use('/', payLinkRoutes);   // /paylinks (agents' payment links), /pay/:id (customer pays, no login)
+api.use('/', giftLinkRoutes);  // /gifts (send data/airtime by link), /gift/:token (claim, no login)
+api.use('/', priceAlertRoutes); // /price-alerts (data plan price alerts) (auth required)
 api.use('/', supportRoutes);   // /support (help requests)      (auth required)
 api.use('/', smsRoutes);      // /sms (Bulk SMS page data)      (auth required)
 api.use('/', serviceRoutes);   // /verify/*, /purchase   (auth required)
@@ -115,7 +122,7 @@ function renderPage() {
   pageKey = key;
   const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
   const url = config.publicUrl, title = `${config.brand} — Cheap Data, Airtime, Electricity & Cable TV in Nigeria`;
-  const desc = 'Buy cheap data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity and cable TV bills, get exam PINs, fund betting, send bulk SMS, boost your social media and get virtual numbers, all from one wallet. Instant delivery, automatic refunds.';
+  const desc = 'Buy cheap data and airtime for MTN, Airtel, Glo and 9mobile, pay electricity, cable TV and Smile internet bills, get exam PINs, fund betting, send bulk SMS, boost your social media and get virtual numbers, all from one wallet. Instant delivery, automatic refunds.';
   const sup = config.support;
   // Social pages set in Admin: Google links them to the business ("sameAs") in its search panel.
   const sameAs = ['twitter', 'tiktok', 'instagram', 'facebook', 'waChannel'].map(k => sup[k]).filter(v => /^https:\/\/\S+$/.test(v || ''))
@@ -239,6 +246,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(config.roo
   setInterval(() => submitIndexNow(), 6 * 3600_000).unref();
   processJobs(performPurchase).catch(err => console.error('[bulk]', err.message)); // finish bulk orders interrupted by a restart
   setInterval(() => runDueSchedules(performPurchase).catch(err => console.error('[schedules]', err.message)), 5 * 60_000).unref(); // auto top-ups
+  setInterval(() => runSmsExtras(performPurchase).catch(err => console.error('[sms-extras]', err.message)), 60_000).unref(); // scheduled + birthday SMS
   const server = app.listen(config.port, () => {
     console.log(`\n  ${config.brand} is running → ${config.publicUrl}`);
     console.log(`  Mode: ${config.isProd ? 'production' : 'development'} · Demo: ${config.demoMode ? 'on' : 'off'} · VTU provider: ${provider.name}`);

@@ -9,7 +9,7 @@ import { all, get, run } from './db.js';
 import { HttpError, newId, now, toNaira } from './util.js';
 import { isAgent, agentPrice } from './rewards.js';
 
-export const BIZ_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'recharge', 'betting'];
+export const BIZ_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'recharge', 'betting', 'internet'];
 const RULES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'recharge'];
 export const DEFAULT_PRICES = {
   data: { kind: 'fixed', value: 50 }, airtime: { kind: 'percent', value: 0 }, electricity: { kind: 'fixed', value: 100 },
@@ -55,7 +55,7 @@ export function sellKobo(t, fields, prices) {
 
 /** The customer this order was for: { key, number, kind } or null. */
 export function recipientOf(t, fields) {
-  for (const [name, kind] of [['Phone number', 'phone'], ['Meter number', 'meter'], ['Smartcard', 'iuc'], ['Customer ID', 'betting']]) {
+  for (const [name, kind] of [['Phone number', 'phone'], ['Meter number', 'meter'], ['Smartcard', 'iuc'], ['Customer ID', 'betting'], ['Account ID', 'internet']]) {
     const v = fieldOf(fields, name);
     if (v) return { key: `${kind}:${v}`, number: String(v), kind };
   }

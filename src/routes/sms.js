@@ -13,6 +13,8 @@ import {
   dailyLimit, sentToday, deliveryReport, smsBalance, checkSender, SAVED_KINDS, SAVED_MAX, publicSaved, cleanSaved, monthStats,
 } from '../sms.js';
 import { newId } from '../util.js';
+import { listScheduled, scheduleSms, cancelScheduled, bdaySettings, saveBdaySettings, listContacts, addContacts, deleteContact, BDAY_MAX, SCHEDULE_DAYS } from '../smsExtras.js';
+import { checkPin } from './services.js';
 
 const HISTORY_SQL = `SELECT m.*, t.status, t.total_kobo FROM sms_messages m JOIN transactions t ON t.ref = m.ref`;
 
@@ -74,6 +76,27 @@ smsRoutes.get('/sms/report/:ref', rateLimit({ name: 'smsReport', windowMs: 60_00
   try { res.json({ message: publicSms(row), report: await deliveryReport(row) }); }
   catch { throw new HttpError(503, 'We couldn’t get the delivery report right now. Please try again in a minute.'); }
 });
+
+/* Scheduled messages and birthday messages (src/smsExtras.js). Charged when they are sent. */
+const extrasLimit = rateLimit({ name: 'smsExtras', windowMs: 60_000, max: 30 });
+smsRoutes.get('/sms/scheduled', (req, res) => res.json({ items: listScheduled(req.user.id), days: SCHEDULE_DAYS }));
+smsRoutes.post('/sms/scheduled', extrasLimit, async (req, res) => {
+  if (config.services.sms === false) throw new HttpError(503, 'Bulk SMS is temporarily unavailable.', { code: 'SERVICE_OFF' });
+  await checkPin(req.user, req.body?.pin);
+  const item = scheduleSms(req.user, req.body || {});
+  res.status(201).json({ item, items: listScheduled(req.user.id) });
+});
+smsRoutes.delete('/sms/scheduled/:id', (req, res) => { cancelScheduled(req.user, req.params.id); res.json({ items: listScheduled(req.user.id) }); });
+smsRoutes.get('/sms/birthdays', (req, res) => res.json({ settings: bdaySettings(req.user.id), contacts: listContacts(req.user.id), max: BDAY_MAX }));
+smsRoutes.put('/sms/birthdays/settings', extrasLimit, async (req, res) => {
+  if (req.body?.enabled && !bdaySettings(req.user.id).enabled) await checkPin(req.user, req.body?.pin); // turning it on: approve the charges
+  res.json({ settings: saveBdaySettings(req.user, req.body || {}) });
+});
+smsRoutes.post('/sms/birthdays/contacts', extrasLimit, (req, res) => {
+  const r = addContacts(req.user, req.body || {});
+  res.status(201).json({ ...r, contacts: listContacts(req.user.id) });
+});
+smsRoutes.delete('/sms/birthdays/contacts/:id', (req, res) => { deleteContact(req.user, req.params.id); res.json({ contacts: listContacts(req.user.id) }); });
 
 /* ---------------- Admin ---------------- */
 export const adminSmsRoutes = Router();
