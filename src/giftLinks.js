@@ -30,8 +30,8 @@ const cleanMessage = m => String(m ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' 
 
 /** The sender's view of their links. */
 export function myGifts(userId) {
-  return all('SELECT * FROM gift_links WHERE user_id = ? ORDER BY created_at DESC LIMIT 30', userId).map(g => ({
-    id: g.id, label: g.label, service: g.service, status: g.status === 'claiming' ? 'open' : g.status, message: g.message || '',
+  return all('SELECT g.*, t.status AS txn_status FROM gift_links g LEFT JOIN transactions t ON t.id = g.txn_id WHERE g.user_id = ? ORDER BY g.created_at DESC LIMIT 30', userId).map(g => ({
+    id: g.id, label: g.label, service: g.service, status: ['failed', 'refunded'].includes(g.txn_status) ? 'refunded' : g.status === 'claiming' ? 'open' : g.status, message: g.message || '',
     createdAt: g.created_at, expiresAt: g.expires_at, claimedAt: g.claimed_at, claimedBy: g.claim_phone ? maskPhone(g.claim_phone) : null,
     amount: (getTxn(g.txn_id)?.total_kobo || 0) / 100,
   }));
@@ -119,6 +119,7 @@ export async function claimGift(token, body) {
   if (!isPhone(phone)) throw bad('Enter a valid 11-digit Nigerian number.', 'phone');
   const network = g.service === 'data' ? g.network : String(body?.network || '');
   if (g.service === 'airtime' && !NETWORKS[network]) throw bad('Choose your network.', 'network');
+  if (config.services[g.service] === false) throw new HttpError(503, 'This service is paused for a short while. Your gift is safe: please try again later.', { code: 'SERVICE_OFF' });
   if (config.maintenance) throw new HttpError(503, 'We’re doing quick maintenance. Please try again in a few minutes.', { code: 'MAINTENANCE' });
   // Lock it for this claim (only one claim at a time can get past here).
   if (!run(`UPDATE gift_links SET status = 'claiming', claiming_at = ?, claim_phone = ? WHERE id = ? AND status = 'open' AND expires_at > ?`, now(), phone, g.id, now()).changes) {
@@ -186,8 +187,14 @@ export async function claimGift(token, body) {
 /** Refunds unclaimed gifts after GIFT_DAYS and frees claims that were interrupted (e.g. a restart mid-claim). */
 export function expireGifts() {
   const t = now();
+  const stale = new Date(Date.now() - 30 * 60_000).toISOString();
   run(`UPDATE gift_links SET status = 'open', claim_phone = NULL, claiming_at = NULL WHERE status = 'claiming' AND claiming_at < ?
-       AND txn_id IN (SELECT id FROM transactions WHERE status = 'held')`, new Date(Date.now() - 30 * 60_000).toISOString());
+       AND txn_id IN (SELECT id FROM transactions WHERE status = 'held')`, stale);
+  // Interrupted after the order was sent: the order's own state decides (the pending checker finishes or refunds it).
+  run(`UPDATE gift_links SET status = 'claimed', claimed_at = COALESCE(claimed_at, ?) WHERE status = 'claiming' AND claiming_at < ?
+       AND txn_id IN (SELECT id FROM transactions WHERE status IN ('success', 'pending'))`, t, stale);
+  run(`UPDATE gift_links SET status = 'refunded' WHERE status = 'claiming' AND claiming_at < ?
+       AND txn_id IN (SELECT id FROM transactions WHERE status IN ('failed', 'refunded'))`, stale);
   let n = 0;
   for (const g of all(`SELECT * FROM gift_links WHERE status = 'open' AND expires_at <= ? LIMIT 500`, t)) {
     if (tx(() => refundGift(g, `Not claimed within ${GIFT_DAYS} days.`))) {

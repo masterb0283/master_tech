@@ -148,6 +148,7 @@ async function sendOne(user, b, buy) {
 /** Sends scheduled messages that are due and today's birthday messages. `buy` is performPurchase. */
 export async function runSmsExtras(buy, t = Date.now()) {
   let sent = 0;
+  run(`UPDATE sms_scheduled SET status = 'failed', error = 'Interrupted while sending. Check Sent messages before sending it again.' WHERE status = 'sending' AND send_at < ?`, new Date(t - 15 * 60_000).toISOString());
   // 1) Scheduled messages (each is claimed first, so two runs can't both send it).
   for (const s of all(`SELECT * FROM sms_scheduled WHERE status = 'scheduled' AND send_at <= ? ORDER BY send_at LIMIT 20`, new Date(t).toISOString())) {
     if (!run(`UPDATE sms_scheduled SET status = 'sending' WHERE id = ? AND status = 'scheduled'`, s.id).changes) continue;

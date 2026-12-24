@@ -113,3 +113,26 @@ test('unclaimed gifts are refunded after 7 days', async () => {
   assert.equal(expireGifts(), 0);
   assert.equal((await me(ada)).wallet, w + plan.price_kobo / 100);
 });
+
+test('a claim interrupted by a restart is finished from the order’s own state, never left stuck', async () => {
+  const old = new Date(Date.now() - 3600_000).toISOString();
+  const mk = async () => (await ada('/gifts', { method: 'POST', body: { service: 'airtime', amount: '100', pin: '2580' } })).data.gift.id;
+  const [a, b, c] = [await mk(), await mk(), await mk()];
+  const txn = id => get('SELECT txn_id FROM gift_links WHERE id = ?', id).txn_id;
+  run(`UPDATE gift_links SET status = 'claiming', claiming_at = ? WHERE id IN (?,?,?)`, old, a, b, c);
+  run(`UPDATE transactions SET status = 'pending' WHERE id = ?`, txn(b));
+  run(`UPDATE transactions SET status = 'failed' WHERE id = ?`, txn(c));
+  expireGifts();
+  const st = id => get('SELECT status FROM gift_links WHERE id = ?', id).status;
+  assert.deepEqual([st(a), st(b), st(c)], ['open', 'claimed', 'refunded']);
+  assert.equal((await ada('/gifts')).data.gifts.find(g => g.id === c).status, 'refunded');
+});
+
+test('gifts can’t be delivered while the owner has paused the service (they stay claimable)', async () => {
+  const r = await ada('/gifts', { method: 'POST', body: { service: 'airtime', amount: '100', pin: '2580' } });
+  config.services.airtime = false;
+  const c = await pub(`/gift/${tokenOf(r.data.gift.link)}/claim`, { method: 'POST', body: { phone: '08051234567', network: 'Glo' } });
+  config.services.airtime = true;
+  assert.equal(c.data.code, 'SERVICE_OFF');
+  assert.equal((await pub(`/gift/${tokenOf(r.data.gift.link)}`)).data.gift.status, 'open');
+});

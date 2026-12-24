@@ -23,9 +23,9 @@ export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_
   // A gift (src/giftLinks.js) is ordered when it's claimed, not when it was paid for: its age counts from the claim,
   // and one being claimed right now is left alone.
   const rows = all(`SELECT t.*, COALESCE(g.claiming_at, t.created_at) AS started_at FROM transactions t LEFT JOIN gift_links g ON g.txn_id = t.id
-                    WHERE t.status = 'pending' AND t.direction = 'debit' AND t.service IN (${svcList}) AND (g.id IS NULL OR g.status <> 'claiming')
+                    WHERE t.status = 'pending' AND t.direction = 'debit' AND t.service IN (${svcList}) AND (g.id IS NULL OR g.status <> 'claiming' OR g.claiming_at < ?)
                     AND COALESCE(g.claiming_at, t.created_at) <= ? AND COALESCE(g.claiming_at, t.created_at) >= ? ORDER BY started_at LIMIT 50`,
-  new Date(Date.now() - minAgeMs).toISOString(), new Date(Date.now() - maxAgeMs).toISOString());
+  new Date(Date.now() - 10 * 60_000).toISOString(), new Date(Date.now() - minAgeMs).toISOString(), new Date(Date.now() - maxAgeMs).toISOString());
   let completed = 0, refunded = 0;
   for (const t of rows) {
     let r;

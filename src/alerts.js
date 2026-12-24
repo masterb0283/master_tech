@@ -167,6 +167,7 @@ export function startAlerts() {
     try { sendDailyNotice(); } catch (err) { console.error('[daily-notice]', err.message); }
     try { checkPriceAlerts(); } catch (err) { console.error('[price-alerts]', err.message); }
     try { expireGifts(); } catch (err) { console.error('[gifts]', err.message); }
+    import('./payLinks.js').then(m => m.recoverPayOrders()).catch(err => console.error('[pay-link]', err.message)); // lazy: payLinks → paystack → alerts
     checkBoostOrders().catch(err => console.error('[boost]', err.message)); // refunds for cancelled / partly delivered boosts
     refreshTermiiSenders().catch(err => console.error('[termii] senders', err.message)); // approved sender names
     checkSmsMessages().catch(err => console.error('[sms]', err.message)); // refunds for SMS the gateway failed to send

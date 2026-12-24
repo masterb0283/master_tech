@@ -133,3 +133,17 @@ test('an invoice (number filled in) can be paid once; closed links can’t be pa
   assert.equal((await buyer(`/pay/${open.id}/start`, { method: 'POST', body: { phone: '08061234567', email: 'b@x.com' } })).data.code, 'LINK_CLOSED');
   assert.equal((await buyer('/pay/zzzzzzzzzzzz')).status, 404);
 });
+
+test('a payment credited just before a restart is still delivered by the recovery job', async () => {
+  const { recoverPayOrders } = await import('../src/payLinks.js');
+  const link = (await agent('/paylinks', { method: 'POST', body: { service: 'data', planId: plan.id, price: plan.price_kobo / 100 + 50 } })).data.link;
+  const s = await buyer(`/pay/${link.id}/start`, { method: 'POST', body: { phone: '08061234567', email: 'r@x.com' } });
+  // Paid and credited, but the delivery never ran (as if the server stopped right then).
+  run(`UPDATE payments SET status = 'success', paid_at = ? WHERE reference = ?`, new Date(Date.now() - 10 * 60_000).toISOString(), s.data.reference);
+  run(`UPDATE users SET wallet_kobo = wallet_kobo + ? WHERE email = 'kemi@pl.test'`, link.price * 100); // the credit happened
+  assert.equal(await recoverPayOrders(), 1);
+  const why = get('SELECT error FROM pay_orders WHERE reference = ?', s.data.reference).error;
+  assert.equal(why, null);
+  assert.equal(get('SELECT status FROM pay_orders WHERE reference = ?', s.data.reference).status, 'delivered');
+  assert.equal(await recoverPayOrders(), 0);
+});

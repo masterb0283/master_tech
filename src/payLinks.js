@@ -165,7 +165,7 @@ export async function fulfilPayOrder(reference, creditTxnId) {
   if (!run(`UPDATE pay_orders SET status = 'processing' WHERE reference = ? AND status = 'awaiting'`, reference).changes) return;
   if (l.single && l.status === 'paid') {
     run(`UPDATE pay_orders SET status = 'failed', error = ?, done_at = ? WHERE reference = ?`, 'This invoice was already paid once.', now(), reference);
-    inbox(o.user_id, { title: '💳 Invoice paid twice', body: `${l.title} for ${maskPhone(o.phone)} was paid again (${naira(o.price_kobo)}). The money is in your wallet: refund your customer or deliver it by hand.`, link: 'app/business?tab=links', kind: 'alert' });
+    inbox(o.user_id, { title: '💳 Invoice paid twice', body: `${l.title} for ${maskPhone(o.phone)} was paid again (${naira(o.price_kobo)}). The money is in your wallet: refund your customer or deliver it by hand.`, link: 'app/paylinks', kind: 'alert' });
     return;
   }
   if (l.single) run(`UPDATE pay_links SET status = 'paid' WHERE id = ?`, l.id);
@@ -180,10 +180,17 @@ export async function fulfilPayOrder(reference, creditTxnId) {
   if (ok) {
     run('UPDATE pay_links SET sales = sales + 1 WHERE id = ?', l.id);
     const profit = o.price_kobo - (r.body.transaction.total * 100);
-    inbox(o.user_id, { title: `💰 Sold ${l.title}`, body: `Your customer paid ${naira(o.price_kobo)} and ${maskPhone(o.phone)} ${r.status === 200 ? 'got it' : 'is getting it now'}. You earned ${naira(Math.max(0, profit))}.`, link: 'app/business?tab=links' });
+    inbox(o.user_id, { title: `💰 Sold ${l.title}`, body: `Your customer paid ${naira(o.price_kobo)} and ${maskPhone(o.phone)} ${r.status === 200 ? 'got it' : 'is getting it now'}. You earned ${naira(Math.max(0, profit))}.`, link: 'app/paylinks' });
   } else {
     if (l.single) run(`UPDATE pay_links SET status = 'open' WHERE id = ? AND status = 'paid'`, l.id);
-    inbox(o.user_id, { title: '⚠️ Paid but not delivered', body: `Your customer paid ${naira(o.price_kobo)} for ${l.title} to ${maskPhone(o.phone)}, but delivery failed (${String(error || r?.body?.error || '').slice(0, 120)}). The money is in your wallet: buy it for them again or refund them.`, link: 'app/business?tab=links', kind: 'alert' });
+    inbox(o.user_id, { title: '⚠️ Paid but not delivered', body: `Your customer paid ${naira(o.price_kobo)} for ${l.title} to ${maskPhone(o.phone)}, but delivery failed (${String(error || r?.body?.error || '').slice(0, 120)}). The money is in your wallet: buy it for them again or refund them.`, link: 'app/paylinks', kind: 'alert' });
   }
+}
+/** Payments credited but never delivered (e.g. the server restarted in between): deliver them now. */
+export async function recoverPayOrders() {
+  const rows = all(`SELECT o.reference, p.txn_id FROM pay_orders o JOIN payments p ON p.reference = o.reference
+                    WHERE o.status = 'awaiting' AND p.status = 'success' AND COALESCE(p.paid_at, p.created_at) < ? LIMIT 20`, new Date(Date.now() - 3 * 60_000).toISOString());
+  for (const r of rows) await fulfilPayOrder(r.reference, r.txn_id).catch(err => console.error('[pay-link]', err.message));
+  return rows.length;
 }
 setPaidHook((reference, txnId) => fulfilPayOrder(reference, txnId).catch(err => console.error('[pay-link]', err.message)));
