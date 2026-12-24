@@ -50,41 +50,66 @@ const codeBlock = (code, link = null) => `<div style="background:#F3F1FE;border:
   <div style="font-family:Consolas,'Courier New',monospace;font-size:32px;font-weight:800;letter-spacing:10px;color:#2E1A8A;-webkit-user-select:all;user-select:all">${esc(code)}</div>
   ${link ? `<a href="${esc(link)}" style="display:inline-block;margin-top:14px;padding:12px 26px;background:#4F2BD9;color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;border-radius:10px;font-family:Arial,sans-serif">Verify my email &rarr;</a>` : ''}</div>`;
 
+const keyOf = p => (p === 'resend' ? config.mail.resendKey : p === 'brevo' ? config.mail.brevoKey : '');
+
+async function sendVia(p, { to, subject, text, html, attachments, headers }) {
+  const signal = AbortSignal.timeout(attachments.length ? 30_000 : 10_000);
+  if (p === 'resend') {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${config.mail.resendKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: config.mail.from, to: [to], reply_to: config.support.email, subject, text, html, ...(headers ? { headers } : {}), ...(attachments.length ? { attachments: attachments.map(a => ({ filename: a.name, content: a.content })) } : {}) }),
+      signal,
+    });
+    if (!r.ok) throw new Error(`Resend ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    return;
+  }
+  const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: { 'api-key': config.mail.brevoKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ sender: parseFrom(config.mail.from), replyTo: { email: config.support.email, name: config.brand }, to: [{ email: to }], subject, textContent: text, htmlContent: html, ...(headers ? { headers } : {}), ...(attachments.length ? { attachment: attachments.map(a => ({ name: a.name, content: a.content })) } : {}) }),
+    signal,
+  });
+  if (!r.ok) throw new Error(`Brevo ${r.status}: ${(await r.text()).slice(0, 200)}`);
+}
+
+// When the main provider fails (outage, timeout, error), the email goes out through the other provider
+// if its key is set. After a failure the main provider is skipped for 5 minutes, so customers don't
+// wait 10 seconds for every code while it is down.
+const SKIP_MS = 5 * 60_000;
+const downUntil = {};
+export const _resetMailState = () => { for (const k in downUntil) delete downUntil[k]; };
+
 /** Sends an email. Resolves to { delivered: boolean, via }. Never throws. */
 export async function sendMail({ to, subject, text, html, attachments = [], headers = null }) {
   const p = config.mail.provider;
-  try {
-    if (p === 'resend' && config.mail.resendKey) {
-      const r = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${config.mail.resendKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: config.mail.from, to: [to], reply_to: config.support.email, subject, text, html, ...(headers ? { headers } : {}), ...(attachments.length ? { attachments: attachments.map(a => ({ filename: a.name, content: a.content })) } : {}) }),
-        signal: AbortSignal.timeout(attachments.length ? 30_000 : 10_000),
-      });
-      if (!r.ok) throw new Error(`Resend ${r.status}: ${(await r.text()).slice(0, 200)}`);
-      return { delivered: true, via: 'resend' };
-    }
-    if (p === 'brevo' && config.mail.brevoKey) {
-      const r = await fetch('https://api.brevo.com/v3/smtp/email', {
-        method: 'POST',
-        headers: { 'api-key': config.mail.brevoKey, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ sender: parseFrom(config.mail.from), replyTo: { email: config.support.email, name: config.brand }, to: [{ email: to }], subject, textContent: text, htmlContent: html, ...(headers ? { headers } : {}), ...(attachments.length ? { attachment: attachments.map(a => ({ name: a.name, content: a.content })) } : {}) }),
-        signal: AbortSignal.timeout(attachments.length ? 30_000 : 10_000),
-      });
-      if (!r.ok) throw new Error(`Brevo ${r.status}: ${(await r.text()).slice(0, 200)}`);
-      return { delivered: true, via: 'brevo' };
-    }
+  const order = [p, p === 'brevo' ? 'resend' : p === 'resend' ? 'brevo' : null].filter(x => x && keyOf(x));
+  if (!order.length) {
     if (p !== 'console') console.warn(`[mail] MAIL_PROVIDER=${p} is missing its API key; printing the email instead.`);
     console.log(`\n[mail] To: ${to}\n[mail] Subject: ${subject}\n${attachments.map(a => `[mail] Attachment: ${a.name} (${Math.round(a.content.length * 0.75 / 1024)} KB)\n`).join('')}${text.split('\n').map(l => '[mail]   ' + l).join('\n')}\n`);
     return { delivered: false, via: 'console' };
-  } catch (err) {
-    console.error('[mail] sending failed:', err.message);
-    return { delivered: false, via: p, error: err.message };
   }
+  // A provider marked down goes to the back of the line (still tried if it's the only one left).
+  const now = Date.now();
+  const tries = [...order.filter(x => !(downUntil[x] > now)), ...order.filter(x => downUntil[x] > now)];
+  let lastErr = null;
+  for (const x of tries) {
+    try {
+      await sendVia(x, { to, subject, text, html, attachments, headers });
+      delete downUntil[x];
+      if (x !== p) console.warn(`[mail] sent via backup provider ${x}`);
+      return { delivered: true, via: x };
+    } catch (err) {
+      lastErr = err;
+      downUntil[x] = Date.now() + SKIP_MS;
+      console.error(`[mail] sending failed (${x}):`, err.message);
+    }
+  }
+  return { delivered: false, via: p, error: lastErr?.message };
 }
 /** True when emails really leave the server (a provider with an API key is configured). */
 export const mailIsLive = () =>
-  (config.mail.provider === 'resend' && !!config.mail.resendKey) || (config.mail.provider === 'brevo' && !!config.mail.brevoKey);
+  (config.mail.provider === 'resend' || config.mail.provider === 'brevo') && (!!config.mail.resendKey || !!config.mail.brevoKey);
 
 export const mailVerifyCode = (to, name, code, link = null) => sendMail({
   to, subject: `${code} is your Master VTU verification code`,
