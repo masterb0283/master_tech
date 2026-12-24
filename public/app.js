@@ -2267,11 +2267,12 @@ async function pageDashboard(_params, isStale) {
   const max = Math.max(...d.chart.map(c => c.total), 1);
   const weekTotal = d.chart.reduce((s, c) => s + c.total, 0);
   const tileOf = k => `<button class="q-tile ${serviceOff(k) ? 'off' : ''}" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><i class="fa-solid ${SVC[k].icon}"></i>${esc(SVC[k].label)}${serviceOff(k) ? '<small class="off-tag">Paused</small>' : ''}</button>`;
-  const quick = shownServices().flatMap(k => k === 'airtime' ? [k, 'bulk'] : [k]).map(k => k === 'bulk' ? `<button class="q-tile" data-go="app/bulk" style="--c:#7C3AED"><i class="fa-solid fa-layer-group"></i>Bulk buy</button>` : tileOf(k)).join('')
+  const quick = shownServices().flatMap(k => k === 'airtime' ? [k, 'bulk', 'gift'] : [k]).map(k => k === 'bulk' ? `<button class="q-tile" data-go="app/bulk" style="--c:#7C3AED"><i class="fa-solid fa-layer-group"></i>Bulk buy</button>` : k === 'gift' ? `<button class="q-tile" data-go="app/gift" style="--c:#E11D48"><i class="fa-solid fa-gift"></i>Gift by link</button>` : tileOf(k)).join('')
     + (CFG.sellAirtime?.enabled ? `<button class="q-tile" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><i class="fa-solid fa-money-bill-transfer"></i>Sell airtime</button>` : '')
     + (CFG.savings?.enabled ? `<button class="q-tile" data-go="app/savings" style="--c:${SVC.savings.color}"><i class="fa-solid fa-chart-line"></i>Invest</button>` : '')
     + '<button class="q-tile" data-go="app/business" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i>My Business</button>'
-    + '<button class="q-tile" data-go="app/referrals" style="--c:#FF6A3D"><i class="fa-solid fa-gift"></i>Refer</button>'
+    + '<button class="q-tile" data-go="app/paylinks" style="--c:#4F2BD9"><i class="fa-solid fa-link"></i>Pay links</button>'
+    + '<button class="q-tile" data-go="app/referrals" style="--c:#FF6A3D"><i class="fa-solid fa-user-group"></i>Refer</button>'
     + '';
   const again = [], seenAgain = new Set();
   for (const t of d.recent) {
@@ -2377,6 +2378,8 @@ async function loanModal() {
 function pageServices() {
   $('#appMain').innerHTML = `<div class="page-head"><div><h1>Pay bills</h1><p>Choose a service to get started.</p></div></div>
     <div class="svc-grid">${shownServices().map(k => `<button class="svc-card" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><span class="s-ic"><i class="fa-solid ${SVC[k].icon}"></i></span><h3>${esc(SVC[k].label)}</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button>`).join('')}
+    <button class="svc-card" data-go="app/gift" style="--c:#E11D48"><span class="s-ic"><i class="fa-solid fa-gift"></i></span><h3>Gift by link</h3><span class="go">Send a gift <i class="fa-solid fa-arrow-right"></i></span></button>
+    <button class="svc-card" data-go="app/paylinks" style="--c:#4F2BD9"><span class="s-ic"><i class="fa-solid fa-link"></i></span><h3>Payment links</h3><span class="go">Get paid <i class="fa-solid fa-arrow-right"></i></span></button>
     ${CFG.sellAirtime?.enabled ? `<button class="svc-card" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><span class="s-ic"><i class="fa-solid fa-money-bill-transfer"></i></span><h3>Sell airtime</h3><span class="go">Get cash <i class="fa-solid fa-arrow-right"></i></span></button>` : ''}
     ${CFG.savings?.enabled ? `<button class="svc-card" data-go="app/savings" style="--c:${SVC.savings.color}"><span class="s-ic"><i class="fa-solid fa-piggy-bank"></i></span><h3>Invest & Earn</h3><span class="go">Grow your money <i class="fa-solid fa-arrow-right"></i></span></button>` : ''}
     <button class="svc-card" data-go="app/referrals" style="--c:#FF6A3D"><span class="s-ic"><i class="fa-solid fa-gift"></i></span><h3>Refer & earn</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button></div>`;
