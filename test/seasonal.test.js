@@ -31,3 +31,28 @@ test('wishes go to every active customer once, on Christmas Day from 8am', () =>
   assert.match(n[0].title, /Merry Christmas/);
   assert.equal(sendSeasonalWishes(at('2027-12-25T09:00:00Z')), 2, 'next year again');
 });
+
+test('New Year card on 1–3 Jan and Valentine card on 13–15 Feb', () => {
+  assert.equal(currentSeason(at('2026-12-31T12:00:00Z')), null, 'New Year’s Eve: nothing');
+  assert.deepEqual(currentSeason(at('2026-12-31T23:00:00Z')), { id: 'newyear', year: 2027 }, 'midnight 1 Jan in Lagos');
+  assert.deepEqual(currentSeason(at('2027-01-03T12:00:00Z')), { id: 'newyear', year: 2027 });
+  assert.equal(currentSeason(at('2027-01-04T12:00:00Z')), null);
+  assert.equal(currentSeason(at('2027-02-12T12:00:00Z')), null);
+  assert.deepEqual(currentSeason(at('2027-02-13T12:00:00Z')), { id: 'valentine', year: 2027 });
+  assert.deepEqual(currentSeason(at('2027-02-15T12:00:00Z')), { id: 'valentine', year: 2027 });
+  assert.equal(currentSeason(at('2027-02-16T12:00:00Z')), null);
+});
+
+test('New Year wishes on 1 Jan name the year; Valentine wishes on 14 Feb link to gifts', () => {
+  run('DELETE FROM notifications');
+  assert.equal(sendSeasonalWishes(at('2027-01-01T09:00:00Z')), 2);
+  assert.equal(sendSeasonalWishes(at('2027-01-02T09:00:00Z')), 0, 'only on the 1st');
+  assert.equal(sendSeasonalWishes(at('2027-02-13T09:00:00Z')), 0, 'not the 13th');
+  assert.equal(sendSeasonalWishes(at('2027-02-14T09:00:00Z')), 2);
+  assert.equal(sendSeasonalWishes(at('2027-02-14T15:00:00Z')), 0, 'never twice');
+  const n = all(`SELECT title, body, link FROM notifications WHERE user_id = 'u1' ORDER BY created_at, rowid`);
+  assert.match(n[0].title, /Happy New Year 2027/);
+  assert.match(n[0].body, /prosperous 2027/);
+  assert.match(n[1].title, /Valentine/);
+  assert.equal(n[1].link, 'app/gift');
+});

@@ -1900,19 +1900,30 @@ async function checkout(order) {
   });
 }
 
-/* Seasonal greeting: on 24–26 Dec (server says so in CFG.season) customers see a Christmas card once a year,
-   with a short snowfall (skipped when the phone asks for reduced motion). */
+/* Seasonal greeting: when the server says so in CFG.season (Christmas 24–26 Dec, New Year 1–3 Jan,
+   Valentine 13–15 Feb) customers see a card once a year, with a short shower of snow, confetti or hearts
+   (skipped when the phone asks for reduced motion). */
 const SEASON_CARDS = {
   christmas: {
-    art: '🎄', title: n => `Merry Christmas${n ? ', ' + n : ''}!`,
-    text: 'Thank you for topping up with Master VTU this year. From all of us, we wish you and your family a joyful Christmas full of love, light and good network! ❤️',
+    art: '🎄', fall: ['❄'], title: n => `Merry Christmas${n ? ', ' + n : ''}!`,
+    text: () => 'Thank you for topping up with Master VTU this year. From all of us, we wish you and your family a joyful Christmas full of love, light and good network! ❤️',
     cta: 'Send a Christmas gift', go: 'app/gift', ok: 'Merry Christmas! 🎁',
   },
+  newyear: {
+    art: '🎉', fall: ['🎊', '✨', '🎉', '⭐'], title: (n, y) => `Happy New Year${n ? ', ' + n : ''}!`,
+    text: y => `Welcome to ${y}! Thank you for growing with Master VTU. We wish you a prosperous year full of joy, good health, open doors and strong network all year long. 🥂`,
+    cta: 'Gift someone a New Year treat', go: 'app/gift', ok: `Happy New Year! 🥳`,
+  },
+  valentine: {
+    art: '💝', fall: ['❤️', '💖', '💕', '🌹'], title: n => `Happy Valentine’s Day${n ? ', ' + n : ''}!`,
+    text: () => 'Love is in the air, and in your data bundle! 😄 Show that special someone you care: surprise them with airtime or data as a gift in seconds.',
+    cta: 'Send love with a gift 💌', go: 'app/gift', ok: 'Thank you! ❤️',
+  },
 };
-function letItSnow(ms = 7000) {
+function letItSnow(ms = 7000, fall = ['❄']) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches || document.getElementById('snow')) return;
   const box = document.createElement('div'); box.id = 'snow'; box.setAttribute('aria-hidden', 'true');
-  box.innerHTML = Array.from({ length: 36 }, () => `<i style="left:${Math.random() * 100}%;animation-delay:${(Math.random() * 3).toFixed(2)}s;animation-duration:${(4 + Math.random() * 4).toFixed(2)}s;font-size:${(10 + Math.random() * 14).toFixed(0)}px">❄</i>`).join('');
+  box.innerHTML = Array.from({ length: 36 }, (_, i) => `<i style="left:${Math.random() * 100}%;animation-delay:${(Math.random() * 3).toFixed(2)}s;animation-duration:${(4 + Math.random() * 4).toFixed(2)}s;font-size:${(10 + Math.random() * 14).toFixed(0)}px">${fall[i % fall.length]}</i>`).join('');
   document.body.appendChild(box);
   setTimeout(() => box.remove(), ms + 4000);
 }
@@ -1923,11 +1934,11 @@ function seasonGreeting() {
   if (pref.get(key, false)) return;
   pref.set(key, true);
   const first = String(me.name || '').trim().split(/\s+/)[0];
-  letItSnow();
+  letItSnow(7000, card.fall);
   const box = openModal(`<div class="season-card">
       <div class="season-art">${card.art}</div>
-      <h2>${esc(card.title(first))}</h2>
-      <p>${esc(card.text)}</p>
+      <h2>${esc(card.title(first, s.year))}</h2>
+      <p>${esc(card.text(s.year))}</p>
       <div class="season-actions"><button class="btn btn-primary btn-block" data-close>${esc(card.ok)}</button>
       <button class="btn btn-ghost btn-block" data-season-go>${esc(card.cta)}</button></div>
     </div>`);

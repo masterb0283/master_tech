@@ -1,5 +1,5 @@
 // Seasonal greetings (Nigeria time):
-//   - currentSeason(): which greeting the app shows customers when they open it (e.g. Christmas, 24–26 Dec).
+//   - currentSeason(): which greeting the app shows customers when they open it (Christmas 24–26 Dec, New Year 1–3 Jan, Valentine 13–15 Feb).
 //     The app shows it once per customer per year.
 //   - sendSeasonalWishes(): on the day itself (from 8am), every active customer gets the wishes in the bell,
 //     and as a push notification on devices where they turned notifications on. Once per customer per year.
@@ -21,7 +21,20 @@ const SEASONS = [
     body: 'Thank you for topping up with us this year. Wishing you and your family a joyful Christmas full of love, light and good network! ❤️',
     link: 'app',
   },
+  {
+    id: 'newyear', month: 1, show: [1, 2, 3], send: 1,
+    title: y => `🎉 Happy New Year ${y} from Master VTU!`,
+    body: y => `Thank you for growing with us. Wishing you a prosperous ${y} full of joy, good health, open doors and strong network all year! 🥂`,
+    link: 'app',
+  },
+  {
+    id: 'valentine', month: 2, show: [13, 14, 15], send: 14,
+    title: () => '💝 Happy Valentine’s Day from Master VTU!',
+    body: () => 'Love is in the air, and in your data bundle! 😄 Show someone special you care: send them airtime or data as a gift in seconds. Happy Valentine’s Day! ❤️',
+    link: 'app/gift',
+  },
 ];
+const text = (v, y) => typeof v === 'function' ? v(y) : v;
 
 /** The season to greet customers with right now, or null. */
 export function currentSeason(t = Date.now()) {
@@ -41,7 +54,7 @@ export function sendSeasonalWishes(t = Date.now()) {
   for (const u of all(`SELECT id FROM users WHERE status = 'active' AND id NOT IN (SELECT user_id FROM season_wishes WHERE key = ?)`, key)) {
     const ins = run('INSERT OR IGNORE INTO season_wishes (key, user_id, sent_at) VALUES (?,?,?)', key, u.id, stamp);
     if (!ins.changes) continue;
-    inbox(u.id, { title: s.title, body: s.body, link: s.link, kind: 'info' });
+    inbox(u.id, { title: text(s.title, L.y), body: text(s.body, L.y), link: s.link, kind: 'info' });
     sent++;
   }
   if (sent) console.log(`[season] ${key}: wishes sent to ${sent} customers`);
