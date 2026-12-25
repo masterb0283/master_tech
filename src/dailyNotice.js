@@ -84,7 +84,7 @@ function topics() {
     ['gift', () => (on('data') || on('airtime')) && { title: '🎁 Send data as a gift with a link', body: 'Pay now and share a link on WhatsApp. Your friend types their own number and it’s delivered. Not claimed? Your money comes back.', link: 'app/gift' }],
     ['alerts', () => on('data') && { title: '🔔 Wait for a cheaper price', body: 'Pick a data plan, tap “Tell me when it’s cheaper” and set your price. We’ll notify you the moment it drops.', link: 'app/data' }],
     ['sms-birthday', () => on('sms') && smsReady() && { title: '🎂 Birthday SMS that send themselves', body: 'Add your customers’ or members’ birthdays once, and each one gets a personal message at 8am on their day. You can also schedule any SMS for later.', link: 'app/sms' }],
-    ['paylinks', () => (on('data') || on('airtime')) && { title: '🔗 Sell with payment links', body: 'Reseller? Send your customer a link at your own price. They pay by card or transfer, it’s delivered at once, and the profit stays in your wallet.', link: 'app/paylinks' }],
+    ['paylinks', () => (on('data') || on('airtime')) && { title: '🔗 Sell data with payment links', body: 'Agents can send customers a payment link at their own price. The customer pays by card or transfer, it’s delivered at once, and the profit stays in your wallet. Not an agent yet? Upgrade on the Earn page.', link: 'app/paylinks' }],
     ['refer', () => config.fees.referralBonus > 0 && { title: `🎁 Invite friends, earn ${naira(config.fees.referralBonus * 100)}`, body: 'Share your link. When a friend you invited starts buying, the bonus lands in your wallet.', link: 'app/referrals' }],
   ];
 }

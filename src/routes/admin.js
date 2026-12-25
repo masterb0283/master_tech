@@ -79,11 +79,13 @@ adminWithdrawalRoutes(router, audit); // /admin/withdrawals
 router.get('/analytics', (req, res) => res.json(analyticsReport(req.query.days)));
 
 /* ---------------- Celebrations (greeting card + wishes) ---------------- */
-router.get('/seasons', (req, res) => { const y = Number(req.query.year) || new Date().getFullYear(); res.json({ year: y, list: seasonCalendar(y) }); });
+// Nigeria's year by default; from 26 Dec (after Christmas) the coming year.
+const seasonYear = v => { const y = Math.trunc(Number(v)); if (y >= 2000 && y <= 2100) return y; const d = new Date(Date.now() + 3600_000).toISOString(); return Number(d.slice(0, 4)) + (d.slice(5, 10) >= '12-26' ? 1 : 0); };
+router.get('/seasons', (req, res) => { const y = seasonYear(req.query.year); res.json({ year: y, list: seasonCalendar(y) }); });
 router.post('/seasons', (req, res) => {
   saveSeasonSettings(req.body || {}, req.user?.email || 'admin');
   audit(req, 'seasons.update', JSON.stringify(req.body || {}).slice(0, 200));
-  const y = Number(req.body?.year) || new Date().getFullYear();
+  const y = seasonYear(req.body?.year);
   res.json({ year: y, list: seasonCalendar(y) });
 });
 

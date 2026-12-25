@@ -72,7 +72,7 @@ export function publicConfig(user = null) {
     withdraw: { enabled: config.withdraw.enabled, fee: config.withdraw.fee, holdHours: config.withdraw.holdHours },
     announcement: config.announcement, requireEmailVerification: config.requireEmailVerification,
     assistant: assistantAvailable(),
-    season: currentSeason(), // e.g. { id: 'christmas', year } on 24–26 Dec: the app greets customers once
+    season: (() => { try { return currentSeason(); } catch { return null; } })(), // e.g. { id: 'christmas', year } on 24–26 Dec: the app greets customers once
     rewards: publicRewardsConfig(),
     stats: publicStats(),
     google: !!(config.google.clientId && config.google.clientSecret), // "Continue with Google" button

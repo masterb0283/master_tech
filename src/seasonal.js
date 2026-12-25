@@ -36,28 +36,30 @@ export function easter(y) {
 /** The nth Sunday of a month (Father's Day: 3rd Sunday of June). */
 const nthSunday = (y, m, n) => { const first = new Date(utc(y, m, 1)).getUTCDay(); return iso(utc(y, m, 1 + ((7 - first) % 7) + (n - 1) * 7)); };
 
-/** Islamic (Umm al-Qura) month/day → Gregorian dates in a Gregorian year. Cached per year. */
+/** Islamic (Umm al-Qura) month/day → its Gregorian dates in a Gregorian year (the Islamic year is 11 days shorter,
+ * so a date can come twice, e.g. Ramadan on 5 Jan and 26 Dec 2030). Cached per year; [] if the calendar is unavailable. */
 const hijriCache = new Map();
 function hijri(y, month, day) {
-  if (!hijriCache.has(y)) {
+  if (!hijriCache.has(y)) try {
     const f = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', { day: 'numeric', month: 'numeric', timeZone: 'UTC' });
     const map = new Map();
     for (let t = utc(y, 1, 1); t < utc(y + 1, 1, 1); t += DAY) {
       const p = Object.fromEntries(f.formatToParts(new Date(t)).map(x => [x.type, x.value]));
       const k = `${+p.month}-${+p.day}`;
-      if (!map.has(k)) map.set(k, iso(t));
+      const prev = map.get(k), d = iso(t);
+      if (!prev) map.set(k, [d]); else if (Date.parse(d) - Date.parse(prev[prev.length - 1]) > 300 * DAY) prev.push(d);
     }
     hijriCache.set(y, map);
-  }
-  return hijriCache.get(y).get(`${month}-${day}`) || null;
+  } catch (err) { console.error('[season] Islamic calendar unavailable:', err.message); hijriCache.set(y, new Map()); }
+  return hijriCache.get(y).get(`${month}-${day}`) || [];
 }
 const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 
 /* ---------------- the celebrations ----------------
- * when(y) → { send: 'YYYY-MM-DD', show: [days the app card shows] } or null (none that year).
+ * when(y) → { send: 'YYYY-MM-DD', show: [days the app card shows] }, or a list of them (moon dates), or null.
  * card: what the app shows; {name} becomes the customer's first name. */
 const fixed = (m, d, before = 0, after = 0) => y => { const s = iso(utc(y, m, d)); return { send: s, show: range(s, -before, after) }; };
-const moonDay = (hm, hd, after = 0) => y => { const s = hijri(y, hm, hd); return s ? { send: s, show: range(s, 0, after) } : null; };
+const moonDay = (hm, hd, after = 0) => y => hijri(y, hm, hd).map(s => ({ send: s, show: range(s, 0, after) }));
 const MOONS = ['🌙', '⭐', '✨'];
 
 export const SEASONS = [
@@ -132,13 +134,16 @@ export function seasonSettings() {
   }
   return settingsCache;
 }
-/** Saves { off: [ids], shift: { id: -2..2 } } (only moon-based celebrations can be moved). */
+/** Saves { off: [ids], year, shift: { id: -2..2 } }. A move applies to that year only (the moon is sighted each year),
+ * stored as shift['eidadha-2027']; only moon-based celebrations can be moved. */
 export function saveSeasonSettings(patch, by = 'admin') {
   const ids = new Set(SEASONS.map(s => s.id)), moon = new Set(SEASONS.filter(s => s.moon).map(s => s.id));
   const cur = seasonSettings();
   const off = Array.isArray(patch.off) ? [...new Set(patch.off.filter(id => ids.has(id)))] : cur.off;
   const shift = { ...cur.shift };
-  for (const [id, n] of Object.entries(patch.shift || {})) if (moon.has(id)) { const v = Math.max(-2, Math.min(2, Math.round(Number(n) || 0))); if (v) shift[id] = v; else delete shift[id]; }
+  const y = Math.trunc(Number(patch.year)), year = y >= 2000 && y <= 2100 ? y : lagos().y;
+  for (const [id, n] of Object.entries(patch.shift || {})) if (moon.has(id)) { const k = `${id}-${year}`, v = Math.max(-2, Math.min(2, Math.round(Number(n) || 0))); if (v) shift[k] = v; else delete shift[k]; }
+  for (const k of Object.keys(shift)) if (!/-\d{4}$/.test(k) || Number(k.slice(-4)) < lagos().y - 1) delete shift[k]; // tidy old years
   const value = { off, shift };
   run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('seasons', ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
     JSON.stringify(value), now(), by);
@@ -147,16 +152,16 @@ export function saveSeasonSettings(patch, by = 'admin') {
 }
 export const resetSeasonCache = () => { settingsCache = null; };
 
-/** One celebration in a year, with the owner's settings applied: { id, label, year, send, show, on, moon, shift } or null. */
-function occurrence(s, y) {
-  const w = s.when(y);
-  if (!w) return null;
-  const st = seasonSettings(), n = s.moon ? Number(st.shift[s.id]) || 0 : 0;
-  return { id: s.id, label: s.label, year: y, moon: !!s.moon, shift: n, on: !st.off.includes(s.id), send: addDays(w.send, n), show: w.show.map(d => addDays(d, n)) };
+/** A celebration's days in a year, with the owner's settings applied: [{ id, key, label, year, send, show, on, moon, shift }].
+ * key marks the wishes as sent: 'eidfitr-2027'; a second one in the same year (moon dates) gets its date: 'ramadan-2030-12-26'. */
+function occurrences(s, y) {
+  const st = seasonSettings(), n = s.moon ? Number(st.shift[`${s.id}-${y}`]) || 0 : 0;
+  return [].concat(s.when(y) || []).map((w, i) => { const send = addDays(w.send, n);
+    return { id: s.id, key: i ? `${s.id}-${send}` : `${s.id}-${y}`, label: s.label, year: y, moon: !!s.moon, shift: n, on: !st.off.includes(s.id), send, show: w.show.map(d => addDays(d, n)) }; });
 }
 /** Every celebration of the year (for Admin), in date order. */
 export function seasonCalendar(y = lagos().y) {
-  return SEASONS.map(s => occurrence(s, y)).filter(Boolean).sort((a, b) => a.send.localeCompare(b.send));
+  return SEASONS.flatMap(s => occurrences(s, y)).sort((a, b) => a.send.localeCompare(b.send));
 }
 const cardFor = (s, y) => ({ art: s.card.art, fall: s.card.fall, title: s.card.title, text: s.card.text(y), cta: s.card.cta, go: s.card.go, ok: s.card.ok });
 
@@ -164,9 +169,8 @@ const cardFor = (s, y) => ({ art: s.card.art, fall: s.card.fall, title: s.card.t
 export function currentSeason(t = Date.now()) {
   const L = lagos(t);
   for (const y of [L.y, L.y - 1]) { // a celebration that started late last year can run into January
-    for (const s of SEASONS) {
-      const o = occurrence(s, y);
-      if (o?.on && o.show.includes(L.day)) return { id: s.id, year: y, card: cardFor(s, y) };
+    for (const s of SEASONS) for (const o of occurrences(s, y)) {
+      if (o.on && o.show.includes(L.day)) return { id: s.id, year: y, key: o.key, card: cardFor(s, y) };
     }
   }
   return null;
@@ -174,7 +178,7 @@ export function currentSeason(t = Date.now()) {
 /** Celebrations whose wishes go out today (usually none or one). */
 export function wishesToday(t = Date.now()) {
   const L = lagos(t);
-  return SEASONS.map(s => [s, occurrence(s, L.y)]).filter(([, o]) => o?.on && o.send === L.day);
+  return SEASONS.flatMap(s => occurrences(s, L.y).map(o => [s, o])).filter(([, o]) => o.on && o.send === L.day);
 }
 
 /** Sends today's wishes to every active customer who hasn't had them. Returns how many were sent. */
@@ -183,7 +187,7 @@ export function sendSeasonalWishes(t = Date.now()) {
   if (L.h < 8) return 0;
   let sent = 0;
   for (const [s, o] of wishesToday(t)) {
-    const key = `${s.id}-${o.year}`;
+    const key = o.key;
     const stamp = new Date(t).toISOString();
     let n = 0;
     for (const u of all(`SELECT id FROM users WHERE status = 'active' AND id NOT IN (SELECT user_id FROM season_wishes WHERE key = ?)`, key)) {

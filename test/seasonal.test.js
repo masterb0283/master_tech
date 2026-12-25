@@ -89,16 +89,17 @@ test('Independence Day counts the years; Sallah has its own words', () => {
 });
 
 test('the owner can move a moon date and switch a celebration off', () => {
-  S.saveSeasonSettings({ shift: { eidadha: 1, newyear: 2 } });
+  S.saveSeasonSettings({ year: 2027, shift: { eidadha: 1, newyear: 2 } });
   const cal = Object.fromEntries(S.seasonCalendar(2027).map(o => [o.id, o]));
   assert.equal(cal.eidadha.send, '2027-05-17', 'Sallah moved a day');
   assert.equal(cal.newyear.send, '2027-01-01', 'fixed days can’t be moved');
+  assert.equal(S.seasonCalendar(2028).find(o => o.id === 'eidadha').shift, 0, 'a move is for that year only');
   assert.equal(currentSeason(at('2027-05-16T09:00:00Z')), null, 'not on the old day');
   assert.equal(currentSeason(at('2027-05-17T09:00:00Z'))?.id, 'eidadha');
   S.saveSeasonSettings({ off: ['children'] });
   assert.equal(currentSeason(at('2027-05-27T09:00:00Z')), null, 'switched off: no card');
   assert.equal(sendSeasonalWishes(at('2027-05-27T09:00:00Z')), 0, 'and no wishes');
-  S.saveSeasonSettings({ off: [], shift: { eidadha: 0 } });
+  S.saveSeasonSettings({ off: [], year: 2027, shift: { eidadha: 0 } });
   assert.equal(Object.fromEntries(S.seasonCalendar(2027).map(o => [o.id, o.send])).eidadha, '2027-05-16', 'moved back');
 });
 
@@ -110,4 +111,13 @@ test('on a celebration day the daily update steps aside', async () => {
     assert.equal(sendDailyNotice({ at: new Date('2027-06-12T10:00:00Z') }).skipped, 'celebration', 'Democracy Day');
     assert.notEqual(sendDailyNotice({ at: new Date('2027-06-15T10:00:00Z') }).skipped, 'celebration', 'an ordinary day');
   } finally { config.alerts.dailyNotice = was; }
+});
+
+test('a moon date that comes twice in one year is celebrated both times (Ramadan 2030)', () => {
+  const r = S.seasonCalendar(2030).filter(o => o.id === 'ramadan');
+  assert.deepEqual(r.map(o => [o.send, o.key]), [['2030-01-05', 'ramadan-2030'], ['2030-12-26', 'ramadan-2030-12-26']]);
+  run('DELETE FROM season_wishes'); run('DELETE FROM notifications');
+  assert.equal(sendSeasonalWishes(at('2030-01-05T09:00:00Z')), 2);
+  assert.equal(sendSeasonalWishes(at('2030-12-26T09:00:00Z')), 2, 'the December one too');
+  assert.equal(S.currentSeason(at('2030-12-27T09:00:00Z')).key, 'ramadan-2030-12-26', 'card key differs, so the app shows it again');
 });

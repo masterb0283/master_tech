@@ -1936,7 +1936,7 @@ function letItSnow(ms = 7000, fall = ['❄']) {
 function seasonGreeting() {
   const s = CFG.season, card = s && (s.card ? { ...s.card, title: (n => String(s.card.title).replace(/,?\s*\{name\}/, n ? `, ${n}` : '')), text: () => s.card.text } : SEASON_CARDS[s.id]);
   if (!card || !me || !$('#modalRoot').hidden) return;
-  const key = `season-${s.id}-${s.year}-${me.id}`;
+  const key = `season-${s.key || `${s.id}-${s.year}`}-${me.id}`;
   if (pref.get(key, false)) return;
   pref.set(key, true);
   const first = String(me.name || '').trim().split(/\s+/)[0];
@@ -7034,18 +7034,22 @@ async function userDetail(id, onChange) {
  *  (8am). Switch any off; Islamic dates follow the moon, so they can be moved a day or two after the announcement. */
 async function seasonsCard() {
   const box = $('#seasonsCard'); if (!box) return;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date(Date.now() + 3600_000).toISOString().slice(0, 10); // Nigeria's date
   const day = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-NG', { weekday: 'short', day: 'numeric', month: 'short' });
   const draw = r => {
-    box.innerHTML = `<div class="card-head"><h3>🎉 Celebrations ${r.year}</h3></div>
-      <p class="muted" style="font-size:.84rem;margin-bottom:.7rem">On each day, customers see a greeting card when they open the app, and get the wishes in their notifications at 8am (that day’s daily update is skipped). Islamic dates follow the moon: after the official announcement, move them a day if needed.</p>
+    box.innerHTML = `<div class="card-head"><h3>🎉 Celebrations ${r.year}</h3><span style="display:flex;gap:.3rem"><button class="btn btn-ghost btn-sm" data-yr="${r.year - 1}" aria-label="Previous year">‹ ${r.year - 1}</button><button class="btn btn-ghost btn-sm" data-yr="${r.year + 1}" aria-label="Next year">${r.year + 1} ›</button></span></div>
+      <p class="muted" style="font-size:.84rem;margin-bottom:.7rem">On each day, customers see a greeting card when they open the app, and get the wishes in their notifications at 8am (that day’s daily update is skipped). Islamic dates follow the moon: after the official announcement, move them a day if needed (for that year only).</p>
       ${r.list.map(o => `<div class="settings-row" style="${o.send < today ? 'opacity:.55' : ''}"><div class="sr-txt"><strong>${esc(o.label)}</strong><small>${day(o.send)}${o.show.length > 1 ? ` · card ${day(o.show[0])} – ${day(o.show[o.show.length - 1])}` : ''}${o.moon ? ` · 🌙 moon date${o.shift ? ` (moved ${o.shift > 0 ? '+' : ''}${o.shift} day${Math.abs(o.shift) > 1 ? 's' : ''})` : ''}` : ''}</small></div>
         <span style="display:flex;gap:.3rem;align-items:center">${o.moon ? `<button class="btn btn-ghost btn-sm" data-sh="${o.id}" data-n="${o.shift - 1}" aria-label="One day earlier">−1</button><button class="btn btn-ghost btn-sm" data-sh="${o.id}" data-n="${o.shift + 1}" aria-label="One day later">+1</button>` : ''}
         <label class="switch"><input type="checkbox" data-on="${o.id}" ${o.on ? 'checked' : ''}><span></span></label></span></div>`).join('')}`;
   };
   let cur;
   const save = async body => { try { cur = await api('/admin/seasons', { method: 'POST', body: { ...body, year: cur.year } }); draw(cur); toast('Saved.'); } catch (err) { toast(err.message, 'error'); } };
-  box.addEventListener('click', e => { const b = e.target.closest('[data-sh]'); if (b) save({ shift: { [b.dataset.sh]: +b.dataset.n } }); });
+  box.addEventListener('click', async e => {
+    const yb = e.target.closest('[data-yr]');
+    if (yb) { try { cur = await api('/admin/seasons?year=' + yb.dataset.yr); draw(cur); } catch (err) { toast(err.message, 'error'); } return; }
+    const b = e.target.closest('[data-sh]'); if (b) save({ shift: { [b.dataset.sh]: +b.dataset.n } });
+  });
   box.addEventListener('change', e => { const c = e.target.closest('[data-on]'); if (!c) return; const off = cur.list.filter(o => !o.on).map(o => o.id).filter(id => id !== c.dataset.on); if (!c.checked) off.push(c.dataset.on); save({ off }); });
   try { cur = await api('/admin/seasons'); draw(cur); } catch (err) { box.querySelector('p').textContent = err.message; }
 }
