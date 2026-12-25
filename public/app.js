@@ -937,11 +937,12 @@ function pageHome() {
     <div class="hero2-copy fade-in">
       <div class="eyebrow-glass"><span>ACTIVE</span> Data, airtime, bills, bulk SMS & more</div>
       <h1>Cheap data. Instant bills. <span class="grad-text">Zero stress.</span></h1>
-      <p class="lead">${lowestGB ? `Data from <strong>${fmt(lowestGB)}/GB</strong>, ` : ''}${disc ? `${disc}% off every airtime top-up, ` : ''}electricity, cable TV and exam PINs${more.length ? ', plus ' + listAnd(more.slice(0, 3).map(m => m[2].replace(/ with your own name$/, '').toLowerCase().replace('sms', 'SMS'))) : ''}, all from one PIN-protected wallet. Try it right here. Nothing to download.</p>
+      <p class="lead">${lowestGB ? `Data from <strong>${fmt(lowestGB)}/GB</strong>, ` : ''}${disc ? `${disc}% off every airtime top-up, ` : ''}electricity, cable TV and exam PINs${more.length ? ', plus ' + listAnd(more.slice(0, 3).map(m => m[2].replace(/ with your own name$/, '').toLowerCase().replace('sms', 'SMS'))) : ''}, all from one PIN-protected wallet. Use it right here in your browser, or install the app in one tap.</p>
       <div class="hero-ctas">
         <button class="btn btn-accent btn-lg" data-go="${me ? 'app' : 'signup'}">${me ? 'Open dashboard' : 'Create free account'} <i class="fa-solid fa-arrow-right"></i></button>
         <button class="btn btn-glass btn-lg" data-scroll="pricing"><i class="fa-solid fa-tags"></i> See all prices</button>
       </div>
+      ${isInstalled() ? '' : `<button type="button" class="hero-install" data-install><img src="/icons/icon-192.png" alt="" width="28" height="28"><span><strong>${/iphone|ipad|ipod/i.test(navigator.userAgent) ? 'Add the app to your home screen' : 'Install the app'}</strong><small>Free · one tap from your home screen</small></span><i class="fa-solid fa-download"></i></button>`}
       <div class="hero-checks"><span><i class="fa-solid fa-circle-check"></i>Delivered in seconds</span><span><i class="fa-solid fa-circle-check"></i>Auto-refund on failure</span><span><i class="fa-solid fa-circle-check"></i>${firstBuyLine() ? esc(firstBuyLine()) : CFG.fees.welcomeBonus > 0 ? (CFG.fees.welcomeReferrals > 0 ? 'Welcome gift for inviting friends' : 'Welcome gift on sign-up') : 'Free to join'}</span></div>
     </div>
     <div class="qb-wrap">

@@ -1799,3 +1799,9 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 /* First purchase bonus pill on the sign-up screen */
 .first-buy-pill{display:inline-flex;align-items:center;gap:.45rem;margin:.1rem 0 .5rem;padding:.35rem .8rem;border-radius:999px;background:linear-gradient(90deg,#FFF4E5,#FDE7F3);color:#B4231F;font-weight:700;font-size:.88rem}
 [data-theme="dark"] .first-buy-pill{background:#2A1F14;color:#FFB86B}
+/* Visitor home page: install the app, right under the main buttons */
+.hero-install{display:inline-flex;align-items:center;gap:.7rem;margin:1rem 0 .2rem;padding:.55rem .9rem .55rem .55rem;border-radius:16px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);color:#fff;font:inherit;cursor:pointer;text-align:left;backdrop-filter:blur(6px)}
+.hero-install:hover{background:rgba(255,255,255,.16)}
+.hero-install img{border-radius:8px;flex:none}
+.hero-install span{display:flex;flex-direction:column;line-height:1.25}.hero-install strong{font-size:.95rem}.hero-install small{font-size:.78rem;opacity:.75}
+.hero-install i{margin-left:.4rem;opacity:.85}
