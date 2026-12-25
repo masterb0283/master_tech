@@ -22,6 +22,7 @@ import { publicInternet, internetReady } from '../internet.js';
 import { paystackEnabled } from '../paystack.js';
 import { assistantAvailable } from '../assistant.js';
 import { publicRewardsConfig, isAgent, agentPrice, airtimeDiscount, electricityFeeKobo } from '../rewards.js';
+import { currentSeason } from '../seasonal.js';
 
 const router = Router();
 
@@ -70,6 +71,7 @@ export function publicConfig(user = null) {
     withdraw: { enabled: config.withdraw.enabled, fee: config.withdraw.fee, holdHours: config.withdraw.holdHours },
     announcement: config.announcement, requireEmailVerification: config.requireEmailVerification,
     assistant: assistantAvailable(),
+    season: currentSeason(), // e.g. { id: 'christmas', year } on 24–26 Dec: the app greets customers once
     rewards: publicRewardsConfig(),
     stats: publicStats(),
     google: !!(config.google.clientId && config.google.clientSecret), // "Continue with Google" button

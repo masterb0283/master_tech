@@ -181,7 +181,7 @@ export function mailDailyReport(to, r, x) {
 /* ---------------- Customer receipts ---------------- */
 export function mailReceipt(to, name, t) {
   const credit = t.direction === 'credit';
-  const details = [...(t.fields || []).filter(([k]) => k !== 'Note'), ...(t.fee ? [['Service fee', fmtN(t.fee)]] : []), ['Date & time', new Date(t.createdAt).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })], ['Wallet balance after', fmtN(t.balanceAfter)], ['Reference', t.ref, true]];
+  const details = [...(t.fields || []).filter(([k]) => k !== 'Note'), ...(t.fee ? [['Service fee', fmtN(t.fee)]] : []), ['Date & time', new Date(t.createdAt).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })], ['Reference', t.ref, true]];
   const secretVals = t.secret?.values || [];
   const shown = secretVals.slice(0, 20);
   const secretText = secretVals.length ? `\n${t.secret.label}:\n${shown.join('\n')}${secretVals.length > 20 ? `\n…and ${secretVals.length - 20} more in the app` : ''}` : '';

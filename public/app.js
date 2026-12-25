@@ -1900,6 +1900,40 @@ async function checkout(order) {
   });
 }
 
+/* Seasonal greeting: on 24–26 Dec (server says so in CFG.season) customers see a Christmas card once a year,
+   with a short snowfall (skipped when the phone asks for reduced motion). */
+const SEASON_CARDS = {
+  christmas: {
+    art: '🎄', title: n => `Merry Christmas${n ? ', ' + n : ''}!`,
+    text: 'Thank you for topping up with Master VTU this year. From all of us, we wish you and your family a joyful Christmas full of love, light and good network! ❤️',
+    cta: 'Send a Christmas gift', go: 'app/gift', ok: 'Merry Christmas! 🎁',
+  },
+};
+function letItSnow(ms = 7000) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || document.getElementById('snow')) return;
+  const box = document.createElement('div'); box.id = 'snow'; box.setAttribute('aria-hidden', 'true');
+  box.innerHTML = Array.from({ length: 36 }, () => `<i style="left:${Math.random() * 100}%;animation-delay:${(Math.random() * 3).toFixed(2)}s;animation-duration:${(4 + Math.random() * 4).toFixed(2)}s;font-size:${(10 + Math.random() * 14).toFixed(0)}px">❄</i>`).join('');
+  document.body.appendChild(box);
+  setTimeout(() => box.remove(), ms + 4000);
+}
+function seasonGreeting() {
+  const s = CFG.season, card = s && SEASON_CARDS[s.id];
+  if (!card || !me || !$('#modalRoot').hidden) return;
+  const key = `season-${s.id}-${s.year}-${me.id}`;
+  if (pref.get(key, false)) return;
+  pref.set(key, true);
+  const first = String(me.name || '').trim().split(/\s+/)[0];
+  letItSnow();
+  const box = openModal(`<div class="season-card">
+      <div class="season-art">${card.art}</div>
+      <h2>${esc(card.title(first))}</h2>
+      <p>${esc(card.text)}</p>
+      <div class="season-actions"><button class="btn btn-primary btn-block" data-close>${esc(card.ok)}</button>
+      <button class="btn btn-ghost btn-block" data-season-go>${esc(card.cta)}</button></div>
+    </div>`);
+  box.querySelector('[data-season-go]')?.addEventListener('click', () => { closeModal(); location.hash = card.go; });
+}
+
 function showReceipt(t, fresh = false) {
   const credit = t.direction === 'credit';
   const owner = !t.userId || t.userId === me?.id;
@@ -1911,7 +1945,6 @@ function showReceipt(t, fresh = false) {
     ...(!owner ? [['Customer', t.userName || '']] : []),
     ...(!owner && t.supplier ? [['Supplier', t.supplier], ['Cost to you', fmt2(t.cost)], ['Your profit', fmt2(t.profit)]] : []),
     ['Date & time', fmtDate(t.createdAt)],
-    ['Balance after', fmt2(t.balanceAfter)],
   ];
   const note = (t.fields || []).find(([k]) => k === 'Note')?.[1];
   const head = {
@@ -2266,6 +2299,7 @@ async function pageDashboard(_params, isStale) {
   try { d = await api('/dashboard'); } catch (err) { if (quiet) { $('#dashRefresh')?.classList.remove('spinning'); toast(err.message || 'Could not refresh. Check your connection.', 'error'); return; } throw err; }
   if (isStale()) return;
   me = d.user; refreshChrome();
+  setTimeout(seasonGreeting, 700);
   const hidden = pref.get('hideBal', false);
   const max = Math.max(...d.chart.map(c => c.total), 1);
   const weekTotal = d.chart.reduce((s, c) => s + c.total, 0);

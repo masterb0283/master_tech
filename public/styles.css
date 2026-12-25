@@ -1784,3 +1784,15 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .gift-row .pill{ white-space:nowrap; font-size:.72rem; }
 .gift-msg{ font-style:italic; margin:.4rem auto 0; max-width:34ch; color:var(--text-2); }
 @media (max-width:420px){ .gift-row{ flex-wrap:wrap; } .gift-row .pill{ order:3; margin-left:calc(40px + .7rem); } }
+
+/* Seasonal greeting card (e.g. Christmas) and snowfall */
+.season-card{text-align:center;padding:.6rem .4rem .2rem}
+.season-art{font-size:4.2rem;line-height:1;margin:.2rem 0 .6rem;animation:season-pop .7s cubic-bezier(.2,1.4,.4,1) both}
+.season-card h2{margin:0 0 .5rem;font-size:1.5rem;background:linear-gradient(90deg,#E11D48,#4F2BD9);-webkit-background-clip:text;background-clip:text;color:transparent}
+.season-card p{margin:0 auto 1.1rem;max-width:30rem;color:var(--muted,#5B6372);line-height:1.6}
+.season-actions{display:grid;gap:.5rem}
+@keyframes season-pop{from{transform:scale(.3) rotate(-12deg);opacity:0}to{transform:none;opacity:1}}
+#snow{position:fixed;inset:0;pointer-events:none;z-index:2000;overflow:hidden}
+#snow i{position:absolute;top:-30px;color:#fff;font-style:normal;text-shadow:0 0 6px rgba(79,43,217,.55);animation-name:snowfall;animation-timing-function:linear;animation-iteration-count:2}
+@keyframes snowfall{to{transform:translate3d(40px,110vh,0) rotate(240deg)}}
+@media (prefers-reduced-motion:reduce){.season-art{animation:none}}
