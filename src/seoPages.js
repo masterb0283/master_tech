@@ -82,7 +82,7 @@ function trustChips() {
   const stats = safe(publicStats) || {};
   const fb = Number(config.fees?.firstBuyBonus) || 0;
   return [
-    ...(fb > 0 ? [['🎁', `${naira(fb)} bonus on your first purchase`]] : []),
+    ...(fb > 0 ? [['🎁', `${naira(fb)} bonus on your first purchase${Number(config.fees.firstBuyMinSpend) > 0 ? ` of ${naira(config.fees.firstBuyMinSpend)}+` : ''}`]] : []),
     ['⚡', 'Delivered in seconds'],
     ['↩️', 'Automatic refund if it fails'],
     ['🔒', 'Every order approved with your PIN'],

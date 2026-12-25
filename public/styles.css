@@ -1808,3 +1808,18 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 /* Install icon in the visitor header */
 .site-install{color:var(--brand);background:color-mix(in srgb,var(--brand) 10%,var(--surface-2));border-color:color-mix(in srgb,var(--brand) 30%,var(--border))}
 @media(max-width:480px){.site-actions .site-install{width:38px;height:38px}}
+/* Install the app: first item in the dashboard sidebar and the visitor menu */
+.side-install{color:var(--brand);background:var(--brand-50);margin-bottom:.35rem}
+.side-install small{margin-left:auto;font-size:.7rem;font-weight:700;padding:.1rem .45rem;border-radius:999px;background:var(--brand);color:#fff}
+.ml-install{color:var(--brand)!important;font-weight:700}
+@media (display-mode: standalone){ [data-install]{ display:none !important; } }
+/* Very small phones (≤360px): keep the visitor header on one line */
+.site-nav .brand-name{white-space:nowrap}
+@media(max-width:360px){
+  .site-nav .container{gap:.4rem}
+  .site-nav .brand{font-size:.95rem;gap:.4rem}
+  .site-nav .brand-mark{width:30px;height:30px}
+  .site-actions{gap:.35rem}
+  .site-actions .btn{padding:0 .65rem;font-size:.8rem}
+  .site-actions .site-install,#siteMenuBtn{width:36px;height:36px}
+}

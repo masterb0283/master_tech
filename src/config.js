@@ -73,7 +73,7 @@ const config = {
     // First purchase bonus: ₦ put in a customer's wallet after their first successful purchase of at least
     // firstBuyMinSpend (₦), once. Spendable, not withdrawable. 0 = off.
     firstBuyBonus: num(env.FIRST_BUY_BONUS, env.NODE_TEST_CONTEXT ? 0 : 100), // off in other tests (their balances are exact); test/firstbuy.test.js turns it on
-    firstBuyMinSpend: num(env.FIRST_BUY_MIN_SPEND, 500),
+    firstBuyMinSpend: num(env.FIRST_BUY_MIN_SPEND, 1000),
     // The welcome gift stays locked until the customer has referred this many friends who each bought at least
     // welcomeMinSpend (₦) on the app. 0 friends = paid straight into the wallet on email verification.
     welcomeReferrals: num(env.WELCOME_GIFT_REFERRALS, 3),

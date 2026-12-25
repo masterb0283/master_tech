@@ -254,7 +254,7 @@ table{width:100%;border-collapse:collapse;margin:1rem 0}th,td{text-align:left;pa
 .cat{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3);margin:1.4rem 0 .4rem}.cat:first-child{margin-top:0}
 .list a{display:block;padding:.65rem 0;border-bottom:1px solid var(--border);text-decoration:none;color:var(--text);font-weight:600}.list a small{display:block;color:var(--text-2);font-weight:400;font-size:.86rem}
 .more{margin-top:1.6rem}.more a{display:block;margin:.3rem 0}footer{color:var(--text-3);font-size:.85rem;text-align:center;padding:2rem 16px}
-header nav{display:flex;gap:.9rem;align-items:center;font-size:.92rem}header .btn{margin:0;padding:.5rem .85rem;font-size:.88rem}
+header nav{display:flex;gap:.9rem;align-items:center;font-size:.92rem}header .btn{margin:0;padding:.5rem .85rem;font-size:.88rem;white-space:nowrap}.logo{white-space:nowrap}@media (max-width:400px){header nav>a:not(.btn){display:none}}
 .btn-lg{padding:.9rem 1.4rem;font-size:1.02rem}.btn-ghost{background:transparent;color:var(--brand);border:1.5px solid var(--brand)}
 h3{font-size:1rem;margin:1.2rem 0 .2rem}
 .hero .lead{font-size:1.05rem;margin-bottom:.4rem}.cta-row{display:flex;flex-wrap:wrap;align-items:center}

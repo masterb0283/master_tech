@@ -1475,6 +1475,7 @@ function renderShell(parts) {
   document.title = `${title} · Master VTU`;
   const link = (r, icon, label) => `<button class="side-link ${route === r || (r === 'admin' && parts[0] === 'admin') ? 'active' : ''}" data-go="${r}"><i class="fa-solid ${icon}"></i>${label}</button>`;
   $('#sideNav').innerHTML = `
+    ${isInstalled() ? '' : '<button class="side-link side-install" data-install><i class="fa-solid fa-download"></i>Install the app<small>Free</small></button>'}
     ${link('app', 'fa-house', 'Dashboard')}
     ${link('app/fund', 'fa-wallet', 'Wallet')}
     ${link('app/history', 'fa-clock-rotate-left', 'Transactions')}
@@ -1508,7 +1509,6 @@ function renderShell(parts) {
     ${link('app/support', 'fa-headset', 'Help & support')}
     <a class="side-link" href="/help"><i class="fa-solid fa-book-open"></i>Help articles</a>
     ${link('app/about', 'fa-circle-info', 'About us')}
-    ${isInstalled() ? '' : '<button class="side-link" data-install><i class="fa-solid fa-mobile-screen-button"></i>Install the app</button>'}
     ${me.role === 'admin' ? link('admin', 'fa-shield-halved', 'Admin panel') : ''}
     <button class="side-link" data-theme-toggle><i class="fa-solid fa-moon"></i>Toggle theme</button>`;
   $$('#bottomNav button').forEach(b => b.classList.toggle('active', b.dataset.r === route || (b.dataset.r === 'app/services' && BUY_SERVICES.some(s => route === 'app/' + s))));
@@ -8169,7 +8169,7 @@ document.addEventListener('click', e => {
   if (t.closest('#siteMenu button')) closeSiteMenu();
   const buy = t.closest('[data-buy]');
   if (buy) { e.preventDefault(); startOrder(buy.dataset.buy); return; }
-  if (t.closest('[data-install]')) { installApp(); return; }
+  if (t.closest('[data-install]')) { closeDrawer(); installApp(); return; }
   const goEl = t.closest('[data-go]');
   if (goEl) { e.preventDefault(); const dest = goEl.dataset.go; if (!$('#modalRoot').hidden) { modalOnClose = null; closeModal(); } go(dest); return; }
   const cp = t.closest('[data-copy]'); if (cp) { e.preventDefault(); copyText(cp.dataset.copy); return; }
