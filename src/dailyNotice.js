@@ -13,6 +13,7 @@ import { smsReady } from './sms.js';
 import { accountsReady } from './accounts.js';
 import { internetReady } from './internet.js';
 import { getCheckinSettings } from './checkin.js';
+import { wishesToday } from './seasonal.js';
 
 const dvaReady = () => { try { return dvaOn(); } catch { return false; } };
 
@@ -80,6 +81,10 @@ function topics() {
     ['auto', () => (on('data') || on('airtime')) && { title: '🔁 Never run out of data again', body: 'Set an auto top-up once and we renew your data or airtime for you every day, week or month from your wallet.', link: 'app/auto' }],
     ['agent', () => agent && { title: '🏪 Resell and earn as an agent', body: `Upgrade to agent${agent.fee > 0 ? ` for ${naira(agent.fee * 100)}` : ' for free'} and buy cheaper${agentData ? ` (up to ${agentData}% off data)` : ''}, so you make profit on every sale.`, link: 'app/earn' }],
     ['send', () => config.transfer?.enabled && { title: '📤 Send money to friends for free', body: 'Move money from your wallet to any Master VTU user instantly, with no charge.', link: 'app/send' }],
+    ['gift', () => (on('data') || on('airtime')) && { title: '🎁 Send data as a gift with a link', body: 'Pay now and share a link on WhatsApp. Your friend types their own number and it’s delivered. Not claimed? Your money comes back.', link: 'app/gift' }],
+    ['alerts', () => on('data') && { title: '🔔 Wait for a cheaper price', body: 'Pick a data plan, tap “Tell me when it’s cheaper” and set your price. We’ll notify you the moment it drops.', link: 'app/data' }],
+    ['sms-birthday', () => on('sms') && smsReady() && { title: '🎂 Birthday SMS that send themselves', body: 'Add your customers’ or members’ birthdays once, and each one gets a personal message at 8am on their day. You can also schedule any SMS for later.', link: 'app/sms' }],
+    ['paylinks', () => (on('data') || on('airtime')) && { title: '🔗 Sell with payment links', body: 'Reseller? Send your customer a link at your own price. They pay by card or transfer, it’s delivered at once, and the profit stays in your wallet.', link: 'app/paylinks' }],
     ['refer', () => config.fees.referralBonus > 0 && { title: `🎁 Invite friends, earn ${naira(config.fees.referralBonus * 100)}`, body: 'Share your link. When a friend you invited starts buying, the bonus lands in your wallet.', link: 'app/referrals' }],
   ];
 }
@@ -110,6 +115,7 @@ export function sendDailyNotice({ force = false, at = new Date() } = {}) {
   const t = lagosNow(at);
   if (!force && (t.hour < 9 || t.hour >= 20)) return { skipped: 'time' };
   if (lastDailyNotice()?.day === t.day) return { skipped: 'sent' };
+  try { if (!force && wishesToday(at.getTime()).length) return { skipped: 'celebration' }; } catch { /* never block the notice */ }
   saveDay(t.day); // first, so a restart mid-way never sends twice
   const msg = dailyMessage(dayNumber(t.day));
   const users = all(`SELECT id FROM users WHERE status = 'active' AND email_verified_at IS NOT NULL AND daily_notice <> 0`);

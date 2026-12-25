@@ -38,6 +38,7 @@ import { listDeals, saveDeal, setDealActive, notifyDeal } from '../deals.js';
 import { getCheckinSettings, saveCheckinSettings, checkinStats, returnPointsForTxn } from '../checkin.js';
 import { adminWithdrawalRoutes } from './withdraw.js';
 import { analyticsReport } from '../analytics.js';
+import { seasonCalendar, saveSeasonSettings } from '../seasonal.js';
 
 const router = Router();
 const SVC_SQL = SERVICES.map(s => "'" + s + "'").join(','); // purchase services, for counting real orders
@@ -76,6 +77,15 @@ router.get('/overview', (_req, res) => {
 
 adminWithdrawalRoutes(router, audit); // /admin/withdrawals
 router.get('/analytics', (req, res) => res.json(analyticsReport(req.query.days)));
+
+/* ---------------- Celebrations (greeting card + wishes) ---------------- */
+router.get('/seasons', (req, res) => { const y = Number(req.query.year) || new Date().getFullYear(); res.json({ year: y, list: seasonCalendar(y) }); });
+router.post('/seasons', (req, res) => {
+  saveSeasonSettings(req.body || {}, req.user?.email || 'admin');
+  audit(req, 'seasons.update', JSON.stringify(req.body || {}).slice(0, 200));
+  const y = Number(req.body?.year) || new Date().getFullYear();
+  res.json({ year: y, list: seasonCalendar(y) });
+});
 
 /* ---------------- Customer reviews (shown on the home page) ---------------- */
 router.get('/reviews', (_req, res) => res.json({ reviews: all('SELECT * FROM reviews ORDER BY created_at DESC') }));

@@ -1906,8 +1906,8 @@ async function checkout(order) {
   });
 }
 
-/* Seasonal greeting: when the server says so in CFG.season (Christmas 24–26 Dec, New Year 1–3 Jan,
-   Valentine 13–15 Feb) customers see a card once a year, with a short shower of snow, confetti or hearts
+/* Seasonal greeting: when the server says so in CFG.season (every celebration of the year: see src/seasonal.js,
+   which also sends the card's words) customers see a card once per celebration, with a short shower of snow, confetti or hearts
    (skipped when the phone asks for reduced motion). */
 const SEASON_CARDS = {
   christmas: {
@@ -1934,7 +1934,7 @@ function letItSnow(ms = 7000, fall = ['❄']) {
   setTimeout(() => box.remove(), ms + 4000);
 }
 function seasonGreeting() {
-  const s = CFG.season, card = s && SEASON_CARDS[s.id];
+  const s = CFG.season, card = s && (s.card ? { ...s.card, title: (n => String(s.card.title).replace(/,?\s*\{name\}/, n ? `, ${n}` : '')), text: () => s.card.text } : SEASON_CARDS[s.id]);
   if (!card || !me || !$('#modalRoot').hidden) return;
   const key = `season-${s.id}-${s.year}-${me.id}`;
   if (pref.get(key, false)) return;
@@ -7030,6 +7030,25 @@ async function userDetail(id, onChange) {
     }
   });
 }
+/** Admin › Settings: celebrations of the year. Each one shows customers a greeting card and sends wishes on the day
+ *  (8am). Switch any off; Islamic dates follow the moon, so they can be moved a day or two after the announcement. */
+async function seasonsCard() {
+  const box = $('#seasonsCard'); if (!box) return;
+  const today = new Date().toISOString().slice(0, 10);
+  const day = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-NG', { weekday: 'short', day: 'numeric', month: 'short' });
+  const draw = r => {
+    box.innerHTML = `<div class="card-head"><h3>🎉 Celebrations ${r.year}</h3></div>
+      <p class="muted" style="font-size:.84rem;margin-bottom:.7rem">On each day, customers see a greeting card when they open the app, and get the wishes in their notifications at 8am (that day’s daily update is skipped). Islamic dates follow the moon: after the official announcement, move them a day if needed.</p>
+      ${r.list.map(o => `<div class="settings-row" style="${o.send < today ? 'opacity:.55' : ''}"><div class="sr-txt"><strong>${esc(o.label)}</strong><small>${day(o.send)}${o.show.length > 1 ? ` · card ${day(o.show[0])} – ${day(o.show[o.show.length - 1])}` : ''}${o.moon ? ` · 🌙 moon date${o.shift ? ` (moved ${o.shift > 0 ? '+' : ''}${o.shift} day${Math.abs(o.shift) > 1 ? 's' : ''})` : ''}` : ''}</small></div>
+        <span style="display:flex;gap:.3rem;align-items:center">${o.moon ? `<button class="btn btn-ghost btn-sm" data-sh="${o.id}" data-n="${o.shift - 1}" aria-label="One day earlier">−1</button><button class="btn btn-ghost btn-sm" data-sh="${o.id}" data-n="${o.shift + 1}" aria-label="One day later">+1</button>` : ''}
+        <label class="switch"><input type="checkbox" data-on="${o.id}" ${o.on ? 'checked' : ''}><span></span></label></span></div>`).join('')}`;
+  };
+  let cur;
+  const save = async body => { try { cur = await api('/admin/seasons', { method: 'POST', body: { ...body, year: cur.year } }); draw(cur); toast('Saved.'); } catch (err) { toast(err.message, 'error'); } };
+  box.addEventListener('click', e => { const b = e.target.closest('[data-sh]'); if (b) save({ shift: { [b.dataset.sh]: +b.dataset.n } }); });
+  box.addEventListener('change', e => { const c = e.target.closest('[data-on]'); if (!c) return; const off = cur.list.filter(o => !o.on).map(o => o.id).filter(id => id !== c.dataset.on); if (!c.checked) off.push(c.dataset.on); save({ off }); });
+  try { cur = await api('/admin/seasons'); draw(cur); } catch (err) { box.querySelector('p').textContent = err.message; }
+}
 /** Admin › Settings: real customer reviews shown on the home page (only real ones, with permission). */
 async function reviewsCard() {
   const box = $('#reviewsCard'); if (!box) return;
@@ -8032,6 +8051,7 @@ async function adminSettings(isStale) {
               <div style="display:flex;gap:.5rem;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" id="qrPoster"><i class="fa-solid fa-print"></i> Print poster</button><button type="button" class="btn btn-soft btn-sm" id="qrPosterEdit"><i class="fa-solid fa-pen"></i> Customise poster</button><a class="btn btn-ghost btn-sm" href="${qrSrc('/')}" download="mastervtu-qr.svg"><i class="fa-solid fa-download"></i> Download QR</a></div></div>
           </div>
         </div>
+        <div class="card pad" id="seasonsCard"><div class="card-head"><h3>🎉 Celebrations</h3></div><p class="faint" style="font-size:.85rem">Loading…</p></div>
         <div class="card pad" id="reviewsCard"><div class="card-head"><h3><i class="fa-solid fa-star" style="color:#F59E0B"></i> Customer reviews</h3></div><p class="faint" style="font-size:.85rem">Loading…</p></div>
         <div class="card pad" id="tgCard"><div class="card-head"><h3><i class="fa-brands fa-telegram" style="color:#229ED9"></i> Telegram alerts</h3></div><p class="faint" style="font-size:.85rem">Loading…</p></div>
         <form class="card pad" id="alForm" novalidate>
@@ -8078,6 +8098,7 @@ async function adminSettings(isStale) {
   $('#qrPosterEdit').addEventListener('click', posterEditor);
   telegramCard();
   reviewsCard();
+  seasonsCard();
   const al = $('#alForm');
   al.addEventListener('submit', async e => {
     e.preventDefault(); clearErrors(al);

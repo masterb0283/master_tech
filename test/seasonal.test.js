@@ -1,4 +1,5 @@
-// Seasonal greetings: Christmas card on 24–26 Dec (Nigeria time) and the wishes in the bell once per customer on 25 Dec.
+// Celebrations of the year: the greeting card shows on the right days (Nigeria time), the wishes go out once per
+// customer on the day from 8am, Islamic dates can be moved, any celebration can be switched off.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,7 +9,9 @@ import path from 'node:path';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-season-'));
 Object.assign(process.env, { DB_FILE: path.join(tmp, 's.db'), VTU_PROVIDER: 'mock', MAIL_PROVIDER: 'console', VAPID_PUBLIC_KEY: '', VAPID_PRIVATE_KEY: '' });
 const { run, all } = await import('../src/db.js');
-const { currentSeason, sendSeasonalWishes } = await import('../src/seasonal.js');
+const S = await import('../src/seasonal.js');
+const { sendSeasonalWishes } = S;
+const currentSeason = t => { const c = S.currentSeason(t); return c && { id: c.id, year: c.year }; }; // card checked separately
 const at = s => Date.parse(s); // UTC; Nigeria is UTC+1
 
 test('the Christmas card shows on 24–26 Dec in Nigeria, not before or after', () => {
@@ -55,4 +58,56 @@ test('New Year wishes on 1 Jan name the year; Valentine wishes on 14 Feb link to
   assert.match(n[0].body, /prosperous 2027/);
   assert.match(n[1].title, /Valentine/);
   assert.equal(n[1].link, 'app/gift');
+});
+
+test('the server sends the whole card', () => {
+  const c = S.currentSeason(at('2026-12-25T10:00:00Z'));
+  assert.match(c.card.title, /Merry Christmas, \{name\}!/);
+  assert.ok(c.card.text && c.card.cta && c.card.go && c.card.fall.length);
+});
+
+test('the 2027 calendar: fixed days, Easter-based days, Father’s Day and Islamic dates', () => {
+  const cal = Object.fromEntries(S.seasonCalendar(2027).map(o => [o.id, o.send]));
+  assert.deepEqual(cal, {
+    newyear: '2027-01-01', ramadan: '2027-02-08', valentine: '2027-02-14', mothers: '2027-03-07', womensday: '2027-03-08',
+    eidfitr: '2027-03-09', easter: '2027-03-28', workers: '2027-05-01', eidadha: '2027-05-16', children: '2027-05-27',
+    democracy: '2027-06-12', fathers: '2027-06-20', maulud: '2027-08-14', independence: '2027-10-01', christmas: '2027-12-25',
+  });
+  assert.equal(S.easter(2026), '2026-04-05');
+  assert.equal(currentSeason(at('2027-03-26T09:00:00Z'))?.id, 'easter', 'Good Friday shows the Easter card');
+  assert.equal(currentSeason(at('2027-03-29T09:00:00Z'))?.id, 'easter', 'and Easter Monday');
+  assert.equal(currentSeason(at('2027-10-01T09:00:00Z'))?.id, 'independence');
+});
+
+test('Independence Day counts the years; Sallah has its own words', () => {
+  run('DELETE FROM notifications');
+  assert.equal(sendSeasonalWishes(at('2027-10-01T09:00:00Z')), 2);
+  assert.match(all(`SELECT title FROM notifications WHERE user_id = 'u1'`)[0].title, /67th Independence Day/);
+  run('DELETE FROM notifications');
+  assert.equal(sendSeasonalWishes(at('2027-03-09T09:00:00Z')), 2, 'Eid al-Fitr');
+  assert.match(all(`SELECT body FROM notifications WHERE user_id = 'u1'`)[0].body, /Barka da Sallah/);
+});
+
+test('the owner can move a moon date and switch a celebration off', () => {
+  S.saveSeasonSettings({ shift: { eidadha: 1, newyear: 2 } });
+  const cal = Object.fromEntries(S.seasonCalendar(2027).map(o => [o.id, o]));
+  assert.equal(cal.eidadha.send, '2027-05-17', 'Sallah moved a day');
+  assert.equal(cal.newyear.send, '2027-01-01', 'fixed days can’t be moved');
+  assert.equal(currentSeason(at('2027-05-16T09:00:00Z')), null, 'not on the old day');
+  assert.equal(currentSeason(at('2027-05-17T09:00:00Z'))?.id, 'eidadha');
+  S.saveSeasonSettings({ off: ['children'] });
+  assert.equal(currentSeason(at('2027-05-27T09:00:00Z')), null, 'switched off: no card');
+  assert.equal(sendSeasonalWishes(at('2027-05-27T09:00:00Z')), 0, 'and no wishes');
+  S.saveSeasonSettings({ off: [], shift: { eidadha: 0 } });
+  assert.equal(Object.fromEntries(S.seasonCalendar(2027).map(o => [o.id, o.send])).eidadha, '2027-05-16', 'moved back');
+});
+
+test('on a celebration day the daily update steps aside', async () => {
+  const { sendDailyNotice } = await import('../src/dailyNotice.js');
+  const { default: config } = await import('../src/config.js');
+  const was = config.alerts.dailyNotice; config.alerts.dailyNotice = true;
+  try {
+    assert.equal(sendDailyNotice({ at: new Date('2027-06-12T10:00:00Z') }).skipped, 'celebration', 'Democracy Day');
+    assert.notEqual(sendDailyNotice({ at: new Date('2027-06-15T10:00:00Z') }).skipped, 'celebration', 'an ordinary day');
+  } finally { config.alerts.dailyNotice = was; }
 });
