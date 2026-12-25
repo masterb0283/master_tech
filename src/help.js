@@ -253,7 +253,29 @@ table{width:100%;border-collapse:collapse;margin:1rem 0}th,td{text-align:left;pa
 .btn{display:inline-block;margin:1rem .4rem 0 0;background:var(--brand);color:#fff;text-decoration:none;font-weight:700;padding:.7rem 1.1rem;border-radius:11px}
 .cat{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-3);margin:1.4rem 0 .4rem}.cat:first-child{margin-top:0}
 .list a{display:block;padding:.65rem 0;border-bottom:1px solid var(--border);text-decoration:none;color:var(--text);font-weight:600}.list a small{display:block;color:var(--text-2);font-weight:400;font-size:.86rem}
-.more{margin-top:1.6rem}.more a{display:block;margin:.3rem 0}footer{color:var(--text-3);font-size:.85rem;text-align:center;padding:2rem 16px}`;
+.more{margin-top:1.6rem}.more a{display:block;margin:.3rem 0}footer{color:var(--text-3);font-size:.85rem;text-align:center;padding:2rem 16px}
+header nav{display:flex;gap:.9rem;align-items:center;font-size:.92rem}header .btn{margin:0;padding:.5rem .85rem;font-size:.88rem}
+.btn-lg{padding:.9rem 1.4rem;font-size:1.02rem}.btn-ghost{background:transparent;color:var(--brand);border:1.5px solid var(--brand)}
+h3{font-size:1rem;margin:1.2rem 0 .2rem}
+.hero .lead{font-size:1.05rem;margin-bottom:.4rem}.cta-row{display:flex;flex-wrap:wrap;align-items:center}
+.chips{display:flex;flex-wrap:wrap;gap:.45rem;margin:1.1rem 0 .4rem}.chips span{display:inline-flex;gap:.35rem;align-items:center;background:var(--surface);border:1px solid var(--border);border-radius:999px;padding:.3rem .7rem;font-size:.84rem;font-weight:600}.chips i{font-style:normal}
+.hl,.why,.steps,.reviews{margin:1.8rem 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:.6rem}.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:.85rem;display:flex;flex-direction:column}
+.card b{font-size:1.15rem}.card small{color:var(--text-2);font-size:.8rem}.card strong{color:var(--brand);font-size:1.1rem;margin-top:.35rem}
+.why-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:.7rem}.why-grid>div{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1rem}
+.why-grid b{display:flex;gap:.45rem;align-items:center}.why-grid i{font-style:normal}.why-grid p{margin:.3rem 0 0;color:var(--text-2);font-size:.92rem;line-height:1.55}
+.steps ol{list-style:none;padding:0;margin:0;counter-reset:s;display:grid;gap:.6rem}.steps li{counter-increment:s;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:.85rem .9rem .85rem 3.3rem;position:relative;margin:0}
+.steps li::before{content:counter(s);position:absolute;left:.9rem;top:.85rem;width:1.7rem;height:1.7rem;border-radius:50%;background:var(--brand);color:#fff;display:grid;place-items:center;font-weight:800;font-size:.9rem}
+.steps li b,.steps li span{display:block}.steps li span{color:var(--text-2);font-size:.92rem}
+.reviews blockquote{margin:0 0 .6rem;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1rem}.reviews p{margin:.3rem 0}.stars{color:#F5A524;letter-spacing:.1em}.reviews cite{color:var(--text-3);font-size:.88rem;font-style:normal}
+.faq{border-bottom:1px solid var(--border);padding:.75rem 0}.faq summary{font-weight:700;cursor:pointer}.faq p{margin:.4rem 0 0;color:var(--text-2)}
+.band{margin:2rem 0;background:linear-gradient(135deg,#4F2BD9,#7C3AED);color:#fff;border-radius:18px;padding:1.5rem}.band h2{margin-top:0}.band p{opacity:.92}
+.band .btn{background:#fff;color:#4F2BD9}.band .btn-ghost{background:transparent;color:#fff;border-color:#fff}
+.more-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:.2rem .8rem}
+.sticky{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:.6rem;background:var(--surface);border-top:1px solid var(--border);padding:.6rem 16px calc(.6rem + env(safe-area-inset-bottom));box-shadow:0 -6px 20px rgba(0,0,0,.08)}
+.sticky span{font-size:.88rem;color:var(--text-2)}.sticky .btn{margin:0;white-space:nowrap}
+body:has(.sticky) footer{padding-bottom:6rem}@media (min-width:900px){.sticky{display:none}body:has(.sticky) footer{padding-bottom:2rem}}
+footer .trust{display:block;margin-bottom:.5rem}`;
 
 export function shell({ title, desc, path, body, ld }) {
   const url = config.publicUrl + path;
@@ -262,8 +284,23 @@ export function shell({ title, desc, path, body, ld }) {
 <meta property="og:type" content="article"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:url" content="${esc(url)}"><meta property="og:image" content="${esc(config.publicUrl)}/images/og-image.jpg">
 <link rel="stylesheet" href="/vendor/fonts/fonts.css">
 <style>${CSS}</style>${ld ? `<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>` : ''}</head>
-<body><header><div class="wrap"><a class="logo" href="/"><i>⚡</i>${esc(config.brand)}</a><a href="/#app">Open the app</a></div></header>
-<main><div class="wrap">${body}</div></main><footer>© ${new Date().getFullYear()} ${esc(config.brand)} · <a href="/help">Help centre</a> · Need a person? <a href="/#app/support">Contact support</a></footer></body></html>`;
+<body><header><div class="wrap"><a class="logo" href="/"><i>⚡</i>${esc(config.brand)}</a><nav><a href="/#login">Log in</a><a class="btn" href="/#signup">Create free account</a></nav></div></header>
+<main><div class="wrap">${body}</div></main><footer>${trustLine()}© ${new Date().getFullYear()} ${esc(config.brand)} · <a href="/help">Help centre</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · Need a person? <a href="/#app/support">Contact support</a></footer></body></html>`;
+}
+
+/** Who we are, in the footer of every plain page: registration, address and how to reach a person. */
+function trustLine() {
+  const s = config.support || {};
+  const phone = s.phone && !/800 000 0000/.test(s.phone) ? s.phone : '';
+  const wa = String(s.whatsapp || '').replace(/\D/g, '');
+  const bits = [
+    s.cac ? `Registered with the CAC · ${esc(s.cac)}` : '',
+    s.address ? esc(String(s.address).replace(/\s+,/g, ',')) : '',
+    phone ? `Call <a href="tel:${esc(phone.replace(/[^\d+]/g, ''))}">${esc(phone)}</a>` : '',
+    wa.length >= 10 && !/^234800000/.test(wa) ? `<a href="https://wa.me/${wa}" rel="noopener">WhatsApp us</a>` : '',
+    s.email && !/example\.com$/.test(s.email) ? `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>` : '',
+  ].filter(Boolean);
+  return bits.length ? `<span class="trust">${bits.join(' · ')}</span>` : '';
 }
 
 export function helpIndexPage() {

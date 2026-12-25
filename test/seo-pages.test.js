@@ -69,3 +69,26 @@ test('IndexNow: the key file proves ownership; nothing is sent from tests', asyn
   assert.ok(siteUrls().includes('https://shop.example/mtn-data-plans'));
   assert.equal((await submitIndexNow({ force: true })).sent, false, 'never from tests or non-live addresses');
 });
+
+test('service pages lead with a buy button and trust points, and cover the newer services', async () => {
+  const { default: config } = await import('../src/config.js');
+  const { resetSeoSlugs } = await import('../src/seoPages.js');
+  resetSeoSlugs();
+  for (const s of ['fund-betting-wallet', 'recharge-card-printing', 'bulk-sms', 'social-media-boost', 'virtual-numbers']) assert.ok(seoSlugs().includes(s), s);
+  const { html } = await page('/mtn-data-plans');
+  const at = s => html.indexOf(s);
+  assert.ok(at('href="/#app/data"') > 0 && at('href="/#app/data"') < at('<table>'), 'the buy button comes before the price list');
+  assert.match(html, /Automatic refund if it fails/);
+  assert.match(html, /Why people switch to/);
+  assert.match(html, /How it works/);
+  assert.match(html, /class="sticky"/);
+  assert.match(html, /Popular MTN plans/);
+  assert.match(html, /href="\/bulk-sms"/, 'links to the other services');
+  // A service that is switched off has no page, and drops out of the sitemap and menus.
+  config.services.betting = false; resetSeoSlugs();
+  try {
+    assert.equal((await page('/fund-betting-wallet')).status, 404);
+    assert.ok(!(await page('/sitemap.xml')).html.includes('fund-betting-wallet'));
+    assert.ok(!(await page('/mtn-data-plans')).html.includes('href="/fund-betting-wallet"'));
+  } finally { config.services.betting = true; resetSeoSlugs(); }
+});
