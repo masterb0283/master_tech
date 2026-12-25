@@ -90,6 +90,15 @@ router.post('/reviews', (req, res) => {
   audit(req, 'review.add', name);
   res.json({ reviews: all('SELECT * FROM reviews ORDER BY created_at DESC') });
 });
+router.patch('/reviews/:id', (req, res) => {
+  const active = req.body?.active ? 1 : 0;
+  const r = get('SELECT text FROM reviews WHERE id = ?', req.params.id);
+  if (!r) throw bad('That review no longer exists.');
+  if (active && /^\[Private feedback\]/.test(r.text)) throw bad('Private feedback can’t be published.');
+  run('UPDATE reviews SET active = ? WHERE id = ?', active, req.params.id);
+  audit(req, active ? 'review.approve' : 'review.hide', req.params.id);
+  res.json({ reviews: all('SELECT * FROM reviews ORDER BY created_at DESC') });
+});
 router.delete('/reviews/:id', (req, res) => {
   run('DELETE FROM reviews WHERE id = ?', req.params.id);
   audit(req, 'review.delete', req.params.id);

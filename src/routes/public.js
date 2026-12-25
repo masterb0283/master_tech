@@ -23,6 +23,7 @@ import { paystackEnabled } from '../paystack.js';
 import { assistantAvailable } from '../assistant.js';
 import { publicRewardsConfig, isAgent, agentPrice, airtimeDiscount, electricityFeeKobo } from '../rewards.js';
 import { currentSeason } from '../seasonal.js';
+import { networkStatus } from '../engage.js';
 
 const router = Router();
 
@@ -100,6 +101,8 @@ router.get('/bootstrap', optionalAuth, (req, res) => {
 
 router.get('/catalog', optionalAuth, (req, res) => res.json(publicCatalog(req.user)));
 router.get('/deals', optionalAuth, (req, res) => res.json({ deals: publicDeals(req.user) }));
+// Networks that are slow right now (data/airtime pages show a notice).
+router.get('/net-status', (_req, res) => { let list = []; try { list = networkStatus(); } catch { /* never break the page */ } res.set('Cache-Control', 'no-store').json({ status: list }); });
 
 /**
  * QR code (SVG) for a link on this website, e.g. the home page or a referral link: GET /api/qr.svg?path=/#signup?ref=ABC

@@ -32,6 +32,7 @@ import { checkAccountOrders } from './accounts.js';
 import { refreshCkExtras } from './internet.js';
 import { checkPriceAlerts } from './priceAlerts.js';
 import { sendSeasonalWishes } from './seasonal.js';
+import { sendExpiryReminders } from './engage.js';
 import { expireGifts } from './giftLinks.js';
 
 const STATE_KEY = 'alertState';
@@ -169,6 +170,7 @@ export function startAlerts() {
     try { checkPriceAlerts(); } catch (err) { console.error('[price-alerts]', err.message); }
     try { expireGifts(); } catch (err) { console.error('[gifts]', err.message); }
     try { sendSeasonalWishes(); } catch (err) { console.error('[season]', err.message); } // e.g. Christmas wishes on 25 Dec
+    try { sendExpiryReminders(); } catch (err) { console.error('[expiry]', err.message); } // 'your data runs out tomorrow'
     import('./payLinks.js').then(m => m.recoverPayOrders()).catch(err => console.error('[pay-link]', err.message)); // lazy: payLinks → paystack → alerts
     checkBoostOrders().catch(err => console.error('[boost]', err.message)); // refunds for cancelled / partly delivered boosts
     refreshTermiiSenders().catch(err => console.error('[termii] senders', err.message)); // approved sender names

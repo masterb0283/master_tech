@@ -2309,6 +2309,69 @@ function bindInstallBanner() {
   $('#instHide')?.addEventListener('click', () => { try { localStorage.setItem('mt_install_hide', String(Date.now() + 7 * 86_400_000)); } catch { /* private mode */ } $('#instCard')?.remove(); });
 }
 
+/* ---------- Dashboard: first-day checklist (until the first purchase bonus is collected) ---------- */
+function onboardingCard(o) {
+  if (!o || pref.get('hideOnboard-' + me.id, false)) return '';
+  const steps = [
+    [o.funded, 'Fund your wallet', me.bank?.status === 'active' ? `Transfer to your own account <span class="mono">${esc(me.bank.number)}</span> (${esc(String(me.bank.bank || '').replace(/\s+bank$/i, ''))}) or pay by card.` : 'By card or bank transfer. It lands in seconds.', 'app/fund', 'Fund now'],
+    [o.bought, 'Make your first purchase', o.bonusOn && o.minSpend ? `Data, airtime or a bill of ${fmt(o.minSpend)} or more.` : 'Data, airtime or any bill, delivered in seconds.', 'app/data', 'Buy data'],
+    ...(o.bonusOn ? [[o.bonus, `Get your ${fmt(o.bonusAmount)} bonus`, 'It lands in your wallet automatically after that purchase.', '', '']] : []),
+  ];
+  const done = steps.filter(s => s[0]).length;
+  return `<div class="card pad onb" id="onbCard">
+    <div class="card-head"><h3>🚀 Get started · ${done}/${steps.length}</h3><button type="button" class="btn btn-ghost btn-sm" id="onbHide">Hide</button></div>
+    <div class="onb-bar"><span style="width:${Math.round(done / steps.length * 100)}%"></span></div>
+    <ol class="onb-steps">${steps.map(([ok, t, sub, go, label], i) => `<li class="${ok ? 'ok' : ''}"><span class="onb-n">${ok ? '<i class="fa-solid fa-check"></i>' : i + 1}</span><span class="onb-t"><strong>${esc(t)}</strong><small>${sub}</small></span>${!ok && go ? `<button type="button" class="btn btn-primary btn-sm" data-go="${go}">${esc(label)}</button>` : ''}</li>`).join('')}</ol>
+  </div>`;
+}
+
+/* ---------- Dashboard: ask for a review after 5 successful purchases ---------- */
+function reviewAskCard(ask) {
+  if (!ask) return '';
+  return `<div class="card pad rv-ask" id="rvAsk"><div class="rv-ask-top"><span class="rv-ask-ic">⭐</span><div><strong>Enjoying ${brandHTML()}?</strong><small>Tap a star to tell us how we’re doing.</small></div><button type="button" class="inst-x" id="rvLater" aria-label="Not now"><i class="fa-solid fa-xmark"></i></button></div>
+    <div class="rv-stars" role="group" aria-label="Rate us">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-star="${n}" aria-label="${n} star${n > 1 ? 's' : ''}"><i class="fa-solid fa-star"></i></button>`).join('')}</div></div>`;
+}
+function reviewModal(rating) {
+  const happy = rating >= 4;
+  const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:#F59E0B"><i class="fa-solid fa-star"></i></span><div><h3>${happy ? 'Thank you! 🎉' : 'Sorry it wasn’t perfect'}</h3><p>${happy ? 'Would you share a sentence for other customers?' : 'Tell us what went wrong and we’ll fix it. Only our team sees this.'}</p></div></div>
+    <form id="rvForm" novalidate>
+      <div class="rv-stars big" id="rvStars">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-star="${n}" class="${n <= rating ? 'on' : ''}" aria-label="${n} stars"><i class="fa-solid fa-star"></i></button>`).join('')}</div>
+      <div class="field"><textarea class="input" name="text" rows="3" maxlength="400" style="height:auto;padding:.7rem .9rem;resize:vertical" placeholder="${happy ? 'e.g. Fast delivery and the cheapest data I’ve found.' : 'What should we do better?'}"></textarea><div class="err"></div></div>
+      <div id="rvPub">${happy ? `<div class="field"><input class="input" name="location" maxlength="60" placeholder="Your town (optional), e.g. Osogbo"></div>
+      <label class="check"><input type="checkbox" name="publish" checked> Show my review on the website with my first name</label>` : ''}</div>
+      <button class="btn btn-primary btn-block" type="submit" style="margin-top:.8rem">Send</button>
+    </form>`);
+  let r = rating;
+  const form = box.querySelector('#rvForm');
+  box.querySelector('#rvStars').addEventListener('click', e => { const b = e.target.closest('[data-star]'); if (!b) return; r = +b.dataset.star; box.querySelectorAll('#rvStars [data-star]').forEach(s => s.classList.toggle('on', +s.dataset.star <= r)); });
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    try {
+      const res = await api('/reviews', { method: 'POST', body: { rating: r, text: form.elements.text.value, location: form.elements.location?.value || '', publish: r >= 4 && !!form.elements.publish?.checked } });
+      closeModal(); $('#rvAsk')?.remove();
+      toast(res.published ? 'Thank you! Your review will appear once it’s checked.' : 'Thank you for telling us. We’ll use it to do better.', 'success');
+    } catch (err) { if (err.field && form.elements[err.field]) fieldError(form, err.field, err.message); else toast(err.message, 'error'); }
+  });
+}
+function bindReviewAsk() {
+  $('#rvAsk')?.addEventListener('click', e => {
+    const s = e.target.closest('[data-star]'); if (s) return reviewModal(+s.dataset.star);
+    if (e.target.closest('#rvLater')) { $('#rvAsk')?.remove(); api('/reviews/later', { method: 'POST' }).catch(() => {}); }
+  });
+  $('#onbHide')?.addEventListener('click', () => { pref.set('hideOnboard-' + me.id, true); $('#onbCard')?.remove(); });
+}
+
+/* ---------- Network delay notice (dashboard, data and airtime pages) ---------- */
+let NET_STATUS = { at: 0, list: [] };
+const netNotice = (list, service, net) => (list || []).filter(s => (!service || s.service === service) && (!net || s.network === net));
+const netBarHTML = items => items.length ? `<div class="net-warn" role="status"><i class="fa-solid fa-triangle-exclamation"></i><span>${items.map(s => esc(s.text)).join('<br>')}</span></div>` : '';
+async function loadNetStatus() {
+  if (Date.now() - NET_STATUS.at < 60_000) return NET_STATUS.list;
+  try { NET_STATUS = { at: Date.now(), list: (await api('/net-status')).status || [] }; } catch { /* keep the last one */ }
+  return NET_STATUS.list;
+}
+function drawNetWarn(service, net) { const el = $('#netWarn'); if (el) el.innerHTML = netBarHTML(netNotice(NET_STATUS.list, service, net)); }
+
 async function pageDashboard(_params, isStale) {
   const quiet = dashQuiet; dashQuiet = false;
   if (!quiet) $('#appMain').innerHTML = loadingView();
@@ -2317,6 +2380,7 @@ async function pageDashboard(_params, isStale) {
   if (isStale()) return;
   me = d.user; refreshChrome();
   setTimeout(seasonGreeting, 700);
+  NET_STATUS = { at: Date.now(), list: d.netStatus || [] };
   const hidden = pref.get('hideBal', false);
   const max = Math.max(...d.chart.map(c => c.total), 1);
   const weekTotal = d.chart.reduce((s, c) => s + c.total, 0);
@@ -2339,6 +2403,8 @@ async function pageDashboard(_params, isStale) {
       <div class="dash-left">
         <div class="hello"><h1 title="${esc(me.name)}">Hello <span>${esc(firstName(me.name))}</span>!</h1><p>What would you like to pay for today?</p></div>
         ${installBanner()}
+        ${netBarHTML(d.netStatus || [])}
+        ${onboardingCard(d.onboarding)}
         <div class="wstack">
           <button class="wback" data-go="app/earn" title="Rewards and points">
             <span class="wb-ic"><i class="fa-solid fa-coins"></i></span>
@@ -2360,6 +2426,7 @@ async function pageDashboard(_params, isStale) {
           <button class="act" data-go="app/services"><span class="act-ic"><i class="fa-solid fa-ellipsis"></i></span>More</button>
         </div>
         <div class="card quick-card"><div class="card-head"><h3>Services</h3><button class="btn btn-ghost btn-sm" data-go="app/services">View all</button></div><div class="quick">${quick}</div></div>
+        ${reviewAskCard(d.askReview)}
         ${highlightsCard(d.highlights)}
         ${checkinCard(d.checkin)}
         ${giftCard()}
@@ -2412,7 +2479,7 @@ async function pageDashboard(_params, isStale) {
   });
   $$('[data-loan]').forEach(b => b.addEventListener('click', loanModal));
   bindHighlights();
-  bindInstallBanner();
+  bindInstallBanner(); bindReviewAsk();
 }
 
 /** Loans: customers see a simple message. The rules and amounts are private (admins see them in Customers). */
@@ -2504,6 +2571,7 @@ function pageData(params) {
         ${benefChips('phone')}
         <div class="step-label"><span>2</span>Network</div>
         <div class="net-row" id="netRow"></div>
+        <div id="netWarn"></div>
         <div class="step-label"><span>3</span>Choose a plan</div>
         <div class="dtabs" id="tabRow" role="tablist"></div>
         <div class="chips type-chips" id="typeSeg"></div>
@@ -2530,6 +2598,7 @@ function pageData(params) {
   $('#sum').addEventListener('click', e => { if (e.target.closest('#alertBtn') && st.plan) priceAlertModal(st.plan); });
   const drawPlans = () => {
     $('#netRow').innerHTML = netOptions(st);
+    drawNetWarn('data', st.net);
     const plans = activePlans(st.net);
     // Tabs that have plans on this network (HOT always first).
     const tabs = DATA_TABS.filter(([k, , fn]) => k === 'hot' ? plans.length : plans.some(fn));
@@ -2571,6 +2640,7 @@ function pageData(params) {
   form.elements.phone.addEventListener('change', autoGo);
   bindBenef(form, b => { form.elements.phone.value = b.number; st.net = b.network || st.net; st.netManual = true; drawPlans(); updatePhone(); });
   drawPlans();
+  loadNetStatus().then(() => drawNetWarn('data', st.net));
   loadDeals().then(() => { if ($('#planGrid') && liveDeals('data').some(d => d.planId)) drawPlans(); }).catch(() => {});
   form.addEventListener('submit', e => {
     e.preventDefault(); clearErrors(form);
@@ -2609,6 +2679,7 @@ function pageAirtime(params) {
         ${benefChips('phone')}
         <div class="step-label"><span>2</span>Network</div>
         <div class="net-row" id="netRow"></div>
+        <div id="netWarn"></div>
         <div class="step-label"><span>3</span>Amount</div>
         <div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="5" inputmode="numeric" placeholder="Enter amount (${fmt(CFG.airtimeMin || 50)} – ₦50,000)" value="${esc(params.get('amount') || '')}"></div><div class="err"></div>
           <div class="chips" id="amtChips">${[50, 100, 200, 500, 1000, 2000, 5000].map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div></div>
@@ -2621,6 +2692,7 @@ function pageAirtime(params) {
   const amt = () => parseInt(form.elements.amount.value || '0', 10);
   const draw = () => {
     $('#netRow').innerHTML = netOptions(st);
+    drawNetWarn('airtime', st.net);
     const a = amt(), pay = airPay(a, st.net);
     $$('#amtChips .chip').forEach(c => c.classList.toggle('active', +c.dataset.amt === a));
     $('#sum').innerHTML = `<div class="kv"><div><span>Network</span><strong>${esc(st.net)}</strong></div><div><span>Phone</span><strong class="mono">${esc(form.elements.phone.value || '—')}</strong></div><div><span>Airtime value</span><strong class="mono">${fmt2(a)}</strong></div><div><span>Discount</span><strong class="mono" style="color:var(--success)">−${fmt2(a - pay)}</strong></div></div><div class="total-row"><span>You pay</span><strong>${fmt2(pay)}</strong></div>`;
@@ -2634,6 +2706,7 @@ function pageAirtime(params) {
   const updatePhone = bindPhone(form, st, draw);
   bindBenef(form, b => { form.elements.phone.value = b.number; st.net = b.network || st.net; st.netManual = true; draw(); updatePhone(); });
   draw();
+  loadNetStatus().then(() => drawNetWarn('airtime', st.net));
   form.addEventListener('submit', e => {
     e.preventDefault(); clearErrors(form);
     const phone = normalizePhone(form.elements.phone.value), a = amt();
@@ -6962,8 +7035,8 @@ async function reviewsCard() {
   const box = $('#reviewsCard'); if (!box) return;
   const draw = list => {
     box.innerHTML = `<div class="card-head"><h3><i class="fa-solid fa-star" style="color:#F59E0B"></i> Customer reviews</h3><span class="pill neutral">${list.length}</span></div>
-      <p class="muted" style="font-size:.84rem;margin-bottom:.7rem">Add real reviews from happy customers (ask their permission). They appear on the home page; the section is hidden until you add one.</p>
-      ${list.map(v => `<div class="settings-row"><div class="sr-txt"><strong>${'★'.repeat(v.rating)} ${esc(v.name)}${v.location ? ' · ' + esc(v.location) : ''}</strong><small>${esc(v.text)}</small></div><button class="btn btn-ghost btn-sm" data-rv="${esc(v.id)}">Remove</button></div>`).join('')}
+      <p class="muted" style="font-size:.84rem;margin-bottom:.7rem">Customers are asked for a review after 5 successful purchases. Approve the ones you want on the website; 1–3 star feedback is private and never shown. You can also add reviews yourself (with the customer’s permission).</p>
+      ${list.map(v => { const priv = /^\[Private feedback\]/.test(v.text); return `<div class="settings-row"><div class="sr-txt"><strong>${'★'.repeat(v.rating)} ${esc(v.name)}${v.location ? ' · ' + esc(v.location) : ''} ${priv ? '<span class="pill neutral">Private feedback</span>' : v.active ? '<span class="pill success">On the website</span>' : '<span class="pill pending">Waiting for approval</span>'}</strong><small>${esc(v.text.replace(/^\[Private feedback\]\s*/, ''))}</small></div><span style="display:flex;gap:.3rem">${!priv && !v.active ? `<button class="btn btn-primary btn-sm" data-rv-on="${esc(v.id)}">Approve</button>` : ''}${!priv && v.active && v.user_id ? `<button class="btn btn-ghost btn-sm" data-rv-off="${esc(v.id)}">Hide</button>` : ''}<button class="btn btn-ghost btn-sm" data-rv="${esc(v.id)}">Remove</button></span></div>`; }).join('')}
       <form id="rvForm" novalidate style="margin-top:.8rem">
         <div class="row2"><div class="field"><label>Name</label><input class="input" name="name" maxlength="60" placeholder="e.g. Chioma E."><div class="err"></div></div><div class="field"><label>Town (optional)</label><input class="input" name="location" maxlength="60" placeholder="e.g. Enugu"></div></div>
         <div class="field"><label>What they said</label><textarea class="input" name="text" rows="2" maxlength="400" style="height:auto;padding:.7rem .9rem;resize:vertical"></textarea><div class="err"></div></div>
@@ -6977,6 +7050,8 @@ async function reviewsCard() {
     });
   };
   box.addEventListener('click', async e => {
+    const on = e.target.closest('[data-rv-on],[data-rv-off]');
+    if (on) { const id = on.dataset.rvOn || on.dataset.rvOff; const r = await api('/admin/reviews/' + encodeURIComponent(id), { method: 'PATCH', body: { active: !!on.dataset.rvOn } }); toast(on.dataset.rvOn ? 'Review approved. It’s on the website now.' : 'Review hidden.'); draw(r.reviews); await refreshConfig(); return; }
     const b = e.target.closest('[data-rv]'); if (!b) return;
     const r = await api('/admin/reviews/' + encodeURIComponent(b.dataset.rv), { method: 'DELETE' }); toast('Review removed.'); draw(r.reviews); await refreshConfig();
   });

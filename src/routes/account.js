@@ -8,6 +8,7 @@ import { savingsSummary, payMaturedSavings } from '../extras.js';
 import { startFunding, confirmPayment } from '../paystack.js';
 import { dvaOn, ensureDva, publicDva } from '../dva.js';
 import { dashboardHighlights } from '../highlights.js';
+import { shouldAskReview, snoozeReview, submitReview, onboarding, networkStatus } from '../engage.js';
 const PURCHASES = SERVICES.map(s => "'" + s + "'").join(','); // real purchases (not top-ups, reserves or adjustments)
 import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, newId, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
@@ -162,8 +163,17 @@ router.get('/dashboard', (req, res) => {
     checkin: checkinStatus(req.user),
     savings: savingsSummary(uid),
     highlights: (() => { try { return dashboardHighlights(req.user); } catch (err) { console.error('[highlights]', err.message); return []; } })(),
+    askReview: (() => { try { return shouldAskReview(getUser(uid)); } catch (err) { console.error('[review]', err.message); return false; } })(),
+    onboarding: (() => { try { return onboarding(getUser(uid)); } catch (err) { console.error('[onboarding]', err.message); return null; } })(),
+    netStatus: (() => { try { return networkStatus(); } catch { return []; } })(),
   });
 });
+
+/* ---------------- Reviews (asked on the dashboard after 5 successful purchases) ---------------- */
+router.post('/reviews', requireVerified, rateLimit({ windowMs: 3600_000, max: 5, name: 'review' }), (req, res) => {
+  res.json(submitReview(getUser(req.user.id), req.body || {}));
+});
+router.post('/reviews/later', (req, res) => { snoozeReview(req.user.id); res.json({ ok: true }); });
 
 /* ---------------- Daily check-in ---------------- */
 router.get('/checkin', (req, res) => res.json({ ...checkinStatus(req.user), history: pointsHistory(req.user.id) }));
