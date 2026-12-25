@@ -31,7 +31,7 @@ import { syncAirtimeNigeria, lastAnSync, AN_SYNC_VERSION } from './providers/air
 import { checkAccountOrders } from './accounts.js';
 import { refreshCkExtras } from './internet.js';
 import { checkPriceAlerts } from './priceAlerts.js';
-import { sendSeasonalWishes } from './seasonal.js';
+import { emailSeasonalWishes, sendSeasonalWishes } from './seasonal.js';
 import { sendExpiryReminders } from './engage.js';
 import { expireGifts } from './giftLinks.js';
 
@@ -170,6 +170,7 @@ export function startAlerts() {
     try { checkPriceAlerts(); } catch (err) { console.error('[price-alerts]', err.message); }
     try { expireGifts(); } catch (err) { console.error('[gifts]', err.message); }
     try { sendSeasonalWishes(); } catch (err) { console.error('[season]', err.message); } // e.g. Christmas wishes on 25 Dec
+    emailSeasonalWishes().catch(err => console.error('[season] email', err.message)); // and by email
     try { sendExpiryReminders(); } catch (err) { console.error('[expiry]', err.message); } // 'your data runs out tomorrow'
     import('./payLinks.js').then(m => m.recoverPayOrders()).catch(err => console.error('[pay-link]', err.message)); // lazy: payLinks → paystack → alerts
     checkBoostOrders().catch(err => console.error('[boost]', err.message)); // refunds for cancelled / partly delivered boosts

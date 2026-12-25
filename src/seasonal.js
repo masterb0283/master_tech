@@ -181,6 +181,39 @@ export function wishesToday(t = Date.now()) {
   return SEASONS.flatMap(s => occurrences(s, L.y).map(o => [s, o])).filter(([, o]) => o.on && o.send === L.day);
 }
 
+/**
+ * The same wishes by email, on the day between 8am and 9pm: verified customers who haven't turned reminder emails off
+ * (one unsubscribe for all occasional emails). Marked first ('christmas-2026-mail'), so a restart never sends twice; if
+ * the mail service refuses (e.g. daily limit), the mark is undone and it tries again on the next run.
+ * At most 250 per run, to stay inside the mail service's daily limit. Returns how many were sent.
+ */
+export async function emailSeasonalWishes(t = Date.now()) {
+  const L = lagos(t);
+  if (L.h < 8 || L.h >= 21) return 0;
+  const today = wishesToday(t);
+  if (!today.length) return 0;
+  const [{ mailSeasonal }, { unsubLink }, { default: config }] = await Promise.all([import('./mailer.js'), import('./winback.js'), import('./config.js')]);
+  let sent = 0;
+  for (const [s, o] of today) {
+    const key = `${o.key}-mail`;
+    const users = all(`SELECT id, name, email, unsub_token FROM users WHERE status = 'active' AND email_verified_at IS NOT NULL AND email_reminders <> 0
+      AND email IS NOT NULL AND email <> '' AND id NOT IN (SELECT user_id FROM season_wishes WHERE key = ?) LIMIT 250`, key);
+    let n = 0;
+    for (const u of users) {
+      if (!run('INSERT OR IGNORE INTO season_wishes (key, user_id, sent_at) VALUES (?,?,?)', key, u.id, new Date(t).toISOString()).changes) continue;
+      const card = cardFor(s, o.year);
+      const r = await mailSeasonal(u.email, {
+        name: String(u.name || '').trim().split(/\s+/)[0], subject: s.title(o.year), title: card.title.replace(/,?\s*\{name\}/, ''),
+        body: s.body(o.year), link: `${config.publicUrl}/#${card.go || s.link}`, cta: card.cta, unsubscribe: unsubLink(u),
+      });
+      if (r?.error) { run('DELETE FROM season_wishes WHERE key = ? AND user_id = ?', key, u.id); console.error(`[season] ${key}: mail service error, will retry later:`, r.error); if (n) console.log(`[season] ${key}: emailed ${n} customers`); return sent; }
+      sent++; n++;
+    }
+    if (n) console.log(`[season] ${key}: emailed ${n} customers`);
+  }
+  return sent;
+}
+
 /** Sends today's wishes to every active customer who hasn't had them. Returns how many were sent. */
 export function sendSeasonalWishes(t = Date.now()) {
   const L = lagos(t);

@@ -45,8 +45,8 @@ const PER_RUN = 40; // the job runs every 10 minutes; 40 per run stays far below
 const lagosHour = () => Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Africa/Lagos' }).format(new Date()));
 const inList = SERVICES.map(() => '?').join(',');
 
-/** The customer's unsubscribe link (the token is made once and kept). */
-function unsubLink(user) {
+/** The customer's unsubscribe link (the token is made once and kept). Also used by the celebration emails. */
+export function unsubLink(user) {
   let token = user.unsub_token;
   if (!token) { token = crypto.randomBytes(18).toString('base64url'); run('UPDATE users SET unsub_token = ? WHERE id = ?', token, user.id); }
   return `${config.publicUrl}/unsubscribe?t=${token}`;

@@ -221,6 +221,20 @@ export function mailNotice(to, { subject, title, intro, rows: list = [], note = 
   });
 }
 
+/* ---------------- Celebration wishes (src/seasonal.js) ---------------- */
+/** { name, subject, title, body, link, cta, unsubscribe } → the greeting email. */
+export function buildSeasonal({ name, subject, title, body, link, cta, unsubscribe }) {
+  const hi = name ? `Dear ${name},` : 'Hello,';
+  return {
+    subject,
+    text: [hi, '', body, '', `${cta}: ${link}`, '', `With love, the ${config.brand} team`, '', `Don’t want these emails? ${unsubscribe}`].join('\n'),
+    html: layout(title, `<p>${esc(hi)}</p><p style="font-size:16px;line-height:1.6">${esc(body)}</p>${button(link, cta)}<p style="color:#4A5261;font-size:14px">With love,<br>the ${esc(config.brand)} team</p>`,
+      { preheader: body, reason: 'You’re receiving this because you have an account with us.', unsubscribe }),
+    headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
+  };
+}
+export const mailSeasonal = (to, d) => sendMail({ to, ...buildSeasonal(d) });
+
 /* ---------------- Reminder for customers who haven't bought in a while (src/winback.js) ---------------- */
 /** { kind: 'buyer'|'newbie', subject, message (already filled in), balance (₦), dataFrom (₦ or null), unsubscribe (link) } */
 export const mailWinback = (to, d) => sendMail({ to, ...buildWinback(d) });

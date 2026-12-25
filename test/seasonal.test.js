@@ -121,3 +121,17 @@ test('a moon date that comes twice in one year is celebrated both times (Ramadan
   assert.equal(sendSeasonalWishes(at('2030-12-26T09:00:00Z')), 2, 'the December one too');
   assert.equal(S.currentSeason(at('2030-12-27T09:00:00Z')).key, 'ramadan-2030-12-26', 'card key differs, so the app shows it again');
 });
+
+test('the wishes also go by email: verified, not unsubscribed, once, daytime only', async () => {
+  run(`UPDATE users SET email_verified_at = ?, email_reminders = 1 WHERE id = 'u1'`, new Date().toISOString());
+  run(`UPDATE users SET email_verified_at = ?, email_reminders = 0 WHERE id = 'u2'`, new Date().toISOString()); // unsubscribed
+  const xmas = h => at(`2031-12-25T${String(h - 1).padStart(2, '0')}:30:00Z`); // h = hour in Lagos
+  assert.equal(await S.emailSeasonalWishes(xmas(7)), 0, 'not before 8am');
+  assert.equal(await S.emailSeasonalWishes(xmas(22)), 0, 'not at night');
+  assert.equal(await S.emailSeasonalWishes(xmas(10)), 1, 'only u1: verified and not unsubscribed');
+  assert.equal(await S.emailSeasonalWishes(xmas(15)), 0, 'never twice');
+  assert.equal(all(`SELECT user_id FROM season_wishes WHERE key = 'christmas-2031-mail'`).map(r => r.user_id).join(), 'u1');
+  assert.equal(await S.emailSeasonalWishes(at('2031-12-27T10:00:00Z')), 0, 'no celebration, no email');
+  const m = (await import('../src/mailer.js')).buildSeasonal({ name: 'Ada', subject: 'S', title: 'Merry Christmas!', body: 'Joy', link: 'https://x/#app', cta: 'Go', unsubscribe: 'https://x/u' });
+  assert.match(m.text, /Dear Ada,/); assert.match(m.html, /https:\/\/x\/u/); assert.equal(m.headers['List-Unsubscribe'], '<https://x/u>');
+});
