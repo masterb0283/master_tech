@@ -1178,11 +1178,28 @@ async function installApp() {
     const evt = installEvt; installEvt = null;
     try { await evt.prompt(); await evt.userChoice; return; } catch { /* browser refused the prompt: show the manual steps below */ }
   }
-  if (matchMedia('(display-mode: standalone)').matches) return toast('You’re already using the installed app.', 'info');
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-mobile-screen"></i></span><div><h3>Install ${brandHTML()}</h3><p>Get one-tap access from your home screen.</p></div></div>
+  if (isInstalled()) return toast('You’re already using the installed app.', 'info');
+  const ua = navigator.userAgent;
+  // iPadOS reports itself as a Mac: a Mac with a touch screen is an iPad.
+  const ios = /iphone|ipad|ipod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  // On iPhone only Safari installs reliably. Chrome/Firefox/Edge for iPhone and the browsers inside Instagram,
+  // Facebook, TikTok, Snapchat etc. get an "Open in Safari" button (x-safari-https:// opens Safari on iOS 17+),
+  // which lands on ?install=1, so the steps are already showing in Safari.
+  const safari = ios && /Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\/|FBAN|FBAV|FB_IAB|Instagram|TikTok|musical_ly|Snapchat|Line\/|Twitter|LinkedInApp|Pinterest/i.test(ua);
+  const link = location.origin + '/?install=1';
+  const head = `<div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-mobile-screen"></i></span><div><h3>Install ${brandHTML()}</h3><p>Get one-tap access from your home screen. It’s free.</p></div></div>`;
+  if (ios && !safari) {
+    const box = openModal(`${head}
+      <p class="muted" style="font-size:.9rem;margin:0 0 1rem">On iPhone, the app installs from <strong>Safari</strong>. Tap below to open Master VTU in Safari, then follow the steps there.</p>
+      <a class="btn btn-primary btn-block" href="${esc('x-safari-' + link)}" id="iosSafari"><i class="fa-brands fa-safari"></i> Open in Safari</a>
+      <button class="btn btn-ghost btn-block" type="button" id="iosCopy" style="margin-top:.5rem"><i class="fa-regular fa-copy"></i> Copy link</button>
+      <p class="faint" style="font-size:.8rem;margin-top:.7rem;text-align:center">Nothing happened? Tap <strong>Copy link</strong>, open <strong>Safari</strong> and paste it in the address bar.</p>`);
+    box.querySelector('#iosCopy').addEventListener('click', () => copyText(link, 'Link copied. Now open Safari and paste it.'));
+    return;
+  }
+  openModal(`${head}
     <ol class="install-steps">${ios
-      ? '<li>Open this site in <strong>Safari</strong>.</li><li>Tap the <strong>Share</strong> button <i class="fa-solid fa-arrow-up-from-bracket"></i>.</li><li>Choose <strong>Add to Home Screen</strong>.</li>'
+      ? '<li>Tap the <strong>Share</strong> button <i class="fa-solid fa-arrow-up-from-bracket"></i> (at the bottom of Safari; on newer iPhones tap <strong>•••</strong> first).</li><li>Scroll down and choose <strong>Add to Home Screen</strong> <i class="fa-regular fa-square-plus"></i>.</li><li>Tap <strong>Add</strong>. Master VTU is now on your home screen.</li>'
       : '<li>Open this site in <strong>Chrome</strong> or <strong>Edge</strong>.</li><li>Tap the menu <i class="fa-solid fa-ellipsis-vertical"></i> at the top right.</li><li>Choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>'}</ol>
     <button class="btn btn-primary btn-block" data-close>Got it</button>`);
 }
@@ -8385,4 +8402,9 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
   else if (psRef) history.replaceState(null, '', location.pathname + '#app/fund');
   await render();
   if (psRef && !payLinkId) handlePaystackReturn(psRef);
+  // Arrived from "Open in Safari" on an iPhone: show the install steps straight away.
+  if (new URLSearchParams(location.search).get('install') === '1') {
+    history.replaceState(null, '', location.pathname + location.hash);
+    if (!isInstalled()) setTimeout(() => { if ($('#modalRoot').hidden) installApp(); }, 900);
+  }
 })();
