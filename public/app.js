@@ -708,9 +708,11 @@ function renderSiteActions() {
   if (menuRow) menuRow.innerHTML = me
     ? '<button class="btn btn-primary" data-go="app" style="grid-column:1/-1">Open dashboard <i class="fa-solid fa-arrow-right"></i></button>'
     : '<button class="btn btn-outline" data-go="login">Log in</button><button class="btn btn-primary" data-go="signup">Create account</button>';
+  // Install the app: an icon in the header (hidden inside the installed app)
+  const inst = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true ? '' : '<button class="icon-btn site-install" data-install aria-label="Install the app" title="Install the app"><i class="fa-solid fa-download"></i></button>';
   $('#siteActions').innerHTML = me
-    ? `<button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button><button class="btn btn-primary" data-go="app">Dashboard <i class="fa-solid fa-arrow-right"></i></button>`
-    : `<button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button><button class="btn btn-ghost hide-sm" data-go="login">Log in</button><button class="btn btn-primary" data-go="signup">Get started</button>`;
+    ? `${inst}<button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button><button class="btn btn-primary" data-go="app">Dashboard <i class="fa-solid fa-arrow-right"></i></button>`
+    : `${inst}<button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button><button class="btn btn-ghost hide-sm" data-go="login">Log in</button><button class="btn btn-primary" data-go="signup">Get started</button>`;
   applyTheme(document.documentElement.dataset.theme);
 }
 /* ---------- pricing helpers ---------- */

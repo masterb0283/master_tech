@@ -1805,3 +1805,6 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .hero-install img{border-radius:8px;flex:none}
 .hero-install span{display:flex;flex-direction:column;line-height:1.25}.hero-install strong{font-size:.95rem}.hero-install small{font-size:.78rem;opacity:.75}
 .hero-install i{margin-left:.4rem;opacity:.85}
+/* Install icon in the visitor header */
+.site-install{color:var(--brand);background:color-mix(in srgb,var(--brand) 10%,var(--surface-2));border-color:color-mix(in srgb,var(--brand) 30%,var(--border))}
+@media(max-width:480px){.site-actions .site-install{width:38px;height:38px}}
