@@ -2335,6 +2335,7 @@ async function pageDashboard(_params, isStale) {
     <div class="dash">
       <div class="dash-left">
         <div class="hello"><h1 title="${esc(me.name)}">Hello <span>${esc(firstName(me.name))}</span>!</h1><p>What would you like to pay for today?</p></div>
+        ${installBanner()}
         <div class="wstack">
           <button class="wback" data-go="app/earn" title="Rewards and points">
             <span class="wb-ic"><i class="fa-solid fa-coins"></i></span>
@@ -2357,7 +2358,6 @@ async function pageDashboard(_params, isStale) {
         </div>
         <div class="card quick-card"><div class="card-head"><h3>Services</h3><button class="btn btn-ghost btn-sm" data-go="app/services">View all</button></div><div class="quick">${quick}</div></div>
         ${highlightsCard(d.highlights)}
-        ${installBanner()}
         ${checkinCard(d.checkin)}
         ${giftCard()}
         ${again.length ? `<div class="card pad-sm"><div class="card-head" style="padding:.3rem .5rem 0;margin-bottom:.6rem"><h3>Buy again</h3><span class="faint" style="font-size:.8rem">One tap to repeat</span></div>
