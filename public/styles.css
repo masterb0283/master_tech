@@ -1844,3 +1844,7 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .net-warn{display:flex;gap:.6rem;align-items:flex-start;padding:.7rem .85rem;border-radius:14px;background:#FFF7E6;color:#8A5300;border:1px solid #F7D9A3;font-size:.86rem;line-height:1.45;margin:.2rem 0 .8rem}
 .net-warn i{margin-top:.15rem}
 [data-theme="dark"] .net-warn{background:#2A2112;color:#F5C47A;border-color:#4A3A1C}
+
+/* "New version ready" bar (installed app updates; see watchForUpdates in app.js) */
+.update-bar{ position:fixed; left:50%; transform:translateX(-50%); top:calc(74px + env(safe-area-inset-top)); z-index:300; display:flex; align-items:center; gap:.6rem; width:min(94vw, 440px); padding:.65rem .75rem .65rem 1rem; border-radius:var(--r); background:var(--surface); border:1px solid var(--border); box-shadow:var(--shadow-md); font-size:.86rem; font-weight:600; animation:tin .3s ease; }
+.update-bar i{ color:var(--brand); } .update-bar span{ flex:1; } .update-bar .btn{ flex-shrink:0; }

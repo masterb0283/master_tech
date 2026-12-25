@@ -7053,6 +7053,34 @@ async function seasonsCard() {
   box.addEventListener('change', e => { const c = e.target.closest('[data-on]'); if (!c) return; const off = cur.list.filter(o => !o.on).map(o => o.id).filter(id => id !== c.dataset.on); if (!c.checked) off.push(c.dataset.on); save({ off }); });
   try { cur = await api('/admin/seasons'); draw(cur); } catch (err) { box.querySelector('p').textContent = err.message; }
 }
+/**
+ * Updates for the installed app. Phones keep an installed app asleep in the background instead of closing it, so it
+ * could run old code for days. We check for a new version when the app comes back to the screen and every 30 minutes;
+ * a new version installs itself (sw.js: skipWaiting + clients.claim) and then:
+ *   - on the dashboard or home page with nothing open, the app simply reloads (nothing to lose);
+ *   - anywhere else (maybe mid-purchase), a bar offers "Refresh", so a half-filled form is never wiped.
+ */
+function watchForUpdates(reg) {
+  if (!reg || !navigator.serviceWorker) return;
+  const hadController = !!navigator.serviceWorker.controller; // the very first install isn't an "update"
+  let last = Date.now();
+  const check = () => { if (Date.now() - last < 60_000) return; last = Date.now(); reg.update().catch(() => {}); };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+  setInterval(() => { if (document.visibilityState === 'visible') { last = 0; check(); } }, 30 * 60_000);
+  let done = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || done) return;
+    done = true;
+    const route = location.hash.replace(/^#/, '');
+    const calm = ['', 'app', 'home'].includes(route) && $('#modalRoot')?.hidden !== false && !document.activeElement?.matches?.('input,textarea,select');
+    if (calm) { location.reload(); return; }
+    const bar = document.createElement('div');
+    bar.className = 'update-bar';
+    bar.innerHTML = '<i class="fa-solid fa-rotate"></i><span>A new version of Master VTU is ready.</span><button class="btn btn-primary btn-sm" type="button">Refresh</button>';
+    bar.querySelector('button').addEventListener('click', () => location.reload());
+    document.body.appendChild(bar);
+  });
+}
 /** Admin › Settings: real customer reviews shown on the home page (only real ones, with permission). */
 async function reviewsCard() {
   const box = $('#reviewsCard'); if (!box) return;
@@ -8323,7 +8351,7 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
   });
   document.documentElement.classList.add('reveal-on');
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
-    navigator.serviceWorker.register('/sw.js').catch(() => { /* optional */ });
+    navigator.serviceWorker.register('/sw.js').then(watchForUpdates).catch(() => { /* optional */ });
   }
   $$('.brand-name').forEach(el => { el.innerHTML = brandHTML(); });
   $('#yr').textContent = new Date().getFullYear();
