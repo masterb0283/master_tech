@@ -11,6 +11,7 @@ import { creditWallet, debitWallet, getUser } from './ledger.js';
 import { maybeUnlockGift, maybePayReferralBonus } from './gift.js';
 import { HttpError, newId, now, toNaira } from './util.js';
 import { notify } from './notify.js';
+import { inbox } from './inbox.js';
 
 /* ---------------- Prices ---------------- */
 export const isAgent = user => !!user && user.tier === 'agent' && config.rewards.enabled && config.rewards.agent.enabled;
@@ -46,12 +47,27 @@ function addReward(userId, kind, amountKobo, txnId, note) {
   return true;
 }
 
+/** First-purchase bonus: a customer's first successful purchase of at least fees.firstBuyMinSpend earns
+ *  fees.firstBuyBonus in the wallet, once per customer. Paid as a 'bonus' credit, so it can be spent but not
+ *  withdrawn. Agents (who already buy cheaper) don't get it. Must run inside tx(). Returns true if paid. */
+export const FIRST_BUY_TITLE = 'First purchase bonus';
+export function maybeFirstBuyBonus(buyer, t) {
+  const bonus = Math.round((Number(config.fees.firstBuyBonus) || 0) * 100);
+  if (bonus <= 0 || !buyer || buyer.status !== 'active' || isAgent(buyer)) return false;
+  if (t.total_kobo < Math.round((Number(config.fees.firstBuyMinSpend) || 0) * 100)) return false;
+  if (get(`SELECT 1 FROM transactions WHERE user_id = ? AND direction = 'credit' AND service = 'bonus' AND title = ? LIMIT 1`, buyer.id, FIRST_BUY_TITLE)) return false;
+  creditWallet(buyer.id, bonus, { service: 'bonus', title: FIRST_BUY_TITLE, fields: [['Reason', `Thank you for your first purchase: ${t.title}`], ['Order', t.ref]] });
+  inbox(buyer.id, { title: `🎉 You got a ₦${toNaira(bonus).toLocaleString('en-NG')} bonus!`, body: 'Thank you for your first purchase. Your bonus is in your wallet: use it on your next data, airtime or bill.', link: 'app', kind: 'deposit' });
+  return true;
+}
+
 /** Cashback for the buyer and commission for their referrer, for one successful purchase. Must run inside tx(). */
 export function awardForPurchase(txnId) {
   const r = config.rewards;
   const t = get('SELECT * FROM transactions WHERE id = ?', txnId);
   if (!t || t.status !== 'success' || t.direction !== 'debit' || !SERVICES.includes(t.service)) return;
   const buyer = getUser(t.user_id);
+  maybeFirstBuyBonus(buyer, t);
   if (buyer.referred_by) {
     maybePayReferralBonus(buyer.id); // the referrer's bonus, once this friend has bought enough
     maybeUnlockGift(buyer.referred_by); // and possibly the referrer's welcome gift

@@ -80,7 +80,9 @@ const ld = (path, name, faqs) => ({
 /** Short proof points under the buy button. Only true facts: the order count shows once it passes the minimum. */
 function trustChips() {
   const stats = safe(publicStats) || {};
+  const fb = Number(config.fees?.firstBuyBonus) || 0;
   return [
+    ...(fb > 0 ? [['🎁', `${naira(fb)} bonus on your first purchase`]] : []),
     ['⚡', 'Delivered in seconds'],
     ['↩️', 'Automatic refund if it fails'],
     ['🔒', 'Every order approved with your PIN'],
@@ -117,7 +119,7 @@ function reviewsBlock() {
 
 function closer([href, label]) {
   const wa = waLink();
-  return `<section class="band"><h2>Ready? It takes less than a minute.</h2><p>Create your free account, fund your wallet and buy. If anything fails, your money comes straight back.</p>
+  return `<section class="band"><h2>Ready? It takes less than a minute.</h2><p>Create your free account, fund your wallet and buy.${Number(config.fees?.firstBuyBonus) > 0 ? ` Your first purchase${Number(config.fees.firstBuyMinSpend) > 0 ? ` of ${naira(config.fees.firstBuyMinSpend)} or more` : ''} earns you a ${naira(config.fees.firstBuyBonus)} bonus.` : ''} If anything fails, your money comes straight back.</p>
     <a class="btn btn-lg" href="${href}">${esc(label)}</a>${wa ? `<a class="btn btn-ghost" href="${wa}" rel="noopener">💬 Ask us on WhatsApp</a>` : ''}</section>`;
 }
 

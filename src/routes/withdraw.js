@@ -11,6 +11,7 @@ import { checkPin } from './services.js';
 import { paystackEnabled, paystackBanks, resolveAccount } from '../paystack.js';
 import { BANKS, SERVICES } from '../catalog.js';
 import { inbox } from '../inbox.js';
+import { FIRST_BUY_TITLE } from '../rewards.js';
 import { tgAlert } from '../telegram.js';
 import { mailNotice } from '../mailer.js';
 import { HttpError, bad, newId, newRef, now, parseAmount, toKobo, toNaira } from '../util.js';
@@ -30,9 +31,13 @@ export function withdrawable(userId) {
   const recent = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND direction = 'credit' AND service IN ('funding','transfer') AND status = 'success' AND created_at >= ?`, userId, since).s;
   // Bonuses (welcome gift, referral bonus, cashback/commission) are for spending, not cashing out. They count as
   // used once the customer has spent at least that much on purchases.
-  const bonus = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND direction = 'credit' AND service IN ('bonus','referral','rewards')`, userId).s;
-  const spent = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND direction = 'debit' AND status = 'success' AND service IN (${SERVICES.map(s => `'${s}'`).join(',')})`, userId).s;
-  return Math.max(0, u.wallet_kobo - recent - Math.max(0, bonus - spent));
+  // The first purchase bonus is earned BY spending, so only purchases made after it was paid use it up.
+  const svcList = SERVICES.map(s => `'${s}'`).join(',');
+  const first = get(`SELECT total_kobo, created_at FROM transactions WHERE user_id = ? AND direction = 'credit' AND service = 'bonus' AND title = ? ORDER BY created_at LIMIT 1`, userId, FIRST_BUY_TITLE);
+  const bonus = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND direction = 'credit' AND service IN ('bonus','referral','rewards')`, userId).s - (first?.total_kobo || 0);
+  const spent = get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND direction = 'debit' AND status = 'success' AND service IN (${svcList})`, userId).s;
+  const firstLeft = first ? Math.max(0, first.total_kobo - get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND direction = 'debit' AND status = 'success' AND service IN (${svcList}) AND created_at > ?`, userId, first.created_at).s) : 0;
+  return Math.max(0, u.wallet_kobo - recent - Math.max(0, bonus - spent) - firstLeft);
 }
 
 export const publicWithdrawal = (w, admin = false) => w && ({

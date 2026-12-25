@@ -686,7 +686,7 @@ function joinBar() {
     $('#site').insertAdjacentHTML('beforeend', '<div class="join-bar" id="joinBar" role="region" aria-label="Create an account"></div>');
     bar = $('#joinBar');
   }
-  const bonus = CFG.fees?.welcomeBonus > 0 && CFG.fees.welcomeReferrals === 0 ? ` · ${fmt(CFG.fees.welcomeBonus)} welcome gift` : '';
+  const bonus = CFG.fees?.firstBuyBonus > 0 ? ` · ${fmt(CFG.fees.firstBuyBonus)} first-order bonus` : CFG.fees?.welcomeBonus > 0 && CFG.fees.welcomeReferrals === 0 ? ` · ${fmt(CFG.fees.welcomeBonus)} welcome gift` : '';
   bar.innerHTML = `<div class="jb-txt"><strong>New here?</strong><span>Free account in 1 minute${esc(bonus)}</span></div>
     <button class="btn btn-ghost jb-login" data-go="login">Log in</button><button class="btn btn-primary jb-go" data-go="signup">Create free account</button>`;
   bar.hidden = !!me;
@@ -942,7 +942,7 @@ function pageHome() {
         <button class="btn btn-accent btn-lg" data-go="${me ? 'app' : 'signup'}">${me ? 'Open dashboard' : 'Create free account'} <i class="fa-solid fa-arrow-right"></i></button>
         <button class="btn btn-glass btn-lg" data-scroll="pricing"><i class="fa-solid fa-tags"></i> See all prices</button>
       </div>
-      <div class="hero-checks"><span><i class="fa-solid fa-circle-check"></i>Delivered in seconds</span><span><i class="fa-solid fa-circle-check"></i>Auto-refund on failure</span><span><i class="fa-solid fa-circle-check"></i>${CFG.fees.welcomeBonus > 0 ? (CFG.fees.welcomeReferrals > 0 ? 'Welcome gift for inviting friends' : 'Welcome gift on sign-up') : 'Free to join'}</span></div>
+      <div class="hero-checks"><span><i class="fa-solid fa-circle-check"></i>Delivered in seconds</span><span><i class="fa-solid fa-circle-check"></i>Auto-refund on failure</span><span><i class="fa-solid fa-circle-check"></i>${firstBuyLine() ? esc(firstBuyLine()) : CFG.fees.welcomeBonus > 0 ? (CFG.fees.welcomeReferrals > 0 ? 'Welcome gift for inviting friends' : 'Welcome gift on sign-up') : 'Free to join'}</span></div>
     </div>
     <div class="qb-wrap">
       ${quickBuyCard()}
@@ -1134,7 +1134,7 @@ function pageHome() {
     <a class="wa-band reveal" href="${esc(CFG.support.waChannel)}" target="_blank" rel="noopener"><span class="wa-ic"><i class="fa-brands fa-whatsapp"></i></span><span class="wa-txt"><strong>Get deals first on WhatsApp</strong><small>Join our channel for price drops, giveaways and service updates.</small></span><span class="btn btn-sm wa-btn">Join channel <i class="fa-solid fa-arrow-right"></i></span></a>
   </div></section>` : ''}
   <section class="section" style="padding-top:0"><div class="container">
-    <div class="cta-band reveal"><div style="position:relative"><h2>Ready to stop overpaying?</h2><p>Join ${brandHTML()} in seconds${CFG.fees.welcomeBonus > 0 ? ' and get a welcome gift' : ''}. Install it on your phone too.</p></div>
+    <div class="cta-band reveal"><div style="position:relative"><h2>Ready to stop overpaying?</h2><p>Join ${brandHTML()} in seconds${CFG.fees.firstBuyBonus > 0 ? ` and get ${fmt(CFG.fees.firstBuyBonus)} back on your first purchase` : CFG.fees.welcomeBonus > 0 ? ' and get a welcome gift' : ''}. Install it on your phone too.</p></div>
       <div class="cta-actions">
         <button class="btn btn-white btn-lg" data-go="${me ? 'app' : 'signup'}">${me ? 'Open dashboard' : 'Create free account'} <i class="fa-solid fa-arrow-right"></i></button>
         <button class="btn btn-glass btn-lg" data-install><i class="fa-solid fa-download"></i> Install app</button>
@@ -1236,12 +1236,15 @@ function pageGoogleFinish(p) {
 const G_LOGO = '<svg class="g-logo" viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
 const googleButton = (ref = '') => CFG.google ? `<a class="btn btn-outline btn-lg btn-block g-btn" href="/api/auth/google/start${ref ? '?ref=' + encodeURIComponent(ref) : ''}" data-gstart>${G_LOGO} Continue with Google</a><div class="or-line"><span>or</span></div>` : '';
 
+/** "₦100 bonus on your first purchase" when the first purchase bonus is on, else ''. */
+const firstBuyLine = () => CFG.fees?.firstBuyBonus > 0 ? `${fmt(CFG.fees.firstBuyBonus)} bonus on your first purchase${CFG.fees.firstBuyMinSpend > 0 ? ` of ${fmt(CFG.fees.firstBuyMinSpend)}+` : ''}` : '';
+
 function pageAuth(mode, params) {
   const bonus = CFG.fees.welcomeBonus;
   const art = `<div class="auth-art">
     <button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name">${brandHTML()}</span></button>
     <div style="position:relative"><h2>One wallet for data, airtime and every bill.</h2>
-      <ul><li><i class="fa-solid fa-bolt-lightning"></i>Instant delivery, day or night</li><li><i class="fa-solid fa-fingerprint"></i>PIN-protected transactions</li><li><i class="fa-solid fa-rotate-left"></i>Automatic refunds on failed orders</li>${bonus > 0 ? '<li><i class="fa-solid fa-gift"></i>A welcome gift for new members</li>' : ''}</ul></div>
+      <ul><li><i class="fa-solid fa-bolt-lightning"></i>Instant delivery, day or night</li><li><i class="fa-solid fa-fingerprint"></i>PIN-protected transactions</li><li><i class="fa-solid fa-rotate-left"></i>Automatic refunds on failed orders</li>${firstBuyLine() ? `<li><i class="fa-solid fa-gift"></i>${esc(firstBuyLine())}</li>` : bonus > 0 ? '<li><i class="fa-solid fa-gift"></i>A welcome gift for new members</li>' : ''}</ul></div>
     <small style="opacity:.6; position:relative">© ${new Date().getFullYear()} Master VTU</small></div>`;
   const top = `<div class="auth-top"><button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name">${brandHTML()}</span></button><button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button></div>`;
   const pw = (name, ph, ac) => `<div class="input-wrap"><i class="fa-solid fa-lock lead"></i><input class="input" type="password" name="${name}" placeholder="${ph}" autocomplete="${ac}"><span class="trail"><button type="button" class="pw-toggle" data-pw aria-label="Show password"><i class="fa-solid fa-eye"></i></button></span></div>`;
@@ -1257,7 +1260,7 @@ function pageAuth(mode, params) {
     </form>
     <p class="auth-alt">New here? <a href="#signup"><strong>Create an account</strong></a></p>`;
   else if (mode === 'signup') body = `
-    <h1>Create your account</h1><p class="muted">Get started free${bonus > 0 ? (CFG.fees.welcomeReferrals > 0 ? ' — plus a welcome gift you unlock by inviting friends' : ' — plus a welcome gift once you verify your email') : ''}.</p>
+    <h1>Create your account</h1>${firstBuyLine() ? `<div class="first-buy-pill"><i class="fa-solid fa-gift"></i> ${esc(firstBuyLine())}</div>` : ''}<p class="muted">Get started free${bonus > 0 ? (CFG.fees.welcomeReferrals > 0 ? ' — plus a welcome gift you unlock by inviting friends' : ' — plus a welcome gift once you verify your email') : ''}.</p>
     ${CFG.signupsOpen === false ? '<div class="notice" style="background:var(--warn-50);border-color:color-mix(in srgb,var(--warn) 25%,transparent)"><strong>New sign-ups are paused right now.</strong> Please check back soon.</div>' : ''}
     ${CFG.signupsOpen === false ? '' : googleButton(params.get('ref') || '')}
     <form id="authForm" novalidate>
@@ -7905,6 +7908,8 @@ async function adminSettings(isStale) {
     ['welcomeBonus', 'Welcome bonus (₦)', 'Given when a new customer verifies their email (locked until the friends below have bought).'],
     ['welcomeReferrals', 'Friends needed to unlock it', 'Referred friends who must buy before the welcome bonus can be used. 0 = usable straight away.'],
     ['welcomeMinSpend', 'Each friend must spend (₦)', 'Total successful purchases each referred friend needs.'],
+    ['firstBuyBonus', 'First purchase bonus (₦)', 'Put in a new customer’s wallet after their first successful purchase, once. Can be spent, not withdrawn. 0 = off.'],
+    ['firstBuyMinSpend', 'First purchase must be at least (₦)', 'The smallest first order that earns the bonus.'],
     ['referralBonus', 'Referral bonus (₦)', 'Paid to the referrer once their friend has bought the amount below.'],
     ['referralMinSpend', 'Friend must buy (₦) for the referral bonus', 'Total successful purchases the referred friend needs. 0 = paid on their first purchase.'],
     ['airtimeDiscount', 'Airtime discount (%)', 'Customers pay this much less than the airtime value.'],
