@@ -1868,6 +1868,10 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .ps-row{ display:grid; grid-template-columns:64px 1fr auto; gap:.5rem; align-items:center; padding:.4rem 0; border-top:1px solid var(--border); }
 .ps-row strong{ font-variant-numeric:tabular-nums; }
 
-/* Sign-up: email or phone first ("Sign up with phone number instead") */
-.signup-ids { display: flex; flex-direction: column; }
-.signup-ids .via-link { margin: -.35rem 0 .75rem; align-self: flex-start; }
+/* Sign-up: where the 6-digit code goes (email or SMS) */
+.via-pick { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.via-pick label { margin: 0; cursor: pointer; }
+.via-pick input { position: absolute; opacity: 0; pointer-events: none; }
+.via-pick span { display: flex; align-items: center; justify-content: center; gap: .45rem; padding: .62rem .5rem; border: 1.5px solid var(--border); border-radius: 12px; font-weight: 600; font-size: .92rem; color: var(--text-2); transition: border-color .15s, background .15s, color .15s; }
+.via-pick input:checked + span { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 9%, transparent); color: var(--text); }
+.via-pick input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 2px; }
