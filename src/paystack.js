@@ -160,6 +160,29 @@ export function validWebhook(req) {
     || validLegacySignature(req.get('x-paystack-signature'), raw, config.paystack.secretKey);
 }
 
+/** What Paystack holds for the owner (not paid out yet), its recent payouts to the bank, and what came in through Paystack in 7 days. */
+export async function paystackPayouts() {
+  if (!paystackEnabled()) return { enabled: false };
+  const [bal, list] = await Promise.allSettled([paystackApi('/balance'), paystackApi('/settlement?perPage=15')]);
+  const n = k => (Number(k) || 0) / 100;
+  const ngn = bal.status === 'fulfilled' && Array.isArray(bal.value) ? bal.value.find(b => String(b.currency).toUpperCase() === 'NGN') : null;
+  const settlements = list.status === 'fulfilled' && Array.isArray(list.value) ? list.value.map(s => ({
+    id: s.id, status: String(s.status || '').toLowerCase(), amount: n(s.effective_amount ?? s.total_amount), gross: n(s.total_amount), fees: n(s.total_fees),
+    date: s.settlement_date || s.settled_at || s.createdAt || s.created_at || null,
+  })) : [];
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const paidIn = get(`SELECT COUNT(*) AS n, COALESCE(SUM(total_kobo),0) AS k, COALESCE(SUM(gateway_fee_kobo),0) AS fee, MAX(paid_at) AS last FROM payments WHERE status = 'success' AND COALESCE(paid_at, created_at) >= ?`, since);
+  // Bank transfers to customers' own account numbers also go through Paystack (src/dva.js).
+  const tr = get(`SELECT COUNT(*) AS n, COALESCE(SUM(amount_kobo),0) AS k FROM transactions WHERE service = 'funding' AND title = 'Bank transfer' AND status = 'success' AND created_at >= ?`, since);
+  const lastOk = settlements.find(s => s.status === 'success');
+  return {
+    enabled: true, balance: ngn ? n(ngn.balance) : null, settlements,
+    paidIn7d: { count: paidIn.n + tr.n, total: n(paidIn.k + tr.k), card: n(paidIn.k), transfers: n(tr.k), fees: n(paidIn.fee), last: paidIn.last },
+    lastSettled: lastOk ? lastOk.date : null,
+    error: [bal, list].find(x => x.status === 'rejected')?.reason?.message || null,
+  };
+}
+
 /* ---------------- Background check ---------------- */
 /** Confirms payments that were started but not yet confirmed (customer closed the page, webhook missed…). */
 export async function reconcilePayments({ minAgeMs = 60_000 } = {}) {

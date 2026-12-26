@@ -27,6 +27,7 @@ import { startAlerts } from './src/alerts.js';
 import supportRoutes from './src/routes/support.js';
 import priceAlertRoutes from './src/routes/priceAlerts.js';
 import giftLinkRoutes from './src/routes/giftLinks.js';
+import { giftInfo } from './src/giftLinks.js';
 import payLinkRoutes from './src/routes/payLinks.js';
 import passkeyRoutes from './src/routes/passkeys.js';
 import transferRoutes from './src/routes/transfer.js';
@@ -158,6 +159,24 @@ function renderPage() {
 const sendPage = (_req, res) => res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }).send(renderPage());
 app.get('/', sendPage);
 app.get('/index.html', sendPage);
+// Gift links (/g/<token>): the same app page, but the link preview on WhatsApp etc. says who sent what
+// ("🎁 Ada sent you ₦100 airtime"). The app moves itself to #gift/<token> straight away. Never indexed or cached.
+app.get('/g/:token', (req, res) => {
+  let title = `🎁 A gift for you on ${config.brand}`, desc = 'Open the link, enter your phone number and receive it instantly.';
+  try {
+    const t = String(req.params.token);
+    if (/^[A-Za-z0-9_-]{20,40}$/.test(t)) {
+      const g = giftInfo(t);
+      if (g.status === 'open') { title = `🎁 ${g.from || 'Someone'} sent you ${g.label}`; desc = `${g.message ? `“${g.message}” · ` : ''}Tap to receive it on ${config.brand}: enter your phone number and it’s delivered instantly.`; }
+      else title = `🎁 A gift on ${config.brand} (${g.status === 'claimed' ? 'already received' : 'no longer available'})`;
+    }
+  } catch { /* unknown link: the generic preview */ }
+  const swap = (html, prop, v) => html.replace(new RegExp(`(<meta (?:property|name)="${prop}" content=")[^"]*(">)`), (_, a, b) => a + escAttr(v) + b);
+  let html = renderPage();
+  for (const [p, v] of [['og:title', title], ['twitter:title', title], ['og:description', desc], ['twitter:description', desc], ['description', desc], ['og:url', `${config.publicUrl}/g/${req.params.token}`]]) html = swap(html, p, v);
+  html = html.replace(/<title>[^<]*<\/title>/, `<title>${escAttr(title)}</title>`).replace('</head>', '<meta name="robots" content="noindex">\n</head>');
+  res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).send(html);
+});
 app.get('/.well-known/assetlinks.json', (_req, res) => {
   const { package: pkg, sha256 } = config.android;
   if (!pkg || !sha256.length) return res.status(404).type('application/json').send('[]');

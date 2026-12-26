@@ -625,7 +625,7 @@ details.faq p{ padding:0 0 1.1rem; color:var(--text-2); font-size:.92rem; }
 .px-tools .select{ height:38px; width:auto; font-size:.84rem; padding-left:.8rem; }
 .seg button{ display:inline-flex; align-items:center; }
 .net-logo.xs{ width:20px; height:20px; border-radius:6px; font-size:.48rem; margin-right:.45rem; }
-@media(max-width:600px){ .px-bar .seg{ width:100%; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); } .px-bar .seg button{ justify-content:center; padding:0 .3rem; font-size:.76rem; } .px-bar .seg .net-logo.xs{ display:none; } .px-tools{ width:100%; justify-content:space-between; } }
+@media(max-width:600px){ .px-bar .seg{ width:100%; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); } .px-bar .seg button{ justify-content:center; padding:0 .3rem; font-size:.74rem; gap:.25rem; } .px-bar .seg .net-logo.xs{ display:none; } .px-tools{ width:100%; justify-content:space-between; } }
 .px-list{ background:var(--surface); border:1px solid var(--border); border-radius:22px; overflow:hidden; }
 .px-row{ display:grid; grid-template-columns:minmax(0,1.7fr) minmax(0,1fr) minmax(0,1fr) auto; gap:1rem; align-items:center; padding:.85rem 1.2rem; border-bottom:1px solid var(--border); transition:background .12s; }
 .px-row:last-child{ border-bottom:0; }
@@ -1848,3 +1848,10 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 /* "New version ready" bar (installed app updates; see watchForUpdates in app.js) */
 .update-bar{ position:fixed; left:50%; transform:translateX(-50%); top:calc(74px + env(safe-area-inset-top)); z-index:300; display:flex; align-items:center; gap:.6rem; width:min(94vw, 440px); padding:.65rem .75rem .65rem 1rem; border-radius:var(--r); background:var(--surface); border:1px solid var(--border); box-shadow:var(--shadow-md); font-size:.86rem; font-weight:600; animation:tin .3s ease; }
 .update-bar i{ color:var(--brand); } .update-bar span{ flex:1; } .update-bar .btn{ flex-shrink:0; }
+
+/* Gift claim page: brand on top, "delivered by" note below; the gift message the sender copies */
+.claim-brand{ display:flex; align-items:center; justify-content:center; gap:.6rem; margin:0 0 1rem; }
+.claim-brand .brand-name{ font-weight:800; font-size:1.15rem; display:block; line-height:1.1; }
+.claim-brand small{ display:block; color:var(--text-3, var(--text-2)); font-size:.76rem; font-weight:600; }
+.claim-foot{ text-align:center; color:var(--text-3, var(--text-2)); font-size:.78rem; margin-top:.9rem; }
+.gift-share-msg{ background:var(--surface-2); border:1px solid var(--border); border-radius:var(--r); padding:.8rem .9rem; font-size:.86rem; line-height:1.5; margin:.4rem 0 .6rem; word-break:break-word; color:var(--text-2); }

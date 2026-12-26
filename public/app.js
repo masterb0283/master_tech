@@ -746,7 +746,7 @@ function startOrder(route) {
 function priceExplorer(id) {
   return `<div class="px" id="${id}">
     <div class="px-bar">
-      <div class="seg" data-px="net">${NET_KEYS.map((n, i) => `<button type="button" data-v="${esc(n)}" class="${i === 0 ? 'active' : ''}">${netLogo(n, 'xs')}${esc(n)}</button>`).join('')}</div>
+      <div class="seg" data-px="net"><button type="button" data-v="all" class="active" aria-label="All networks"><i class="fa-solid fa-layer-group"></i> All</button>${NET_KEYS.map(n => `<button type="button" data-v="${esc(n)}">${netLogo(n, 'xs')}${esc(n)}</button>`).join('')}</div>
       <div class="px-tools">
         <div class="chips" data-px="type">${['All', ...CAT.planTypes].map((t, i) => `<button type="button" class="chip ${i === 0 ? 'active' : ''}" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>
         <select class="select" data-px-sort aria-label="Sort plans"><option value="price">Lowest price</option><option value="gb">Best value (₦/GB)</option><option value="size">Biggest bundle</option></select>
@@ -758,14 +758,18 @@ function priceExplorer(id) {
 }
 function bindExplorer(id) {
   const root = $('#' + id); if (!root) return;
-  const st = { net: NET_KEYS[0], type: 'All', sort: 'price' };
+  const st = { net: 'all', type: 'All', sort: 'price' };
   const best = bestValueIds();
   const draw = () => {
     $$('[data-px="net"] [data-v]', root).forEach(b => b.classList.toggle('active', b.dataset.v === st.net));
     $$('[data-px="type"] [data-v]', root).forEach(b => b.classList.toggle('active', b.dataset.v === st.type));
-    const list = CAT.plans.filter(p => p.network === st.net && (st.type === 'All' || p.type === st.type));
     const by = { price: (a, b) => a.price - b.price, gb: (a, b) => perGB(a) - perGB(b), size: (a, b) => sizeGB(b.size) - sizeGB(a.size) }[st.sort];
-    list.sort(by);
+    const pick = n => CAT.plans.filter(p => p.network === n && (st.type === 'All' || p.type === st.type)).sort(by);
+    let list;
+    if (st.net === 'all') { // all networks: take turns (MTN, Airtel, Glo, 9mobile, MTN…), each in the chosen order, so every network shows
+      const lists = NET_KEYS.map(pick); list = [];
+      for (let i = 0; lists.some(l => i < l.length); i++) for (const l of lists) if (i < l.length) list.push(l[i]);
+    } else list = pick(st.net);
     $('[data-px-list]', root).innerHTML = list.length
       ? `<div class="px-row px-head"><span>Bundle</span><span>Value</span><span style="text-align:right">Price</span><span></span></div>` + list.map(p => `
         <div class="px-row">
@@ -774,7 +778,7 @@ function bindExplorer(id) {
           <div class="px-price mono">${fmt(p.price)}</div>
           <button type="button" class="btn btn-soft btn-sm" data-buy="app/data?plan=${encodeURIComponent(p.id)}">Buy</button>
         </div>`).join('')
-      : emptyState('fa-wifi', 'No plans here yet', `There are no ${st.type === 'All' ? '' : st.type + ' '}plans for ${st.net} right now.`);
+      : emptyState('fa-wifi', 'No plans here yet', `There are no ${st.type === 'All' ? '' : st.type + ' '}plans for ${st.net === 'all' ? 'any network' : st.net} right now.`);
   };
   root.addEventListener('click', e => {
     const b = e.target.closest('[data-v]'); if (!b) return;
@@ -1172,7 +1176,7 @@ function pagePricing() {
 /* ---------- install as an app (PWA) ---------- */
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
-window.addEventListener('appinstalled', () => { installEvt = null; $('#instCard')?.remove(); toast('Master VTU installed. Find it on your home screen.'); });
+window.addEventListener('appinstalled', () => { installEvt = null; try { localStorage.setItem('mt_installed', '1'); } catch { /* private mode */ } $('#onbInstall')?.classList.add('ok'); $('#instCard')?.remove(); toast('Master VTU installed. Find it on your home screen.'); });
 async function installApp() {
   if (installEvt) {
     const evt = installEvt; installEvt = null;
@@ -2312,8 +2316,11 @@ function bindHighlights() {
 
 /* ---------- Dashboard: install the app (hidden inside the installed app, or for a week after "Not now") ---------- */
 const isInstalled = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-function installBanner() {
+/** Installed on this phone at some point: opened from the home screen once, or Android said it installed. */
+const hasInstalled = () => { if (isInstalled()) { try { localStorage.setItem('mt_installed', '1'); } catch { /* private mode */ } return true; } try { return localStorage.getItem('mt_installed') === '1'; } catch { return false; } };
+function installBanner(onb) {
   if (isInstalled()) return '';
+  if (onb && !pref.get('hideOnboard-' + me.id, false)) return ''; // the Get started checklist has its own install step
   try { if (Number(localStorage.getItem('mt_install_hide') || 0) > Date.now()) return ''; } catch { /* private mode */ }
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   return `<div class="inst-card" id="instCard">
@@ -2329,16 +2336,18 @@ function bindInstallBanner() {
 /* ---------- Dashboard: first-day checklist (until the first purchase bonus is collected) ---------- */
 function onboardingCard(o) {
   if (!o || pref.get('hideOnboard-' + me.id, false)) return '';
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const steps = [
+    [hasInstalled(), 'Install the app', ios ? 'Add it to your home screen: opens in one tap, full screen.' : 'One tap from your home screen. Faster, and uses less data.', 'install', ios ? 'Add' : 'Install'],
+    [!!me.hasPin, 'Set your transaction PIN', 'A 4-digit PIN that approves every purchase, so only you can spend your money.', 'setpin', 'Set PIN'],
     [o.funded, 'Fund your wallet', me.bank?.status === 'active' ? `Transfer to your own account <span class="mono">${esc(me.bank.number)}</span> (${esc(String(me.bank.bank || '').replace(/\s+bank$/i, ''))}) or pay by card.` : 'By card or bank transfer. It lands in seconds.', 'app/fund', 'Fund now'],
-    [o.bought, 'Make your first purchase', o.bonusOn && o.minSpend ? `Data, airtime or a bill of ${fmt(o.minSpend)} or more.` : 'Data, airtime or any bill, delivered in seconds.', 'app/data', 'Buy data'],
-    ...(o.bonusOn ? [[o.bonus, `Get your ${fmt(o.bonusAmount)} bonus`, 'It lands in your wallet automatically after that purchase.', '', '']] : []),
+    [o.bought, 'Make your first purchase', o.bonusOn && o.minSpend ? `Data, airtime or a bill of ${fmt(o.minSpend)} or more gets you a ${fmt(o.bonusAmount)} bonus.` : 'Data, airtime or any bill, delivered in seconds.', 'app/data', 'Buy data'],
   ];
   const done = steps.filter(s => s[0]).length;
   return `<div class="card pad onb" id="onbCard">
     <div class="card-head"><h3>🚀 Get started · ${done}/${steps.length}</h3><button type="button" class="btn btn-ghost btn-sm" id="onbHide">Hide</button></div>
     <div class="onb-bar"><span style="width:${Math.round(done / steps.length * 100)}%"></span></div>
-    <ol class="onb-steps">${steps.map(([ok, t, sub, go, label], i) => `<li class="${ok ? 'ok' : ''}"><span class="onb-n">${ok ? '<i class="fa-solid fa-check"></i>' : i + 1}</span><span class="onb-t"><strong>${esc(t)}</strong><small>${sub}</small></span>${!ok && go ? `<button type="button" class="btn btn-primary btn-sm" data-go="${go}">${esc(label)}</button>` : ''}</li>`).join('')}</ol>
+    <ol class="onb-steps">${steps.map(([ok, t, sub, go, label], i) => `<li class="${ok ? 'ok' : ''}"${go === 'install' ? ' id="onbInstall"' : ''}><span class="onb-n">${ok ? '<i class="fa-solid fa-check"></i>' : i + 1}</span><span class="onb-t"><strong>${esc(t)}</strong><small>${sub}</small></span>${!ok && go ? `<button type="button" class="btn btn-primary btn-sm" ${go === 'install' ? 'data-install' : go === 'setpin' ? 'data-setpin' : `data-go="${go}"`}>${esc(label)}</button>` : ''}</li>`).join('')}</ol>
   </div>`;
 }
 
@@ -2414,12 +2423,12 @@ async function pageDashboard(_params, isStale) {
     if (t.again && t.status === 'success' && t.direction !== 'credit' && !seenAgain.has(t.again) && again.length < 4) { seenAgain.add(t.again); again.push(t); }
   }
   $('#appMain').innerHTML = `
-    ${needPinBanner()}
+    ${d.onboarding && !pref.get('hideOnboard-' + me.id, false) ? '' : needPinBanner()}
     ${agentTicker()}
     <div class="dash">
       <div class="dash-left">
         <div class="hello"><h1 title="${esc(me.name)}">Hello <span>${esc(firstName(me.name))}</span>!</h1><p>What would you like to pay for today?</p></div>
-        ${installBanner()}
+        ${installBanner(d.onboarding)}
         ${netBarHTML(d.netStatus || [])}
         ${onboardingCard(d.onboarding)}
         <div class="wstack">
@@ -3727,14 +3736,18 @@ function giftLinkModal(g, message) {
   const text = `🎁 I sent you ${g.label}${message ? `: “${message}”` : ''}. Open this link and enter your number to receive it: ${g.link}`;
   const box = openModal(`<div style="text-align:center"><div class="verify-ic" style="background:color-mix(in srgb,#FF6A3D 14%,transparent);color:#FF6A3D"><i class="fa-solid fa-gift"></i></div>
     <h3>Your gift link is ready</h3><p class="m-sub">Send it to your friend. Anyone with the link can claim it once, so share it only with them.</p></div>
-    <div class="field"><div class="input-group"><input class="input mono" id="giftLinkTxt" readonly value="${esc(g.link)}"><button type="button" class="btn btn-soft" id="giftCopy" style="height:48px"><i class="fa-regular fa-copy"></i> Copy</button></div></div>
+    <div class="gift-share-msg" id="giftLinkTxt">${esc(text)}</div><button type="button" class="btn btn-soft btn-block" id="giftCopy" style="margin-bottom:.5rem"><i class="fa-regular fa-copy"></i> Copy message with link</button>
     <a class="btn btn-block" style="background:#25D366;color:#fff" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(text)}"><i class="fa-brands fa-whatsapp"></i> Send on WhatsApp</a>
     ${navigator.share ? '<button type="button" class="btn btn-soft btn-block" id="giftShare" style="margin-top:.5rem"><i class="fa-solid fa-share-nodes"></i> Share another way</button>' : ''}`);
-  $('#giftCopy', box).addEventListener('click', () => copyText(g.link, 'Gift link copied'));
+  $('#giftCopy', box).addEventListener('click', () => copyText(text, 'Gift message copied. Paste it in WhatsApp or SMS.'));
   $('#giftShare', box)?.addEventListener('click', () => navigator.share({ title: 'A gift for you', text }).catch(() => {}));
 }
 async function pageClaimGift(token, isStale) {
-  const wrap = body => { $('#authView').innerHTML = `<div class="unlock-wrap fade-in" style="min-height:100vh;display:grid;place-items:center;padding:16px"><div class="card pad unlock-card" style="max-width:440px;width:100%">${body}</div></div>`; };
+  const brandName = esc(CFG.brand?.name || 'Master VTU'), site = esc(location.host.replace(/^www\./, ''));
+  const wrap = body => { $('#authView').innerHTML = `<div class="unlock-wrap fade-in" style="min-height:100vh;display:grid;place-items:center;padding:16px"><div style="max-width:440px;width:100%">
+    <div class="claim-brand"><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span><span class="brand-name">${brandHTML()}</span><small>${site} · Data, airtime &amp; bills</small></span></div>
+    <div class="card pad unlock-card">${body}</div>
+    <p class="claim-foot"><i class="fa-solid fa-shield-halved"></i> Gift paid for and delivered securely by ${brandName}</p></div></div>`; };
   wrap(loadingView());
   let g;
   try { g = (await api('/gift/' + encodeURIComponent(token))).gift; }
@@ -6844,6 +6857,29 @@ async function adminOverview(isStale) {
 }
 
 /* ---------- Money summary ---------- */
+/** Admin › Money: what Paystack is holding for you and its payouts to your bank (straight from Paystack). */
+async function paystackSettlements() {
+  const box = $('#psSettle'); if (!box) return;
+  box.innerHTML = `<div class="card pad" style="margin-bottom:1rem"><div class="card-head"><h3>🏦 Paystack payouts to your bank</h3></div>${loadingView()}</div>`;
+  let d;
+  try { d = await api('/admin/paystack/settlements'); } catch (err) { box.innerHTML = `<div class="card pad" style="margin-bottom:1rem"><div class="card-head"><h3>🏦 Paystack payouts to your bank</h3></div><p class="muted">${esc(err.message)}</p></div>`; return; }
+  if (!d.enabled) { box.innerHTML = ''; return; }
+  const pill = s => `<span class="pill ${s === 'success' ? 'success' : s === 'failed' ? 'failed' : 'pending'}">${esc({ success: 'Paid to your bank', processing: 'Processing', pending: 'Pending', failed: 'Failed' }[s] || s)}</span>`;
+  const days = d.lastSettled ? Math.floor((Date.now() - Date.parse(d.lastSettled)) / 86_400_000) : null;
+  const late = d.balance > 0 && (days === null || days >= 2);
+  box.innerHTML = `<div class="card pad" style="margin-bottom:1rem">
+    <div class="card-head"><h3>🏦 Paystack payouts to your bank</h3><button type="button" class="btn btn-ghost btn-sm" id="psRefresh"><i class="fa-solid fa-rotate"></i></button></div>
+    <div class="stat-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.6rem;margin-bottom:.8rem">
+      <div class="card stat"><div class="st-lbl">Held by Paystack (not paid out yet)</div><div class="st-val">${d.balance == null ? '—' : fmt2(d.balance)}</div></div>
+      <div class="card stat"><div class="st-lbl">Last payout to your bank</div><div class="st-val" style="font-size:1rem">${d.lastSettled ? esc(fmtDate(d.lastSettled)) : 'None yet'}</div></div>
+      <div class="card stat"><div class="st-lbl">Paid in through Paystack (7 days)</div><div class="st-val">${fmt2(d.paidIn7d.total)}</div><small class="faint">Card ${fmt2(d.paidIn7d.card)} · bank transfers ${fmt2(d.paidIn7d.transfers)}</small></div>
+    </div>
+    ${late ? `<div class="notice" style="margin-bottom:.8rem"><i class="fa-solid fa-triangle-exclamation"></i> Paystack is holding ${fmt2(d.balance)} and hasn’t paid out ${days === null ? 'yet' : `for ${days} days`}. Payouts normally arrive the next working day (weekends and public holidays don’t count). If it’s longer, check Paystack › Settings › Payouts (bank account added and verified) and Compliance (account fully activated), then email support@paystack.com with your business name.</div>` : ''}
+    ${d.error ? `<p class="faint" style="font-size:.8rem">Some details couldn’t load: ${esc(d.error)}</p>` : ''}
+    ${d.settlements.length ? d.settlements.map(s => `<div class="settings-row"><div class="sr-txt"><strong>${fmt2(s.amount)}</strong><small>${s.date ? esc(fmtDate(s.date)) : ''}${s.fees ? ` · Paystack fees ${fmt2(s.fees)}` : ''}${s.gross && s.gross !== s.amount ? ` · from ${fmt2(s.gross)}` : ''}</small></div>${pill(s.status)}</div>`).join('') : '<p class="muted" style="font-size:.86rem">No payouts from Paystack yet.</p>'}
+  </div>`;
+  $('#psRefresh')?.addEventListener('click', paystackSettlements);
+}
 async function adminMoney(isStale) {
   const st = { period: 'month', from: '', to: '' };
   $('#adminBody').innerHTML = `
@@ -6852,7 +6888,9 @@ async function adminMoney(isStale) {
       <div class="mn-custom"><input type="date" class="input" id="mnFrom" aria-label="From"><span class="faint">to</span><input type="date" class="input" id="mnTo" aria-label="To"><button class="btn btn-outline btn-sm" id="mnApply" style="height:44px">Apply</button></div>
       <button class="btn btn-outline btn-sm" id="mnCsv" style="height:44px"><i class="fa-solid fa-download"></i> Export</button>
     </div>
+    <div id="psSettle"></div>
     <div id="mnBody">${loadingView()}</div>`;
+  paystackSettlements();
   const qs = () => new URLSearchParams(Object.entries(st).filter(([, v]) => v)).toString();
   let seq = 0;
   const load = async () => {
@@ -7463,6 +7501,7 @@ async function adminTxns(isStale) {
     <select class="select" id="atSvc"><option value="">All services</option>${Object.entries(SVC).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select>
     <select class="select" id="atStatus"><option value="">Any status</option><option value="success">Successful</option><option value="pending">Pending</option><option value="failed">Failed</option><option value="refunded">Refunded</option></select>
     <button class="btn btn-outline btn-sm" id="atCsv" style="height:44px"><i class="fa-solid fa-download"></i> Export</button></div>
+    <div id="payPending"></div>
     <div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Customer</th><th>Description</th><th>Reference</th><th style="text-align:right">Amount</th><th>Status</th><th></th></tr></thead><tbody id="atBody"><tr><td colspan="7">${loadingView()}</td></tr></tbody></table></div>`;
   const qs = () => new URLSearchParams(Object.entries(st).filter(([, v]) => v)).toString();
   const canRefund = t => t.direction === 'debit' && ['success', 'pending'].includes(t.status) && BUY_SERVICES.includes(t.service);
@@ -7482,6 +7521,26 @@ async function adminTxns(isStale) {
     try { const r = await api('/admin/transactions?' + qs()); if (my !== seq || isStale()) return; txns = cacheTxns(r.transactions); draw(); }
     catch (err) { toast(err.message, 'error'); }
   };
+  // Paystack payments started but not confirmed yet: the owner sees them and can check one with Paystack at once.
+  const drawPending = list => {
+    const box = $('#payPending'); if (!box) return;
+    box.innerHTML = list.length ? `<div class="card pad" style="margin-bottom:1rem">
+      <div class="card-head"><h3>⏳ Paystack payments waiting · ${list.length}</h3></div>
+      <p class="muted" style="font-size:.84rem;margin-bottom:.6rem">Started in the last 3 days but not confirmed yet: the customer may still be paying, a bank transfer may be processing, or they closed the page. We check them with Paystack every 5 minutes and credit the wallet once paid. Tap <b>Check now</b> if a customer says they paid.</p>
+      ${list.map(p => `<div class="settings-row"><div class="sr-txt"><strong>${esc(p.user.name)} · ${fmt2(p.amount)}</strong><small>${esc(p.kind)} · pays ${fmt2(p.total)}${p.fee ? ` (incl. ${fmt2(p.fee)} charge)` : ''} · ${esc(fmtDate(p.createdAt))} · <span class="mono">${esc(p.reference)}</span> · ${esc(p.user.phone || p.user.email || '')}</small></div>
+        <button type="button" class="btn btn-soft btn-sm" data-paycheck="${esc(p.reference)}">Check now</button></div>`).join('')}</div>` : '';
+  };
+  const loadPending = () => api('/admin/payments/pending').then(r => { if (!isStale()) drawPending(r.payments); }).catch(() => {});
+  $('#payPending').addEventListener('click', async e => {
+    const b = e.target.closest('[data-paycheck]'); if (!b) return;
+    b.disabled = true; b.textContent = 'Checking…';
+    try {
+      const r = await api(`/admin/payments/${encodeURIComponent(b.dataset.paycheck)}/check`, { method: 'POST', body: {} });
+      toast(r.credited ? 'Paid! The wallet has been credited.' : { success: 'Already credited.', pending: 'Not paid yet: Paystack is still waiting for this payment.', abandoned: 'Not paid: the customer left the payment page.', failed: 'This payment failed at Paystack.' }[r.status] || 'Paystack has no final answer yet. Try again later.', r.credited ? 'success' : 'info');
+      drawPending(r.payments); if (r.credited) load();
+    } catch (err) { toast(err.message, 'error'); b.disabled = false; b.textContent = 'Check now'; }
+  });
+  loadPending();
   $('#atQ').addEventListener('input', debounce(e => { st.q = e.target.value.trim(); load(); }, 250));
   $('#atSvc').addEventListener('change', e => { st.service = e.target.value; load(); });
   $('#atStatus').addEventListener('change', e => { st.status = e.target.value; load(); });
@@ -8357,6 +8416,9 @@ window.addEventListener('offline', () => { $('#offlineBar').hidden = false; });
 window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
 
 (async function init() {
+  // A gift link (/g/<token>) opens the claim page; the address becomes the app's own (/#gift/<token>).
+  const giftPath = /^\/g\/([A-Za-z0-9_-]{20,40})\/?$/.exec(location.pathname);
+  if (giftPath) history.replaceState(null, '', '/#gift/' + giftPath[1]);
   startTranslating();
   applyTheme(pref.get('theme', null) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   $('#menuBtn').addEventListener('click', openDrawer);

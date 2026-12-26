@@ -44,19 +44,27 @@ before(async () => {
   plan = get(`SELECT * FROM plans WHERE active = 1 AND network = 'MTN' ORDER BY price_kobo LIMIT 1`);
 });
 const me = async c => (await c('/me')).data.user;
-const tokenOf = link => link.split('#gift/')[1];
+const tokenOf = link => link.split('/g/')[1];
 
 test('creating a gift needs the PIN and takes the money now; the order waits as “held”', async () => {
   assert.equal((await ada('/gifts', { method: 'POST', body: { service: 'data', planId: plan.id, pin: '0000' } })).status, 401);
   const w = (await me(ada)).wallet;
   const r = await ada('/gifts', { method: 'POST', body: { service: 'data', planId: plan.id, message: 'Happy birthday <b>Tobi</b>!', pin: '2580' } });
   assert.equal(r.status, 201);
-  assert.match(r.data.gift.link, /#gift\/[A-Za-z0-9_-]{20,}$/);
+  assert.match(r.data.gift.link, /\/g\/[A-Za-z0-9_-]{20,}$/);
   assert.equal((await me(ada)).wallet, w - plan.price_kobo / 100);
   const t = get(`SELECT * FROM transactions WHERE id = (SELECT txn_id FROM gift_links WHERE id = ?)`, r.data.gift.id);
   assert.equal(t.status, 'held');
   const info = (await pub(`/gift/${tokenOf(r.data.gift.link)}`)).data.gift;
   assert.equal(info.from, 'Ada');
+  // The link is a real page: its WhatsApp preview says who sent what; never indexed or cached.
+  const page = await fetch(base.replace(/\/api$/, '') + '/g/' + tokenOf(r.data.gift.link));
+  const html = await page.text();
+  assert.match(html, /<meta property="og:title" content="🎁 Ada sent you [^"]+">/);
+  assert.match(html, /og:description" content="“Happy birthday[^"]*” · Tap to receive it/);
+  assert.match(html, /<meta name="robots" content="noindex">/);
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  assert.match(await (await fetch(base.replace(/\/api$/, '') + '/g/not-a-real-gift-token-000000')).text(), /og:title" content="🎁 A gift for you on /);
   assert.equal(info.network, 'MTN');
   assert.ok(!info.message.includes('<'), 'message is cleaned');
   assert.equal((await pub('/gift/not-a-real-token-at-all-xx')).status, 404);
@@ -136,3 +144,4 @@ test('gifts can’t be delivered while the owner has paused the service (they st
   assert.equal(c.data.code, 'SERVICE_OFF');
   assert.equal((await pub(`/gift/${tokenOf(r.data.gift.link)}`)).data.gift.status, 'open');
 });
+

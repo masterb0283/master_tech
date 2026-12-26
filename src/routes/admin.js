@@ -9,6 +9,7 @@ import { NETWORKS, PLAN_TYPES, SERVICES, DISCOS, CABLE, EXAMS } from '../catalog
 import { queryTxns, sendTxnCSV } from './account.js';
 import { currentSettings, defaultSettings, updateSettings, resetSettings } from '../settings.js';
 import { audit } from '../audit.js';
+import { confirmPayment, paystackEnabled, paystackPayouts } from '../paystack.js';
 import { loanStatus, savingsSummary, savingsTotals } from '../extras.js';
 import { awardForPurchase, reverseForTxn, rewardsSummary, rewardsTotals } from '../rewards.js';
 import provider from '../providers/index.js';
@@ -699,6 +700,28 @@ router.delete('/admins/:email', requireOwner, (req, res) => {
 
 /* ---------------- Transactions ---------------- */
 const adminTxns = (q, limit) => queryTxns(q, null, limit);
+/* ---------------- Paystack payments started but not confirmed yet (card/transfer still processing, page closed…) ----------------
+ * The 5-minute checker confirms them by itself (src/paystack.js reconcilePayments); this list lets the owner see them and
+ * check one at once, e.g. when a customer says "I paid but my wallet wasn't credited". */
+const pendingPayments = () => all(`SELECT p.reference, p.amount_kobo, p.fee_kobo, p.total_kobo, p.created_at, u.id AS user_id, u.name, u.phone, u.email
+  FROM payments p JOIN users u ON u.id = p.user_id WHERE p.status = 'initialized' AND p.created_at >= ? ORDER BY p.created_at DESC LIMIT 100`,
+  new Date(Date.now() - 3 * 86_400_000).toISOString()).map(p => ({
+  reference: p.reference, amount: p.amount_kobo / 100, fee: p.fee_kobo / 100, total: p.total_kobo / 100, createdAt: p.created_at,
+  kind: p.reference.startsWith('MTP') ? 'Payment link' : 'Wallet top-up', user: { id: p.user_id, name: p.name, phone: p.phone, email: p.email },
+}));
+/* ---------------- Paystack settlements: the money Paystack holds for the owner and pays into their bank ----------------
+ * Read-only questions to Paystack (balance + recent settlements), next to what customers paid in through Paystack. */
+router.get('/paystack/settlements', async (_req, res) => res.json(await paystackPayouts()));
+router.get('/payments/pending', (_req, res) => res.json({ payments: pendingPayments(), enabled: paystackEnabled() }));
+router.post('/payments/:ref/check', async (req, res) => {
+  const ref = String(req.params.ref || '');
+  if (!/^[A-Za-z0-9_-]{6,64}$/.test(ref)) throw new HttpError(400, 'Invalid reference.');
+  let r;
+  try { r = await confirmPayment(ref); } catch (err) { throw new HttpError(502, `Couldn’t reach Paystack: ${err.message}`); }
+  audit(req, 'payment.check', `${ref} → ${r.status}${r.credited ? ' (credited)' : ''}`);
+  res.json({ status: r.status, credited: !!r.credited, payments: pendingPayments() });
+});
+
 router.get('/transactions', (req, res) => {
   res.json({ transactions: adminTxns(req.query, 300).map(t => publicTxn(t, { withUser: true })) });
 });

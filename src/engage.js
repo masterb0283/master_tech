@@ -69,10 +69,11 @@ export function onboarding(user) {
   const bought = purchases(user.id) > 0;
   const bonusOn = Number(config.fees.firstBuyBonus) > 0;
   const bonus = bonusOn && !!get(`SELECT 1 FROM transactions WHERE user_id = ? AND service = 'bonus' AND title = ? LIMIT 1`, user.id, FIRST_BUY_TITLE);
-  const done = funded && bought && (!bonusOn || bonus);
+  const hasPin = !!user.pin_hash;
+  const done = funded && bought && hasPin; // steps: install (on the phone), PIN, fund, first purchase (the bonus follows by itself)
   // Long-time customers who bought before the bonus existed never see it.
   if (done || (bought && purchases(user.id) >= 3)) return null;
-  return { funded, bought, bonus, bonusOn, bonusAmount: Number(config.fees.firstBuyBonus) || 0, minSpend: Number(config.fees.firstBuyMinSpend) || 0 };
+  return { hasPin, funded, bought, bonus, bonusOn, bonusAmount: Number(config.fees.firstBuyBonus) || 0, minSpend: Number(config.fees.firstBuyMinSpend) || 0 };
 }
 
 /* ---------------- Data expiry reminders ---------------- */

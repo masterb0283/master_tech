@@ -25,7 +25,8 @@ export const GIFT_OPEN_MAX = 20; // unclaimed links per customer at a time
 const hash = t => crypto.createHash('sha256').update(String(t)).digest('hex');
 const naira = k => '₦' + (k / 100).toLocaleString('en-NG', { maximumFractionDigits: 2 });
 const firstName = n => String(n || '').trim().split(/\s+/)[0] || 'A friend';
-const linkFor = token => `${config.publicUrl}/#gift/${token}`;
+// /g/<token>: a real page address, so WhatsApp's preview can say who sent what (server.js); the app then opens #gift/<token>.
+const linkFor = token => `${config.publicUrl}/g/${token}`;
 const cleanMessage = m => String(m ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 140);
 
 /** The sender's view of their links. */
