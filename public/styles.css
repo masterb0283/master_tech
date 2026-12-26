@@ -1855,3 +1855,15 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .claim-brand small{ display:block; color:var(--text-3, var(--text-2)); font-size:.76rem; font-weight:600; }
 .claim-foot{ text-align:center; color:var(--text-3, var(--text-2)); font-size:.78rem; margin-top:.9rem; }
 .gift-share-msg{ background:var(--surface-2); border:1px solid var(--border); border-radius:var(--r); padding:.8rem .9rem; font-size:.86rem; line-height:1.5; margin:.4rem 0 .6rem; word-break:break-word; color:var(--text-2); }
+
+/* Admin › Money: Paystack payouts (compact) */
+.ps-stats{ display:grid; grid-template-columns:1fr 1fr; gap:.6rem; }
+.ps-stats > div{ background:var(--surface-2); border-radius:var(--r); padding:.65rem .8rem; min-width:0; }
+.ps-stats small{ display:block; color:var(--text-3); font-size:.74rem; font-weight:600; }
+.ps-stats strong{ display:block; font-size:1.15rem; font-weight:800; margin:.1rem 0; font-variant-numeric:tabular-nums; }
+.ps-stats span{ display:block; color:var(--text-3); font-size:.74rem; }
+.ps-warn{ font-size:.8rem; color:var(--warning, #B45309); margin:.6rem 0 0; }
+.ps-list{ margin-top:.6rem; font-size:.84rem; }
+.ps-list summary{ cursor:pointer; font-weight:700; color:var(--brand); padding:.2rem 0; }
+.ps-row{ display:grid; grid-template-columns:64px 1fr auto; gap:.5rem; align-items:center; padding:.4rem 0; border-top:1px solid var(--border); }
+.ps-row strong{ font-variant-numeric:tabular-nums; }

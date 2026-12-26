@@ -175,8 +175,14 @@ export async function paystackPayouts() {
   // Bank transfers to customers' own account numbers also go through Paystack (src/dva.js).
   const tr = get(`SELECT COUNT(*) AS n, COALESCE(SUM(amount_kobo),0) AS k FROM transactions WHERE service = 'funding' AND title = 'Bank transfer' AND status = 'success' AND created_at >= ?`, since);
   const lastOk = settlements.find(s => s.status === 'success');
+  // Money still owed to the owner: Paystack's balance (not grouped into a payout yet) PLUS payouts that are
+  // pending/processing (already grouped, so they no longer count in the balance).
+  const waiting = settlements.filter(s => !['success', 'failed'].includes(s.status));
+  const pendingTotal = Math.round(waiting.reduce((t, s) => t + s.amount, 0) * 100) / 100;
+  const oldest = waiting.map(s => s.date).filter(Boolean).sort()[0] || null;
   return {
     enabled: true, balance: ngn ? n(ngn.balance) : null, settlements,
+    pendingTotal, owed: Math.round(((ngn ? n(ngn.balance) : 0) + pendingTotal) * 100) / 100, oldestPending: oldest, lastPaid: lastOk ? lastOk.amount : null,
     paidIn7d: { count: paidIn.n + tr.n, total: n(paidIn.k + tr.k), card: n(paidIn.k), transfers: n(tr.k), fees: n(paidIn.fee), last: paidIn.last },
     lastSettled: lastOk ? lastOk.date : null,
     error: [bal, list].find(x => x.status === 'rejected')?.reason?.message || null,

@@ -27,6 +27,10 @@ test('payouts: what Paystack holds, its payouts (newest first), last paid date',
   assert.equal(d.balance, 45200);
   assert.deepEqual(d.settlements.map(s => [s.status, s.amount, s.fees]), [['pending', 2950, 50], ['success', 9850, 150]]);
   assert.equal(d.lastSettled, '2026-12-22T00:00:00.000Z');
+  assert.equal(d.pendingTotal, 2950, 'payouts already grouped but not paid');
+  assert.equal(d.owed, 45200 + 2950, 'owed = balance + pending payouts (balance alone shows 0 once Paystack groups them)');
+  assert.equal(d.oldestPending, '2026-12-24T00:00:00.000Z');
+  assert.equal(d.lastPaid, 9850);
   assert.equal(d.error, null);
   assert.ok(asked.every(u => u.startsWith('https://api.paystack.co/')), 'only Paystack, read-only');
 });
@@ -37,6 +41,7 @@ test('payouts: Paystack unreachable for one part still shows the rest', async ()
   try {
     const d = await paystackPayouts();
     assert.equal(d.balance, null);
+    assert.equal(d.owed, 2950, 'still shows the pending payouts');
     assert.equal(d.settlements.length, 2);
     assert.ok(d.error);
   } finally { globalThis.fetch = f; }

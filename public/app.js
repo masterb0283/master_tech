@@ -6852,27 +6852,26 @@ async function adminOverview(isStale) {
 }
 
 /* ---------- Money summary ---------- */
-/** Admin › Money: what Paystack is holding for you and its payouts to your bank (straight from Paystack). */
+/** Admin › Money: money Paystack still owes you, and its payouts to your bank (straight from Paystack). Kept short. */
 async function paystackSettlements() {
   const box = $('#psSettle'); if (!box) return;
-  box.innerHTML = `<div class="card pad" style="margin-bottom:1rem"><div class="card-head"><h3>🏦 Paystack payouts to your bank</h3></div>${loadingView()}</div>`;
+  const card = inner => `<div class="card pad ps-card" style="margin-bottom:1rem"><div class="card-head"><h3>🏦 Paystack payouts</h3><button type="button" class="btn btn-ghost btn-sm" id="psRefresh" aria-label="Refresh"><i class="fa-solid fa-rotate"></i></button></div>${inner}</div>`;
+  box.innerHTML = card(loadingView());
   let d;
-  try { d = await api('/admin/paystack/settlements'); } catch (err) { box.innerHTML = `<div class="card pad" style="margin-bottom:1rem"><div class="card-head"><h3>🏦 Paystack payouts to your bank</h3></div><p class="muted">${esc(err.message)}</p></div>`; return; }
+  try { d = await api('/admin/paystack/settlements'); } catch (err) { box.innerHTML = card(`<p class="muted">${esc(err.message)}</p>`); $('#psRefresh')?.addEventListener('click', paystackSettlements); return; }
   if (!d.enabled) { box.innerHTML = ''; return; }
-  const pill = s => `<span class="pill ${s === 'success' ? 'success' : s === 'failed' ? 'failed' : 'pending'}">${esc({ success: 'Paid to your bank', processing: 'Processing', pending: 'Pending', failed: 'Failed' }[s] || s)}</span>`;
-  const days = d.lastSettled ? Math.floor((Date.now() - Date.parse(d.lastSettled)) / 86_400_000) : null;
-  const late = d.balance > 0 && (days === null || days >= 2);
-  box.innerHTML = `<div class="card pad" style="margin-bottom:1rem">
-    <div class="card-head"><h3>🏦 Paystack payouts to your bank</h3><button type="button" class="btn btn-ghost btn-sm" id="psRefresh"><i class="fa-solid fa-rotate"></i></button></div>
-    <div class="stat-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.6rem;margin-bottom:.8rem">
-      <div class="card stat"><div class="st-lbl">Held by Paystack (not paid out yet)</div><div class="st-val">${d.balance == null ? '—' : fmt2(d.balance)}</div></div>
-      <div class="card stat"><div class="st-lbl">Last payout to your bank</div><div class="st-val" style="font-size:1rem">${d.lastSettled ? esc(fmtDate(d.lastSettled)) : 'None yet'}</div></div>
-      <div class="card stat"><div class="st-lbl">Paid in through Paystack (7 days)</div><div class="st-val">${fmt2(d.paidIn7d.total)}</div><small class="faint">Card ${fmt2(d.paidIn7d.card)} · bank transfers ${fmt2(d.paidIn7d.transfers)}</small></div>
+  const label = s => ({ success: 'Paid', processing: 'Processing', pending: 'Pending', failed: 'Failed' }[s] || s);
+  const pill = s => `<span class="pill ${s === 'success' ? 'success' : s === 'failed' ? 'failed' : 'pending'}">${esc(label(s))}</span>`;
+  const day = v => (v ? new Date(v).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }) : '');
+  const waitDays = d.oldestPending ? Math.floor((Date.now() - Date.parse(d.oldestPending)) / 86_400_000) : null;
+  box.innerHTML = card(`
+    <div class="ps-stats">
+      <div><small>Waiting to be paid to you</small><strong>${fmt2(d.owed)}</strong>${d.pendingTotal && d.balance ? `<span>${fmt2(d.pendingTotal)} pending + ${fmt2(d.balance)} new</span>` : ''}</div>
+      <div><small>Last paid to your bank</small><strong>${d.lastPaid != null ? fmt2(d.lastPaid) : '—'}</strong><span>${d.lastSettled ? esc(day(d.lastSettled)) : 'None yet'}</span></div>
     </div>
-    ${late ? `<div class="notice" style="margin-bottom:.8rem"><i class="fa-solid fa-triangle-exclamation"></i> Paystack is holding ${fmt2(d.balance)} and hasn’t paid out ${days === null ? 'yet' : `for ${days} days`}. Payouts normally arrive the next working day (weekends and public holidays don’t count). If it’s longer, check Paystack › Settings › Payouts (bank account added and verified) and Compliance (account fully activated), then email support@paystack.com with your business name.</div>` : ''}
-    ${d.error ? `<p class="faint" style="font-size:.8rem">Some details couldn’t load: ${esc(d.error)}</p>` : ''}
-    ${d.settlements.length ? d.settlements.map(s => `<div class="settings-row"><div class="sr-txt"><strong>${fmt2(s.amount)}</strong><small>${s.date ? esc(fmtDate(s.date)) : ''}${s.fees ? ` · Paystack fees ${fmt2(s.fees)}` : ''}${s.gross && s.gross !== s.amount ? ` · from ${fmt2(s.gross)}` : ''}</small></div>${pill(s.status)}</div>`).join('') : '<p class="muted" style="font-size:.86rem">No payouts from Paystack yet.</p>'}
-  </div>`;
+    ${waitDays >= 2 ? `<p class="ps-warn"><i class="fa-solid fa-triangle-exclamation"></i> Pending for ${waitDays} days. Payouts come the next working day; weekends and holidays add delay. Longer than that? Contact Paystack.</p>` : ''}
+    ${d.error ? `<p class="faint" style="font-size:.78rem;margin:.4rem 0 0">Some details couldn’t load: ${esc(d.error)}</p>` : ''}
+    ${d.settlements.length ? `<details class="ps-list"><summary>Recent payouts (${d.settlements.length})</summary>${d.settlements.slice(0, 8).map(x => `<div class="ps-row"><span>${esc(day(x.date))}</span><strong>${fmt2(x.amount)}</strong>${pill(x.status)}</div>`).join('')}</details>` : ''}`);
   $('#psRefresh')?.addEventListener('click', paystackSettlements);
 }
 async function adminMoney(isStale) {
