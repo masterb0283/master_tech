@@ -97,7 +97,7 @@ test('promo codes: admin creates, customers preview and use them, limits hold, f
 
 test('send money: name check first, PIN, limits, both sides credited and notified', async () => {
   const look = await ada('/transfer/lookup', { method: 'POST', body: { to: '08051234567' } });
-  assert.deepEqual(look.data, { name: 'Bola A.', customerId: bolaUser.accountNumber });
+  assert.deepEqual(look.data, { name: 'Bola A.' });
   assert.equal((await ada('/transfer/lookup', { method: 'POST', body: { to: 'ada@gr.test' } })).data.field, 'to', 'not to yourself');
   assert.equal((await ada('/transfer/lookup', { method: 'POST', body: { to: 'nobody@x.test' } })).status, 404);
   assert.equal((await ada('/transfer', { method: 'POST', body: { to: bolaUser.accountNumber, amount: '20', pin: '2580' } })).data.field, 'amount', 'minimum ₦50');

@@ -30,7 +30,7 @@ import giftLinkRoutes from './src/routes/giftLinks.js';
 import { giftInfo } from './src/giftLinks.js';
 import payLinkRoutes from './src/routes/payLinks.js';
 import passkeyRoutes from './src/routes/passkeys.js';
-import transferRoutes from './src/routes/transfer.js';
+import transferRoutes, { requestPreview } from './src/routes/transfer.js';
 import importDbRoutes from './src/routes/importDb.js';
 import { runDueSchedules } from './src/schedules.js';
 import { runSmsExtras } from './src/smsExtras.js';
@@ -174,6 +174,21 @@ app.get('/g/:token', (req, res) => {
   const swap = (html, prop, v) => html.replace(new RegExp(`(<meta (?:property|name)="${prop}" content=")[^"]*(">)`), (_, a, b) => a + escAttr(v) + b);
   let html = renderPage();
   for (const [p, v] of [['og:title', title], ['twitter:title', title], ['og:description', desc], ['twitter:description', desc], ['description', desc], ['og:url', `${config.publicUrl}/g/${req.params.token}`]]) html = swap(html, p, v);
+  html = html.replace(/<title>[^<]*<\/title>/, `<title>${escAttr(title)}</title>`).replace('</head>', '<meta name="robots" content="noindex">\n</head>');
+  res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).send(html);
+});
+// Request links (/r/<token>): the link preview says who is asking for how much; the app opens the request at once.
+app.get('/r/:token', (req, res) => {
+  let title = `💸 A money request on ${config.brand}`, desc = 'Open the link to see it and pay with your wallet. Nothing is taken without your PIN.';
+  try {
+    const t = String(req.params.token);
+    const r = /^[A-Za-z0-9_-]{20,40}$/.test(t) ? requestPreview(t) : null;
+    if (r?.status === 'open') { title = `💸 ${r.from} is requesting ₦${r.amount.toLocaleString('en-NG')}`; desc = `${r.note ? `“${r.note}” · ` : ''}Tap to pay from your ${config.brand} wallet. New here? Create a free account in a minute.`; }
+    else if (r) title = `💸 A money request on ${config.brand} (${r.status === 'paid' ? 'already paid' : 'no longer open'})`;
+  } catch { /* unknown link: the generic preview */ }
+  const swap = (html, prop, v) => html.replace(new RegExp(`(<meta (?:property|name)="${prop}" content=")[^"]*(">)`), (_, a, b) => a + escAttr(v) + b);
+  let html = renderPage();
+  for (const [p, v] of [['og:title', title], ['twitter:title', title], ['og:description', desc], ['twitter:description', desc], ['description', desc], ['og:url', `${config.publicUrl}/r/${req.params.token}`]]) html = swap(html, p, v);
   html = html.replace(/<title>[^<]*<\/title>/, `<title>${escAttr(title)}</title>`).replace('</head>', '<meta name="robots" content="noindex">\n</head>');
   res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).send(html);
 });

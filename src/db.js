@@ -589,7 +589,13 @@ CREATE TABLE IF NOT EXISTS wa_orders (
 CREATE INDEX IF NOT EXISTS idx_wa_orders_user ON wa_orders (user_id, created_at);
 CREATE TABLE IF NOT EXISTS wa_state (wa_id TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS wa_seen (msg_id TEXT PRIMARY KEY, at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS wa_tries (wa_id TEXT NOT NULL, at TEXT NOT NULL);`);
+CREATE TABLE IF NOT EXISTS wa_tries (wa_id TEXT NOT NULL, at TEXT NOT NULL);
+-- Request money: one customer asks another (or anyone with the link) to send money. Paying always needs the payer's PIN.
+CREATE TABLE IF NOT EXISTS money_requests (id TEXT PRIMARY KEY, from_user TEXT NOT NULL REFERENCES users(id), to_user TEXT, link_token TEXT UNIQUE,
+  amount_kobo INTEGER NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'open', paid_by TEXT, paid_ref TEXT, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, closed_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_mreq_to ON money_requests (to_user, status);
+CREATE INDEX IF NOT EXISTS idx_mreq_from ON money_requests (from_user, created_at);
+CREATE TABLE IF NOT EXISTS request_blocks (user_id TEXT NOT NULL, blocked_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, blocked_id));`);
 addColumn('users', 'installed_at', 'TEXT'); // first time the customer opened the installed app (Get started step 1)
 addColumn('password_resets', 'via', "TEXT NOT NULL DEFAULT 'email'"); // where the reset link went (email | sms)
 addColumn('users', 'phone_verified_at', 'TEXT');

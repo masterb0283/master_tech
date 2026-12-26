@@ -1884,3 +1884,12 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .open-app-bar small{ opacity:.85; font-size:.76rem; }
 .open-app-bar .btn{ background:#fff; color:var(--brand); border-color:#fff; white-space:nowrap; }
 .open-app-bar .oab-x{ background:none; border:0; color:#fff; opacity:.8; font-size:1rem; padding:.3rem; cursor:pointer; }
+
+/* Request money */
+.req-row{ display:flex; align-items:center; gap:.8rem; padding:.7rem 0; border-top:1px solid var(--border); }
+.req-row:first-of-type{ border-top:0; }
+.req-main{ flex:1; min-width:0; display:flex; flex-direction:column; gap:.15rem; font-size:.9rem; }
+.req-main small{ font-size:.78rem; color:var(--text-2); }
+.req-acts{ display:flex; gap:.4rem; flex-shrink:0; }
+.req-mine-acts{ display:block; font-size:.78rem; margin-top:.2rem; }
+@media (max-width:480px){ .req-row{ flex-wrap:wrap; } .req-acts{ width:100%; } .req-acts .btn{ flex:1; justify-content:center; } }

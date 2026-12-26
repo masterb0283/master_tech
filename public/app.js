@@ -3572,12 +3572,14 @@ async function pageAuto(_params, isStale) {
 /* =====================================================================
    SEND MONEY (wallet to wallet)
    ===================================================================== */
-function pageSend(params) {
+async function pageSend(params) {
   const st = { found: null, looking: 0 };
   $('#appMain').innerHTML = `
-    <div class="page-head"><div><h1>Send money</h1><p>Send to any Master VTU customer instantly. No fees.</p></div></div>
+    <div class="page-head"><div><h1>Send &amp; request</h1><p>Send to any ${esc(CFG.brand || 'Master VTU')} customer instantly, or ask someone to pay you. No fees.</p></div></div>
     ${needPinBanner()}
-    <div class="two-col">
+    <div id="reqIncoming"></div>
+    <div class="seg" id="sendTabs" style="margin-bottom:1rem"><button type="button" data-tab="send"><i class="fa-solid fa-paper-plane"></i> Send money</button><button type="button" data-tab="request"><i class="fa-solid fa-hand-holding-dollar"></i> Request money</button></div>
+    <div class="two-col" id="sendPane">
       <form class="card pad" id="sendForm" novalidate>
         <div class="step-label"><span>1</span>Who are you sending to?</div>
         <div class="field"><div class="input-group"><input class="input" name="to" autocomplete="off" placeholder="Their phone number or email" value="${esc(params.get('to') || '')}"><button type="button" class="btn btn-soft" id="findBtn" style="height:48px">Find</button></div><div class="err"></div></div>
@@ -3598,6 +3600,21 @@ function pageSend(params) {
           <li>To receive money, share your phone number or email.</li>
           <li>Money arrives in their wallet immediately, and you both get a receipt.</li>
           <li>They can spend it on data, airtime and bills right away.</li></ul></div></aside>
+    </div>
+    <div class="two-col" id="reqPane" hidden>
+      <form class="card pad" id="reqForm" novalidate>
+        <div class="step-label"><span>1</span>How much do you need?</div>
+        <div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="6" inputmode="numeric" placeholder="Amount"></div><div class="err"></div>
+          <div class="chips" id="reqChips">${[500, 1000, 2000, 5000].map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div></div>
+        <div class="field"><label>What is it for? (optional)</label><input class="input" name="note" maxlength="80" placeholder="e.g. For data, Lunch money"></div>
+        <div class="step-label"><span>2</span>Who should pay?</div>
+        <div class="field"><input class="input" name="to" autocomplete="off" placeholder="Their phone number or email"><div class="err"></div>
+          <div class="hint">They must have a ${esc(CFG.brand || 'Master VTU')} account. Not on ${esc(CFG.brand || 'Master VTU')} yet? Use <strong>Share a link</strong>.</div></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="reqSend"><i class="fa-solid fa-paper-plane"></i> Send request</button>
+        <button class="btn btn-soft btn-lg btn-block" type="button" id="reqShare" style="margin-top:.6rem"><i class="fa-solid fa-share-nodes"></i> Share a link instead (WhatsApp, SMS…)</button>
+        <p class="faint" style="font-size:.78rem;margin-top:.8rem;text-align:center"><i class="fa-solid fa-shield-halved"></i> Nothing is taken from anyone without their PIN. Requests expire after 7 days.</p>
+      </form>
+      <aside class="sticky-side"><div class="card pad"><div class="card-head"><h3>My requests</h3></div><div id="reqMine"><p class="faint" style="font-size:.85rem">Loading…</p></div></div></aside>
     </div>`;
   const form = $('#sendForm');
   const draw = () => {
@@ -3638,6 +3655,125 @@ function pageSend(params) {
     if (!r) return;
     me = r.user; refreshChrome(); cacheTxns([r.transaction]); showReceipt(r.transaction, true);
   });
+
+  /* ---- Request money ---- */
+  const setTab = t => {
+    $$('#sendTabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+    $('#sendPane').hidden = t !== 'send'; $('#reqPane').hidden = t !== 'request';
+  };
+  $('#sendTabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); });
+  setTab(params.get('tab') === 'request' ? 'request' : 'send');
+  const rf = $('#reqForm');
+  $('#reqChips').addEventListener('click', e => { const b = e.target.closest('[data-amt]'); if (!b) return; rf.elements.amount.value = b.dataset.amt; $$('#reqChips .chip').forEach(c => c.classList.toggle('active', c === b)); });
+  const drawRequests = d => {
+    $('#reqIncoming').innerHTML = d.incoming.length ? `<div class="card pad req-in" style="margin-bottom:1rem"><div class="card-head"><h3><i class="fa-solid fa-bell" style="color:var(--brand)"></i> Requests for you</h3></div>
+      ${d.incoming.map(r => `<div class="req-row"><span class="req-main"><strong>${esc(r.from)}</strong> is requesting <strong class="mono">${fmt2(r.amount)}</strong>${r.note ? `<small>“${esc(r.note)}”</small>` : ''}<small class="faint">${esc(timeAgo(r.createdAt))}</small></span>
+        <span class="req-acts"><button type="button" class="btn btn-primary btn-sm" data-rpay="${esc(r.id)}">Pay</button><button type="button" class="btn btn-ghost btn-sm" data-rno="${esc(r.id)}">Decline</button></span></div>`).join('')}</div>` : '';
+    const label = { open: ['pending', 'Waiting'], paid: ['success', 'Paid'], declined: ['failed', 'Declined'], cancelled: ['failed', 'Cancelled'], expired: ['failed', 'Expired'] };
+    $('#reqMine').innerHTML = d.outgoing.length ? `<div class="txn-list">${d.outgoing.map(r => `<div class="txn" style="cursor:default">${svcIcon('transfer', 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${fmt2(r.amount)} · ${r.link ? 'Shared link' : esc(r.to || '')}</span>
+      <span class="txn-sub">${r.note ? esc(r.note) + ' · ' : ''}${r.paidBy ? 'Paid by ' + esc(r.paidBy) + ' · ' : ''}${esc(timeAgo(r.createdAt))}</span>
+      ${r.status === 'open' ? `<span class="req-mine-acts">${r.url ? `<button type="button" class="link-btn" data-rshare="${esc(r.id)}">Share again</button> · ` : ''}<button type="button" class="link-btn" data-rcancel="${esc(r.id)}">Cancel</button></span>` : ''}</span>
+      <span class="pill ${label[r.status][0]}">${label[r.status][1]}</span></div>`).join('')}</div>` : '<p class="faint" style="font-size:.85rem">No requests yet. Ask a friend or family member to pay you, or share a link on WhatsApp.</p>';
+    st.reqs = d;
+  };
+  const loadRequests = async () => { try { drawRequests(await api('/requests')); } catch { $('#reqMine').innerHTML = '<p class="faint" style="font-size:.85rem">Couldn’t load your requests.</p>'; } };
+  const after = () => loadRequests();
+  const valid = () => {
+    clearErrors(rf);
+    const a = parseInt(rf.elements.amount.value || '0', 10);
+    if (!(a >= 50)) { fieldError(rf, 'amount', 'Enter at least ₦50.'); return null; }
+    return { amount: String(a), note: rf.elements.note.value.trim() };
+  };
+  rf.addEventListener('submit', async e => {
+    e.preventDefault();
+    const v = valid(); if (!v) return;
+    const to = rf.elements.to.value.trim();
+    if (!to) return fieldError(rf, 'to', 'Enter their phone number or email, or tap Share a link.');
+    const btn = $('#reqSend'); setBusy(btn, true, 'Sending…');
+    try {
+      const r = await api('/requests', { method: 'POST', body: { ...v, to } });
+      toast(`Request sent to ${r.request.to}. We’ll tell you when they pay.`);
+      rf.reset(); $$('#reqChips .chip').forEach(c => c.classList.remove('active')); loadRequests();
+    } catch (err) { showFormError(rf, err); }
+    finally { setBusy(btn, false); }
+  });
+  $('#reqShare').addEventListener('click', async e => {
+    const v = valid(); if (!v) return;
+    const btn = e.currentTarget; setBusy(btn, true, 'Making link…');
+    try { const r = await api('/requests', { method: 'POST', body: { ...v, share: true } }); rf.reset(); loadRequests(); shareRequest(r.request); }
+    catch (err) { showFormError(rf, err); }
+    finally { setBusy(btn, false); }
+  });
+  const onReqClick = async e => {
+    const pay = e.target.closest('[data-rpay]'), no = e.target.closest('[data-rno]'), sh = e.target.closest('[data-rshare]'), cx = e.target.closest('[data-rcancel]');
+    const find = id => [...(st.reqs?.incoming || []), ...(st.reqs?.outgoing || [])].find(r => r.id === id);
+    if (pay) return payRequest(find(pay.dataset.rpay), null, after);
+    if (no) return declineRequest(find(no.dataset.rno), after);
+    if (sh) return shareRequest(find(sh.dataset.rshare));
+    if (cx) {
+      if (!(await confirmDialog({ title: 'Cancel this request?', message: 'Nobody will be able to pay it after this.', okText: 'Cancel request', danger: true }))) return;
+      try { await api(`/requests/${cx.dataset.rcancel}/cancel`, { method: 'POST', body: {} }); toast('Request cancelled.'); loadRequests(); } catch (err) { toast(err.message, 'error'); }
+    }
+  };
+  $('#reqIncoming').addEventListener('click', onReqClick);
+  $('#reqPane').addEventListener('click', onReqClick);
+  await loadRequests();
+  // Opened from a notification (?req=<id>) or a shared link (?link=<token>): show that request straight away.
+  try {
+    if (params.get('req')) { const r = (await api(`/requests/${encodeURIComponent(params.get('req'))}`)).request; openRequest(r, null, after); }
+    else if (params.get('link')) { const tk = params.get('link'); const r = (await api(`/requests/link/${encodeURIComponent(tk)}`)).request; openRequest(r, tk, after); }
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+/** One request, before paying: who is asking, how much, and the choices. */
+function openRequest(r, token, after) {
+  if (!r) return;
+  if (r.mine) { if (r.status === 'open' && r.url) shareRequest(r); else toast(`This is your own request (${r.status}).`, 'info'); return; }
+  if (r.status !== 'open') return toast(r.status === 'paid' ? 'This request has already been paid.' : 'This request is no longer open.', 'info');
+  const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-hand-holding-dollar"></i></span><div><h3>${esc(r.from)} is requesting ${fmt2(r.amount)}</h3><p>${r.note ? '“' + esc(r.note) + '”' : 'Money request'}</p></div></div>
+    <div class="kv"><div><span>From</span><strong>${esc(r.from)}</strong></div><div><span>Amount</span><strong class="mono">${fmt2(r.amount)}</strong></div><div><span>Your wallet</span><strong class="mono">${fmt2(me.wallet)}</strong></div></div>
+    <p class="faint" style="font-size:.8rem;margin:.2rem 0 1rem"><i class="fa-solid fa-shield-halved"></i> Only pay people you know. Payments can’t be reversed.</p>
+    <button class="btn btn-primary btn-lg btn-block" id="rqPay"><i class="fa-solid fa-lock"></i> Pay ${fmt2(r.amount)}</button>
+    ${r.link ? '<button class="btn btn-ghost btn-block" data-close style="margin-top:.5rem">Not now</button>' : '<button class="btn btn-ghost btn-block" id="rqNo" style="margin-top:.5rem">Decline</button>'}`);
+  $('#rqPay', box).addEventListener('click', () => payRequest(r, token, after));
+  $('#rqNo', box)?.addEventListener('click', () => declineRequest(r, after));
+}
+async function payRequest(r, token, after) {
+  if (!r) return;
+  if (me.wallet < r.amount) return insufficientModal(r.amount);
+  if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
+  const res = await askPin({ title: `Pay ${fmt(r.amount)} to ${r.from}`, sub: `${r.note ? '“' + r.note + '” · ' : ''}This can’t be reversed.`, icon: 'fa-hand-holding-dollar', button: `Pay ${fmt(r.amount)}`,
+    onPin: async pin => {
+      try { return await api(`/requests/${r.id}/pay`, { method: 'POST', body: { pin, ...(token ? { token } : {}) } }); }
+      catch (err) { if (err.code === 'INSUFFICIENT') { closeModal(); insufficientModal(r.amount); return null; } throw err; }
+    } });
+  if (!res) return;
+  me = res.user; refreshChrome(); cacheTxns([res.transaction]); showReceipt(res.transaction, true); after?.();
+}
+function declineRequest(r, after) {
+  if (!r) return;
+  const box = openModal(`<h3>Decline ${esc(r.from)}’s request?</h3><p class="muted" style="font-size:.9rem;margin:.4rem 0 1rem">${fmt2(r.amount)}${r.note ? ' · “' + esc(r.note) + '”' : ''}. They’ll be told you declined.</p>
+    <button class="btn btn-primary btn-block" id="rqDec">Decline</button>
+    <button class="btn btn-block" id="rqBlock" style="margin-top:.5rem;color:var(--danger)"><i class="fa-solid fa-ban"></i> Decline and block ${esc(r.from)}</button>
+    <p class="faint" style="font-size:.78rem;margin-top:.6rem;text-align:center">Blocked people can’t send you requests again.</p>`);
+  const go = async block => {
+    try { await api(`/requests/${r.id}/decline`, { method: 'POST', body: { block } }); closeModal(); toast(block ? `Declined. ${r.from} can’t send you requests any more.` : 'Request declined.'); after?.(); }
+    catch (err) { toast(err.message, 'error'); }
+  };
+  $('#rqDec', box).addEventListener('click', () => go(false));
+  $('#rqBlock', box).addEventListener('click', () => go(true));
+}
+/** Share a request link: WhatsApp, the phone's share sheet, or copy. */
+function shareRequest(r) {
+  if (!r?.url) return;
+  const text = `Hi, please send me ${fmt(r.amount)}${r.note ? ' for ' + r.note : ''} on ${CFG.brand || 'Master VTU'}. Tap to pay: ${r.url}`;
+  const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:#25D366"><i class="fa-solid fa-share-nodes"></i></span><div><h3>Share your request</h3><p>${fmt2(r.amount)}${r.note ? ' · ' + esc(r.note) : ''}</p></div></div>
+    <p class="muted" style="font-size:.88rem;margin:0 0 1rem">Anyone with this link can pay you once from their wallet. New customers can sign up first. It expires in 7 days.</p>
+    <a class="btn btn-primary btn-lg btn-block" href="https://wa.me/?text=${encodeURIComponent(text)}" target="_blank" rel="noopener" style="background:#25D366;border-color:#25D366"><i class="fa-brands fa-whatsapp"></i> Share on WhatsApp</a>
+    ${navigator.share ? '<button class="btn btn-soft btn-block" id="rqNative" style="margin-top:.5rem"><i class="fa-solid fa-share-nodes"></i> More ways to share</button>' : ''}
+    <button class="btn btn-ghost btn-block" id="rqCopy" style="margin-top:.5rem"><i class="fa-regular fa-copy"></i> Copy link</button>`);
+  $('#rqNative', box)?.addEventListener('click', () => navigator.share({ title: 'Money request', text, url: r.url }).catch(() => {}));
+  $('#rqCopy', box).addEventListener('click', () => copyText(r.url, 'Link copied'));
 }
 
 /* =====================================================================
@@ -8633,6 +8769,9 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
   // A gift link (/g/<token>) opens the claim page; the address becomes the app's own (/#gift/<token>).
   const giftPath = /^\/g\/([A-Za-z0-9_-]{20,40})\/?$/.exec(location.pathname);
   if (giftPath) history.replaceState(null, '', '/#gift/' + giftPath[1]);
+  // A request link (/r/<token>) opens the request on the Send & request page (after signing up or logging in).
+  const reqPath = /^\/r\/([A-Za-z0-9_-]{20,40})\/?$/.exec(location.pathname);
+  if (reqPath) history.replaceState(null, '', '/#app/send?link=' + reqPath[1]);
   startTranslating();
   applyTheme(pref.get('theme', null) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   $('#menuBtn').addEventListener('click', openDrawer);
