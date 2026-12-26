@@ -190,6 +190,9 @@ const config = {
   },
   provider: str(env.VTU_PROVIDER, 'mock'),
   // Pairgate sells data (its plans are the catalog) and airtime under the main provider's minimum; the main provider is the data backup.
+  // When the cheapest data supplier refuses an order, a backup supplier may deliver it for up to this much (₦) more
+  // than the customer paid, rather than failing the order. 0 = never at a loss.
+  backupMaxLoss: Math.max(0, Number(env.BACKUP_MAX_LOSS ?? 30) || 0),
   pairgate: {
     enabled: bool(env.PAIRGATE_ENABLED, true),
     networks: str(env.PAIRGATE_NETWORKS, 'MTN,Glo,Airtel,9mobile').split(',').map(s => s.trim()).filter(Boolean),

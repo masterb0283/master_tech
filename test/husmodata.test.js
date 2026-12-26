@@ -195,13 +195,25 @@ test('…and Pairgate for the CG 2GB, where Pairgate is cheaper', async () => {
   assert.equal(via(r.data.transaction.ref).provider, 'pairgate');
 });
 
-test('Husmodata refuses and every backup costs more than the customer paid: refunded, never sold at a loss', async () => {
+test('Husmodata refuses and every backup costs more than the allowed small loss: refunded', async () => {
   hmMode = 'refuse';
+  const keep = config.backupMaxLoss; config.backupMaxLoss = 10;
   const pg0 = pgBuys(), ck0 = ckBuys(), w0 = wallet();
-  const r = await buy(monthly); // paid ₦400; Pairgate ₦415, ClubKonnect ₦563
+  const r = await buy(monthly); // paid ₦400; Pairgate ₦415 (₦15 more than paid, over the ₦10 allowed), ClubKonnect ₦563
+  config.backupMaxLoss = keep;
   assert.ok(r.status >= 400 || r.data?.transaction?.status === 'failed', JSON.stringify(r.data));
   assert.deepEqual([pgBuys(), ckBuys()], [pg0, ck0]);
   assert.equal(wallet(), w0, 'refunded');
+});
+
+test('Husmodata refuses and Pairgate costs a little more than paid (within ₦30): Pairgate delivers, small loss', async () => {
+  hmMode = 'refuse';
+  const pg0 = pgBuys(), ck0 = ckBuys();
+  const r = await buy(monthly); // paid ₦400; Pairgate ₦415
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(pgBuys(), pg0 + 1);
+  assert.equal(ckBuys(), ck0, 'ClubKonnect (₦163 more) is not used');
+  assert.equal(via(r.data.transaction.ref).provider, 'pairgate');
 });
 
 test('Husmodata refuses and Pairgate costs no more than the customer paid: Pairgate delivers', async () => {

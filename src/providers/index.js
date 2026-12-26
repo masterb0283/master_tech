@@ -32,6 +32,7 @@ const routes = {
     const { network, plan, ref } = args;
     // The suppliers that sell this plan, cheapest first. Husmodata wins a tie (it's usually the cheaper one).
     const paid = plan.paidKobo;
+    const room = Math.round((config.backupMaxLoss || 0) * 100); // a backup may cost up to this much more than paid (kobo)
     const chain = [];
     if (husmodataOn() && plan.hmPlanId && plan.hmNetwork) chain.push({ who: 'husmodata', name: 'Husmodata', cost: plan.hmCostKobo ?? null, buy: () => husmodataBuyData(args) });
     if (pairgateFor(network) && plan.pgPlanId) chain.push({ who: 'pairgate', name: 'Pairgate', cost: plan.pgCostKobo ?? null, buy: () => pairgate.buyData(args) });
@@ -42,14 +43,14 @@ const routes = {
     let lastErr = null, lastWho = null;
     for (const [i, s] of chain.entries()) {
       // A backup is used only if it costs no more than the customer paid (never sell at a loss).
-      if (i > 0 && (s.cost == null || paid == null || s.cost > paid)) {
-        console.warn(`[data] ${ref}: not sent to ${s.name}: it costs ₦${(s.cost ?? 0) / 100} there, the customer paid ₦${(paid ?? 0) / 100}.`);
+      if (i > 0 && (s.cost == null || paid == null || s.cost > paid + room)) {
+        console.warn(`[data] ${ref}: not sent to ${s.name}: it costs ₦${(s.cost ?? 0) / 100} there, the customer paid ₦${(paid ?? 0) / 100} (backup allowed up to ₦${room / 100} more).`);
         continue;
       }
       try {
         const r = await s.buy();
         remember(ref, s.who, r.providerRef);
-        if (i > 0) tgAlert('failedOrders', `↪️ ${lastWho.name} refused a data order; ${s.name} delivered it instead`, [`${network} ${plan.size} · Ref ${ref}`, String(lastErr?.message).slice(0, 160)], 'admin/plans');
+        if (i > 0) tgAlert('failedOrders', `↪️ ${lastWho.name} refused a data order; ${s.name} delivered it instead`, [`${network} ${plan.size} · Ref ${ref}`, String(lastErr?.message).slice(0, 160), ...(s.cost > paid ? [`Small loss: ₦${(s.cost - paid) / 100} (the customer still got their data)`] : [])], 'admin/plans');
         return r;
       } catch (err) {
         if (err?.definite !== true) {
@@ -65,13 +66,13 @@ const routes = {
     // Every linked supplier clearly refused: nothing was bought anywhere, so try the main provider (ClubKonnect), but
     // only if it sells the same plan for no more than the customer paid. Otherwise it's a failed order (refunded).
     const ckCost = plan.ckCostKobo;
-    if (!lastErr || !plan.code || (ckCost != null && paid != null && ckCost > paid)) {
+    if (!lastErr || !plan.code || (ckCost != null && paid != null && ckCost > paid + room)) {
       remember(ref, (lastWho || chain[0]).who, lastErr?.providerRef);
       if (plan.code && lastErr) console.warn(`[data] ${ref} not sent to ${base.name}: it costs ₦${ckCost / 100} there, the customer paid ₦${paid / 100}.`);
       throw lastErr || new ProviderError('No supplier can deliver this plan for the price paid. You were not charged.', { definite: true });
     }
     console.warn(`[data] ${ref} refused by ${lastWho.name} (${lastErr.message}); sending it to ${base.name} instead.`);
-    tgAlert('failedOrders', `↪️ ${lastWho.name} refused a data order; ${base.name} delivered it instead`, [`${network} ${plan.size} · Ref ${ref}`, String(lastErr.message).slice(0, 160)], 'admin/plans');
+    tgAlert('failedOrders', `↪️ ${lastWho.name} refused a data order; ${base.name} delivered it instead`, [`${network} ${plan.size} · Ref ${ref}`, String(lastErr.message).slice(0, 160), ...(ckCost != null && paid != null && ckCost > paid ? [`Small loss: ₦${(ckCost - paid) / 100} (the customer still got their data)`] : [])], 'admin/plans');
     return base.buyData.call(this, args);
   } },
 
