@@ -2617,7 +2617,9 @@ function pageServices() {
     <button class="svc-card" data-go="app/paylinks" style="--c:#4F2BD9"><span class="s-ic"><i class="fa-solid fa-link"></i></span><h3>Payment links</h3><span class="go">Get paid <i class="fa-solid fa-arrow-right"></i></span></button>
     ${CFG.sellAirtime?.enabled ? `<button class="svc-card" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><span class="s-ic"><i class="fa-solid fa-money-bill-transfer"></i></span><h3>Sell airtime</h3><span class="go">Get cash <i class="fa-solid fa-arrow-right"></i></span></button>` : ''}
     ${CFG.savings?.enabled ? `<button class="svc-card" data-go="app/savings" style="--c:${SVC.savings.color}"><span class="s-ic"><i class="fa-solid fa-piggy-bank"></i></span><h3>Invest & Earn</h3><span class="go">Grow your money <i class="fa-solid fa-arrow-right"></i></span></button>` : ''}
-    <button class="svc-card" data-go="app/referrals" style="--c:#FF6A3D"><span class="s-ic"><i class="fa-solid fa-gift"></i></span><h3>Refer & earn</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button></div>`;
+    <button class="svc-card" data-go="app/referrals" style="--c:#FF6A3D"><span class="s-ic"><i class="fa-solid fa-gift"></i></span><h3>Refer & earn</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button>
+    <button class="svc-card" data-loan style="--c:#0E9F6E"><span class="s-ic"><i class="fa-solid fa-hand-holding-dollar"></i></span><h3>Borrow</h3><span class="go">Data & airtime loans <i class="fa-solid fa-arrow-right"></i></span></button></div>`;
+  $$('[data-loan]').forEach(b => b.addEventListener('click', loanModal));
 }
 
 /* =====================================================================
