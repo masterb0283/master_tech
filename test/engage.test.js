@@ -56,16 +56,14 @@ test('1–3 stars are private feedback that can never be published', async () =>
   assert.ok(!publicCatalog(null).reviews.some(x => /came late/.test(x.text)), 'not on the website');
 });
 
-test('first-day checklist: PIN, fund, first purchase, then it goes away', () => {
+test('first-day checklist: fund → buy ₦1,000+ → bonus, then it goes away', () => {
   const u = add('o1');
-  assert.deepEqual(E.onboarding(me('o1')), { hasPin: false, funded: false, bought: false, bonus: false, bonusOn: true, bonusAmount: 100, minSpend: 1000 });
+  assert.deepEqual(E.onboarding(me('o1')), { funded: false, bought: false, bonus: false, bonusOn: true, bonusAmount: 100, minSpend: 1000 });
   fund('o1', 3000);
   assert.equal(E.onboarding(me('o1')).funded, true);
   buy('o1', 500);
   assert.deepEqual([E.onboarding(me('o1')).bought, E.onboarding(me('o1')).bonus], [true, false], 'a ₦500 order doesn’t earn the bonus');
   buy('o1', 1000);
-  assert.equal(E.onboarding(me('o1')).hasPin, false, 'no PIN yet: still showing');
-  run("UPDATE users SET pin_hash = 'x' WHERE id = 'o1'");
   assert.equal(E.onboarding(me('o1')), null, 'all done: hidden');
   assert.equal(E.onboarding(me('admin1')), null, 'never for the owner');
   assert.ok(u);

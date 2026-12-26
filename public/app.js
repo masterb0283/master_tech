@@ -1176,7 +1176,7 @@ function pagePricing() {
 /* ---------- install as an app (PWA) ---------- */
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
-window.addEventListener('appinstalled', () => { installEvt = null; try { localStorage.setItem('mt_installed', '1'); } catch { /* private mode */ } $('#onbInstall')?.classList.add('ok'); $('#instCard')?.remove(); toast('Master VTU installed. Find it on your home screen.'); });
+window.addEventListener('appinstalled', () => { installEvt = null; $('#instCard')?.remove(); toast('Master VTU installed. Find it on your home screen.'); });
 async function installApp() {
   if (installEvt) {
     const evt = installEvt; installEvt = null;
@@ -2316,11 +2316,8 @@ function bindHighlights() {
 
 /* ---------- Dashboard: install the app (hidden inside the installed app, or for a week after "Not now") ---------- */
 const isInstalled = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-/** Installed on this phone at some point: opened from the home screen once, or Android said it installed. */
-const hasInstalled = () => { if (isInstalled()) { try { localStorage.setItem('mt_installed', '1'); } catch { /* private mode */ } return true; } try { return localStorage.getItem('mt_installed') === '1'; } catch { return false; } };
-function installBanner(onb) {
+function installBanner() {
   if (isInstalled()) return '';
-  if (onb && !pref.get('hideOnboard-' + me.id, false)) return ''; // the Get started checklist has its own install step
   try { if (Number(localStorage.getItem('mt_install_hide') || 0) > Date.now()) return ''; } catch { /* private mode */ }
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   return `<div class="inst-card" id="instCard">
@@ -2336,18 +2333,16 @@ function bindInstallBanner() {
 /* ---------- Dashboard: first-day checklist (until the first purchase bonus is collected) ---------- */
 function onboardingCard(o) {
   if (!o || pref.get('hideOnboard-' + me.id, false)) return '';
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const steps = [
-    [hasInstalled(), 'Install the app', ios ? 'Add it to your home screen: opens in one tap, full screen.' : 'One tap from your home screen. Faster, and uses less data.', 'install', ios ? 'Add' : 'Install'],
-    [!!me.hasPin, 'Set your transaction PIN', 'A 4-digit PIN that approves every purchase, so only you can spend your money.', 'setpin', 'Set PIN'],
     [o.funded, 'Fund your wallet', me.bank?.status === 'active' ? `Transfer to your own account <span class="mono">${esc(me.bank.number)}</span> (${esc(String(me.bank.bank || '').replace(/\s+bank$/i, ''))}) or pay by card.` : 'By card or bank transfer. It lands in seconds.', 'app/fund', 'Fund now'],
-    [o.bought, 'Make your first purchase', o.bonusOn && o.minSpend ? `Data, airtime or a bill of ${fmt(o.minSpend)} or more gets you a ${fmt(o.bonusAmount)} bonus.` : 'Data, airtime or any bill, delivered in seconds.', 'app/data', 'Buy data'],
+    [o.bought, 'Make your first purchase', o.bonusOn && o.minSpend ? `Data, airtime or a bill of ${fmt(o.minSpend)} or more.` : 'Data, airtime or any bill, delivered in seconds.', 'app/data', 'Buy data'],
+    ...(o.bonusOn ? [[o.bonus, `Get your ${fmt(o.bonusAmount)} bonus`, 'It lands in your wallet automatically after that purchase.', '', '']] : []),
   ];
   const done = steps.filter(s => s[0]).length;
   return `<div class="card pad onb" id="onbCard">
     <div class="card-head"><h3>🚀 Get started · ${done}/${steps.length}</h3><button type="button" class="btn btn-ghost btn-sm" id="onbHide">Hide</button></div>
     <div class="onb-bar"><span style="width:${Math.round(done / steps.length * 100)}%"></span></div>
-    <ol class="onb-steps">${steps.map(([ok, t, sub, go, label], i) => `<li class="${ok ? 'ok' : ''}"${go === 'install' ? ' id="onbInstall"' : ''}><span class="onb-n">${ok ? '<i class="fa-solid fa-check"></i>' : i + 1}</span><span class="onb-t"><strong>${esc(t)}</strong><small>${sub}</small></span>${!ok && go ? `<button type="button" class="btn btn-primary btn-sm" ${go === 'install' ? 'data-install' : go === 'setpin' ? 'data-setpin' : `data-go="${go}"`}>${esc(label)}</button>` : ''}</li>`).join('')}</ol>
+    <ol class="onb-steps">${steps.map(([ok, t, sub, go, label], i) => `<li class="${ok ? 'ok' : ''}"><span class="onb-n">${ok ? '<i class="fa-solid fa-check"></i>' : i + 1}</span><span class="onb-t"><strong>${esc(t)}</strong><small>${sub}</small></span>${!ok && go ? `<button type="button" class="btn btn-primary btn-sm" data-go="${go}">${esc(label)}</button>` : ''}</li>`).join('')}</ol>
   </div>`;
 }
 
@@ -2423,12 +2418,12 @@ async function pageDashboard(_params, isStale) {
     if (t.again && t.status === 'success' && t.direction !== 'credit' && !seenAgain.has(t.again) && again.length < 4) { seenAgain.add(t.again); again.push(t); }
   }
   $('#appMain').innerHTML = `
-    ${d.onboarding && !pref.get('hideOnboard-' + me.id, false) ? '' : needPinBanner()}
+    ${needPinBanner()}
     ${agentTicker()}
     <div class="dash">
       <div class="dash-left">
         <div class="hello"><h1 title="${esc(me.name)}">Hello <span>${esc(firstName(me.name))}</span>!</h1><p>What would you like to pay for today?</p></div>
-        ${installBanner(d.onboarding)}
+        ${installBanner()}
         ${netBarHTML(d.netStatus || [])}
         ${onboardingCard(d.onboarding)}
         <div class="wstack">
