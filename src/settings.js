@@ -45,7 +45,7 @@ const FEE_RULES = {
   electricityFee: [0, 10_000], cableFee: [0, 10_000], bettingFee: [0, 1_000], smsPrice: [1, 50], smsCost: [0, 50], minFunding: [50, 1_000_000], maxFunding: [100, 50_000_000], tariffPerKwh: [1, 10_000],
   fundingFeePercent: [0, 10], fundingFeeFlat: [0, 1_000], fundingFeeWaiveBelow: [0, 1_000_000], fundingFeeCap: [0, 100_000],
 };
-const SUPPORT_RULES = { phone: 40, phone2: 40, email: 120, whatsapp: 20, address: 120, cac: 30, instagram: 200, facebook: 200, twitter: 200, tiktok: 200, waChannel: 200 };
+const SUPPORT_RULES = { phone: 40, phone2: 40, email: 120, whatsapp: 20, address: 120, cac: 80, instagram: 200, facebook: 200, twitter: 200, tiktok: 200, waChannel: 200 };
 const OPTIONAL_SUPPORT = ['phone2', 'cac', 'instagram', 'facebook', 'twitter', 'tiktok', 'waChannel'];
 
 function numberIn(v, [min, max], field) {

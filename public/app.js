@@ -2282,7 +2282,7 @@ function aboutContent() {
         <a class="btn btn-soft" href="mailto:${esc(CFG.support.email)}"><i class="fa-solid fa-envelope"></i> ${esc(CFG.support.email)}</a>
       </div>
       ${CFG.support.address ? `<p class="faint" style="font-size:.85rem;margin-top:.9rem"><i class="fa-solid fa-location-dot"></i> ${esc(CFG.support.address)}</p>` : ''}
-      ${CFG.support.cac ? `<p class="faint" style="font-size:.85rem;margin-top:.3rem"><i class="fa-solid fa-building-columns"></i> Registered with the Corporate Affairs Commission · ${esc(CFG.support.cac)}</p>` : ''}
+      ${CFG.support.cac ? `<p class="faint" style="font-size:.85rem;margin-top:.3rem"><i class="fa-solid fa-building-columns"></i> ${esc(CFG.brand)} is operated by ${esc(CFG.support.cac)}, registered with the Corporate Affairs Commission (CAC).</p>` : ''}
       <p class="faint" style="font-size:.85rem;margin-top:.3rem"><i class="fa-solid fa-lock"></i> Card and bank payments are processed securely by Paystack.</p>
       ${followLinks()}
     </div>
@@ -8323,7 +8323,7 @@ async function adminSettings(isStale) {
           <div class="field"><label>Email</label><input class="input" name="email" value="${esc(s.support.email)}"><div class="err"></div></div>
           <div class="field"><label>WhatsApp number (digits with country code)</label><input class="input mono" name="whatsapp" value="${esc(s.support.whatsapp)}" placeholder="2348012345678"><div class="err"></div></div>
           <div class="field"><label>Address</label><input class="input" name="address" value="${esc(s.support.address)}"><div class="err"></div></div>
-          <div class="field"><label>CAC registration (e.g. RC 1234567 or BN 3456789)</label><input class="input" name="cac" value="${esc(s.support.cac || '')}" placeholder="Leave empty to hide"><div class="err"></div></div>
+          <div class="field"><label>Registered business (e.g. Softlife Technologies, BN 1234567)</label><input class="input" name="cac" value="${esc(s.support.cac || '')}" placeholder="Leave empty to hide"><div class="err"></div></div>
           ${[['waChannel', 'WhatsApp channel or community'], ['instagram', 'Instagram'], ['facebook', 'Facebook'], ['twitter', 'X (Twitter)'], ['tiktok', 'TikTok']].map(([k, l]) => `<div class="field"><label>${l} link</label><input class="input" name="${k}" value="${esc(s.support[k] || '')}" placeholder="https://…  (leave empty to hide)"><div class="err"></div></div>`).join('')}
           <button class="btn btn-primary btn-block" type="submit">Save contacts</button>
         </form>
@@ -8635,7 +8635,7 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
     <a href="mailto:${esc(CFG.support.email)}"><i class="fa-solid fa-envelope"></i>${esc(CFG.support.email)}</a>
     <a href="https://wa.me/${esc(CFG.support.whatsapp)}" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i>WhatsApp support</a>
     <div class="fi"><i class="fa-solid fa-location-dot"></i>${esc(CFG.support.address)}</div>
-    ${CFG.support.cac ? `<div class="fi"><i class="fa-solid fa-building-columns"></i>Registered business · ${esc(CFG.support.cac)}</div>` : ''}
+    ${CFG.support.cac ? `<div class="fi"><i class="fa-solid fa-building-columns"></i>Operated by ${esc(CFG.support.cac)}</div>` : ''}
     <div class="socials">${[['waChannel', 'fa-whatsapp'], ['instagram', 'fa-instagram'], ['facebook', 'fa-facebook'], ['twitter', 'fa-x-twitter'], ['tiktok', 'fa-tiktok']].filter(([k]) => CFG.support[k]).map(([k, ic]) => `<a href="${esc(CFG.support[k])}" target="_blank" rel="noopener" aria-label="${k}"><i class="fa-brands ${ic}"></i></a>`).join('')}</div>
     <div class="paystack-badge"><i class="fa-solid fa-lock"></i> Payments secured by <strong>Paystack</strong></div>`;
   $('#waFab').href = `https://wa.me/${encodeURIComponent(CFG.support.whatsapp)}`;
