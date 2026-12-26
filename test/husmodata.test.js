@@ -197,10 +197,15 @@ test('…and Pairgate for the CG 2GB, where Pairgate is cheaper', async () => {
 
 test('Husmodata refuses and every backup costs more than the allowed small loss: refunded', async () => {
   hmMode = 'refuse';
-  const keep = config.backupMaxLoss; config.backupMaxLoss = 10;
+  const keep = config.backupMaxLoss;
+  const set = await owner('/admin/settings', { method: 'PATCH', body: { backupMaxLoss: 10 } }); // the owner changes it in Admin
+  assert.equal(set.status, 200, JSON.stringify(set.data));
+  assert.equal(set.data.settings.backupMaxLoss, 10);
+  assert.equal(config.backupMaxLoss, 10);
+  assert.equal((await owner('/admin/settings', { method: 'PATCH', body: { backupMaxLoss: 900 } })).status, 400, 'capped at ₦500');
   const pg0 = pgBuys(), ck0 = ckBuys(), w0 = wallet();
   const r = await buy(monthly); // paid ₦400; Pairgate ₦415 (₦15 more than paid, over the ₦10 allowed), ClubKonnect ₦563
-  config.backupMaxLoss = keep;
+  await owner('/admin/settings', { method: 'PATCH', body: { backupMaxLoss: keep } });
   assert.ok(r.status >= 400 || r.data?.transaction?.status === 'failed', JSON.stringify(r.data));
   assert.deepEqual([pgBuys(), ckBuys()], [pg0, ck0]);
   assert.equal(wallet(), w0, 'refunded');

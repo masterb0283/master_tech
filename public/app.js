@@ -8027,6 +8027,8 @@ async function adminServices(isStale) {
         <div class="settings-row"><div class="sr-txt"><strong>Maintenance mode</strong><small>Pauses every purchase for customers. Admins can still buy, to test.</small></div><label class="switch"><input type="checkbox" data-flag="maintenance" ${s.maintenance ? 'checked' : ''}><span></span></label></div>
         <div class="settings-row"><div class="sr-txt"><strong>Allow new sign-ups</strong><small>Turn off to stop new accounts being created.</small></div><label class="switch"><input type="checkbox" data-flag="signupsOpen" ${s.signupsOpen ? 'checked' : ''}><span></span></label></div>
         <div class="settings-row"><div class="sr-txt"><strong>AI assistant</strong><small>${CFG.assistant || s.assistantEnabled ? 'The chat helper that answers customers and guides them through the app.' : ''}${!CFG.assistant && s.assistantEnabled ? ' Hidden until an AI key is set in .env (free: GEMINI_API_KEY from aistudio.google.com).' : ''}</small></div><label class="switch"><input type="checkbox" data-flag="assistantEnabled" ${s.assistantEnabled ? 'checked' : ''}><span></span></label></div>
+        <form class="settings-row" id="lossForm" novalidate><div class="sr-txt"><strong>Backup supplier: allowed loss per data order</strong><small>When the cheapest supplier refuses a data order, a backup may deliver it for up to this much more than the customer paid, instead of failing it. 0 = never at a loss.</small></div>
+          <div style="display:flex;gap:.4rem;align-items:center;flex-shrink:0"><span class="faint">₦</span><input class="input mono" name="backupMaxLoss" inputmode="numeric" data-digits maxlength="3" value="${esc(String(s.backupMaxLoss ?? 30))}" style="width:4.6rem;height:38px" aria-label="Allowed loss in naira"><button class="btn btn-soft btn-sm" type="submit">Save</button></div></form>
         <div class="label" style="margin-top:1.2rem">Services</div>
         ${BUY_SERVICES.map(k => `<div class="settings-row"><div class="sr-txt" style="display:flex;gap:.7rem;align-items:center">${svcIcon(k, 'txn-ic xs')}<div><strong>${esc(SVC[k].label)}</strong><small>${s.services[k] ? 'Active: customers can buy' : 'Paused: hidden from purchase'}</small></div></div><label class="switch"><input type="checkbox" data-svc="${k}" ${s.services[k] ? 'checked' : ''}><span></span></label></div>`).join('')}
       </div>
@@ -8093,6 +8095,12 @@ async function adminServices(isStale) {
       const ok = await save({ services: { [t.dataset.svc]: t.checked } }, `${SVC[t.dataset.svc].label} ${t.checked ? 'is active' : 'paused'}.`);
       if (!ok) t.checked = !t.checked; else t.closest('.settings-row').querySelector('small').textContent = t.checked ? 'Active: customers can buy' : 'Paused: hidden from purchase';
     }
+  });
+  $('#lossForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const v = Number(e.target.elements.backupMaxLoss.value);
+    if (!Number.isFinite(v) || v < 0 || v > 500) return toast('Enter an amount from ₦0 to ₦500.', 'error');
+    await save({ backupMaxLoss: v }, v ? `Backups may now cost up to ₦${v} more than the customer paid.` : 'Backups will never sell at a loss.');
   });
   const ann = $('#annForm');
   ann.elements.announcement.addEventListener('input', e => { $('#annCount').textContent = e.target.value.length; });
