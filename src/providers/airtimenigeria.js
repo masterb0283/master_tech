@@ -1,7 +1,8 @@
 // AirtimeNigeria (https://www.airtimenigeria.com, API docs: /docs): a fourth data supplier. The key lives only in
 // AIRTIMENIGERIA_API_KEY (AIRTIMENIGERIA_ENABLED=false switches it off). Every call is live: there is no sandbox.
 //   - It is linked to the same plans Pairgate/Husmodata sell (see airtimenigeriaSync.js) and used when it's the cheapest.
-//   - max_amount = what the customer paid, so AirtimeNigeria drops an order rather than charge more (never a loss).
+//   - max_amount = what the customer paid plus the small loss the owner allows (Admin › Store switches, backupMaxLoss),
+//     so AirtimeNigeria drops an order rather than charge more than that.
 //   - There is no order-status endpoint: results come to our callback URL (secret path derived from the key).
 //     A late failure of an order already shown as successful is sent to the owner on Telegram, to refund by hand.
 import crypto from 'node:crypto';
@@ -76,7 +77,8 @@ export function anStatus(ref, placedAt) {
 /** Buys a data plan. plan.anCode is AirtimeNigeria's package_code (set by the sync). */
 export async function anBuyData({ phone, plan, ref }) {
   if (!plan.anCode) throw new ProviderError(`No AirtimeNigeria plan for ${plan.size}.`, { definite: true });
-  const max = plan.paidKobo != null ? Math.floor(plan.paidKobo / 100) : plan.anCostKobo != null ? Math.ceil(plan.anCostKobo / 100) : undefined;
+  const room = Math.round((config.backupMaxLoss || 0) * 100);
+  const max = plan.paidKobo != null ? Math.floor((plan.paidKobo + room) / 100) : plan.anCostKobo != null ? Math.ceil(plan.anCostKobo / 100) : undefined;
   let r;
   try {
     r = await call('POST', '/data', {

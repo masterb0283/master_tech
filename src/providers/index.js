@@ -50,6 +50,8 @@ const routes = {
       try {
         const r = await s.buy();
         remember(ref, s.who, r.providerRef);
+        const real = Number(r.cost) > 0 ? Math.round(Number(r.cost) * 100) : null; // what the supplier really charged
+        if (i === 0 && real != null && paid != null && real > paid) tgAlert('failedOrders', `💸 ${s.name} charged more than the customer paid`, [`${network} ${plan.size} · Ref ${ref}`, `Small loss: ₦${(real - paid) / 100} (its price went up; the customer still got their data). Sync plans to update prices.`], 'admin/plans');
         if (i > 0) tgAlert('failedOrders', `↪️ ${lastWho.name} refused a data order; ${s.name} delivered it instead`, [`${network} ${plan.size} · Ref ${ref}`, String(lastErr?.message).slice(0, 160), ...(s.cost > paid ? [`Small loss: ₦${(s.cost - paid) / 100} (the customer still got their data)`] : [])], 'admin/plans');
         return r;
       } catch (err) {

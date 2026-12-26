@@ -138,13 +138,14 @@ test('AirtimeNigeria is linked to the same normal plans; the cheapest cost sets 
   assert.equal(byAn('mtn_sme_1gb').id, one.id);
 });
 
-test('an order goes to AirtimeNigeria when it is the cheapest, never paying more than the customer paid', async () => {
+test('an order goes to AirtimeNigeria when it is the cheapest, never paying more than the customer paid plus the allowed small loss', async () => {
   anMode = 'ok';
   const id = byAn('mtn_sme_1gb').id, pg0 = pgBuys(), w0 = wallet();
   const r = await buy(id);
   assert.equal(r.status, 200, JSON.stringify(r.data));
   const sent = anBuys().at(-1).body;
-  assert.deepEqual([sent.package_code, sent.phone, sent.max_amount, sent.process_type, sent.customer_reference], ['mtn_sme_1gb', '08031112222', '420', 'instant', r.data.transaction.ref]);
+  // paid ₦420 + the ₦30 small loss allowed by default (Admin › Store switches)
+  assert.deepEqual([sent.package_code, sent.phone, sent.max_amount, sent.process_type, sent.customer_reference], ['mtn_sme_1gb', '08031112222', '450', 'instant', r.data.transaction.ref]);
   assert.ok(sent.callback_url.endsWith(`/api/webhooks/airtimenigeria/${an.anCallbackToken()}`));
   assert.equal(pgBuys(), pg0, 'Pairgate not used');
   assert.equal(via(r.data.transaction.ref).provider, 'airtimenigeria');
