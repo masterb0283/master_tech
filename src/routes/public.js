@@ -24,6 +24,7 @@ import { assistantAvailable } from '../assistant.js';
 import { publicRewardsConfig, isAgent, agentPrice, airtimeDiscount, electricityFeeKobo } from '../rewards.js';
 import { currentSeason } from '../seasonal.js';
 import { signupSmsOn } from './auth.js';
+import { whatsappReady } from '../whatsapp.js';
 import { networkStatus } from '../engage.js';
 
 const router = Router();
@@ -71,7 +72,7 @@ export function publicConfig(user = null) {
     services: config.services, maintenance: config.maintenance, signupsOpen: config.signupsOpen,
     poster: { ...config.poster, picture: get(`SELECT updated_at FROM site_images WHERE key = 'poster'`)?.updated_at || null }, // null = our family picture
     withdraw: { enabled: config.withdraw.enabled, fee: config.withdraw.fee, holdHours: config.withdraw.holdHours },
-    announcement: config.announcement, requireEmailVerification: config.requireEmailVerification, signupSms: signupSmsOn(),
+    announcement: config.announcement, requireEmailVerification: config.requireEmailVerification, signupSms: signupSmsOn(), whatsapp: whatsappReady() ? { number: config.whatsapp.number || null } : null,
     assistant: assistantAvailable(),
     season: (() => { try { return currentSeason(); } catch { return null; } })(), // e.g. { id: 'christmas', year } on 24–26 Dec: the app greets customers once
     rewards: publicRewardsConfig(),

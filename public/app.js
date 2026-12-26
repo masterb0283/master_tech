@@ -5948,6 +5948,7 @@ function pageProfile() {
           ${me.emailConfirmed === false ? row('fa-regular fa-envelope', 'Confirm your email', `Get receipts and refunds at ${esc(me.email)}`, '<span class="pf-chip" style="background:var(--warn-50);color:var(--warn)">Confirm</span>', 'id="pfEmailConfirm"') : ''}
           ${row('fa-solid fa-lock', 'Change password', 'Signs you out of other devices', null, 'id="pfPw"')}
           ${row('fa-solid fa-shield-halved', 'Transaction PIN', me.hasPin ? 'Needed for every purchase' : '<span style="color:var(--danger)">Not set yet</span>', `<span class="pf-chip">${me.hasPin ? 'Change' : 'Set PIN'}</span>`, 'id="pinBtn"')}
+          ${CFG.whatsapp ? row('fa-brands fa-whatsapp', 'WhatsApp', 'Check your wallet and buy data or airtime in WhatsApp', null, 'id="pfWhatsapp"') : ''}
           ${row('fa-solid fa-fingerprint', 'Fingerprint / Face ID', '<span id="pkSummary">Log in without typing your password</span>', null, 'id="pkManage"')}
           ${row('fa-solid fa-users', 'Switch account', savedAccounts().length > 1 ? `${savedAccounts().length} accounts on this phone` : 'Use another account on this phone', null, 'id="pfSwitch"')}
           ${row('fa-regular fa-address-book', 'Saved beneficiaries', benefs.length ? `${benefs.length} saved number${benefs.length === 1 ? '' : 's'}` : 'Numbers you save at checkout', null, 'id="pfBenef"')}
@@ -6009,6 +6010,7 @@ function pageProfile() {
   $('#pfInfo').addEventListener('click', openInfo);
 
   $('#pfEmailConfirm')?.addEventListener('click', () => confirmEmailFlow());
+  $('#pfWhatsapp')?.addEventListener('click', () => whatsappFlow());
   $('#pfPw').addEventListener('click', () => {
     openModal(`<h3 style="margin-top:0">Change password</h3>
       <form id="pwForm" novalidate>
@@ -6233,6 +6235,61 @@ function pageVerify() {
   });
 }
 /** "Confirm your email" (customers who verified by SMS): sends a code to their email, then asks for it. */
+/* WhatsApp assistant: link once with a code, then buy in WhatsApp. Small orders are one tap (up to the daily limit);
+   bigger ones, or a new number, need the PIN in a secure WhatsApp form. */
+async function whatsappFlow() {
+  let s;
+  try { s = await api('/me/whatsapp'); } catch (err) { return toast(err.message, 'error'); }
+  const naira = v => '₦' + Number(v).toLocaleString('en-NG');
+  if (!s.linked) {
+    const box = openModal(`<div class="card-head"><h3><i class="fa-brands fa-whatsapp" style="color:#25D366"></i> WhatsApp</h3></div>
+      <p class="muted" style="font-size:.92rem">Check your balance, see your account number and buy data or airtime by chatting with us on WhatsApp, without opening the app.</p>
+      <ul class="muted" style="font-size:.88rem;padding-left:1.1rem;margin:.6rem 0 1rem">
+        <li>Up to ${naira(s.maxLimit)} a day: just tap <strong>Confirm</strong>.</li>
+        <li>More than that, or a new number: your PIN, in a secure WhatsApp form.</li>
+        <li>Only the WhatsApp number you link can use your wallet.</li>
+      </ul>
+      ${!s.buying ? '<div class="notice">Buying in WhatsApp is paused right now; balance and account number still work.</div>' : ''}
+      <div id="waCode"></div>
+      <button class="btn btn-primary btn-lg btn-block" id="waLink" type="button"><i class="fa-brands fa-whatsapp"></i> Link my WhatsApp</button>`);
+    $('#waLink', box).addEventListener('click', async e => {
+      const btn = e.currentTarget; setBusy(btn, true, 'Getting code…');
+      try {
+        const r = await api('/me/whatsapp/link', { method: 'POST', body: {} });
+        $('#waCode', box).innerHTML = `<div class="notice" style="text-align:center">Send this message to us on WhatsApp (valid ${r.expiresIn} minutes):<br><code class="mono" style="font-weight:800;font-size:1.15rem">${esc(r.message)}</code></div>`;
+        if (r.url) {
+          btn.outerHTML = `<a class="btn btn-primary btn-lg btn-block" href="${esc(r.url)}" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i> Open WhatsApp and send</a>
+            <button class="btn btn-soft btn-block" type="button" id="waDone" style="margin-top:.5rem">I’ve sent it</button>`;
+          $('#waDone', box).addEventListener('click', () => whatsappFlow());
+        } else setBusy(btn, false);
+      } catch (err) { setBusy(btn, false); toast(err.message, 'error'); }
+    });
+    return;
+  }
+  const box = openModal(`<div class="card-head"><h3><i class="fa-brands fa-whatsapp" style="color:#25D366"></i> WhatsApp</h3></div>
+    <p class="muted" style="font-size:.92rem">Linked to <strong class="mono">${esc(s.wa)}</strong>. Send <strong>menu</strong> to us on WhatsApp to start${s.number ? ` (<a href="https://wa.me/${esc(s.number)}?text=menu" target="_blank" rel="noopener">open chat</a>)` : ''}.</p>
+    ${!s.buying ? '<div class="notice">Buying in WhatsApp is paused for everyone right now.</div>' : ''}
+    <div class="settings-row"><div class="sr-txt"><strong>Buy in WhatsApp</strong><small>Off: WhatsApp can only show your balance and account number.</small></div><label class="switch"><input type="checkbox" id="waBuyOn" ${s.buyOn ? 'checked' : ''}><span></span></label></div>
+    <form class="settings-row" id="waLimitForm" novalidate><div class="sr-txt"><strong>Daily limit without PIN</strong><small>Up to ${naira(s.maxLimit)}. 0 = always ask for the PIN.</small></div>
+      <div style="display:flex;gap:.4rem;align-items:center;flex-shrink:0"><span class="faint">₦</span><input class="input mono" name="dailyLimit" inputmode="numeric" data-digits maxlength="5" value="${esc(String(s.dailyLimit))}" style="width:5.4rem;height:38px" aria-label="Daily limit in naira"><button class="btn btn-soft btn-sm" type="submit">Save</button></div></form>
+    <button class="btn btn-block" type="button" id="waUnlink" style="margin-top:1rem;color:var(--danger)"><i class="fa-solid fa-link-slash"></i> Unlink WhatsApp</button>`);
+  $('#waBuyOn', box).addEventListener('change', async e => {
+    const on = e.target.checked;
+    try { await api('/me/whatsapp', { method: 'PATCH', body: { buyOn: on } }); toast(on ? 'Buying in WhatsApp is on.' : 'Buying in WhatsApp is off.'); }
+    catch (err) { e.target.checked = !on; toast(err.message, 'error'); }
+  });
+  $('#waLimitForm', box).addEventListener('submit', async e => {
+    e.preventDefault();
+    const v = Number(e.target.elements.dailyLimit.value || 0);
+    try { await api('/me/whatsapp', { method: 'PATCH', body: { dailyLimit: v } }); toast(`Daily limit set to ${naira(v)}.`); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+  $('#waUnlink', box).addEventListener('click', async () => {
+    if (!(await confirmDialog({ title: 'Unlink WhatsApp?', message: 'That WhatsApp number will no longer see your wallet or buy for you.', okText: 'Unlink', danger: true }))) return;
+    try { await api('/me/whatsapp', { method: 'DELETE' }); toast('WhatsApp unlinked.'); closeModal(); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+}
 async function confirmEmailFlow() {
   let v;
   try { const r = await api('/auth/email/confirm/send', { method: 'POST', body: {} }); if (r.already) { me.emailConfirmed = true; toast('Your email is already confirmed.'); return render(); } v = r.verification; }
@@ -8067,6 +8124,7 @@ async function adminServices(isStale) {
         <div class="settings-row"><div class="sr-txt"><strong>Maintenance mode</strong><small>Pauses every purchase for customers. Admins can still buy, to test.</small></div><label class="switch"><input type="checkbox" data-flag="maintenance" ${s.maintenance ? 'checked' : ''}><span></span></label></div>
         <div class="settings-row"><div class="sr-txt"><strong>Allow new sign-ups</strong><small>Turn off to stop new accounts being created.</small></div><label class="switch"><input type="checkbox" data-flag="signupsOpen" ${s.signupsOpen ? 'checked' : ''}><span></span></label></div>
         <div class="settings-row"><div class="sr-txt"><strong>AI assistant</strong><small>${CFG.assistant || s.assistantEnabled ? 'The chat helper that answers customers and guides them through the app.' : ''}${!CFG.assistant && s.assistantEnabled ? ' Hidden until an AI key is set in .env (free: GEMINI_API_KEY from aistudio.google.com).' : ''}</small></div><label class="switch"><input type="checkbox" data-flag="assistantEnabled" ${s.assistantEnabled ? 'checked' : ''}><span></span></label></div>
+        ${CFG.whatsapp ? `<div class="settings-row"><div class="sr-txt"><strong>Buying in WhatsApp</strong><small>Linked customers can buy data and airtime by chatting. Off: WhatsApp only shows balance and account number.</small></div><label class="switch"><input type="checkbox" data-flag="whatsappBuying" ${s.whatsappBuying !== false ? 'checked' : ''}><span></span></label></div>` : ''}
         <form class="settings-row" id="lossForm" novalidate><div class="sr-txt"><strong>Backup supplier: allowed loss per data order</strong><small>When the cheapest supplier refuses a data order, a backup may deliver it for up to this much more than the customer paid, instead of failing it. 0 = never at a loss.</small></div>
           <div style="display:flex;gap:.4rem;align-items:center;flex-shrink:0"><span class="faint">₦</span><input class="input mono" name="backupMaxLoss" inputmode="numeric" data-digits maxlength="3" value="${esc(String(s.backupMaxLoss ?? 30))}" style="width:4.6rem;height:38px" aria-label="Allowed loss in naira"><button class="btn btn-soft btn-sm" type="submit">Save</button></div></form>
         <div class="label" style="margin-top:1.2rem">Services</div>
@@ -8128,7 +8186,7 @@ async function adminServices(isStale) {
     if (t.dataset.flag) {
       const on = t.checked;
       if (t.dataset.flag === 'maintenance' && on && !(await confirmDialog({ title: 'Turn on maintenance mode?', message: 'Customers won’t be able to buy anything until you turn it off.', okText: 'Turn on', danger: true }))) { t.checked = false; return; }
-      const msgs = { maintenance: on ? 'Maintenance mode on.' : 'Store is open again.', signupsOpen: on ? 'Sign-ups open.' : 'Sign-ups paused.', assistantEnabled: on ? 'AI assistant switched on.' : 'AI assistant switched off.' };
+      const msgs = { maintenance: on ? 'Maintenance mode on.' : 'Store is open again.', signupsOpen: on ? 'Sign-ups open.' : 'Sign-ups paused.', assistantEnabled: on ? 'AI assistant switched on.' : 'AI assistant switched off.', whatsappBuying: on ? 'WhatsApp buying on.' : 'WhatsApp buying off.' };
       if (!(await save({ [t.dataset.flag]: on }, msgs[t.dataset.flag]))) t.checked = !on;
     }
     if (t.dataset.svc) {

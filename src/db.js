@@ -575,6 +575,21 @@ CREATE INDEX IF NOT EXISTS idx_pending_phone ON pending_signups(phone);`);
 addColumn('pending_signups', 'via', "TEXT NOT NULL DEFAULT 'email'");
 // A failed order: what the supplier said (admin only; the customer sees the plain reason in the 'Reason' field).
 addColumn('transactions', 'fail_error', 'TEXT');
+/* WhatsApp assistant (src/whatsapp.js): a linked WhatsApp number per customer, link codes, orders waiting for Confirm
+   or the PIN, short chat state, and message ids already handled (Meta may deliver a webhook twice). */
+db.exec(`CREATE TABLE IF NOT EXISTS wa_links (
+  user_id TEXT PRIMARY KEY REFERENCES users(id), wa_id TEXT NOT NULL UNIQUE, linked_at TEXT NOT NULL,
+  buy_on INTEGER NOT NULL DEFAULT 1, daily_limit_kobo INTEGER NOT NULL DEFAULT 500000, last_msg_at TEXT
+);
+CREATE TABLE IF NOT EXISTS wa_link_codes (code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS wa_orders (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, wa_id TEXT NOT NULL, body TEXT NOT NULL, title TEXT NOT NULL, amount_kobo INTEGER NOT NULL,
+  mode TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', ref TEXT, created_at TEXT NOT NULL, expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wa_orders_user ON wa_orders (user_id, created_at);
+CREATE TABLE IF NOT EXISTS wa_state (wa_id TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS wa_seen (msg_id TEXT PRIMARY KEY, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS wa_tries (wa_id TEXT NOT NULL, at TEXT NOT NULL);`);
 addColumn('users', 'installed_at', 'TEXT'); // first time the customer opened the installed app (Get started step 1)
 addColumn('password_resets', 'via', "TEXT NOT NULL DEFAULT 'email'"); // where the reset link went (email | sms)
 addColumn('users', 'phone_verified_at', 'TEXT');

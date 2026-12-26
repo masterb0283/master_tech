@@ -1,0 +1,35 @@
+{
+  "version": "6.0",
+  "data_api_version": "3.0",
+  "routing_model": { "PIN": [] },
+  "screens": [
+    {
+      "id": "PIN",
+      "title": "Confirm purchase",
+      "terminal": true,
+      "data": {
+        "summary": { "type": "string", "__example__": "MTN 1GB to 0803•••4567 · ₦500" },
+        "error_message": { "type": "string", "__example__": "" }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          { "type": "TextBody", "text": "${data.summary}" },
+          { "type": "TextCaption", "text": "${data.error_message}" },
+          {
+            "type": "Form",
+            "name": "form",
+            "children": [
+              { "type": "TextInput", "name": "pin", "label": "Transaction PIN", "input-type": "passcode", "required": true, "min-chars": 4, "max-chars": 4, "helper-text": "Your 4-digit PIN from the app. It is not saved in the chat." },
+              {
+                "type": "Footer",
+                "label": "Confirm",
+                "on-click-action": { "name": "data_exchange", "payload": { "pin": "${form.pin}" } }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

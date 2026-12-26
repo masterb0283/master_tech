@@ -14,6 +14,7 @@ import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, newId, 
 import { notify } from '../notify.js';
 import { checkinStatus, doCheckin, pointsSavedKobo, pointsHistory } from '../checkin.js';
 import { inbox, unreadCount, pushConfigured, publicVapidKey, sendPush } from '../inbox.js';
+import { whatsappReady, createLinkCode, linkStatus, updateLink, unlink } from '../whatsapp.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -76,6 +77,13 @@ router.post('/push/test', secretLimit, async (req, res) => {
    The app shrinks the photo to a small square on the phone first, so uploads stay tiny. Only real JPEG/PNG/WebP
    images up to 200 KB are accepted. Photos are only shown to the customer themselves and to admins. */
 const IMAGE_MAGIC = { 'image/jpeg': [0xff, 0xd8, 0xff], 'image/png': [0x89, 0x50, 0x4e, 0x47], 'image/webp': [0x52, 0x49, 0x46, 0x46] };
+/* WhatsApp: link this account to the customer's WhatsApp, set the daily tap-only limit, or unlink. */
+const waOn = () => { if (!whatsappReady()) throw new HttpError(404, 'WhatsApp is not available yet.'); };
+router.get('/me/whatsapp', (req, res) => { waOn(); res.json(linkStatus(req.user.id)); });
+router.post('/me/whatsapp/link', requireVerified, secretLimit, (req, res) => { waOn(); res.json(createLinkCode(req.user.id)); });
+router.patch('/me/whatsapp', (req, res) => { waOn(); res.json(updateLink(req.user.id, req.body || {})); });
+router.delete('/me/whatsapp', (req, res) => { waOn(); unlink(req.user.id); res.json(linkStatus(req.user.id)); });
+
 /** The customer is using the installed app (home-screen icon): ticks "Install the app" in Get started. */
 router.post('/me/installed', (req, res) => {
   if (!req.user.installed_at) run('UPDATE users SET installed_at = ? WHERE id = ?', now(), req.user.id);

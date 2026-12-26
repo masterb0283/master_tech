@@ -100,6 +100,15 @@ const config = {
   requireEmailVerification: bool(env.REQUIRE_EMAIL_VERIFICATION, true),
   // Sign-up codes by SMS as well as email (the customer chooses). Costs the shop one SMS per code; capped per day.
   signupSms: bool(env.SIGNUP_SMS, true), signupSmsDaily: Number(env.SIGNUP_SMS_DAILY) || 300,
+  // WhatsApp assistant (Meta WhatsApp Business Platform, Cloud API). Off until WA_TOKEN, WA_PHONE_ID, WA_APP_SECRET and
+  // WA_VERIFY_TOKEN are set. The PIN box (a WhatsApp Flow) also needs WA_PIN_FLOW_ID and WA_FLOW_PRIVATE_KEY (PEM).
+  whatsapp: {
+    token: str(env.WA_TOKEN, ''), phoneId: str(env.WA_PHONE_ID, ''), appSecret: str(env.WA_APP_SECRET, ''), verifyToken: str(env.WA_VERIFY_TOKEN, ''),
+    number: str(env.WA_NUMBER, '').replace(/\D/g, ''), // the WhatsApp number customers message, e.g. 2348012345678
+    flowId: str(env.WA_PIN_FLOW_ID, ''), flowKey: str(env.WA_FLOW_PRIVATE_KEY, '').replace(/\\n/g, '\n'), flowKeyPass: str(env.WA_FLOW_KEY_PASSPHRASE, ''),
+    graph: str(env.WA_GRAPH_URL, 'https://graph.facebook.com/v21.0'),
+    confirmLimit: Math.max(0, Number(env.WA_CONFIRM_LIMIT ?? 5000) || 0), // ₦ a day a customer can buy with just a tap; above it, the PIN
+  },
   mail: {
     provider: str(env.MAIL_PROVIDER, 'console'), // console | resend | brevo
     from: str(env.MAIL_FROM, 'Master VTU <no-reply@example.com>'),
@@ -179,6 +188,7 @@ const config = {
     dailyNotice: bool(env.DAILY_NOTICE, true),       // one notification a day to every customer about a service (9am)
   },
   assistantEnabled: true,
+  whatsappBuying: true, // buying on WhatsApp (Admin › Store switches)
   ai: {
     // gemini (free, default) | groq (free) | anthropic (Claude, paid). If AI_PROVIDER isn't set, the first service
     // with a key is used, in that order.

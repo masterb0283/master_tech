@@ -14,6 +14,7 @@ import { HttpError, toKobo } from '../util.js';
 import { validWebhook, confirmPayment } from '../paystack.js';
 import { creditDvaTransfer } from '../dva.js';
 import { tgAlert } from '../telegram.js';
+import { whatsappReady, whatsappPinReady, checkSignature, processWebhook, decryptFlow, encryptFlow, handleFlow } from '../whatsapp.js';
 
 const router = Router();
 
@@ -100,6 +101,29 @@ router.post('/payment', (req, res) => {
     return true;
   });
   res.json(credited ? { ok: true } : { ok: true, duplicate: true });
+});
+
+/* WhatsApp (Meta Cloud API). GET: Meta checks the webhook with the verify token. POST: incoming messages, signed with
+   the app secret. Answer at once and handle the messages after, so Meta never retries because we were slow. */
+router.get('/whatsapp', (req, res) => {
+  const q = req.query || {};
+  if (whatsappReady() && q['hub.mode'] === 'subscribe' && String(q['hub.verify_token'] || '') === config.whatsapp.verifyToken) return res.type('text/plain').send(String(q['hub.challenge'] || ''));
+  res.sendStatus(403);
+});
+router.post('/whatsapp', (req, res) => {
+  if (!whatsappReady()) return res.sendStatus(404);
+  if (!checkSignature(req.rawBody, req.get('x-hub-signature-256'))) return res.sendStatus(401);
+  res.sendStatus(200);
+  processWebhook(req.body).catch(err => console.error('[whatsapp]', err.message));
+});
+/** The PIN box (WhatsApp Flow data endpoint). Everything in and out is encrypted; HTTP 421 tells Meta to refresh our key. */
+router.post('/whatsapp/flow', async (req, res) => {
+  if (!whatsappReady() || !whatsappPinReady()) return res.sendStatus(404);
+  if (!checkSignature(req.rawBody, req.get('x-hub-signature-256'))) return res.sendStatus(401);
+  let dec;
+  try { dec = decryptFlow(req.body || {}); } catch { return res.sendStatus(421); }
+  const reply = await handleFlow(dec.json);
+  res.type('text/plain').send(encryptFlow(reply, dec.aesKey, dec.iv));
 });
 
 export default router;
