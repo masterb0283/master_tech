@@ -3580,7 +3580,7 @@ function pageSend(params) {
     <div class="two-col">
       <form class="card pad" id="sendForm" novalidate>
         <div class="step-label"><span>1</span>Who are you sending to?</div>
-        <div class="field"><div class="input-group"><input class="input" name="to" autocomplete="off" placeholder="Phone number, email or Customer ID" value="${esc(params.get('to') || '')}"><button type="button" class="btn btn-soft" id="findBtn" style="height:48px">Find</button></div><div class="err"></div></div>
+        <div class="field"><div class="input-group"><input class="input" name="to" autocomplete="off" placeholder="Their phone number or email" value="${esc(params.get('to') || '')}"><button type="button" class="btn btn-soft" id="findBtn" style="height:48px">Find</button></div><div class="err"></div></div>
         <div id="foundBox"></div>
         <div class="step-label"><span>2</span>How much?</div>
         <div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="6" inputmode="numeric" placeholder="Amount"></div><div class="err"></div>
@@ -3591,18 +3591,17 @@ function pageSend(params) {
         <p class="faint" style="font-size:.78rem;margin-top:.8rem;text-align:center"><i class="fa-solid fa-shield-halved"></i> Check the name before you send. Transfers are instant and can’t be reversed.</p>
       </form>
       <aside class="sticky-side"><div class="card pad" style="margin-bottom:1rem"><div class="card-head"><h3>Receive money</h3></div>
-        <p class="muted" style="font-size:.86rem;margin:0 0 .7rem">Other customers can send to your phone number or your Customer ID:</p>
-        <div class="kv"><div><span>Customer ID</span><strong class="mono">${esc(me.accountNumber || '—')} <button type="button" class="icon-btn sm" data-copy="${esc(me.accountNumber || '')}" aria-label="Copy Customer ID"><i class="fa-regular fa-copy"></i></button></strong></div>${me.phone ? `<div><span>Phone</span><strong class="mono">${esc(me.phone)}</strong></div>` : ''}</div>
-        <p class="faint" style="font-size:.76rem;margin:.6rem 0 0">Your Customer ID is not a bank account. To add money from a bank, use Fund wallet.</p></div>
+        <p class="muted" style="font-size:.86rem;margin:0 0 .7rem">Other customers can send to your phone number or email:</p>
+        <div class="kv">${me.phone ? `<div><span>Phone</span><strong class="mono">${esc(me.phone)} <button type="button" class="icon-btn sm" data-copy="${esc(me.phone)}" aria-label="Copy phone number"><i class="fa-regular fa-copy"></i></button></strong></div>` : ''}<div><span>Email</span><strong>${esc(me.email)}</strong></div></div></div>
         <div class="card pad"><div class="card-head"><h3>Good to know</h3></div>
         <ul style="font-size:.86rem;color:var(--text-2);display:flex;flex-direction:column;gap:.5rem;padding-left:1rem">
-          <li>Find your Customer ID here or in Profile. Share it, or your phone number, to receive money.</li>
+          <li>To receive money, share your phone number or email.</li>
           <li>Money arrives in their wallet immediately, and you both get a receipt.</li>
           <li>They can spend it on data, airtime and bills right away.</li></ul></div></aside>
     </div>`;
   const form = $('#sendForm');
   const draw = () => {
-    $('#foundBox').innerHTML = st.found ? `<div class="verified"><i class="fa-solid fa-circle-check"></i><div><strong>${esc(st.found.name)}</strong>Customer ID ${esc(st.found.customerId)}</div></div>` : '';
+    $('#foundBox').innerHTML = st.found ? `<div class="verified"><i class="fa-solid fa-circle-check"></i><div><strong>${esc(st.found.name)}</strong>${esc(CFG.brand || 'Master VTU')} customer</div></div>` : '';
     const a = parseInt(form.elements.amount.value || '0', 10);
     $$('#amtChips .chip').forEach(c => c.classList.toggle('active', +c.dataset.amt === a));
     $('#sendBtn').innerHTML = !st.found ? 'Find the person first' : a ? `Send ${fmt2(a)} to ${esc(st.found.name)}` : 'Enter an amount';
@@ -3610,7 +3609,7 @@ function pageSend(params) {
   const find = async () => {
     clearErrors(form);
     const to = form.elements.to.value.trim();
-    if (!to) { fieldError(form, 'to', 'Enter their phone number, email or Customer ID.'); return false; }
+    if (!to) { fieldError(form, 'to', 'Enter their phone number or email.'); return false; }
     const token = ++st.looking, btn = $('#findBtn'); setBusy(btn, true, '');
     try { const r = await api('/transfer/lookup', { method: 'POST', body: { to } }); if (token !== st.looking) return false; st.found = r; draw(); return true; }
     catch (err) { if (token === st.looking) { st.found = null; draw(); fieldError(form, 'to', err.message); } return false; }
@@ -3631,7 +3630,7 @@ function pageSend(params) {
     if (me.wallet < a) return insufficientModal(a);
     if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
     const to = form.elements.to.value.trim(), note = form.elements.note.value.trim(), who = st.found.name;
-    const r = await askPin({ title: `Send ${fmt(a)} to ${who}`, sub: `Customer ID ${st.found.customerId}. This can’t be reversed.`, icon: 'fa-paper-plane', button: `Send ${fmt(a)}`,
+    const r = await askPin({ title: `Send ${fmt(a)} to ${who}`, sub: 'This can’t be reversed.', icon: 'fa-paper-plane', button: `Send ${fmt(a)}`,
       onPin: async pin => {
         try { return await api('/transfer', { method: 'POST', body: { to, amount: String(a), note, pin } }); }
         catch (err) { if (err.code === 'INSUFFICIENT') { closeModal(); insufficientModal(a); return null; } throw err; }
@@ -5983,7 +5982,6 @@ function pageProfile() {
       <section class="pf-sheet">
         <h2 class="pf-label">Account</h2>
         <div class="pf-list">
-          ${me.accountNumber ? row('fa-regular fa-id-card', 'Customer ID', `<span class="mono">${esc(me.accountNumber)}</span> · for receiving money from other customers`, '<span class="pf-chip"><i class="fa-regular fa-copy"></i> Copy</span>', `data-copy="${esc(me.accountNumber)}"`) : ''}
           ${row('fa-regular fa-user', 'Personal information', `${esc(me.phone || 'Add your phone number')}`, null, 'id="pfInfo"')}
           ${me.emailConfirmed === false ? row('fa-regular fa-envelope', 'Confirm your email', `Get receipts and refunds at ${esc(me.email)}`, '<span class="pf-chip" style="background:var(--warn-50);color:var(--warn)">Confirm</span>', 'id="pfEmailConfirm"') : ''}
           ${row('fa-solid fa-lock', 'Change password', 'Signs you out of other devices', null, 'id="pfPw"')}
