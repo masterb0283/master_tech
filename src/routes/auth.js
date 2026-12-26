@@ -75,7 +75,7 @@ router.post('/signup', authLimit, async (req, res) => {
   const password = String(b.password || '');
   const refCode = String(b.ref || '').trim().toUpperCase();
 
-  if (name.split(' ').length < 2 || name.length < 4 || name.length > 80) throw bad('Enter your first and last name.', 'name');
+  if (name.length < 2 || name.length > 80 || !/\p{L}/u.test(name)) throw bad('Enter your name or a username (at least 2 letters).', 'name');
   if (!isEmail(email)) throw bad('Enter a valid email address.', 'email');
   if (!isPhone(phone)) throw bad('Enter a valid 11-digit Nigerian number.', 'phone');
   checkPassword(password);

@@ -25,7 +25,7 @@ router.get('/me', (req, res) => res.json({ user: publicUser(req.user) }));
 router.patch('/me', (req, res) => {
   const name = cleanName(req.body?.name);
   const phone = normalizePhone(req.body?.phone);
-  if (name.split(' ').length < 2 || name.length > 80) throw bad('Enter your first and last name.', 'name');
+  if (name.length < 2 || name.length > 80 || !/\p{L}/u.test(name)) throw bad('Enter your name or a username (at least 2 letters).', 'name');
   if (!isPhone(phone)) throw bad('Enter a valid 11-digit number.', 'phone');
   if (get('SELECT 1 FROM users WHERE phone = ? AND id <> ?', phone, req.user.id)) throw new HttpError(409, 'This number belongs to another account.', { field: 'phone' });
   run('UPDATE users SET name = ?, phone = ? WHERE id = ?', name, phone, req.user.id);

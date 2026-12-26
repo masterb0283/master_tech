@@ -95,3 +95,11 @@ test('SMS codes are limited per number per day', async () => {
   const e = await signup(client(), 'Dayo Bello', 'dayo@sms.test', '08035556666', { via: 'email' });
   assert.equal(e.status, 201, 'email still works');
 });
+
+test('a single name or username is enough to sign up; one letter is not', async () => {
+  const ok = await signup(client(), 'adaking', 'adaking@sms.test', '08037771111');
+  assert.equal(ok.status, 201, JSON.stringify(ok.data));
+  const bad = await signup(client(), 'A', 'a1@sms.test', '08037771112');
+  assert.equal(bad.status, 400);
+  assert.equal(bad.data.field, 'name');
+});

@@ -560,7 +560,7 @@ router.patch('/users/:id', (req, res) => {
   }
   if (b.name !== undefined) {
     const name = cleanName(b.name);
-    if (name.split(' ').length < 2 || name.length > 80) throw bad('Enter a first and last name.', 'name');
+    if (name.length < 2 || name.length > 80 || !/\p{L}/u.test(name)) throw bad('Enter a name or username (at least 2 letters).', 'name');
     run('UPDATE users SET name = ? WHERE id = ?', name, u.id); changes.name = [u.name, name];
   }
   if (b.phone !== undefined) {

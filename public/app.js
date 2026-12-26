@@ -1303,7 +1303,7 @@ function pageAuth(mode, params) {
     ${CFG.signupsOpen === false ? '<div class="notice" style="background:var(--warn-50);border-color:color-mix(in srgb,var(--warn) 25%,transparent)"><strong>New sign-ups are paused right now.</strong> Please check back soon.</div>' : ''}
     ${CFG.signupsOpen === false ? '' : googleButton(params.get('ref') || '')}
     <form id="authForm" novalidate>
-      <div class="field"><label>Full name</label><div class="input-wrap"><i class="fa-solid fa-user lead"></i><input class="input" name="name" placeholder="Ada Okafor" autocomplete="name"></div><div class="err"></div></div>
+      <div class="field"><label>Name / username</label><div class="input-wrap"><i class="fa-solid fa-user lead"></i><input class="input" name="name" placeholder="e.g. Ada, Ada Okafor or adaking" autocomplete="name"></div><div class="err"></div></div>
       <div class="row2">
         <div class="field"><label>Email</label><input class="input" name="email" type="email" placeholder="you@example.com" autocomplete="email"><div class="err"></div></div>
         <div class="field"><label>Phone number</label><input class="input" name="phone" type="tel" maxlength="18" inputmode="tel" placeholder="08012345678" autocomplete="tel"><div class="err"></div></div>
@@ -1386,7 +1386,7 @@ function pageAuth(mode, params) {
       } else if (mode === 'signup') {
         const body = { name: f.name.value.trim(), email: f.email.value.trim(), phone: normalizePhone(f.phone.value), password: f.password.value, ref: f.ref.value.trim(), agree: true, via: f.via?.value || 'email' }; // agreeing = pressing "Create free account" (the line under it says so)
         let ok = true;
-        if (body.name.split(/\s+/).length < 2) { fieldError(form, 'name', 'Enter your first and last name.'); ok = false; }
+        if (body.name.length < 2 || !/\p{L}/u.test(body.name)) { fieldError(form, 'name', 'Enter your name or a username (at least 2 letters).'); ok = false; }
         if (!isEmail(body.email)) { fieldError(form, 'email', 'Enter a valid email address.'); ok = false; }
         if (!isPhone(body.phone)) { fieldError(form, 'phone', 'Enter a valid 11-digit number.'); ok = false; }
         if (body.password.length < 8) { fieldError(form, 'password', 'Use at least 8 characters.'); ok = false; }
@@ -5972,7 +5972,7 @@ function pageProfile() {
   const openInfo = () => {
     openModal(`<h3 style="margin-top:0">Personal information</h3>
       <form id="infoForm" novalidate>
-        <div class="field"><label>Full name</label><input class="input" name="name" value="${esc(me.name)}" autocomplete="name"><div class="err"></div></div>
+        <div class="field"><label>Name / username</label><input class="input" name="name" value="${esc(me.name)}" autocomplete="name"><div class="err"></div></div>
         <div class="field"><label>Email</label><input class="input" value="${esc(me.email)}" disabled></div>
         <div class="field"><label>Phone number</label><input class="input mono" name="phone" data-digits maxlength="11" inputmode="numeric" value="${esc(me.phone)}"><div class="err"></div></div>
         <button class="btn btn-primary btn-block" type="submit">Save changes</button>
@@ -5982,7 +5982,7 @@ function pageProfile() {
     info.addEventListener('submit', async e => {
       e.preventDefault(); clearErrors(info);
       const name = info.elements.name.value.trim(), phone = normalizePhone(info.elements.phone.value);
-      if (name.split(/\s+/).length < 2) return fieldError(info, 'name', 'Enter your first and last name.');
+      if (name.length < 2 || !/\p{L}/u.test(name)) return fieldError(info, 'name', 'Enter your name or a username (at least 2 letters).');
       if (!isPhone(phone)) return fieldError(info, 'phone', 'Enter a valid 11-digit number.');
       const btn = info.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
       try { const r = await api('/me', { method: 'PATCH', body: { name, phone } }); me = r.user; refreshChrome(); closeModal(); toast('Profile updated.'); pageProfile(); }
@@ -7539,7 +7539,7 @@ function walletModal(u, done) {
 function editUserModal(u, done) {
   const box = openModal(`<h3>Edit customer</h3><p class="m-sub">Email can’t be changed: it’s the verified sign-in address.</p>
     <form id="euForm" novalidate>
-      <div class="field"><label>Full name</label><input class="input" name="name" value="${esc(u.name)}"><div class="err"></div></div>
+      <div class="field"><label>Name / username</label><input class="input" name="name" value="${esc(u.name)}"><div class="err"></div></div>
       <div class="field"><label>Phone number</label><input class="input mono" name="phone" type="tel" value="${esc(u.phone)}"><div class="err"></div></div>
       <button class="btn btn-primary btn-lg btn-block" type="submit">Save changes</button></form>`);
   const f = $('#euForm', box);
