@@ -2505,6 +2505,7 @@ async function pageDashboard(_params, isStale) {
     + '<button class="q-tile" data-go="app/business" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i>My Business</button>'
     + '<button class="q-tile" data-go="app/paylinks" style="--c:#4F2BD9"><i class="fa-solid fa-link"></i>Pay links</button>'
     + '<button class="q-tile" data-go="app/referrals" style="--c:#FF6A3D"><i class="fa-solid fa-user-group"></i>Refer</button>'
+    + '<button class="q-tile" data-loan style="--c:#0E9F6E"><i class="fa-solid fa-hand-holding-dollar"></i>Borrow</button>'
     + '';
   const again = [], seenAgain = new Set();
   for (const t of d.recent) {
@@ -3591,7 +3592,7 @@ async function pageSend(params) {
         <div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="6" inputmode="numeric" placeholder="Amount"></div><div class="err"></div>
           <div class="chips" id="amtChips">${[500, 1000, 2000, 5000, 10000].map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div>
           <div class="hint">Wallet balance: ${fmt2(me.wallet)}</div></div>
-        <div class="field"><label>Note (optional)</label><input class="input" name="note" maxlength="80" placeholder="e.g. For lunch"></div>
+        <div class="field"><label>Note (optional)</label><input class="input" name="note" maxlength="80" placeholder="e.g. For lunch"><div class="err"></div></div>
         <button class="btn btn-primary btn-lg btn-block" type="submit" id="sendBtn">Find the person first</button>
         <p class="faint" style="font-size:.78rem;margin-top:.8rem;text-align:center"><i class="fa-solid fa-shield-halved"></i> Check the name before you send. Transfers are instant and can’t be reversed.</p>
       </form>
@@ -3609,7 +3610,7 @@ async function pageSend(params) {
         <div class="step-label"><span>1</span>How much do you need?</div>
         <div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="6" inputmode="numeric" placeholder="Amount"></div><div class="err"></div>
           <div class="chips" id="reqChips">${[500, 1000, 2000, 5000].map(v => `<button type="button" class="chip" data-amt="${v}">${fmt(v)}</button>`).join('')}</div></div>
-        <div class="field"><label>What is it for? (optional)</label><input class="input" name="note" maxlength="80" placeholder="e.g. For data, Lunch money"></div>
+        <div class="field"><label>What is it for? (optional)</label><input class="input" name="note" maxlength="80" placeholder="e.g. For data, Lunch money"><div class="err"></div></div>
         <div class="step-label"><span>2</span>Who should pay?</div>
         <div class="field"><input class="input" name="to" autocomplete="off" placeholder="Their phone number or email"><div class="err"></div>
           <div class="hint">They must have a ${esc(CFG.brand || 'Master VTU')} account. Not on ${esc(CFG.brand || 'Master VTU')} yet? Use <strong>Share a link</strong>.</div></div>
@@ -3650,6 +3651,7 @@ async function pageSend(params) {
     if (me.wallet < a) return insufficientModal(a);
     if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
     const to = form.elements.to.value.trim(), note = form.elements.note.value.trim(), who = st.found.name;
+    if (noteProblem(note)) return fieldError(form, 'note', noteProblem(note));
     const r = await askPin({ title: `Send ${fmt(a)} to ${who}`, sub: 'This can’t be reversed.', icon: 'fa-paper-plane', button: `Send ${fmt(a)}`,
       onPin: async pin => {
         try { return await api('/transfer', { method: 'POST', body: { to, amount: String(a), note, pin } }); }
@@ -3685,7 +3687,9 @@ async function pageSend(params) {
     clearErrors(rf);
     const a = parseInt(rf.elements.amount.value || '0', 10);
     if (!(a >= 50)) { fieldError(rf, 'amount', 'Enter at least ₦50.'); return null; }
-    return { amount: String(a), note: rf.elements.note.value.trim() };
+    const note = rf.elements.note.value.trim();
+    if (noteProblem(note)) { fieldError(rf, 'note', noteProblem(note)); return null; }
+    return { amount: String(a), note };
   };
   rf.addEventListener('submit', async e => {
     e.preventDefault();
@@ -3729,13 +3733,18 @@ async function pageSend(params) {
 }
 
 /** One request, before paying: who is asking, how much, and the choices. */
+/** The same note rule as the server (src/routes/transfer.js cleanNote), checked before the PIN screen. */
+function noteProblem(note) {
+  const bad = /https?:|www\.|\b[a-z0-9-]+\.(com|ng|net|org|io|ly|me|link|xyz|app)\b|wa\.me|t\.me|master\s*-?\s*vtu|\badmin|support|customer\s*care|\bpin\b|\botp\b|\bbvn\b|\bnin\b|password|passcode|verif|unlock|activat|suspend|block(ed)? account|refund team/i;
+  return note && (bad.test(note) || /\d[\d\s-]{6,}\d/.test(note)) ? 'Keep the note short and simple, e.g. “For lunch”. Links, phone numbers and words about PINs, codes or accounts aren’t allowed.' : '';
+}
 function openRequest(r, token, after) {
   if (!r) return;
   if (r.mine) { if (r.status === 'open' && r.url) shareRequest(r); else toast(`This is your own request (${r.status}).`, 'info'); return; }
   if (r.status !== 'open') return toast(r.status === 'paid' ? 'This request has already been paid.' : 'This request is no longer open.', 'info');
   const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-hand-holding-dollar"></i></span><div><h3>${esc(r.from)} is requesting ${fmt2(r.amount)}</h3><p>${r.note ? '“' + esc(r.note) + '”' : 'Money request'}</p></div></div>
     <div class="kv"><div><span>From</span><strong>${esc(r.from)}</strong></div><div><span>Amount</span><strong class="mono">${fmt2(r.amount)}</strong></div><div><span>Your wallet</span><strong class="mono">${fmt2(me.wallet)}</strong></div></div>
-    <p class="faint" style="font-size:.8rem;margin:.2rem 0 1rem"><i class="fa-solid fa-shield-halved"></i> Only pay people you know. Payments can’t be reversed.</p>
+    <p class="faint" style="font-size:.8rem;margin:.2rem 0 1rem"><i class="fa-solid fa-shield-halved"></i> Only pay people you know. Payments can’t be reversed. ${esc(CFG.brand || 'Master VTU')} will never ask you to pay a request.</p>
     <button class="btn btn-primary btn-lg btn-block" id="rqPay"><i class="fa-solid fa-lock"></i> Pay ${fmt2(r.amount)}</button>
     ${r.link ? '<button class="btn btn-ghost btn-block" data-close style="margin-top:.5rem">Not now</button>' : '<button class="btn btn-ghost btn-block" id="rqNo" style="margin-top:.5rem">Decline</button>'}`);
   $('#rqPay', box).addEventListener('click', () => payRequest(r, token, after));

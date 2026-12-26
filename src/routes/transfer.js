@@ -37,6 +37,16 @@ function findRecipient(raw, sender) {
   return u;
 }
 const lagosDayStart = () => { const d = new Date(Date.now() + 3600_000); d.setUTCHours(0, 0, 0, 0); return new Date(d.getTime() - 3600_000).toISOString(); };
+/* Scam guards. A request or a note is what the other customer reads, so it must not pass for us or ask for secrets:
+   no staff-looking requester names, and notes without links, phone numbers or PIN/OTP/BVN/password talk. */
+const STAFF_NAME = /master\s*-?\s*vtu|\badmin|support|customer\s*care|help\s*desk|official|\bstaff\b|management/i;
+const BAD_NOTE = /https?:|www\.|\b[a-z0-9-]+\.(com|ng|net|org|io|ly|me|link|xyz|app)\b|wa\.me|t\.me|master\s*-?\s*vtu|\badmin|support|customer\s*care|\bpin\b|\botp\b|\bbvn\b|\bnin\b|password|passcode|verif|unlock|activat|suspend|block(ed)? account|refund team/i;
+export function cleanNote(raw) {
+  const note = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (note && (BAD_NOTE.test(note) || /\d[\d\s-]{6,}\d/.test(note))) throw bad('Keep the note short and simple, e.g. “For lunch”. Links, phone numbers and words about PINs, codes or accounts aren’t allowed.', 'note');
+  return note;
+}
+export const looksLikeStaff = user => user.role !== 'admin' && STAFF_NAME.test(String(user.name || ''));
 const amountOf = raw => {
   const t = config.transfer, amount = parseAmount(raw);
   if (!(amount >= t.min && amount <= t.max)) throw bad(`Enter an amount from ₦${t.min.toLocaleString()} to ₦${t.max.toLocaleString()}.`, 'amount');
@@ -47,8 +57,8 @@ const amountOf = raw => {
 async function sendMoney(sender, to, amount, note, pin, { reqId = null } = {}) {
   const t = config.transfer;
   if (!t.enabled) throw new HttpError(503, 'Sending money is paused right now.', { code: 'SERVICE_OFF' });
-  const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
-  const sentSoFar = () => get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND service = 'transfer' AND direction = 'debit' AND created_at >= ?`, sender.id, dayStart.toISOString()).s;
+  const dayStart = lagosDayStart(); // the day starts at midnight in Nigeria, not on the server's clock
+  const sentSoFar = () => get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND service = 'transfer' AND direction = 'debit' AND created_at >= ?`, sender.id, dayStart).s;
   const sentToday = sentSoFar();
   if (sentToday + toKobo(amount) > toKobo(t.daily)) throw new HttpError(400, `You can send up to ₦${t.daily.toLocaleString()} a day. You have ₦${toNaira(Math.max(0, toKobo(t.daily) - sentToday)).toLocaleString()} left today.`, { field: 'amount', code: 'DAILY_LIMIT' });
   await checkPin(sender, pin);
@@ -76,7 +86,7 @@ async function sendMoney(sender, to, amount, note, pin, { reqId = null } = {}) {
   return ids;
 }
 
-router.post('/transfer/lookup', limit, (req, res) => {
+router.post('/transfer/lookup', limit, requireVerified, (req, res) => {
   const u = findRecipient(req.body?.to, req.user);
   res.json({ name: shortName(u.name) });
 });
@@ -84,7 +94,7 @@ router.post('/transfer/lookup', limit, (req, res) => {
 router.post('/transfer', limit, requireVerified, async (req, res) => {
   const to = findRecipient(req.body?.to, req.user);
   const amount = amountOf(req.body?.amount);
-  const note = String(req.body?.note || '').trim().slice(0, 80);
+  const note = cleanNote(req.body?.note);
   const ids = await sendMoney(req.user, to, amount, note, req.body?.pin);
   res.json({ transaction: publicTxn(getTxn(ids.out)), user: publicUser(getUser(req.user.id)) });
 });
@@ -106,8 +116,9 @@ function publicRequest(r, viewer) {
 router.post('/requests', reqLimit, requireVerified, (req, res) => {
   if (!config.transfer.enabled) throw new HttpError(503, 'Sending and requesting money is paused right now.', { code: 'SERVICE_OFF' });
   const b = req.body || {}, share = b.share === true;
+  if (looksLikeStaff(req.user)) throw new HttpError(403, 'Requests can’t be sent from an account name that looks like Master VTU staff. Contact support to change your name.', { code: 'NAME_NOT_ALLOWED' });
   const amount = amountOf(b.amount);
-  const note = String(b.note || '').trim().slice(0, 80);
+  const note = cleanNote(b.note);
   if (get('SELECT COUNT(*) AS n FROM money_requests WHERE from_user = ? AND created_at >= ?', req.user.id, lagosDayStart()).n >= REQUESTS_PER_DAY) {
     throw new HttpError(429, `You can make up to ${REQUESTS_PER_DAY} requests a day. Try again tomorrow.`, { code: 'REQUEST_LIMIT' });
   }

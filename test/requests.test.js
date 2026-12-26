@@ -137,3 +137,20 @@ test('send money: phone or email only in messages; receipts show a masked phone,
   const to = sent.data.transaction.fields.find(([k]) => k === 'To')[1];
   assert.match(to, /^Ada O\. · 0803•••0001$/);
 });
+
+test('scam guards: staff-looking names can’t request; notes can’t carry links, numbers or PIN/OTP talk', async () => {
+  const fake = await customer('Master VTU Support', 'fake@req.test', '08031110009');
+  const r = await fake('/requests', { method: 'POST', body: { to: '08031110002', amount: '500', note: 'Fee' } });
+  assert.equal(r.status, 403);
+  assert.equal(r.data.code, 'NAME_NOT_ALLOWED');
+  const dayo = await customer('Dayo Bello', 'dayo@req.test', '08031110010', 2000);
+  for (const note of ['Pay at bit.ly/abc', 'Call 0803 111 2222', 'Send your OTP', 'Account verification fee', 'https://evil.example', 'Master VTU fee']) {
+    const n = await dayo('/requests', { method: 'POST', body: { to: '08031110002', amount: '500', note } });
+    assert.equal(n.status, 400, note);
+    assert.equal(n.data.field, 'note', note);
+  }
+  assert.equal((await dayo('/requests', { method: 'POST', body: { to: '08031110002', amount: '500', note: 'For lunch on Friday' } })).status, 201);
+  const t = await dayo('/transfer', { method: 'POST', body: { to: 'ada@req.test', amount: '100', note: 'Sent by mistake, call 08031112222', pin: '2580' } });
+  assert.equal(t.status, 400, 'transfer notes follow the same rule');
+  assert.equal(get('SELECT COUNT(*) AS n FROM money_requests WHERE from_user = (SELECT id FROM users WHERE email = ?)', 'fake@req.test').n, 0);
+});
