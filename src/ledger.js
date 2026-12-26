@@ -43,6 +43,12 @@ export function publicTxn(t, { withUser = false } = {}) {
       out.cost = toNaira(t.cost_kobo);
       out.profit = toNaira(t.total_kobo - t.cost_kobo);
     }
+    if (t.status === 'failed' && t.direction === 'debit') {
+      out.failReason = (out.fields.find(([k]) => k === 'Reason') || [])[1] || null;
+      out.failError = t.fail_error || null;
+      const via = get('SELECT provider FROM provider_orders WHERE ref = ?', t.ref)?.provider;
+      if (via) out.supplier = SUPPLIER_NAMES[via] || via;
+    }
   }
   return out;
 }

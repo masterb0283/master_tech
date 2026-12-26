@@ -482,7 +482,7 @@ export async function performPurchase(user, b, { pinChecked = false, quiet = fal
       run('UPDATE users SET wallet_kobo = ? WHERE id = ?', u.wallet_kobo + total, userId);
       const t = getTxn(txnId);
       const fields = [...JSON.parse(t.fields), ['Reason', reason], ['Note', 'Amount refunded to your wallet']];
-      run(`UPDATE transactions SET status = 'failed', fields = ?, balance_after_kobo = balance_before_kobo WHERE id = ?`, JSON.stringify(fields), txnId);
+      run(`UPDATE transactions SET status = 'failed', fields = ?, balance_after_kobo = balance_before_kobo, fail_error = ? WHERE id = ?`, JSON.stringify(fields), String(err.message || 'failed').slice(0, 300), txnId);
       returnPointsForTxn(txnId);
     });
     notify(userId, 'orderRefunded', { title: order.title, amount: toNaira(total), ref, reason, balance: toNaira(getUser(userId).wallet_kobo) });

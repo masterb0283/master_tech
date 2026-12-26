@@ -125,6 +125,12 @@ test('provider failure refunds the wallet automatically', async () => {
   assert.equal(r.data.code, 'PROVIDER_FAILED');
   assert.equal(r.data.transaction.status, 'failed');
   assert.equal(r.data.user.wallet, before);
+  assert.match(r.data.reason, /MTN/, 'the customer is told why');
+  const { getTxn } = await import('../src/ledger.js');
+  const { publicTxn } = await import('../src/ledger.js');
+  const t = publicTxn(getTxn(r.data.transaction.id), { withUser: true });
+  assert.ok(t.failError, 'admin sees what the supplier said');
+  assert.equal(t.failReason, r.data.reason);
 });
 
 test('payment webhook credits once (idempotent) and checks the signature', async () => {

@@ -573,6 +573,8 @@ CREATE INDEX IF NOT EXISTS idx_pending_email ON pending_signups(email);
 CREATE INDEX IF NOT EXISTS idx_pending_phone ON pending_signups(phone);`);
 // Sign-up codes can go by SMS instead of email: how this sign-up gets its code, and accounts proven by phone.
 addColumn('pending_signups', 'via', "TEXT NOT NULL DEFAULT 'email'");
+// A failed order: what the supplier said (admin only; the customer sees the plain reason in the 'Reason' field).
+addColumn('transactions', 'fail_error', 'TEXT');
 addColumn('users', 'phone_verified_at', 'TEXT');
 // Every sign-up SMS sent (they cost the shop money): per-number and per-day limits.
 db.exec(`CREATE TABLE IF NOT EXISTS code_sms (phone TEXT NOT NULL, sent_at TEXT NOT NULL);

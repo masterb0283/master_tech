@@ -14,6 +14,7 @@ test('network trouble tells the customer to wait a few minutes', () => {
   assert.match(r, /MTN network is having problems/);
   assert.match(r, /wait a few minutes/);
   assert.doesNotMatch(r, /ClubKonnect/);
+  assert.match(failReason({ service: 'data', network: 'MTN', message: 'Husmodata: gateway disabled' }), /MTN network is having problems/);
 });
 
 test('specific reasons: wrong number, plan gone, repeat order, our stock', () => {

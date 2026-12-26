@@ -28,6 +28,8 @@ export function failReason({ service, network = '', message = '' } = {}) {
     return `The number doesn’t seem to be a working ${network} line (or it was moved to another network). Check the number and the network, then try again.`;
   if (isNet && /barred|blacklist|not eligible|ineligible|restricted|blocked (number|line|sim)|sim (is )?(not|in)active|inactive/.test(m))
     return `This ${network} line can’t receive it right now (it may be barred or not eligible for this plan). Try another plan or another number.`;
+  if (isNet && /gateway|network (is )?(down|disabled|unavailable)|switch(ed)? off/.test(m))
+    return `${net} network is having problems right now. Please wait a few minutes before trying again.`;
   if (/plan.*(not|un)available|invalid (plan|product|data ?plan|variation)|product.*(not|un)available|out of stock|not available|disabled|discontinued|no .*product code|no .*plan for|has no .*code/.test(m))
     return service === 'data'
       ? `This ${network ? network + ' ' : ''}plan isn’t available right now. Please choose another plan, or try again later.`

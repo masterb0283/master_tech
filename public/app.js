@@ -7515,14 +7515,14 @@ async function adminTxns(isStale) {
     <select class="select" id="atSvc"><option value="">All services</option>${Object.entries(SVC).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select>
     <select class="select" id="atStatus"><option value="">Any status</option><option value="success">Successful</option><option value="pending">Pending</option><option value="failed">Failed</option><option value="refunded">Refunded</option></select>
     <button class="btn btn-outline btn-sm" id="atCsv" style="height:44px"><i class="fa-solid fa-download"></i> Export</button></div>
-    <div id="payPending"></div>
+    <div id="payPending"></div><div id="failedBox"></div>
     <div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Customer</th><th>Description</th><th>Reference</th><th style="text-align:right">Amount</th><th>Status</th><th></th></tr></thead><tbody id="atBody"><tr><td colspan="7">${loadingView()}</td></tr></tbody></table></div>`;
   const qs = () => new URLSearchParams(Object.entries(st).filter(([, v]) => v)).toString();
   const canRefund = t => t.direction === 'debit' && ['success', 'pending'].includes(t.status) && BUY_SERVICES.includes(t.service);
   const draw = () => {
     $('#atBody').innerHTML = txns.length ? txns.map(t => `<tr data-id="${esc(t.id)}" style="cursor:pointer">
       <td class="muted" style="white-space:nowrap">${esc(fmtDate(t.createdAt))}</td><td>${esc(t.userName || '')}</td>
-      <td><div style="display:flex;gap:.6rem;align-items:center">${svcIcon(t.service, 'txn-ic xs')}<span>${esc(t.title)}${t.supplier ? `<small class="faint" style="display:block;font-size:.74rem">via ${esc(t.supplier)} · cost ${fmt2(t.cost)} · profit <span style="color:${t.profit < 0 ? 'var(--danger)' : 'var(--success)'}">${fmt2(t.profit)}</span></small>` : ''}</span></div></td>
+      <td><div style="display:flex;gap:.6rem;align-items:center">${svcIcon(t.service, 'txn-ic xs')}<span>${esc(t.title)}${t.status === 'failed' && (t.failReason || t.failError) ? `<small style="display:block;font-size:.74rem;color:var(--danger)">${t.failReason ? `Customer saw: ${esc(t.failReason)}` : ''}${t.failError ? `<br><span class="faint">${t.supplier ? esc(t.supplier) + ' said' : 'Supplier said'}: ${esc(t.failError)}</span>` : ''}</small>` : ''}${t.supplier && t.status !== 'failed' ? `<small class="faint" style="display:block;font-size:.74rem">via ${esc(t.supplier)} · cost ${fmt2(t.cost)} · profit <span style="color:${t.profit < 0 ? 'var(--danger)' : 'var(--success)'}">${fmt2(t.profit)}</span></small>` : ''}</span></div></td>
       <td class="mono muted" style="font-size:.8rem">${esc(t.ref)}</td>
       <td class="mono" style="text-align:right; white-space:nowrap; ${t.direction === 'credit' ? 'color:var(--success)' : ''}"><strong>${t.direction === 'credit' ? '+' : '−'}${fmt2(t.total)}</strong></td>
       <td><span class="pill ${esc(t.status)}">${esc(statusLabel(t.status))}</span></td>
@@ -7555,6 +7555,18 @@ async function adminTxns(isStale) {
     } catch (err) { toast(err.message, 'error'); b.disabled = false; b.textContent = 'Check now'; }
   });
   loadPending();
+  // Orders that failed in the last 24 hours: what the customer was told and what the supplier said.
+  api('/admin/transactions?status=failed').then(r => {
+    const box = $('#failedBox'); if (!box || isStale()) return;
+    const day = Date.now() - 86_400_000;
+    const list = r.transactions.filter(t => t.direction === 'debit' && Date.parse(t.createdAt) >= day);
+    if (!list.length) return;
+    box.innerHTML = `<div class="card pad" style="margin-bottom:1rem"><details class="ps-list"><summary><strong>❌ Failed orders in the last 24 hours · ${list.length}</strong> <span class="faint" style="font-size:.82rem">(all refunded)</span></summary>
+      ${list.slice(0, 20).map(t => `<div class="settings-row"><div class="sr-txt"><strong>${esc(t.title)} · ${fmt2(t.total)} · ${esc(t.userName || '')}</strong>
+        <small>${esc(fmtDate(t.createdAt))} · <span class="mono">${esc(t.ref)}</span>${t.supplier ? ' · ' + esc(t.supplier) : ''}</small>
+        ${t.failError ? `<small style="color:var(--danger)">Supplier said: ${esc(t.failError)}</small>` : ''}
+        ${t.failReason ? `<small>Customer saw: ${esc(t.failReason)}</small>` : ''}</div></div>`).join('')}</details></div>`;
+  }).catch(() => {});
   $('#atQ').addEventListener('input', debounce(e => { st.q = e.target.value.trim(); load(); }, 250));
   $('#atSvc').addEventListener('change', e => { st.service = e.target.value; load(); });
   $('#atStatus').addEventListener('change', e => { st.status = e.target.value; load(); });

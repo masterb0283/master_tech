@@ -61,7 +61,7 @@ export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_
         const f0 = JSON.parse(cur.fields).filter(([k]) => k !== 'Note');
         const reason = failReason({ service: cur.service, network: Object.fromEntries(f0).Network, message: r.message || r.reason || 'error' });
         const fields = [...f0, ['Reason', reason], ['Note', 'Not delivered. Amount refunded to your wallet']];
-        if (!run(`UPDATE transactions SET status = 'failed', fields = ? WHERE id = ? AND status = 'pending'`, JSON.stringify(fields), t.id).changes) return;
+        if (!run(`UPDATE transactions SET status = 'failed', fields = ?, fail_error = ? WHERE id = ? AND status = 'pending'`, JSON.stringify(fields), String(r.reason || r.message || (r.state === 'notfound' ? 'Supplier has no record of this order after 15 minutes' : 'failed')).slice(0, 300), t.id).changes) return;
         run('UPDATE users SET wallet_kobo = wallet_kobo + ? WHERE id = ?', cur.total_kobo, cur.user_id);
         returnPointsForTxn(cur.id);
         refunded++;
