@@ -1289,14 +1289,13 @@ function pageAuth(mode, params) {
     ${CFG.signupsOpen === false ? '' : googleButton(params.get('ref') || '')}
     <form id="authForm" novalidate>
       <div class="field"><label>Full name</label><div class="input-wrap"><i class="fa-solid fa-user lead"></i><input class="input" name="name" placeholder="Ada Okafor" autocomplete="name"></div><div class="err"></div></div>
-      <div class="row2">
-        <div class="field"><label>Email</label><input class="input" name="email" type="email" placeholder="you@example.com" autocomplete="email"><div class="err"></div></div>
-        <div class="field"><label>Phone number</label><input class="input" name="phone" type="tel" maxlength="18" inputmode="tel" placeholder="08012345678" autocomplete="tel"><div class="err"></div></div>
+      <input type="hidden" name="via" value="email">
+      <div class="signup-ids">
+        <div class="field" data-id="email"><label>Email <span class="faint id-note" hidden>(for receipts and wallet funding)</span></label><input class="input" name="email" type="email" placeholder="you@example.com" autocomplete="email"><div class="err"></div></div>
+        ${CFG.signupSms && CFG.requireEmailVerification ? '<button type="button" class="promo-link via-link" id="viaPhone"><i class="fa-solid fa-mobile-screen"></i> <span>Sign up with phone number instead</span></button>' : ''}
+        <div class="field" data-id="phone"><label>Phone number <span class="faint id-note"></span></label><input class="input" name="phone" type="tel" maxlength="18" inputmode="tel" placeholder="08012345678" autocomplete="tel"><div class="err"></div></div>
       </div>
       <div class="field"><label>Password</label>${pw('password', 'At least 8 characters', 'new-password')}<div class="hint" id="pwStrength"></div><div class="err"></div></div>
-      ${CFG.signupSms && CFG.requireEmailVerification ? `<div class="field code-via"><label>Send my 6-digit code by</label><div class="via-pick" role="radiogroup">
-        <label><input type="radio" name="via" value="email" checked><span><i class="fa-solid fa-envelope"></i> Email</span></label>
-        <label><input type="radio" name="via" value="sms"><span><i class="fa-solid fa-comment-sms"></i> SMS</span></label></div></div>` : ''}
       ${params.get('ref') ? '' : '<button type="button" class="promo-link" id="refOpen" style="margin:-.2rem 0 .6rem"><i class="fa-solid fa-gift"></i> Have a referral code?</button>'}
       <div class="field" id="refField" ${params.get('ref') ? '' : 'hidden'}><label>Referral code <span class="faint">(optional)</span></label><div class="input-wrap"><i class="fa-solid fa-gift lead"></i><input class="input" name="ref" placeholder="e.g. ADA4K9" value="${esc((params.get('ref') || '').toUpperCase())}" style="text-transform:uppercase"></div><div class="err"></div></div>
       <button class="btn btn-primary btn-lg btn-block" type="submit" style="margin-top:.6rem">Create free account</button>
@@ -1344,6 +1343,18 @@ function pageAuth(mode, params) {
     b.innerHTML = `<i class="fa-solid ${inp.type === 'password' ? 'fa-eye' : 'fa-eye-slash'}"></i>`;
   }));
   if (mode === 'signup') {
+    // "Sign up with phone number instead": the phone box moves up and the code goes by SMS; email stays (funding and
+    // receipts need it), marked as such. The link switches back.
+    $('#viaPhone')?.addEventListener('click', e => {
+      const ids = $('.signup-ids', form), bySms = form.elements.via.value !== 'sms';
+      form.elements.via.value = bySms ? 'sms' : 'email';
+      const ph = $('[data-id=phone]', ids), em = $('[data-id=email]', ids), link = e.currentTarget;
+      if (bySms) { ids.prepend(ph); ph.after(link); } else { ids.prepend(em); em.after(link); }
+      $('.id-note', em).hidden = !bySms;
+      ph.querySelector('.id-note').textContent = bySms ? '(we’ll text your code here)' : '';
+      link.innerHTML = bySms ? '<i class="fa-solid fa-envelope"></i> <span>Sign up with email instead</span>' : '<i class="fa-solid fa-mobile-screen"></i> <span>Sign up with phone number instead</span>';
+      (bySms ? form.elements.phone : form.elements.email).focus();
+    });
     // Coming from "Reset password" with an email/phone we couldn't find: carry it over so they don't type it twice.
     if (signupPrefill) { const k = signupPrefill.includes('@') ? 'email' : 'phone'; form.elements[k].value = signupPrefill; signupPrefill = null; }
     form.elements.password.addEventListener('input', e => {
@@ -1369,7 +1380,7 @@ function pageAuth(mode, params) {
         me = r.user; toast(`Welcome back, ${firstName(me.name)}!`);
         const dest = nextRoute || 'app'; nextRoute = null; go(dest);
       } else if (mode === 'signup') {
-        const body = { name: f.name.value.trim(), email: f.email.value.trim(), phone: normalizePhone(f.phone.value), password: f.password.value, ref: f.ref.value.trim(), agree: true, via: f.via?.value || 'email' }; // agreeing = pressing "Create free account" (the line under it says so)
+        const body = { name: f.name.value.trim(), email: f.email.value.trim(), phone: normalizePhone(f.phone.value), password: f.password.value, ref: f.ref.value.trim(), agree: true, via: f.via?.value === 'sms' ? 'sms' : 'email' }; // agreeing = pressing "Create free account" (the line under it says so)
         let ok = true;
         if (body.name.split(/\s+/).length < 2) { fieldError(form, 'name', 'Enter your first and last name.'); ok = false; }
         if (!isEmail(body.email)) { fieldError(form, 'email', 'Enter a valid email address.'); ok = false; }
@@ -1919,6 +1930,7 @@ async function checkout(order) {
       if (/^BIO_/.test(err.code || '')) return toast(err.message, 'error'); // try the fingerprint again, or the PIN
       if (err.code === 'PROVIDER_FAILED' && err.data?.transaction) {
         me = err.data.user; refreshChrome(); cacheTxns([err.data.transaction]);
+        if (err.data.reason) toast(err.data.reason, 'error');
         return showReceipt(err.data.transaction, true);
       }
       if (err.code === 'INSUFFICIENT') { if (err.data?.balance != null) me.wallet = err.data.balance; refreshChrome(); return insufficientModal(err.data?.total ?? total, order); }

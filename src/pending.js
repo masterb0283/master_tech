@@ -4,6 +4,7 @@
 //   failed    → refund the wallet and mark failed
 //   still processing → try again next time (after 3 days it's left for an admin)
 // Each change is a conditional update inside a transaction, so an order is never finished twice.
+import { failReason } from './failReason.js';
 import provider from './providers/index.js';
 import { all, get, run, tx } from './db.js';
 import { SERVICES } from './catalog.js';
@@ -57,13 +58,15 @@ export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_
       tx(() => {
         const cur = get('SELECT * FROM transactions WHERE id = ?', t.id);
         if (cur.status !== 'pending') return;
-        const fields = [...JSON.parse(cur.fields).filter(([k]) => k !== 'Note'), ['Note', 'Not delivered by the network. Amount refunded to your wallet']];
+        const f0 = JSON.parse(cur.fields).filter(([k]) => k !== 'Note');
+        const reason = failReason({ service: cur.service, network: Object.fromEntries(f0).Network, message: r.message || r.reason || 'error' });
+        const fields = [...f0, ['Reason', reason], ['Note', 'Not delivered. Amount refunded to your wallet']];
         if (!run(`UPDATE transactions SET status = 'failed', fields = ? WHERE id = ? AND status = 'pending'`, JSON.stringify(fields), t.id).changes) return;
         run('UPDATE users SET wallet_kobo = wallet_kobo + ? WHERE id = ?', cur.total_kobo, cur.user_id);
         returnPointsForTxn(cur.id);
         refunded++;
         tgAlert('failedOrders', `❌ Pending order refunded: ${cur.title}`, [`₦${(cur.total_kobo / 100).toLocaleString('en-NG')} · Ref ${cur.ref}`, 'The provider didn’t deliver it, so the customer got their money back.'], 'admin/transactions');
-        notify(cur.user_id, 'orderRefunded', { title: cur.title, amount: cur.total_kobo / 100, ref: cur.ref, balance: get('SELECT wallet_kobo FROM users WHERE id = ?', cur.user_id).wallet_kobo / 100 });
+        notify(cur.user_id, 'orderRefunded', { title: cur.title, amount: cur.total_kobo / 100, ref: cur.ref, reason, balance: get('SELECT wallet_kobo FROM users WHERE id = ?', cur.user_id).wallet_kobo / 100 });
       });
     }
   }

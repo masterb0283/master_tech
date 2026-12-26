@@ -1,3 +1,4 @@
+import { failReason } from '../failReason.js';
 import { Router } from 'express';
 import config from '../config.js';
 import { all, get, run, tx } from '../db.js';
@@ -472,20 +473,21 @@ export async function performPurchase(user, b, { pinChecked = false, quiet = fal
         transaction: publicTxn(getTxn(txnId)), user: publicUser(getUser(userId)),
       } };
     }
-    // 3b) The provider definitely rejected it → refund the wallet and mark the order failed.
+    // 3b) The provider definitely rejected it → refund the wallet and mark the order failed, with a plain reason.
     console.error(`[purchase] ${ref} failed:`, err.message);
+    const reason = failReason({ service: b.service, network: Object.fromEntries(order.fields || []).Network, message: err.message });
     tgAlert('failedOrders', `❌ Order failed (refunded): ${order.title}`, [`${user.name} · ₦${toNaira(total).toLocaleString('en-NG')} · Ref ${ref}`, String(err.message || '').slice(0, 200)], 'admin/transactions');
     tx(() => {
       const u = getUser(userId);
       run('UPDATE users SET wallet_kobo = ? WHERE id = ?', u.wallet_kobo + total, userId);
       const t = getTxn(txnId);
-      const fields = [...JSON.parse(t.fields), ['Note', 'Amount refunded to your wallet']];
+      const fields = [...JSON.parse(t.fields), ['Reason', reason], ['Note', 'Amount refunded to your wallet']];
       run(`UPDATE transactions SET status = 'failed', fields = ?, balance_after_kobo = balance_before_kobo WHERE id = ?`, JSON.stringify(fields), txnId);
       returnPointsForTxn(txnId);
     });
-    notify(userId, 'orderRefunded', { title: order.title, amount: toNaira(total), ref, balance: toNaira(getUser(userId).wallet_kobo) });
+    notify(userId, 'orderRefunded', { title: order.title, amount: toNaira(total), ref, reason, balance: toNaira(getUser(userId).wallet_kobo) });
     return { status: 502, body: {
-      error: 'The provider couldn’t complete this order. Your wallet has been refunded.', code: 'PROVIDER_FAILED',
+      error: `${reason} Your money has been returned to your wallet.`, reason, code: 'PROVIDER_FAILED',
       transaction: publicTxn(getTxn(txnId)), user: publicUser(getUser(userId)),
     } };
   }
