@@ -575,6 +575,7 @@ CREATE INDEX IF NOT EXISTS idx_pending_phone ON pending_signups(phone);`);
 addColumn('pending_signups', 'via', "TEXT NOT NULL DEFAULT 'email'");
 // A failed order: what the supplier said (admin only; the customer sees the plain reason in the 'Reason' field).
 addColumn('transactions', 'fail_error', 'TEXT');
+addColumn('users', 'installed_at', 'TEXT'); // first time the customer opened the installed app (Get started step 1)
 addColumn('password_resets', 'via', "TEXT NOT NULL DEFAULT 'email'"); // where the reset link went (email | sms)
 addColumn('users', 'phone_verified_at', 'TEXT');
 // Every sign-up SMS sent (they cost the shop money): per-number and per-day limits.

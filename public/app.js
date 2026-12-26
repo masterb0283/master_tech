@@ -1191,7 +1191,12 @@ function pagePricing() {
 /* ---------- install as an app (PWA) ---------- */
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
-window.addEventListener('appinstalled', () => { installEvt = null; $('#instCard')?.remove(); toast('Master VTU installed. Find it on your home screen.'); });
+window.addEventListener('appinstalled', () => { installEvt = null; $('#instCard')?.remove(); toast('Master VTU installed. Find it on your home screen.'); markInstalled(); });
+/** Tells the server this customer has the app installed (ticks the Get started step), once per device. */
+function markInstalled() {
+  if (!me || pref.get('instMarked-' + me.id, false)) return;
+  api('/me/installed', { method: 'POST', body: {}, quiet: true }).then(() => pref.set('instMarked-' + me.id, true)).catch(() => {});
+}
 async function installApp() {
   if (installEvt) {
     const evt = installEvt; installEvt = null;
@@ -2381,7 +2386,9 @@ function bindInstallBanner() {
 /* ---------- Dashboard: first-day checklist (until the first purchase bonus is collected) ---------- */
 function onboardingCard(o) {
   if (!o || pref.get('hideOnboard-' + me.id, false)) return '';
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const steps = [
+    [o.installed || isInstalled(), 'Install the app', ios ? 'Add it to your home screen: opens in one tap, full screen.' : 'One tap from your home screen. Faster, full screen, uses less data.', 'install', ios ? 'Add' : 'Install'],
     [o.funded, 'Fund your wallet', me.bank?.status === 'active' ? `Transfer to your own account <span class="mono">${esc(me.bank.number)}</span> (${esc(String(me.bank.bank || '').replace(/\s+bank$/i, ''))}) or pay by card.` : 'By card or bank transfer. It lands in seconds.', 'app/fund', 'Fund now'],
     [o.bought, 'Make your first purchase', o.bonusOn && o.minSpend ? `Data, airtime or a bill of ${fmt(o.minSpend)} or more.` : 'Data, airtime or any bill, delivered in seconds.', 'app/data', 'Buy data'],
     ...(o.bonusOn ? [[o.bonus, `Get your ${fmt(o.bonusAmount)} bonus`, 'It lands in your wallet automatically after that purchase.', '', '']] : []),
@@ -2390,7 +2397,7 @@ function onboardingCard(o) {
   return `<div class="card pad onb" id="onbCard">
     <div class="card-head"><h3>🚀 Get started · ${done}/${steps.length}</h3><button type="button" class="btn btn-ghost btn-sm" id="onbHide">Hide</button></div>
     <div class="onb-bar"><span style="width:${Math.round(done / steps.length * 100)}%"></span></div>
-    <ol class="onb-steps">${steps.map(([ok, t, sub, go, label], i) => `<li class="${ok ? 'ok' : ''}"><span class="onb-n">${ok ? '<i class="fa-solid fa-check"></i>' : i + 1}</span><span class="onb-t"><strong>${esc(t)}</strong><small>${sub}</small></span>${!ok && go ? `<button type="button" class="btn btn-primary btn-sm" data-go="${go}">${esc(label)}</button>` : ''}</li>`).join('')}</ol>
+    <ol class="onb-steps">${steps.map(([ok, t, sub, go, label], i) => `<li class="${ok ? 'ok' : ''}"><span class="onb-n">${ok ? '<i class="fa-solid fa-check"></i>' : i + 1}</span><span class="onb-t"><strong>${esc(t)}</strong><small>${sub}</small></span>${!ok && go ? `<button type="button" class="btn btn-primary btn-sm" ${go === 'install' ? 'data-install' : `data-go="${go}"`}>${esc(label)}</button>` : ''}</li>`).join('')}</ol>
   </div>`;
 }
 
@@ -2449,6 +2456,7 @@ async function pageDashboard(_params, isStale) {
   if (isStale()) return;
   me = d.user; refreshChrome();
   setTimeout(seasonGreeting, 700);
+  if (isInstalled() && d.onboarding && !d.onboarding.installed) markInstalled();
   setTimeout(() => autoPush().catch(() => {}), 2500);
   NET_STATUS = { at: Date.now(), list: d.netStatus || [] };
   const hidden = pref.get('hideBal', false);
@@ -2472,7 +2480,7 @@ async function pageDashboard(_params, isStale) {
     <div class="dash">
       <div class="dash-left">
         <div class="hello"><h1 title="${esc(me.name)}">Hello <span>${esc(firstName(me.name))}</span>!</h1><p>What would you like to pay for today?</p></div>
-        ${installBanner()}
+        ${onboardingCard(d.onboarding) ? '' : installBanner()}
         ${netBarHTML(d.netStatus || [])}
         ${onboardingCard(d.onboarding)}
         <div class="wstack">

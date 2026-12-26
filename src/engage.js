@@ -1,7 +1,7 @@
 // Keeping customers happy and coming back:
 //  - Reviews: after 5 successful purchases the dashboard asks "How was it?". Reviews wait for the owner's approval
 //    in Admin before they show on the site; 1–3 stars go to the owner as private feedback (never published).
-//  - First-day checklist: fund wallet → first purchase → first purchase bonus, until all are done.
+//  - First-day checklist: install the app → fund wallet → first purchase → first purchase bonus, until all are done.
 //  - Data expiry reminders: about a day before a data plan (7 days or longer) runs out, the customer gets a
 //    "renew in one tap" message in the bell (and as a push notification), between 8am and 9pm Nigeria time.
 //    Not sent if they already bought data for that number again.
@@ -69,10 +69,11 @@ export function onboarding(user) {
   const bought = purchases(user.id) > 0;
   const bonusOn = Number(config.fees.firstBuyBonus) > 0;
   const bonus = bonusOn && !!get(`SELECT 1 FROM transactions WHERE user_id = ? AND service = 'bonus' AND title = ? LIMIT 1`, user.id, FIRST_BUY_TITLE);
-  const done = funded && bought && (!bonusOn || bonus);
+  const installed = !!user.installed_at;
+  const done = installed && funded && bought && (!bonusOn || bonus);
   // Long-time customers who bought before the bonus existed never see it.
   if (done || (bought && purchases(user.id) >= 3)) return null;
-  return { funded, bought, bonus, bonusOn, bonusAmount: Number(config.fees.firstBuyBonus) || 0, minSpend: Number(config.fees.firstBuyMinSpend) || 0 };
+  return { installed, funded, bought, bonus, bonusOn, bonusAmount: Number(config.fees.firstBuyBonus) || 0, minSpend: Number(config.fees.firstBuyMinSpend) || 0 };
 }
 
 /* ---------------- Data expiry reminders ---------------- */

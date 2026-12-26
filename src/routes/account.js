@@ -76,6 +76,12 @@ router.post('/push/test', secretLimit, async (req, res) => {
    The app shrinks the photo to a small square on the phone first, so uploads stay tiny. Only real JPEG/PNG/WebP
    images up to 200 KB are accepted. Photos are only shown to the customer themselves and to admins. */
 const IMAGE_MAGIC = { 'image/jpeg': [0xff, 0xd8, 0xff], 'image/png': [0x89, 0x50, 0x4e, 0x47], 'image/webp': [0x52, 0x49, 0x46, 0x46] };
+/** The customer is using the installed app (home-screen icon): ticks "Install the app" in Get started. */
+router.post('/me/installed', (req, res) => {
+  if (!req.user.installed_at) run('UPDATE users SET installed_at = ? WHERE id = ?', now(), req.user.id);
+  res.json({ ok: true });
+});
+
 router.post('/me/avatar', secretLimit, (req, res) => {
   const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body?.image || ''));
   if (!m) throw bad('Choose a JPG, PNG or WebP photo.', 'image');
