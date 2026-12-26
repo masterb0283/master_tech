@@ -1706,26 +1706,54 @@ const urlB64ToUint8 = s => { const p = '='.repeat((4 - (s.length % 4)) % 4); con
 async function pushSubscription() {
   try { const reg = await navigator.serviceWorker?.getRegistration(); return reg ? await reg.pushManager.getSubscription() : null; } catch { return null; }
 }
+/* Phone notifications are ON by default. Browsers only allow them after the customer says yes once, so on the dashboard:
+   - permission already given (e.g. a new install, or the subscription was lost): this device is connected silently;
+   - not asked yet: a short card asks once (again after 3 days if they tap "Not now");
+   - the customer switched them off in Profile, or blocked them in the browser: left alone. */
+async function autoPush() {
+  if (!me || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
+  if (pref.get('pushOff', false) || Notification.permission === 'denied') return;
+  if (/iPhone|iPad/.test(navigator.userAgent) && !isInstalled()) return; // iPhone: only the installed app can get them
+  if (await pushSubscription()) return;
+  if (Notification.permission === 'granted') return enablePush(null, { quiet: true });
+  if (Date.now() - pref.get('pushAskedAt', 0) < 3 * 86_400_000) return;
+  // Another card is open (e.g. today's greeting): wait until it closes, for up to a minute.
+  for (let i = 0; i < 30 && !$('#modalRoot').hidden; i++) await new Promise(r => setTimeout(r, 2000));
+  if (!$('#modalRoot').hidden) return;
+  let d; try { d = await api('/notifications', { quiet: true }); } catch { return; }
+  if (!d.push?.available || !$('#modalRoot').hidden || !location.hash.match(/^#app\/?$/)) return;
+  pref.set('pushAskedAt', Date.now());
+  const box = openModal(`<div style="text-align:center;padding:.4rem .2rem">
+    <div class="verify-ic"><i class="fa-solid fa-bell"></i></div>
+    <h3 style="margin:.2rem 0 .4rem">Turn on notifications</h3>
+    <p class="muted" style="font-size:.9rem;margin-bottom:1rem">Know the moment your data or airtime is delivered, your wallet is funded, or a refund comes in.</p>
+    <button class="btn btn-primary btn-lg btn-block" id="pushYes"><i class="fa-solid fa-bell"></i> Turn on</button>
+    <button class="btn btn-ghost btn-block" data-close style="margin-top:.4rem">Not now</button></div>`);
+  $('#pushYes', box).addEventListener('click', async e => { const ok = await enablePush(e.currentTarget); if (ok) closeModal(); });
+}
 /** Asks the browser for permission and registers this device for push notifications. */
-async function enablePush(btn) {
+async function enablePush(btn, { quiet = false } = {}) {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) { toast(/iPhone|iPad/.test(navigator.userAgent) ? 'On iPhone: tap Share › Add to Home Screen, open the app from there, then turn notifications on.' : 'This browser doesn’t support notifications. Try Chrome.', 'info'); return false; }
   const btnHtml = btn?.innerHTML; if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>'; }
   try {
     const d = await api('/notifications');
-    if (!d.push.available) { toast('Phone notifications aren’t switched on for this site yet.', 'info'); return false; }
+    if (!d.push.available) { if (!quiet) toast('Phone notifications aren’t switched on for this site yet.', 'info'); return false; }
     const perm = await Notification.requestPermission();
-    if (perm !== 'granted') { toast('Notifications are blocked. Allow them in your browser’s site settings.', 'error'); return false; }
+    if (perm !== 'granted') { if (!quiet) toast('Notifications are blocked. Allow them in your browser’s site settings.', 'error'); return false; }
     const reg = await navigator.serviceWorker.ready;
     const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(d.push.key) });
     const j = sub.toJSON();
     await api('/push/subscribe', { method: 'POST', body: { endpoint: j.endpoint, keys: j.keys } });
+    pref.set('pushOff', false);
+    if (quiet) return true;
     await api('/push/test', { method: 'POST', body: {} }).catch(() => {});
     toast('Notifications are on for this device.');
     return true;
-  } catch (err) { toast(err.message || 'Couldn’t turn notifications on.', 'error'); return false; }
+  } catch (err) { if (!quiet) toast(err.message || 'Couldn’t turn notifications on.', 'error'); return false; }
   finally { if (btn) { btn.disabled = false; btn.innerHTML = btnHtml; } }
 }
 async function disablePush() {
+  pref.set('pushOff', true); // the customer chose off: don't switch them back on by themselves
   const sub = await pushSubscription(); if (!sub) return;
   try { await api('/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }); } catch { /* ignore */ }
   await sub.unsubscribe().catch(() => {});
@@ -2405,6 +2433,7 @@ async function pageDashboard(_params, isStale) {
   if (isStale()) return;
   me = d.user; refreshChrome();
   setTimeout(seasonGreeting, 700);
+  setTimeout(() => autoPush().catch(() => {}), 2500);
   NET_STATUS = { at: Date.now(), list: d.netStatus || [] };
   const hidden = pref.get('hideBal', false);
   const max = Math.max(...d.chart.map(c => c.total), 1);
