@@ -95,6 +95,27 @@ test('promo codes: admin creates, customers preview and use them, limits hold, f
   assert.equal((await bola('/promo/check', { method: 'POST', body: { code: 'SAVE10', service: 'data', amount: 560 } })).status, 400, 'switched off');
 });
 
+test('promo codes never sell below cost, the preview matches the charge, and only listed services take a code', async () => {
+  const { get, run } = await import('../src/db.js');
+  const before = get('SELECT cost_kobo FROM plans WHERE id = ?', plan.id).cost_kobo;
+  run('UPDATE plans SET cost_kobo = 50000 WHERE id = ?', plan.id); // costs us ₦500, sold at ₦560
+  const cost = 500;
+  await bola('/wallet/fund', { method: 'POST', body: { amount: '2000' } });
+  await owner('/admin/promos', { method: 'POST', body: { code: 'HALF', kind: 'percent', value: 50, perUser: 5 } });
+  const chk = await bola('/promo/check', { method: 'POST', body: { service: 'data', planId: plan.id, phone: '08031234567', promoCode: 'HALF', orderAmount: 560 } });
+  const room = Math.round((560 - cost - 1) * 100) / 100;
+  assert.equal(chk.data.discount, Math.min(280, room), 'cut to cost + ₦1');
+  const r = await bola('/purchase', { method: 'POST', body: { service: 'data', planId: plan.id, phone: '08031234567', pin: '2580', promo: 'HALF' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.transaction.total, Math.round((560 - chk.data.discount) * 100) / 100, 'charged what the preview showed');
+  assert.ok(r.data.transaction.total >= cost + 1, 'never below cost');
+  for (const service of ['boost', 'otp', 'accounts', 'sms']) {
+    assert.equal((await bola('/promo/check', { method: 'POST', body: { code: 'HALF', service, amount: 1000 } })).data.code, 'PROMO', service);
+  }
+  await owner('/admin/promos/HALF/active', { method: 'POST', body: { active: false } });
+  run('UPDATE plans SET cost_kobo = ? WHERE id = ?', before, plan.id);
+});
+
 test('send money: name check first, PIN, limits, both sides credited and notified', async () => {
   const look = await ada('/transfer/lookup', { method: 'POST', body: { to: '08051234567' } });
   assert.deepEqual(look.data, { name: 'Bola A.' });

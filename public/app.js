@@ -1928,7 +1928,7 @@ async function checkout(order) {
       ${deal ? `<div><span><i class="fa-solid fa-fire" style="color:#F97316"></i> ${esc(deal.title)}</span><strong class="mono" style="color:var(--success)">−${fmt2(deal.discount)}</strong></div>` : ''}
     </div>
     ${['data', 'airtime', 'cable', 'electricity'].includes(order.service) ? `<div class="repeat-row"><i class="fa-solid fa-rotate"></i><span>Repeat automatically</span><select class="select input" id="coRepeat"><option value="">No</option><option value="weekly">Every week</option><option value="monthly">Every month</option></select></div>` : ''}
-    ${deal || order.service === 'sms' ? '' : '<div class="promo-box" id="promoBox"><button type="button" class="promo-link" id="promoOpen"><i class="fa-solid fa-tag"></i> Have a promo code?</button></div>'}
+    ${deal || !PROMO_SVCS.includes(order.service) ? '' : '<div class="promo-box" id="promoBox"><button type="button" class="promo-link" id="promoOpen"><i class="fa-solid fa-tag"></i> Have a promo code?</button></div>'}
     ${ptsOffer ? `<label class="pts-row"><input type="checkbox" id="coPts" ${needPts ? 'checked' : ''}><span><i class="fa-solid fa-fire" style="color:#F97316"></i> Use ${ptsOffer.points} point${ptsOffer.points === 1 ? '' : 's'}</span><b class="mono">−${fmt2(ptsOffer.discount)}</b></label>` : ''}
     <div class="total-row"><span>Total</span><strong id="coTotal">${fmt2(total)}</strong></div>
     <div class="after-note">Balance after: <span class="mono" id="coAfter">${fmt2(me.wallet - total)}</span></div>
@@ -1956,6 +1956,17 @@ async function checkout(order) {
     $('#coPay', box).disabled = short;
     $('#coAfter', box).innerHTML = short ? `<span style="color:var(--danger)">Not enough without your points</span>` : fmt2(me.wallet - t);
   };
+  // Points come after a promo code in the real order, so the offer is worked out again when a code is added or removed.
+  const refreshPts = async () => {
+    if (!ptsOffer) return;
+    let p = null;
+    try { p = (await api('/points/check', { method: 'POST', body: { service: order.service, ...order.payload, ...(promo ? { promoCode: promo.code } : {}) } })).points; } catch { p = null; }
+    const row = $('.pts-row', box); if (!row) return;
+    if (!p) { ptsOffer = { points: 0, discount: 0 }; row.hidden = true; $('#coPts', box).checked = false; return; }
+    ptsOffer = p; row.hidden = false;
+    row.querySelector('span').innerHTML = `<i class="fa-solid fa-fire" style="color:#F97316"></i> Use ${p.points} point${p.points === 1 ? '' : 's'}`;
+    row.querySelector('b').textContent = '−' + fmt2(p.discount);
+  };
   if (needPts) setTimeout(showTotals, 0);
   $('#promoOpen', box)?.addEventListener('click', () => {
     $('#promoBox', box).innerHTML = `<div class="promo-row"><input class="input mono" id="promoCode" maxlength="20" placeholder="Enter code" autocomplete="off" style="text-transform:uppercase"><button type="button" class="btn btn-soft" id="promoApply">Apply</button></div><div class="err" id="promoErr"></div>`;
@@ -1964,11 +1975,11 @@ async function checkout(order) {
       const code = inp.value.trim(); if (!code) return;
       const btn = $('#promoApply', box); setBusy(btn, true, '');
       try {
-        const r = await api('/promo/check', { method: 'POST', body: { code, service: order.service, amount: order.amount } });
+        const r = await api('/promo/check', { method: 'POST', body: { service: order.service, ...order.payload, promoCode: code, orderAmount: order.amount } });
         promo = r;
         $('#promoBox', box).innerHTML = `<div class="promo-ok"><i class="fa-solid fa-circle-check"></i> <strong>${esc(r.code)}</strong> applied · −${fmt2(r.discount)} <button type="button" class="promo-link" id="promoRemove">Remove</button></div>`;
-        $('#promoRemove', box).addEventListener('click', () => { promo = null; $('#promoBox', box).innerHTML = '<span class="faint" style="font-size:.82rem">Promo removed.</span>'; showTotals(); });
-        showTotals(); pinInput.focus();
+        $('#promoRemove', box).addEventListener('click', async () => { promo = null; $('#promoBox', box).innerHTML = '<span class="faint" style="font-size:.82rem">Promo removed.</span>'; await refreshPts(); showTotals(); });
+        await refreshPts(); showTotals(); pinInput.focus();
       } catch (err) { setBusy(btn, false); $('#promoErr', box).textContent = err.message; }
     };
     $('#promoApply', box).addEventListener('click', apply);
@@ -3735,8 +3746,8 @@ async function pageSend(params) {
 /** One request, before paying: who is asking, how much, and the choices. */
 /** The same note rule as the server (src/routes/transfer.js cleanNote), checked before the PIN screen. */
 function noteProblem(note) {
-  const bad = /https?:|www\.|\b[a-z0-9-]+\.(com|ng|net|org|io|ly|me|link|xyz|app)\b|wa\.me|t\.me|master\s*-?\s*vtu|\badmin|support|customer\s*care|\bpin\b|\botp\b|\bbvn\b|\bnin\b|password|passcode|verif|unlock|activat|suspend|block(ed)? account|refund team/i;
-  return note && (bad.test(note) || /\d[\d\s-]{6,}\d/.test(note)) ? 'Keep the note short and simple, e.g. “For lunch”. Links, phone numbers and words about PINs, codes or accounts aren’t allowed.' : '';
+  const bad = /https?:|www\.|\b[a-z0-9-]+\.(com|ng|net|org|io|ly|me|link|xyz|app)\b|wa\.me|t\.me|master\s*-?\s*vtu|\badmin|customer\s*care|\bpin\b|\botp\b|\bbvn\b|\bnin\b|password|passcode|verif|unlock|activat|suspend|block(ed)? account|refund team/i;
+  return note && (bad.test(note) || /(?:\d[\s.-]?){10,}/.test(note)) ? 'Keep the note short and simple, e.g. “For lunch”. Links, phone numbers and words about PINs, codes or accounts aren’t allowed.' : '';
 }
 function openRequest(r, token, after) {
   if (!r) return;
@@ -3780,11 +3791,11 @@ function shareRequest(r) {
   if (!r?.url) return;
   const text = `Hi, please send me ${fmt(r.amount)}${r.note ? ' for ' + r.note : ''} on ${CFG.brand || 'Master VTU'}. Tap to pay: ${r.url}`;
   const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:#25D366"><i class="fa-solid fa-share-nodes"></i></span><div><h3>Share your request</h3><p>${fmt2(r.amount)}${r.note ? ' · ' + esc(r.note) : ''}</p></div></div>
-    <p class="muted" style="font-size:.88rem;margin:0 0 1rem">Anyone with this link can pay you once from their wallet. New customers can sign up first. It expires in 7 days.</p>
+    <p class="muted" style="font-size:.88rem;margin:0 0 1rem">Anyone with this link can pay you once from their wallet. New customers can sign up first. It expires on ${esc(new Date(r.expiresAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }))}.</p>
     <a class="btn btn-primary btn-lg btn-block" href="https://wa.me/?text=${encodeURIComponent(text)}" target="_blank" rel="noopener" style="background:#25D366;border-color:#25D366"><i class="fa-brands fa-whatsapp"></i> Share on WhatsApp</a>
     ${navigator.share ? '<button class="btn btn-soft btn-block" id="rqNative" style="margin-top:.5rem"><i class="fa-solid fa-share-nodes"></i> More ways to share</button>' : ''}
     <button class="btn btn-ghost btn-block" id="rqCopy" style="margin-top:.5rem"><i class="fa-regular fa-copy"></i> Copy link</button>`);
-  $('#rqNative', box)?.addEventListener('click', () => navigator.share({ title: 'Money request', text, url: r.url }).catch(() => {}));
+  $('#rqNative', box)?.addEventListener('click', () => navigator.share({ title: 'Money request', text: text.replace(/\s*Tap to pay: \S+$/, ' Tap to pay:'), url: r.url }).catch(() => {}));
   $('#rqCopy', box).addEventListener('click', () => copyText(r.url, 'Link copied'));
 }
 
@@ -6019,7 +6030,7 @@ async function adminPromos(isStale) {
   const PRESETS = [
     { label: 'Welcome 10% off', icon: 'fa-hand-sparkles', v: { code: 'WELCOME10', kind: 'percent', value: 10, maxDiscount: 200, minOrder: 500, maxUses: '', perUser: 1, svcs: [], note: 'Welcome offer for new customers' } },
     { label: '₦50 off data', icon: 'fa-wifi', v: { code: 'DATA50', kind: 'fixed', value: 50, maxDiscount: '', minOrder: 1000, maxUses: 100, perUser: 1, svcs: ['data'], note: 'Data promo' } },
-    { label: 'Weekend airtime 5%', icon: 'fa-phone', v: { code: 'WEEKEND5', kind: 'percent', value: 5, maxDiscount: 100, minOrder: 500, maxUses: 200, perUser: 2, svcs: ['airtime'], days: 3, note: 'Weekend promo' } },
+    { label: '3-day airtime 5%', icon: 'fa-phone', v: { code: 'AIRTIME5', kind: 'percent', value: 5, maxDiscount: 100, minOrder: 500, maxUses: 200, perUser: 2, svcs: ['airtime'], days: 3, note: '3-day airtime promo' } },
     { label: 'Light bill ₦100 off', icon: 'fa-bolt', v: { code: 'LIGHT100', kind: 'fixed', value: 100, maxDiscount: '', minOrder: 5000, maxUses: 50, perUser: 1, svcs: ['electricity'], note: 'Electricity promo' } },
   ];
   const hint = t => `<div class="hint">${t}</div>`;
@@ -6032,7 +6043,7 @@ async function adminPromos(isStale) {
         <li><b>Customers use it.</b> At checkout they tap <b>“Have a promo code?”</b>, type the code and see the lower price before entering their PIN.</li>
         <li><b>Watch and stop it.</b> Each code shows how many times it was used and how much discount you gave. Tap <b>Switch off</b> to stop it at any time.</li>
       </ol>
-      <p class="faint" style="font-size:.8rem;margin:.5rem 0 0">The discount comes out of your profit, so keep it smaller than what you make on the order. A code can’t be used together with Today’s deals, and failed or refunded orders don’t use it up.</p>
+      <p class="faint" style="font-size:.8rem;margin:.5rem 0 0">The discount comes out of your profit. To protect you, a code never takes an order below what it costs you: if it would, the discount is made smaller. Codes work on the services listed in the form (not Social Boost, Virtual numbers, Buy accounts or Bulk SMS), can’t be used together with Today’s deals, and failed or refunded orders don’t use them up.</p>
     </div>
     <div class="adm-grid">
       <form class="card pad" id="promoForm" novalidate>
@@ -6067,7 +6078,7 @@ async function adminPromos(isStale) {
     if (!v) { $('#promoPreview').innerHTML = '<i class="fa-solid fa-calculator"></i> Enter a discount to see what customers will pay.'; return; }
     const ex = a => { let d = pct ? Math.floor(a * v / 100) : v; if (cap) d = Math.min(d, cap); d = Math.max(0, Math.min(d, a - 1)); return `a <b>₦${a.toLocaleString()}</b> order → customer pays <b>₦${(a - d).toLocaleString()}</b> (you give ₦${d.toLocaleString()})`; };
     const a1 = Math.max(min, 1000), a2 = Math.max(min, 1000) * 5;
-    $('#promoPreview').innerHTML = `<i class="fa-solid fa-calculator"></i> Example: ${ex(a1)}; ${ex(a2)}.${min ? ` Orders under ₦${min.toLocaleString()} can’t use it.` : ''}`;
+    $('#promoPreview').innerHTML = `<i class="fa-solid fa-calculator"></i> Example: ${ex(a1)}; ${ex(a2)}.${min ? ` Orders under ₦${min.toLocaleString()} can’t use it.` : ''} On orders where you make less than this, the discount is cut so you never sell below cost.`;
   };
   const fill = (v, editing) => {
     el.code.value = v.code || ''; el.kind.value = v.kind || 'percent'; el.value.value = v.value ?? ''; el.maxDiscount.value = v.maxDiscount ?? ''; el.minOrder.value = v.minOrder || '';
@@ -6090,7 +6101,7 @@ async function adminPromos(isStale) {
   f.addEventListener('submit', async e => {
     e.preventDefault(); clearErrors(f);
     const body = { code: el.code.value, kind: el.kind.value, value: el.value.value, maxDiscount: el.kind.value === 'percent' ? el.maxDiscount.value : '', minOrder: el.minOrder.value, maxUses: el.maxUses.value, perUser: el.perUser.value,
-      startsAt: el.startsAt.value || null, endsAt: el.endsAt.value ? el.endsAt.value + 'T23:59:59+01:00' : null, note: el.note.value, services: SVCS.filter(k => el['svc_' + k].checked) };
+      startsAt: el.startsAt.value ? el.startsAt.value + 'T00:00:00+01:00' : null, endsAt: el.endsAt.value ? el.endsAt.value + 'T23:59:59+01:00' : null, note: el.note.value, services: SVCS.filter(k => el['svc_' + k].checked) };
     if (!body.code.trim()) return fieldError(f, 'code', 'Type the code customers will enter, e.g. WELCOME10.');
     if (!(Number(body.value) > 0)) return fieldError(f, 'value', 'Enter the discount, e.g. 10.');
     if (body.startsAt && body.endsAt && body.endsAt < body.startsAt) return fieldError(f, 'endsAt', 'The end date is before the start date.');
@@ -7017,6 +7028,8 @@ function refProgress(u, r) {
 /* ---------- Today's deals ---------- */
 const DEALS = { list: [], at: 0 };
 const DEAL_SVCS = ['data', 'airtime', 'electricity', 'cable', 'exam'];
+// Services a promo code can be used on (the same list as SERVICES_OK in src/promos.js and the Admin › Promos ticks).
+const PROMO_SVCS = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'internet'];
 async function loadDeals(force = false) {
   if (!force && Date.now() - DEALS.at < 60_000) return DEALS.list;
   try { DEALS.list = (await api('/deals')).deals || []; DEALS.at = Date.now(); } catch { /* keep the last list */ }

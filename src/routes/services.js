@@ -415,7 +415,7 @@ export async function performPurchase(user, b, { pinChecked = false, quiet = fal
     order.fields = [...order.fields, ['Deal', `${deal.title} (−₦${toNaira(deal.discountKobo).toLocaleString()})`]];
   }
   // Promo code: checked before the PIN so a bad code doesn't use up a PIN attempt.
-  const promo = b.promo ? promoDiscount(b.promo, { userId: user.id, service: b.service, amountKobo: order.amountKobo }) : null;
+  const promo = b.promo ? promoDiscount(b.promo, { userId: user.id, service: b.service, amountKobo: order.amountKobo, feeKobo: order.feeKobo || 0, costKobo: order.costKobo ?? null }) : null;
   if (promo) {
     order.amountKobo -= promo.discountKobo;
     order.fields = [...order.fields, ['Promo', `${promo.code} (−₦${toNaira(promo.discountKobo).toLocaleString()})`]];
@@ -433,7 +433,7 @@ export async function performPurchase(user, b, { pinChecked = false, quiet = fal
 
   // 1) Reserve funds atomically (status: pending).
   const txnId = tx(() => {
-    if (promo) promoDiscount(promo.code, { userId, service: b.service, amountKobo: order.amountKobo + promo.discountKobo }); // re-check limits inside the transaction
+    if (promo) promoDiscount(promo.code, { userId, service: b.service, amountKobo: order.amountKobo + promo.discountKobo, feeKobo: order.feeKobo || 0, costKobo: order.costKobo ?? null }); // re-check limits inside the transaction
     if (deal) { // re-check inside the transaction, so the last deal can't be used twice at the same moment
       const again = findDeal({ ...dealArgs(), amountKobo: order.amountKobo + deal.discountKobo });
       if (!again || again.id !== deal.id) throw new HttpError(409, 'That deal has just sold out, so the normal price applies. Please try again.', { code: 'DEAL_GONE' });
@@ -597,16 +597,39 @@ router.post('/points/check', verifyLimit, (req, res) => {
   const b = req.body || {}, q = quoteFor(req.user, b);
   if (!q) return res.json({ points: null });
   const d = findDeal({ userId: req.user.id, service: b.service, ...q });
-  const p = pointsDiscount(req.user, { amountKobo: q.amountKobo - (d?.discountKobo || 0), feeKobo: q.feeKobo || 0, costKobo: q.costKobo ?? null });
+  // With a promo code applied (promos and deals don't mix), points come after the promo, as in the real order.
+  let pr = null;
+  if (b.promoCode && !d) { try { pr = promoDiscount(b.promoCode, { userId: req.user.id, service: b.service, amountKobo: q.amountKobo, feeKobo: q.feeKobo || 0, costKobo: q.costKobo ?? null }); } catch { pr = null; } }
+  const p = pointsDiscount(req.user, { amountKobo: q.amountKobo - (d?.discountKobo || 0) - (pr?.discountKobo || 0), feeKobo: q.feeKobo || 0, costKobo: q.costKobo ?? null });
   res.json({ points: p ? { points: p.points, discount: toNaira(p.discountKobo) } : null });
 });
 
-/** Preview a promo code at checkout: { code, service, amount (₦, before fees) }. */
+/** Price, fee and cost of an order for the promo preview, without calling any provider (no account checks).
+ *  The same numbers the real order uses, so the preview shows the discount the customer will really get. */
+function promoQuote(user, b) {
+  const q = quoteFor(user, b);
+  if (q) return q;
+  if (b.service === 'recharge') { const o = builders.recharge(b); return { amountKobo: o.amountKobo, feeKobo: 0, costKobo: o.costKobo ?? null }; }
+  if (b.service === 'betting') {
+    const co = bettingCompany(String(b.company || '')), amount = parseAmount(b.amount);
+    return co && amount > 0 ? { amountKobo: toKobo(amount), feeKobo: toKobo(Number(config.fees.bettingFee) || 0), costKobo: Math.round(toKobo(amount) * (co.rate || 1)) } : null;
+  }
+  if (b.service === 'internet') {
+    const cat = smileCatalog();
+    if (String(b.plan || '') === 'airtime') { const a = cat.airtime, amount = parseAmount(b.amount); return a && amount > 0 ? { amountKobo: toKobo(amount), feeKobo: 0, costKobo: Math.round(toKobo(amount) * (1 - (a.rate || 0))) } : null; }
+    const p = smilePlan(b.plan); if (!p) return null;
+    const costKobo = toKobo(p.cost); return { amountKobo: agentPrice(user, 'internet', toKobo(p.price), costKobo), feeKobo: 0, costKobo };
+  }
+  return null;
+}
+/** Preview a promo code at checkout: { promoCode, service, ...the order } (older apps: { code, service, amount }). */
 router.post('/promo/check', verifyLimit, (req, res) => {
   const b = req.body || {};
-  const amountKobo = Math.round(Number(b.amount) * 100);
+  // The app sends the whole order (as for deals and points), so the preview knows the real price and cost.
+  let q = null; try { q = promoQuote(req.user, b); } catch { q = null; }
+  const amountKobo = q?.amountKobo ?? Math.round(Number(b.orderAmount ?? b.amount) * 100);
   if (!(amountKobo > 0)) throw bad('Enter the order amount.', 'amount');
-  const p = promoDiscount(b.code, { userId: req.user.id, service: String(b.service || ''), amountKobo });
+  const p = promoDiscount(b.promoCode ?? b.code, { userId: req.user.id, service: String(b.service || ''), amountKobo, feeKobo: q?.feeKobo || 0, costKobo: q?.costKobo ?? null });
   if (!p) throw bad('Enter a promo code.', 'promo');
   res.json({ code: p.code, discount: toNaira(p.discountKobo), label: p.label });
 });

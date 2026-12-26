@@ -40,10 +40,10 @@ const lagosDayStart = () => { const d = new Date(Date.now() + 3600_000); d.setUT
 /* Scam guards. A request or a note is what the other customer reads, so it must not pass for us or ask for secrets:
    no staff-looking requester names, and notes without links, phone numbers or PIN/OTP/BVN/password talk. */
 const STAFF_NAME = /master\s*-?\s*vtu|\badmin|support|customer\s*care|help\s*desk|official|\bstaff\b|management/i;
-const BAD_NOTE = /https?:|www\.|\b[a-z0-9-]+\.(com|ng|net|org|io|ly|me|link|xyz|app)\b|wa\.me|t\.me|master\s*-?\s*vtu|\badmin|support|customer\s*care|\bpin\b|\botp\b|\bbvn\b|\bnin\b|password|passcode|verif|unlock|activat|suspend|block(ed)? account|refund team/i;
+const BAD_NOTE = /https?:|www\.|\b[a-z0-9-]+\.(com|ng|net|org|io|ly|me|link|xyz|app)\b|wa\.me|t\.me|master\s*-?\s*vtu|\badmin|customer\s*care|\bpin\b|\botp\b|\bbvn\b|\bnin\b|password|passcode|verif|unlock|activat|suspend|block(ed)? account|refund team/i;
 export function cleanNote(raw) {
   const note = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 80);
-  if (note && (BAD_NOTE.test(note) || /\d[\d\s-]{6,}\d/.test(note))) throw bad('Keep the note short and simple, e.g. “For lunch”. Links, phone numbers and words about PINs, codes or accounts aren’t allowed.', 'note');
+  if (note && (BAD_NOTE.test(note) || /(?:\d[\s.-]?){10,}/.test(note))) throw bad('Keep the note short and simple, e.g. “For lunch”. Links, phone numbers and words about PINs, codes or accounts aren’t allowed.', 'note');
   return note;
 }
 export const looksLikeStaff = user => user.role !== 'admin' && STAFF_NAME.test(String(user.name || ''));

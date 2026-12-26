@@ -4,13 +4,15 @@
 import { all, get, run } from './db.js';
 import { HttpError, newId, now } from './util.js';
 
-const SERVICES_OK = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'internet'];
+export const SERVICES_OK = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'internet'];
 export const cleanCode = c => String(c || '').trim().toUpperCase().replace(/\s+/g, '');
 const usedCount = (code, userId = null) => get(`SELECT COUNT(*) AS n FROM promo_uses u JOIN transactions t ON t.id = u.txn_id
   WHERE u.code = ? AND t.status IN ('success','pending') ${userId ? 'AND u.user_id = ?' : ''}`, ...[code, ...(userId ? [userId] : [])]).n;
 
-/** Works out the discount (kobo) for an order, or throws a friendly error. amountKobo excludes service fees. */
-export function promoDiscount(rawCode, { userId, service, amountKobo }) {
+/** Works out the discount (kobo) for an order, or throws a friendly error. amountKobo excludes service fees.
+ *  With costKobo (what the order costs us), the discount never takes the price below cost + ₦1, like deals and points.
+ *  Codes only work on the services an admin can pick (SERVICES_OK); "all services" means those. */
+export function promoDiscount(rawCode, { userId, service, amountKobo, feeKobo = 0, costKobo = null }) {
   const code = cleanCode(rawCode);
   if (!code) return null;
   const p = get('SELECT * FROM promos WHERE code = ?', code);
@@ -20,13 +22,14 @@ export function promoDiscount(rawCode, { userId, service, amountKobo }) {
   if (p.starts_at && t < p.starts_at) throw bad('That promo code isn’t active yet.');
   if (p.ends_at && t > p.ends_at) throw bad('That promo code has expired.');
   const services = p.services ? JSON.parse(p.services) : null;
-  if (services && !services.includes(service)) throw bad('That promo code can’t be used for this service.');
+  if (!SERVICES_OK.includes(service) || (services && !services.includes(service))) throw bad('That promo code can’t be used for this service.');
   if (amountKobo < (p.min_order_kobo || 0)) throw bad(`This code needs an order of at least ₦${(p.min_order_kobo / 100).toLocaleString()}.`);
   if (p.max_uses && usedCount(code) >= p.max_uses) throw bad('That promo code has been fully used.');
   if (p.per_user && usedCount(code, userId) >= p.per_user) throw bad('You’ve already used this promo code.');
   let d = p.kind === 'percent' ? Math.floor(amountKobo * p.value / 100) : Math.round(p.value * 100);
   if (p.max_discount_kobo) d = Math.min(d, p.max_discount_kobo);
-  d = Math.max(0, Math.min(d, amountKobo - 100)); // the customer always pays at least ₦1
+  const room = costKobo != null ? amountKobo + feeKobo - costKobo - 100 : amountKobo - 100; // never below cost + ₦1
+  d = Math.max(0, Math.min(d, room, amountKobo - 100)); // the customer always pays at least ₦1
   if (!d) throw bad('That promo code gives no discount on this order.');
   return { code, discountKobo: d, label: p.kind === 'percent' ? `${p.value}% off` : `₦${p.value.toLocaleString()} off` };
 }
