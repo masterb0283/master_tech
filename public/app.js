@@ -65,10 +65,25 @@ function networkError(path, method, timedOut) {
   else msg = 'Your network is weak or unstable, so we couldn’t load this. Check your data or Wi-Fi and try again.';
   const e = new Error(msg); e.code = 'NETWORK'; e.timedOut = !!timedOut; return e;
 }
-async function api(path, { method = 'GET', body, quiet = false } = {}) {
+/* A weak signal often drops one request while the next one works (other apps retry quietly too). Reads (GET) are
+   tried again by themselves, a few seconds apart, before the customer sees "network is weak". Payments and other
+   writes are never repeated by themselves, so nothing can be paid twice. */
+const RETRY_GET_MS = [900, 2500, 5000];
+async function api(path, opts = {}) {
+  const method = opts.method || 'GET';
+  for (let i = 0; ; i++) {
+    try { return await apiOnce(path, opts); }
+    catch (err) {
+      const again = method === 'GET' && err.code === 'NETWORK' && i < (opts.retries ?? RETRY_GET_MS.length) && navigator.onLine !== false;
+      if (!again) throw err;
+      await new Promise(r => setTimeout(r, RETRY_GET_MS[Math.min(i, RETRY_GET_MS.length - 1)]));
+    }
+  }
+}
+async function apiOnce(path, { method = 'GET', body, quiet = false } = {}) {
   let res, timedOut = false;
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const stopTimer = setTimeout(() => { timedOut = true; ctrl?.abort(); }, method === 'GET' ? API_TIMEOUT_MS : API_TIMEOUT_WRITE_MS);
+  const stopTimer = setTimeout(() => { timedOut = true; ctrl?.abort(); }, method === 'GET' ? (path === '/bootstrap' ? 15_000 : API_TIMEOUT_MS) : API_TIMEOUT_WRITE_MS);
   // Background checks (quiet) never show the notice.
   const slowTimer = quiet ? null : setTimeout(() => {
     if (Date.now() - lastSlowNotice < 20_000) return;
@@ -8497,6 +8512,8 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
     $('#boot').innerHTML = `<div class="empty"><div class="em-ic"><i class="fa-solid ${offline ? 'fa-wifi' : 'fa-signal'}"></i></div><h4>${offline ? 'No internet connection' : err.code === 'NETWORK' ? 'Your network is weak or unstable' : 'Can’t open Master VTU right now'}</h4><p>${esc(err.message)}</p><button class="btn btn-primary btn-sm" id="retryBoot">Try again</button><p class="faint" style="font-size:.8rem;margin-top:.6rem">We’ll try again by ourselves when your connection comes back.</p></div>`;
     window.addEventListener('online', () => location.reload(), { once: true });
     $('#retryBoot').addEventListener('click', () => location.reload());
+    // Keep trying quietly in the background too: a weak signal usually comes back within seconds.
+    const probe = setInterval(() => { fetch('/api/health', { cache: 'no-store' }).then(r => { if (r.ok) { clearInterval(probe); location.reload(); } }).catch(() => {}); }, 8000);
     return;
   }
   $('#demoPill').hidden = !CFG.demoMode;
