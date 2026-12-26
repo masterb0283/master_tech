@@ -4,7 +4,7 @@ import config from '../config.js';
 import { get, run, tx } from '../db.js';
 import {
   hashSecret, verifySecret, createSession, destroySession, destroyAllSessions,
-  rateLimit, sha256, randomToken, isVerified, optionalAuth, getCookie, setNamedCookie,
+  rateLimit, sha256, randomToken, isVerified, optionalAuth, requireAuth, getCookie, setNamedCookie,
 } from '../security.js';
 import { issueCode, consumeCode, secondsSinceLastCode, codesInLastHour } from '../codes.js';
 import { mailVerifyCode, mailResetLink, mailIsLive } from '../mailer.js';
@@ -308,6 +308,23 @@ router.post('/verify/channel', codeLimit, async (req, res) => {
   checkSendCap(p);
   run('UPDATE pending_signups SET via = ? WHERE id = ?', via, p.id);
   res.json({ verification: await sendPendingCode({ ...p, via }) });
+});
+
+/* Confirm the email later: for customers who verified their account by SMS. Their email is unconfirmed, so it gets no
+   receipts or reminders until they enter the code sent to it (or tap the link in that email). */
+router.post('/email/confirm/send', codeLimit, requireAuth, async (req, res) => {
+  if (req.user.email_verified_at) return res.json({ already: true });
+  const wait = Math.ceil(60 - secondsSinceLastCode(req.user.id, 'verify_email'));
+  if (wait > 0) throw new HttpError(429, `Please wait ${wait}s before requesting another code.`, { code: 'RATE_LIMIT', extra: { wait } });
+  if (codesInLastHour(req.user.id, 'verify_email') >= 6) throw new HttpError(429, 'Too many codes requested. Try again in an hour.', { code: 'RATE_LIMIT' });
+  res.json({ verification: await sendVerification(req.user) });
+});
+router.post('/email/confirm', codeLimit, requireAuth, (req, res) => {
+  if (req.user.email_verified_at) return res.json({ already: true, user: publicUser(req.user) });
+  consumeCode(req.user.id, 'verify_email', String(req.body?.code || '').trim());
+  run('UPDATE users SET email_verified_at = ? WHERE id = ?', now(), req.user.id);
+  payBonuses(req.user.id); // no-op if already paid
+  res.json({ user: publicUser(getUser(req.user.id)) });
 });
 
 /** Fix a mistyped email while waiting for the code: the code is sent again to the new address. */

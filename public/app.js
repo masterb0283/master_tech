@@ -5936,6 +5936,7 @@ function pageProfile() {
         <h2 class="pf-label">Account</h2>
         <div class="pf-list">
           ${row('fa-regular fa-user', 'Personal information', `${esc(me.phone || 'Add your phone number')}`, null, 'id="pfInfo"')}
+          ${me.emailConfirmed === false ? row('fa-regular fa-envelope', 'Confirm your email', `Get receipts and refunds at ${esc(me.email)}`, '<span class="pf-chip" style="background:var(--warn-50);color:var(--warn)">Confirm</span>', 'id="pfEmailConfirm"') : ''}
           ${row('fa-solid fa-lock', 'Change password', 'Signs you out of other devices', null, 'id="pfPw"')}
           ${row('fa-solid fa-shield-halved', 'Transaction PIN', me.hasPin ? 'Needed for every purchase' : '<span style="color:var(--danger)">Not set yet</span>', `<span class="pf-chip">${me.hasPin ? 'Change' : 'Set PIN'}</span>`, 'id="pinBtn"')}
           ${row('fa-solid fa-fingerprint', 'Fingerprint / Face ID', '<span id="pkSummary">Log in without typing your password</span>', null, 'id="pkManage"')}
@@ -5998,6 +5999,7 @@ function pageProfile() {
   $('#editInfo').addEventListener('click', openInfo);
   $('#pfInfo').addEventListener('click', openInfo);
 
+  $('#pfEmailConfirm')?.addEventListener('click', () => confirmEmailFlow());
   $('#pfPw').addEventListener('click', () => {
     openModal(`<h3 style="margin-top:0">Change password</h3>
       <form id="pwForm" novalidate>
@@ -6219,6 +6221,35 @@ function pageVerify() {
       input.classList.remove('shake'); void input.offsetWidth; input.classList.add('shake');
       showFormError(form, err);
     }
+  });
+}
+/** "Confirm your email" (customers who verified by SMS): sends a code to their email, then asks for it. */
+async function confirmEmailFlow() {
+  let v;
+  try { const r = await api('/auth/email/confirm/send', { method: 'POST', body: {} }); if (r.already) { me.emailConfirmed = true; toast('Your email is already confirmed.'); return render(); } v = r.verification; }
+  catch (err) { if (!err.data?.wait) return toast(err.message, 'error'); v = { email: me.email }; toast(err.message, 'info'); }
+  const box = openModal(`<div class="card-head"><h3><i class="fa-regular fa-envelope"></i> Confirm your email</h3></div>
+    <p class="muted" style="font-size:.9rem">Enter the 6-digit code we sent to <strong>${esc(v.email)}</strong>. Check spam too. You can also tap the button in that email.</p>
+    ${v.devCode ? `<div class="notice"><strong>Demo mode:</strong> your code is <code class="mono" style="font-weight:800">${esc(v.devCode)}</code></div>` : ''}
+    <form id="ceForm" novalidate><div class="field"><input class="pin-input code-input" name="code" type="text" inputmode="numeric" maxlength="6" data-digits autocomplete="one-time-code" aria-label="6-digit code"><div class="err" style="text-align:center"></div></div>
+    <button class="btn btn-primary btn-lg btn-block" type="submit">Confirm email</button></form>
+    <p class="auth-alt" style="margin-top:.6rem">Didn’t get it? <button class="link-btn" id="ceResend">Send a new code</button></p>`);
+  const form = $('#ceForm', box), input = form.elements.code;
+  input.focus();
+  input.addEventListener('input', () => { if (input.value.length === 6) form.requestSubmit(); });
+  $('#ceResend', box).addEventListener('click', async () => {
+    try { const r = await api('/auth/email/confirm/send', { method: 'POST', body: {} }); toast(`New code sent to ${r.verification?.email || me.email}.`, 'info'); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+  let busy = false;
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); if (busy) return; clearErrors(form);
+    if (!/^\d{6}$/.test(input.value)) return fieldError(form, 'code', 'Enter the 6-digit code.');
+    busy = true; const btn = form.querySelector('[type=submit]'); setBusy(btn, true, 'Confirming…');
+    try {
+      const r = await api('/auth/email/confirm', { method: 'POST', body: { code: input.value } });
+      me = r.user; closeModal(); toast('Email confirmed. Receipts and refunds will come to your email now.'); render();
+    } catch (err) { busy = false; setBusy(btn, false); input.value = ''; input.focus(); showFormError(form, err); }
   });
 }
 /** Where a code went, for messages: "0803•••4567 by SMS" or the email address. */

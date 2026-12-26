@@ -103,3 +103,23 @@ test('a single name or username is enough to sign up; one letter is not', async 
   assert.equal(bad.status, 400);
   assert.equal(bad.data.field, 'name');
 });
+
+test('a customer verified by SMS can confirm their email later from Profile', async () => {
+  const { get } = await import('../src/db.js');
+  const c = client();
+  const r = await signup(c, 'Efe Oke', 'efe@sms.test', '08036660001', { via: 'sms' });
+  const v = await c('/auth/verify', { method: 'POST', body: { code: r.data.verification.devCode } });
+  assert.equal(v.data.user.emailConfirmed, false);
+  const s = await c('/auth/email/confirm/send', { method: 'POST', body: {} });
+  assert.equal(s.status, 200, JSON.stringify(s.data));
+  assert.equal(s.data.verification.email, 'efe@sms.test');
+  assert.match(s.data.verification.devCode, /^\d{6}$/);
+  assert.equal((await c('/auth/email/confirm/send', { method: 'POST', body: {} })).status, 429, 'a short wait between codes');
+  assert.equal((await c('/auth/email/confirm', { method: 'POST', body: { code: '000000' === s.data.verification.devCode ? '111111' : '000000' } })).status, 400);
+  const ok = await c('/auth/email/confirm', { method: 'POST', body: { code: s.data.verification.devCode } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal(ok.data.user.emailConfirmed, true);
+  const u = get('SELECT email_verified_at, phone_verified_at FROM users WHERE email = ?', 'efe@sms.test');
+  assert.ok(u.email_verified_at && u.phone_verified_at, 'both confirmed');
+  assert.equal((await client()('/auth/email/confirm/send', { method: 'POST', body: {} })).status, 401, 'needs login');
+});
