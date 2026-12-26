@@ -349,7 +349,7 @@ export function customerContext(user) {
   const note = t => { try { return (JSON.parse(t.fields).find(([k]) => k === 'Note') || [])[1] || ''; } catch { return ''; } };
   return `CUSTOMER ACCOUNT (signed in; private to this customer)
 Name: ${u.name}
-Email verified: ${u.email_verified_at ? 'yes' : 'NO, they must verify before funding or buying'}
+Account verified: ${u.email_verified_at ? 'yes (email)' : u.phone_verified_at ? 'yes (phone, by SMS code)' : 'NO, they must verify before funding or buying'}
 Transaction PIN: ${u.pin_hash ? (pinLocked ? `set, but LOCKED after wrong attempts until ${when(u.pin_locked_until)}` : 'set') : 'NOT set yet (needed for purchases)'}
 Wallet balance: ${naira(toNaira(u.wallet_kobo))}
 ${(b => (b ? (b.status === 'active' ? `Own bank account for funding: ${b.bank} ${b.number} (${b.name})` : b.status === 'needs_id' ? 'Own bank account: waiting for identity details; ask support' : 'Own bank account: being created') + '\n' : ''))(publicDva(u))}Check-in points: ${u.points || 0}

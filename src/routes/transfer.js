@@ -24,7 +24,7 @@ function findRecipient(raw, sender) {
   const u = get(`SELECT * FROM users WHERE status = 'active' AND (lower(email) = lower(?) OR phone = ? OR account_number = ?)`, v, phone, v.replace(/\s/g, ''));
   if (!u) throw new HttpError(404, 'No Master VTU customer found with that phone, email or Customer ID.', { field: 'to' });
   if (u.id === sender.id) throw bad('You can’t send money to yourself.', 'to');
-  if (!u.email_verified_at) throw new HttpError(400, 'That customer hasn’t verified their account yet, so they can’t receive money.', { field: 'to' });
+  if (!u.email_verified_at && !u.phone_verified_at) throw new HttpError(400, 'That customer hasn’t verified their account yet, so they can’t receive money.', { field: 'to' });
   return u;
 }
 

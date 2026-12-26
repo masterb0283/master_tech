@@ -83,7 +83,7 @@ export function awardForPurchase(txnId) {
   // Recharge cards earn a fixed small profit per card, so they pay no referral commission.
   if (buyer.referred_by && r.referralCommission > 0 && !['recharge', 'betting', 'sms'].includes(t.service)) {
     const ref = getUser(buyer.referred_by);
-    if (ref && ref.status === 'active' && ref.email_verified_at) {
+    if (ref && ref.status === 'active' && (ref.email_verified_at || ref.phone_verified_at)) {
       const first = buyer.name.split(' ')[0];
       addReward(ref.id, 'commission', Math.min(room, Math.floor(t.total_kobo * r.referralCommission)), t.id, `From ${first}'s purchase`);
     }

@@ -57,7 +57,7 @@ router.get('/overview', (_req, res) => {
   res.json({
     customers: get(`SELECT COUNT(*) AS n FROM users WHERE status <> 'deleted'`).n,
     newToday: get('SELECT COUNT(*) AS n FROM users WHERE created_at >= ?', today.toISOString()).n,
-    unverified: get(`SELECT COUNT(*) AS n FROM users WHERE email_verified_at IS NULL AND status <> 'deleted'`).n,
+    unverified: get(`SELECT COUNT(*) AS n FROM users WHERE email_verified_at IS NULL AND phone_verified_at IS NULL AND status <> 'deleted'`).n,
     suspended: get(`SELECT COUNT(*) AS n FROM users WHERE status = 'suspended'`).n,
     totalSales: toNaira(sales.s), orders: sales.n,
     todaySales: toNaira(todays.s), todayOrders: todays.n,
@@ -480,7 +480,7 @@ router.post('/plans/reset', (req, res) => {
 /* ---------------- Customers ---------------- */
 function userRows(q, filter) {
   const like = '%' + likeEscape(String(q || '').slice(0, 80)) + '%';
-  const extra = { agents: `AND u.tier = 'agent'`, admins: `AND u.role = 'admin'`, suspended: `AND u.status = 'suspended'`, unverified: 'AND u.email_verified_at IS NULL', deleted: `AND u.status = 'deleted'` }[filter] || '';
+  const extra = { agents: `AND u.tier = 'agent'`, admins: `AND u.role = 'admin'`, suspended: `AND u.status = 'suspended'`, unverified: 'AND u.email_verified_at IS NULL AND u.phone_verified_at IS NULL', deleted: `AND u.status = 'deleted'` }[filter] || '';
   const hideDeleted = filter === 'deleted' ? '' : `AND u.status <> 'deleted'`;
   return all(`SELECT u.*, (SELECT COUNT(*) FROM transactions t WHERE t.user_id = u.id AND t.direction = 'debit' AND t.service IN (${SVC_SQL})) AS orders
               FROM users u WHERE (u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\' OR u.phone LIKE ? ESCAPE '\\' OR u.account_number LIKE ? ESCAPE '\\') ${extra} ${hideDeleted}
@@ -488,7 +488,7 @@ function userRows(q, filter) {
 }
 const adminUser = u => ({
   id: u.id, name: u.name, email: u.email, phone: u.phone, wallet: toNaira(u.wallet_kobo), role: u.role, status: u.status,
-  orders: u.orders ?? 0, createdAt: u.created_at, lastLogin: u.last_login, emailVerified: !!u.email_verified_at,
+  orders: u.orders ?? 0, createdAt: u.created_at, lastLogin: u.last_login, emailVerified: !!(u.email_verified_at || u.phone_verified_at), phoneVerified: !!u.phone_verified_at,
   accountNumber: u.account_number, referralCode: u.referral_code, hasPin: !!u.pin_hash,
   dva: u.dva_number ? { bank: u.dva_bank, number: u.dva_number } : u.dva_status ? { status: u.dva_status, error: u.dva_error } : null,
   pinLocked: !!(u.pin_locked_until && Date.parse(u.pin_locked_until) > Date.now()),
@@ -513,7 +513,7 @@ router.get('/users.csv', (req, res) => {
   audit(req, 'users.export', null, { q: req.query.q || '', filter: req.query.filter || '' });
   res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="master-tech-customers-${new Date().toISOString().slice(0, 10)}.csv"` });
   res.send(toCSV([['Name', 'Email', 'Phone', 'Account no.', 'Wallet', 'Role', 'Status', 'Verified', 'Orders', 'Joined', 'Last login'],
-    ...userRows(req.query.q, req.query.filter).map(u => [u.name, u.email, u.phone, u.account_number, toNaira(u.wallet_kobo), u.role, u.status, u.email_verified_at ? 'yes' : 'no', u.orders, u.created_at, u.last_login || ''])]));
+    ...userRows(req.query.q, req.query.filter).map(u => [u.name, u.email, u.phone, u.account_number, toNaira(u.wallet_kobo), u.role, u.status, u.email_verified_at ? 'yes' : u.phone_verified_at ? 'yes (phone)' : 'no', u.orders, u.created_at, u.last_login || ''])]));
 });
 
 router.get('/users/:id', (req, res) => {
@@ -571,8 +571,8 @@ router.patch('/users/:id', (req, res) => {
   }
   if (b.emailVerified !== undefined) {
     if (!b.emailVerified) notSelf(req, u, 'unverify');
-    run('UPDATE users SET email_verified_at = ? WHERE id = ?', b.emailVerified ? (u.email_verified_at || now()) : null, u.id);
-    changes.emailVerified = [!!u.email_verified_at, !!b.emailVerified];
+    run('UPDATE users SET email_verified_at = ?, phone_verified_at = ? WHERE id = ?', b.emailVerified ? (u.email_verified_at || (u.phone_verified_at ? null : now())) : null, b.emailVerified ? u.phone_verified_at : null, u.id);
+    changes.emailVerified = [!!(u.email_verified_at || u.phone_verified_at), !!b.emailVerified];
   }
   audit(req, 'user.update', `${u.name} <${u.email}>`, changes);
   res.json({ user: adminUser(withOrders(getUser(u.id))) });
@@ -641,7 +641,7 @@ router.post('/users/:id/delete', (req, res) => {
     if (u.wallet_kobo > 0) debitWallet(u.id, { amountKobo: u.wallet_kobo, service: 'admin', title: 'Balance removed: account deleted', fields: [['Reason', note || 'Account deleted by admin'], ['By', req.user.name]] });
     const short = u.id.replace(/[^a-z0-9]/gi, '').slice(-10);
     run(`UPDATE users SET name = 'Deleted customer', email = ?, phone = ?, pass_hash = ?, pin_hash = NULL, status = 'deleted',
-           referral_code = ?, avatar_at = NULL, rewards_kobo = 0, gift_locked_kobo = 0, email_receipts = 0, email_reminders = 0, unsub_token = NULL, invest_terms_at = NULL, email_verified_at = NULL WHERE id = ?`,
+           referral_code = ?, avatar_at = NULL, rewards_kobo = 0, gift_locked_kobo = 0, email_receipts = 0, email_reminders = 0, unsub_token = NULL, invest_terms_at = NULL, email_verified_at = NULL, phone_verified_at = NULL WHERE id = ?`,
       `deleted-${u.id}@deleted.invalid`, `deleted-${short}`, 'deleted:' + newId('x'), `DEL${short.toUpperCase()}`, u.id);
     run('DELETE FROM beneficiaries WHERE user_id = ?', u.id);
     run('DELETE FROM avatars WHERE user_id = ?', u.id);

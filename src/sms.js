@@ -346,3 +346,22 @@ export function monthStats(userId) {
 export const publicSms = r => r && ({
   ref: r.ref, sender: r.sender, message: r.body, pages: r.pages, recipients: r.recipients, status: r.status, total: r.total_kobo / 100, createdAt: r.created_at, refunded: (r.refunded_kobo || 0) / 100,
 });
+
+/* ---------------- Verification codes by SMS (sign-up) ----------------
+ * Sent from the shop's own sender name. Every SMS company that is set up is tried in turn (Termii when the sender
+ * name is approved there, then BulkSMSNigeria, then Bigisub), so one company being down or out of credit doesn't
+ * stop sign-ups. Paid by the shop, so the caller limits how many go out. Returns { via } or throws. */
+export async function sendCodeSms(phone, message) {
+  if (isMock()) { console.log(`[sms-code] demo, not sent: ${message}`); return { via: 'demo' }; }
+  const sender = config.sms.defaultSender;
+  const routes = [...new Set([termiiReady() && termiiSenderOk(sender) ? 'termii' : null, config.sms.token ? 'bulksmsnigeria' : null, bigisubReady() ? 'bigisub' : null].filter(Boolean))];
+  if (!routes.length) throw new ProviderError('No SMS company is set up.', { definite: true });
+  let last = null;
+  for (const via of routes) {
+    try { await sendSms({ sender, numbers: [phone], message, ref: 'code-' + Date.now(), via }); return { via }; }
+    catch (err) { last = err; console.error(`[sms-code] ${via} failed:`, err.message); }
+  }
+  throw last;
+}
+/** True when sign-up codes can go by SMS (an SMS company is set up, or the demo). */
+export const smsCodesReady = () => isMock() || (termiiReady() && termiiSenderOk(config.sms.defaultSender)) || !!config.sms.token || bigisubReady();

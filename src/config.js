@@ -98,6 +98,8 @@ const config = {
   },
   // Email (verification codes, admin sign-in codes, password resets)
   requireEmailVerification: bool(env.REQUIRE_EMAIL_VERIFICATION, true),
+  // Sign-up codes by SMS as well as email (the customer chooses). Costs the shop one SMS per code; capped per day.
+  signupSms: bool(env.SIGNUP_SMS, true), signupSmsDaily: Number(env.SIGNUP_SMS_DAILY) || 300,
   mail: {
     provider: str(env.MAIL_PROVIDER, 'console'), // console | resend | brevo
     from: str(env.MAIL_FROM, 'Master VTU <no-reply@example.com>'),

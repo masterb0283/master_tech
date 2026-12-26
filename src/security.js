@@ -87,7 +87,7 @@ export function requireAuth(req, res, next) {
   if (!req.user) return next(new HttpError(401, 'Please log in to continue.', { code: 'AUTH' }));
   next();
 }
-export const isVerified = u => !!u?.email_verified_at || !config.requireEmailVerification;
+export const isVerified = u => !!(u?.email_verified_at || u?.phone_verified_at) || !config.requireEmailVerification;
 /** The store owner is the account whose email matches ADMIN_EMAIL. Only the owner can approve admins. */
 export const isOwner = u => !!config.adminEmail && u?.email === config.adminEmail;
 export function requireOwner(req, _res, next) {

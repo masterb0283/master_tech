@@ -15,7 +15,7 @@ export function publicUser(u) {
   return {
     id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, status: u.status,
     wallet: toNaira(u.wallet_kobo), referralCode: u.referral_code, accountNumber: u.account_number, bank: publicDva(u),
-    hasPin: !!u.pin_hash, passkeys: get('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?', u.id)?.n || 0, createdAt: u.created_at, emailVerified: !!u.email_verified_at,
+    hasPin: !!u.pin_hash, passkeys: get('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?', u.id)?.n || 0, createdAt: u.created_at, emailVerified: !!(u.email_verified_at || u.phone_verified_at), emailConfirmed: !!u.email_verified_at, phoneVerified: !!u.phone_verified_at,
     tier: u.tier || 'customer', rewards: toNaira(u.rewards_kobo || 0), points: u.points || 0, gift: giftStatus(u), emailReceipts: u.email_receipts !== 0, emailReminders: u.email_reminders !== 0, dailyNotice: u.daily_notice !== 0,
     unread: get('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL', u.id).n,
     avatar: u.avatar_at ? `/api/avatar/${u.id}?v=${encodeURIComponent(u.avatar_at)}` : null,

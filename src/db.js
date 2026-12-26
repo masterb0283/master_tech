@@ -571,6 +571,12 @@ db.exec(`CREATE TABLE IF NOT EXISTS pending_signups (
 );
 CREATE INDEX IF NOT EXISTS idx_pending_email ON pending_signups(email);
 CREATE INDEX IF NOT EXISTS idx_pending_phone ON pending_signups(phone);`);
+// Sign-up codes can go by SMS instead of email: how this sign-up gets its code, and accounts proven by phone.
+addColumn('pending_signups', 'via', "TEXT NOT NULL DEFAULT 'email'");
+addColumn('users', 'phone_verified_at', 'TEXT');
+// Every sign-up SMS sent (they cost the shop money): per-number and per-day limits.
+db.exec(`CREATE TABLE IF NOT EXISTS code_sms (phone TEXT NOT NULL, sent_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_code_sms ON code_sms(phone, sent_at);`);
 addColumn('pending_signups', 'completed_at', 'TEXT'); // finished by tapping the link in the email
 addColumn('pending_signups', 'completed_user_id', 'TEXT');
 addColumn('users', 'email_reminders', 'INTEGER NOT NULL DEFAULT 1');

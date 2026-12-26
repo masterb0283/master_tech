@@ -83,7 +83,7 @@ async function createDva(userId) {
 /** Creates accounts for customers who don't have one yet, a few per run (Paystack rate limits). */
 export async function provisionDvas({ limit = 5 } = {}) {
   if (!dvaOn()) return { created: 0, tried: 0 };
-  const rows = all(`SELECT id FROM users WHERE dva_number IS NULL AND status = 'active' AND email_verified_at IS NOT NULL
+  const rows = all(`SELECT id FROM users WHERE dva_number IS NULL AND status = 'active' AND (email_verified_at IS NOT NULL OR phone_verified_at IS NOT NULL)
       AND (dva_status IS NULL OR (dva_status = 'failed' AND dva_at < ?)) ORDER BY created_at LIMIT ?`,
   new Date(Date.now() - RETRY_MS).toISOString(), limit);
   let created = 0;

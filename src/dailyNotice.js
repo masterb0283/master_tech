@@ -118,7 +118,7 @@ export function sendDailyNotice({ force = false, at = new Date() } = {}) {
   try { if (!force && wishesToday(at.getTime()).length) return { skipped: 'celebration' }; } catch { /* never block the notice */ }
   saveDay(t.day); // first, so a restart mid-way never sends twice
   const msg = dailyMessage(dayNumber(t.day));
-  const users = all(`SELECT id FROM users WHERE status = 'active' AND email_verified_at IS NOT NULL AND daily_notice <> 0`);
+  const users = all(`SELECT id FROM users WHERE status = 'active' AND (email_verified_at IS NOT NULL OR phone_verified_at IS NOT NULL) AND daily_notice <> 0`);
   for (const u of users) inbox(u.id, { ...msg, kind: 'deal' });
   console.log(`[daily-notice] “${msg.title}” sent to ${users.length} customer(s)`);
   return { sent: users.length, ...msg };

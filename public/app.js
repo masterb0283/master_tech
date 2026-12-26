@@ -639,7 +639,7 @@ async function render() {
     if (!pendingVerification?.signup) {   // a sign-up waiting for its code in this browser (e.g. after a page reload)?
       try {
         const st = await api('/auth/signup/pending');
-        if (st.pending) pendingVerification = { email: st.pending.email, signup: true, resumed: true };
+        if (st.pending) pendingVerification = { email: st.pending.email, phone: st.pending.phone, via: st.pending.via, signup: true, resumed: true };
         else if (st.completed) {   // verified from the email link meanwhile
           try { me = (await api('/me')).user; } catch { me = null; }
           if (seq !== renderSeq) return;
@@ -1284,7 +1284,7 @@ function pageAuth(mode, params) {
     </form>
     <p class="auth-alt">New here? <a href="#signup"><strong>Create an account</strong></a></p>`;
   else if (mode === 'signup') body = `
-    <h1>Create your account</h1>${firstBuyLine() ? `<div class="first-buy-pill"><i class="fa-solid fa-gift"></i> ${esc(firstBuyLine())}</div>` : ''}<p class="muted">Get started free${bonus > 0 ? (CFG.fees.welcomeReferrals > 0 ? ' — plus a welcome gift you unlock by inviting friends' : ' — plus a welcome gift once you verify your email') : ''}.</p>
+    <h1>Create your account</h1>${firstBuyLine() ? `<div class="first-buy-pill"><i class="fa-solid fa-gift"></i> ${esc(firstBuyLine())}</div>` : ''}<p class="muted">Get started free${bonus > 0 ? (CFG.fees.welcomeReferrals > 0 ? ' — plus a welcome gift you unlock by inviting friends' : ' — plus a welcome gift once you verify your account') : ''}.</p>
     ${CFG.signupsOpen === false ? '<div class="notice" style="background:var(--warn-50);border-color:color-mix(in srgb,var(--warn) 25%,transparent)"><strong>New sign-ups are paused right now.</strong> Please check back soon.</div>' : ''}
     ${CFG.signupsOpen === false ? '' : googleButton(params.get('ref') || '')}
     <form id="authForm" novalidate>
@@ -1294,6 +1294,9 @@ function pageAuth(mode, params) {
         <div class="field"><label>Phone number</label><input class="input" name="phone" type="tel" maxlength="18" inputmode="tel" placeholder="08012345678" autocomplete="tel"><div class="err"></div></div>
       </div>
       <div class="field"><label>Password</label>${pw('password', 'At least 8 characters', 'new-password')}<div class="hint" id="pwStrength"></div><div class="err"></div></div>
+      ${CFG.signupSms && CFG.requireEmailVerification ? `<div class="field code-via"><label>Send my 6-digit code by</label><div class="via-pick" role="radiogroup">
+        <label><input type="radio" name="via" value="email" checked><span><i class="fa-solid fa-envelope"></i> Email</span></label>
+        <label><input type="radio" name="via" value="sms"><span><i class="fa-solid fa-comment-sms"></i> SMS</span></label></div></div>` : ''}
       ${params.get('ref') ? '' : '<button type="button" class="promo-link" id="refOpen" style="margin:-.2rem 0 .6rem"><i class="fa-solid fa-gift"></i> Have a referral code?</button>'}
       <div class="field" id="refField" ${params.get('ref') ? '' : 'hidden'}><label>Referral code <span class="faint">(optional)</span></label><div class="input-wrap"><i class="fa-solid fa-gift lead"></i><input class="input" name="ref" placeholder="e.g. ADA4K9" value="${esc((params.get('ref') || '').toUpperCase())}" style="text-transform:uppercase"></div><div class="err"></div></div>
       <button class="btn btn-primary btn-lg btn-block" type="submit" style="margin-top:.6rem">Create free account</button>
@@ -1366,7 +1369,7 @@ function pageAuth(mode, params) {
         me = r.user; toast(`Welcome back, ${firstName(me.name)}!`);
         const dest = nextRoute || 'app'; nextRoute = null; go(dest);
       } else if (mode === 'signup') {
-        const body = { name: f.name.value.trim(), email: f.email.value.trim(), phone: normalizePhone(f.phone.value), password: f.password.value, ref: f.ref.value.trim(), agree: true }; // agreeing = pressing "Create free account" (the line under it says so)
+        const body = { name: f.name.value.trim(), email: f.email.value.trim(), phone: normalizePhone(f.phone.value), password: f.password.value, ref: f.ref.value.trim(), agree: true, via: f.via?.value || 'email' }; // agreeing = pressing "Create free account" (the line under it says so)
         let ok = true;
         if (body.name.split(/\s+/).length < 2) { fieldError(form, 'name', 'Enter your first and last name.'); ok = false; }
         if (!isEmail(body.email)) { fieldError(form, 'email', 'Enter a valid email address.'); ok = false; }
@@ -1377,7 +1380,7 @@ function pageAuth(mode, params) {
         const r = await api('/auth/signup', { method: 'POST', body });
         if (r.pending) {   // no account yet: it is created when the emailed code is entered
           pendingVerification = { ...r.verification, signup: true };
-          toast(`We sent a 6-digit code to ${r.verification.email}.`, 'info');
+          toast(`We sent a 6-digit code to ${codeDest(r.verification)}.`, 'info');
           go('verify');
         } else if (r.verification) {
           me = r.user;
@@ -6045,17 +6048,20 @@ function pageVerify() {
   const v = pendingVerification;
   const isSignup = !!v?.signup;
   const email = v?.email || me?.email || '';
+  const bySms = v?.via === 'sms';
+  const other = bySms ? 'email' : 'sms';
+  const canSwitch = isSignup && (bySms || CFG.signupSms);
   $('#authView').innerHTML = `<div class="auth"><div class="auth-art">
       <button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name">${brandHTML()}</span></button>
       <div style="position:relative"><h2>One last step to activate your wallet.</h2>
-        <ul><li><i class="fa-solid fa-envelope-circle-check"></i>Confirms the email is really yours</li><li><i class="fa-solid fa-shield-halved"></i>Protects your account and money</li>${CFG.fees.welcomeBonus > 0 ? `<li><i class="fa-solid fa-gift"></i>${CFG.fees.welcomeReferrals > 0 ? 'Starts your welcome gift' : 'Unlocks your welcome gift'}</li>` : ''}</ul></div>
+        <ul><li><i class="fa-solid ${bySms ? 'fa-mobile-screen' : 'fa-envelope-circle-check'}"></i>Confirms the ${bySms ? 'phone number' : 'email'} is really yours</li><li><i class="fa-solid fa-shield-halved"></i>Protects your account and money</li>${CFG.fees.welcomeBonus > 0 ? `<li><i class="fa-solid fa-gift"></i>${CFG.fees.welcomeReferrals > 0 ? 'Starts your welcome gift' : 'Unlocks your welcome gift'}</li>` : ''}</ul></div>
       <small style="opacity:.6; position:relative">© ${new Date().getFullYear()} Master VTU</small></div>
     <div class="auth-form-side"><div class="auth-top"><button class="brand" data-go=""><span class="brand-mark"><i class="fa-solid fa-bolt"></i></span><span class="brand-name">${brandHTML()}</span></button><button class="icon-btn" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-moon"></i></button></div>
     <div class="auth-box fade-in">
-      <div class="verify-ic"><i class="fa-solid fa-envelope-open-text"></i></div>
-      <h1>Verify your email</h1>
-      <p class="muted">Enter the 6-digit code we sent to <strong id="verifyEmail">${esc(email)}</strong>. It expires in 15 minutes.</p>
-      <p class="auth-alt" style="margin-top:-.4rem">Wrong email? <button class="link-btn" id="changeEmailBtn">Change email</button></p>
+      <div class="verify-ic"><i class="fa-solid ${bySms ? 'fa-comment-sms' : 'fa-envelope-open-text'}"></i></div>
+      <h1>${bySms ? 'Verify your phone' : 'Verify your email'}</h1>
+      <p class="muted">Enter the 6-digit code we sent ${bySms ? 'by SMS to' : 'to'} <strong id="verifyEmail">${esc(bySms ? v.phone || 'your phone' : email)}</strong>. It expires in 15 minutes.</p>
+      <p class="auth-alt" style="margin-top:-.4rem"${bySms ? ' hidden' : ''}>Wrong email? <button class="link-btn" id="changeEmailBtn">Change email</button></p>
       <form id="emailForm" novalidate hidden style="margin-bottom:1rem">
         <div class="field"><label>Correct email address</label><input name="email" type="email" autocomplete="email" value="${esc(email)}"><div class="err"></div></div>
         <div style="display:flex;gap:.5rem"><button class="btn btn-primary btn-block" type="submit">Send code to this email</button><button class="btn btn-outline" type="button" id="emailCancel">Cancel</button></div>
@@ -6065,12 +6071,22 @@ function pageVerify() {
         <div class="field"><label style="text-align:center">Verification code</label><input class="pin-input code-input" name="code" type="text" inputmode="numeric" maxlength="6" data-digits autocomplete="one-time-code" aria-label="6-digit code"><div class="err" style="text-align:center"></div></div>
         <button class="btn btn-primary btn-lg btn-block" type="submit">${isSignup ? 'Verify and create account' : 'Verify email'}</button>
       </form>
-      <p class="auth-alt">Didn’t get it? Check spam, or <button class="link-btn" id="resendBtn">resend code</button></p>
+      <p class="auth-alt">Didn’t get it? ${bySms ? 'Wait a minute, or' : 'Check spam, or'} <button class="link-btn" id="resendBtn">resend code</button></p>
+      ${canSwitch ? `<p class="auth-alt" style="margin-top:.3rem"><button class="link-btn" id="viaSwitch" data-via="${other}"><i class="fa-solid ${bySms ? 'fa-envelope' : 'fa-comment-sms'}"></i> Send the code by ${bySms ? 'email' : 'SMS'} instead</button></p>` : ''}
       ${isSignup
         ? `<p class="auth-alt" style="margin-top:.4rem"><span class="faint">Your account is created once the code is entered.</span> <button class="link-btn" id="startOver">Start again</button></p>`
         : `<p class="auth-alt" style="margin-top:.4rem"><span class="faint">Signed in as ${esc(me.email)} ·</span> <button class="link-btn" data-logout>Log out</button></p>`}
     </div></div></div>`;
-  document.title = 'Verify email · Master VTU';
+  document.title = (bySms ? 'Verify phone' : 'Verify email') + ' · Master VTU';
+  $('#viaSwitch')?.addEventListener('click', async e => {
+    const b = e.currentTarget; setBusy(b, true, 'Sending…');
+    try {
+      const r = await api('/auth/verify/channel', { method: 'POST', body: { via: b.dataset.via } });
+      pendingVerification = { ...r.verification, signup: true };
+      toast(`New code sent to ${codeDest(r.verification)}.`, 'info');
+      pageVerify();
+    } catch (err) { setBusy(b, false); if (!expired(err)) toast(err.message, 'error'); }
+  });
   applyTheme(document.documentElement.dataset.theme);
   const form = $('#authForm'), input = form.elements.code, resend = $('#resendBtn');
   const emailForm = $('#emailForm'), changeBtn = $('#changeEmailBtn');
@@ -6136,7 +6152,7 @@ function pageVerify() {
       if (r.already) { me.emailVerified = true; return go(nextRoute || 'app'); }
       pendingVerification = { ...r.verification, signup: isSignup };
       $('#verifyNotice').innerHTML = verifyNotice(pendingVerification);
-      toast(`New code sent to ${r.verification.email}.`, 'info');
+      toast(`New code sent to ${codeDest(r.verification)}.`, 'info');
       cooldown(60);
     } catch (err) { if (expired(err)) return; toast(err.message, 'error'); if (err.data?.wait) cooldown(err.data.wait); }
   });
@@ -6149,7 +6165,8 @@ function pageVerify() {
     try {
       const r = await api('/auth/verify', { method: 'POST', body: { code: input.value } });
       me = r.user; pendingVerification = null; clearInterval(timer);
-      toast(me.gift?.locked ? `Email verified. Invite ${me.gift.needed} friends to unlock your welcome gift!` : me.wallet > 0 && CFG.fees.welcomeBonus > 0 ? 'Email verified. Your welcome gift has been added to your wallet!' : 'Email verified. Welcome!');
+      const done = bySms ? 'Phone verified.' : 'Email verified.';
+      toast(me.gift?.locked ? `${done} Invite ${me.gift.needed} friends to unlock your welcome gift!` : me.wallet > 0 && CFG.fees.welcomeBonus > 0 ? `${done} Your welcome gift has been added to your wallet!` : `${done} Welcome!`);
       const dest = nextRoute || 'app'; nextRoute = null; go(dest);
     } catch (err) {
       if (expired(err)) return;
@@ -6159,9 +6176,11 @@ function pageVerify() {
     }
   });
 }
+/** Where a code went, for messages: "0803•••4567 by SMS" or the email address. */
+const codeDest = v => (v?.via === 'sms' ? `${v.phone || 'your phone'} by SMS` : v?.email || 'your email');
 function verifyNotice(v) {
-  if (v?.devCode) return `<div class="notice"><strong>Demo mode:</strong> no email service is set up yet, so here’s your code: <code class="mono" style="font-weight:800;font-size:1.05rem">${esc(v.devCode)}</code><br><span class="faint">It’s also printed in the server terminal.</span></div>`;
-  if (!v || v.resumed) return `<div class="notice">Tap <strong>resend code</strong> below if you need a fresh code by email.</div>`;
+  if (v?.devCode) return `<div class="notice"><strong>Demo mode:</strong> no ${v.via === 'sms' ? 'SMS' : 'email'} service is set up yet, so here’s your code: <code class="mono" style="font-weight:800;font-size:1.05rem">${esc(v.devCode)}</code><br><span class="faint">It’s also printed in the server terminal.</span></div>`;
+  if (!v || v.resumed) return `<div class="notice">Tap <strong>resend code</strong> below if you need a fresh code${v?.via === 'sms' ? ' by SMS' : ' by email'}.</div>`;
   return '';
 }
 

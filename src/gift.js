@@ -13,7 +13,7 @@ const svcList = SERVICES.map(s => `'${s}'`).join(',');
 export function qualifiedReferrals(userId) {
   return get(`SELECT COUNT(*) AS n FROM (
       SELECT u.id FROM users u JOIN transactions t ON t.user_id = u.id
-      WHERE u.referred_by = ? AND u.status = 'active' AND u.email_verified_at IS NOT NULL
+      WHERE u.referred_by = ? AND u.status = 'active' AND (u.email_verified_at IS NOT NULL OR u.phone_verified_at IS NOT NULL)
         AND t.direction = 'debit' AND t.status = 'success' AND t.service IN (${svcList})
       GROUP BY u.id HAVING SUM(t.total_kobo) >= ?)`, userId, Math.round(config.fees.welcomeMinSpend * 100)).n;
 }
