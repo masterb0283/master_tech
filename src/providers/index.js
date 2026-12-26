@@ -42,7 +42,7 @@ const routes = {
     chain.sort((a, b) => (a.cost ?? 1e12) - (b.cost ?? 1e12) || rank[a.who] - rank[b.who]);
     let lastErr = null, lastWho = null;
     for (const [i, s] of chain.entries()) {
-      // A backup is used only if it costs no more than the customer paid (never sell at a loss).
+      // A backup is used only if it costs no more than the customer paid plus the small loss allowed (Admin › Store switches).
       if (i > 0 && (s.cost == null || paid == null || s.cost > paid + room)) {
         console.warn(`[data] ${ref}: not sent to ${s.name}: it costs ₦${(s.cost ?? 0) / 100} there, the customer paid ₦${(paid ?? 0) / 100} (backup allowed up to ₦${room / 100} more).`);
         continue;

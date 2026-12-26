@@ -150,13 +150,13 @@ function checkSendCap(p) {
    config.signupSmsDaily a day in all (then the customer is asked to use email). */
 const SMS_PER_NUMBER = 4;
 export const signupSmsOn = () => config.signupSms && smsCodesReady();
-function checkSmsCaps(phone) {
+function checkSmsCaps(phone, alt = 'Get your code by email instead.') {
   const day = new Date(Date.now() - 86_400_000).toISOString();
   run('DELETE FROM code_sms WHERE sent_at < ?', new Date(Date.now() - 3 * 86_400_000).toISOString());
   if (get('SELECT COUNT(*) AS n FROM code_sms WHERE phone = ? AND sent_at >= ?', phone, day).n >= SMS_PER_NUMBER)
-    throw new HttpError(429, 'Too many SMS codes sent to this number today. Get your code by email instead.', { code: 'SMS_LIMIT' });
+    throw new HttpError(429, `Too many SMS codes sent to this number today. ${alt}`, { code: 'SMS_LIMIT' });
   if (get('SELECT COUNT(*) AS n FROM code_sms WHERE sent_at >= ?', day).n >= config.signupSmsDaily)
-    throw new HttpError(429, 'SMS codes are busy right now. Get your code by email instead.', { code: 'SMS_LIMIT' });
+    throw new HttpError(429, `SMS codes are busy right now. ${alt}`, { code: 'SMS_LIMIT' });
 }
 /** Issues a fresh code for a pending sign-up (cancelling the old one) and sends it by email or SMS (p.via). */
 async function sendPendingCode(p) {
@@ -418,8 +418,21 @@ router.post('/forgot', resetLimit, resetLookupCap, async (req, res) => {
     throw new HttpError(403, 'This account is on hold, so its password can’t be reset here. Please contact support and we’ll help you.', { code: 'ACCOUNT_HOLD', field: 'id' });
   }
   const token = randomToken();
-  run('INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?,?,?)', sha256(token), user.id, new Date(Date.now() + 30 * 60_000).toISOString());
   const link = `${config.publicUrl}/#reset?token=${token}`;
+  // An account verified by SMS whose email was never confirmed: the email may be a typo (someone else's inbox), so the
+  // link goes by SMS to the verified phone instead. Otherwise that inbox could take the account over.
+  if (!user.email_verified_at && user.phone_verified_at) {
+    if (!smsCodesReady()) throw new HttpError(503, 'We can’t send your reset link right now. Please contact support and we’ll help you.', { code: 'SMS_FAILED' });
+    checkSmsCaps(user.phone, 'Please try again tomorrow, or contact support.');
+    run('INSERT INTO password_resets (token_hash, user_id, expires_at, via) VALUES (?,?,?,?)', sha256(token), user.id, new Date(Date.now() + 30 * 60_000).toISOString(), 'sms');
+    run('INSERT INTO code_sms (phone, sent_at) VALUES (?,?)', user.phone, now());
+    let r;
+    try { r = await sendCodeSms(user.phone, `Reset your ${config.brand} password: ${link} (valid 30 minutes). Didn’t ask? Ignore this.`); }
+    catch (err) { console.error('[reset] SMS failed:', err.message); throw new HttpError(502, 'We couldn’t send the SMS just now. Please try again in a minute, or contact support.', { code: 'SMS_FAILED' }); }
+    const to = maskPhone(user.phone);
+    return res.json({ ok: true, sentTo: to, message: `We’ve sent a reset link by SMS to ${to}. It’s valid for 30 minutes.`, ...(r.via === 'demo' ? { devResetLink: link } : {}) });
+  }
+  run('INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?,?,?)', sha256(token), user.id, new Date(Date.now() + 30 * 60_000).toISOString());
   const sent = await mailResetLink(user.email, firstName(user.name), link);
   if (mailIsLive() && !sent.delivered) {
     throw new HttpError(502, 'We couldn’t send the email just now. Please try again in a minute, or contact support.', { code: 'MAIL_FAILED' });
@@ -436,7 +449,8 @@ router.post('/reset', resetLimit, async (req, res) => {
   const row = get('SELECT * FROM password_resets WHERE token_hash = ? AND used = 0 AND expires_at > ?', sha256(token), now());
   if (!row) throw new HttpError(400, 'This reset link is invalid or has expired. Request a new one.', { code: 'BAD_TOKEN' });
   const hash = await hashSecret(password);
-  const wasUnverified = !getUser(row.user_id)?.email_verified_at;
+  // Only an emailed link proves the email (one sent by SMS proves the phone, which is already verified).
+  const wasUnverified = row.via !== 'sms' && !getUser(row.user_id)?.email_verified_at;
   tx(() => {
     run('UPDATE users SET pass_hash = ? WHERE id = ?', hash, row.user_id);
     notify(row.user_id, 'passwordChanged', { reset: true });
@@ -510,6 +524,9 @@ router.get('/google/callback', authLimit, async (req, res) => {
     if (user.status === 'deleted') return gFail(res, 'This account was closed. Contact support if you’d like it back.');
     if (user.status !== 'active') return gFail(res, 'This account has been suspended. Contact support.');
     if (user.google_sub && user.google_sub !== g.sub) return gFail(res, 'This email is linked to a different Google account. Log in with your password.');
+    // Verified by SMS, email never confirmed: the email may not be theirs, so Google can't open this account until
+    // the owner confirms it (Profile › Confirm your email).
+    if (!user.google_sub && !user.email_verified_at && user.phone_verified_at) return gFail(res, 'This account was set up with a phone number. Log in with your phone number and password, then confirm your email in Profile to use Google.');
     const wasUnverified = !user.email_verified_at;
     run('UPDATE users SET google_sub = ?, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?', g.sub, now(), user.id);
     if (wasUnverified) payBonuses(user.id); // Google just proved the email

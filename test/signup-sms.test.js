@@ -123,3 +123,17 @@ test('a customer verified by SMS can confirm their email later from Profile', as
   assert.ok(u.email_verified_at && u.phone_verified_at, 'both confirmed');
   assert.equal((await client()('/auth/email/confirm/send', { method: 'POST', body: {} })).status, 401, 'needs login');
 });
+
+test('password reset for an account verified by SMS goes to the phone, not the unconfirmed email', async () => {
+  const { get } = await import('../src/db.js');
+  const c = client();
+  const r = await signup(c, 'Gbenga', 'gbenga-typo@sms.test', '08036660002', { via: 'sms' });
+  await c('/auth/verify', { method: 'POST', body: { code: r.data.verification.devCode } });
+  const f = await client()('/auth/forgot', { method: 'POST', body: { id: 'gbenga-typo@sms.test' } });
+  assert.equal(f.status, 200, JSON.stringify(f.data));
+  assert.match(f.data.message, /by SMS to 0803•••0002/);
+  const token = new URL(f.data.devResetLink.replace('/#reset?', '/reset?')).searchParams.get('token');
+  const done = await client()('/auth/reset', { method: 'POST', body: { token, password: 'NewSecret123!' } });
+  assert.equal(done.status, 200, JSON.stringify(done.data));
+  assert.equal(get('SELECT email_verified_at FROM users WHERE email = ?', 'gbenga-typo@sms.test').email_verified_at, null, 'an SMS link does not confirm the email');
+});

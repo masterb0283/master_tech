@@ -1386,7 +1386,7 @@ function pageAuth(mode, params) {
       } else if (mode === 'signup') {
         const body = { name: f.name.value.trim(), email: f.email.value.trim(), phone: normalizePhone(f.phone.value), password: f.password.value, ref: f.ref.value.trim(), agree: true, via: f.via?.value || 'email' }; // agreeing = pressing "Create free account" (the line under it says so)
         let ok = true;
-        if (body.name.length < 2 || !/\p{L}/u.test(body.name)) { fieldError(form, 'name', 'Enter your name or a username (at least 2 letters).'); ok = false; }
+        if (body.name.length < 2 || !/[A-Za-z\u00C0-\u024F]/.test(body.name)) { fieldError(form, 'name', 'Enter your name or a username (at least 2 letters).'); ok = false; }
         if (!isEmail(body.email)) { fieldError(form, 'email', 'Enter a valid email address.'); ok = false; }
         if (!isPhone(body.phone)) { fieldError(form, 'phone', 'Enter a valid 11-digit number.'); ok = false; }
         if (body.password.length < 8) { fieldError(form, 'password', 'Use at least 8 characters.'); ok = false; }
@@ -1729,8 +1729,9 @@ async function autoPush() {
   if (!me || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
   if (pref.get('pushOff', false) || Notification.permission === 'denied') return;
   if (/iPhone|iPad/.test(navigator.userAgent) && !isInstalled()) return; // iPhone: only the installed app can get them
-  if (await pushSubscription()) return;
-  if (Notification.permission === 'granted') return enablePush(null, { quiet: true });
+  if (await pushSubscription()) { pref.set('pushWanted', true); return; }
+  // Reconnect silently only a device whose customer turned them on here before (pushWanted); otherwise ask.
+  if (Notification.permission === 'granted' && pref.get('pushWanted', false)) return enablePush(null, { quiet: true });
   if (Date.now() - pref.get('pushAskedAt', 0) < 3 * 86_400_000) return;
   // Another card is open (e.g. today's greeting): wait until it closes, for up to a minute.
   for (let i = 0; i < 30 && !$('#modalRoot').hidden; i++) await new Promise(r => setTimeout(r, 2000));
@@ -1759,7 +1760,7 @@ async function enablePush(btn, { quiet = false } = {}) {
     const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(d.push.key) });
     const j = sub.toJSON();
     await api('/push/subscribe', { method: 'POST', body: { endpoint: j.endpoint, keys: j.keys } });
-    pref.set('pushOff', false);
+    pref.set('pushOff', false); pref.set('pushWanted', true);
     if (quiet) return true;
     await api('/push/test', { method: 'POST', body: {} }).catch(() => {});
     toast('Notifications are on for this device.');
@@ -1768,7 +1769,7 @@ async function enablePush(btn, { quiet = false } = {}) {
   finally { if (btn) { btn.disabled = false; btn.innerHTML = btnHtml; } }
 }
 async function disablePush() {
-  pref.set('pushOff', true); // the customer chose off: don't switch them back on by themselves
+  pref.set('pushOff', true); pref.set('pushWanted', false); // the customer chose off: don't switch them back on by themselves
   const sub = await pushSubscription(); if (!sub) return;
   try { await api('/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }); } catch { /* ignore */ }
   await sub.unsubscribe().catch(() => {});
@@ -5983,7 +5984,7 @@ function pageProfile() {
     info.addEventListener('submit', async e => {
       e.preventDefault(); clearErrors(info);
       const name = info.elements.name.value.trim(), phone = normalizePhone(info.elements.phone.value);
-      if (name.length < 2 || !/\p{L}/u.test(name)) return fieldError(info, 'name', 'Enter your name or a username (at least 2 letters).');
+      if (name.length < 2 || !/[A-Za-z\u00C0-\u024F]/.test(name)) return fieldError(info, 'name', 'Enter your name or a username (at least 2 letters).');
       if (!isPhone(phone)) return fieldError(info, 'phone', 'Enter a valid 11-digit number.');
       const btn = info.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
       try { const r = await api('/me', { method: 'PATCH', body: { name, phone } }); me = r.user; refreshChrome(); closeModal(); toast('Profile updated.'); pageProfile(); }

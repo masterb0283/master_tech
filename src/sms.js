@@ -347,10 +347,7 @@ export const publicSms = r => r && ({
   ref: r.ref, sender: r.sender, message: r.body, pages: r.pages, recipients: r.recipients, status: r.status, total: r.total_kobo / 100, createdAt: r.created_at, refunded: (r.refunded_kobo || 0) / 100,
 });
 
-/* ---------------- Verification codes by SMS (sign-up) ----------------
- * Sent from the shop's own sender name. Every SMS company that is set up is tried in turn (Termii when the sender
- * name is approved there, then BulkSMSNigeria, then Bigisub), so one company being down or out of credit doesn't
- * stop sign-ups. Paid by the shop, so the caller limits how many go out. Returns { via } or throws. */
+/* ---------------- Verification codes by SMS (sign-up, password reset) ---------------- */
 /* Sign-up codes. Termii first (cheapest per SMS), from any sender name Termii has approved: SMS_CODE_SENDER if set and
    approved, else the default sender, else the first approved one. Then BulkSMSNigeria, then Bigisub, if Termii fails. */
 export async function sendCodeSms(phone, message) {
