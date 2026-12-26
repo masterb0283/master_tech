@@ -5999,41 +5999,116 @@ async function adminPromos(isStale) {
   const { promos } = await api('/admin/promos');
   if (isStale()) return;
   const SVCS = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'internet'];
-  const when = v => (v ? new Date(v).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+  const when = v => (v ? new Date(v).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+  const day = v => (v ? new Date(new Date(v).getTime() + 3600_000).toISOString().slice(0, 10) : ''); // Lagos date for the date box
+  const nowIso = new Date().toISOString();
+  const state = p => !p.active ? ['neutral', 'Off'] : p.endsAt && p.endsAt < nowIso ? ['failed', 'Ended'] : p.startsAt && p.startsAt > nowIso ? ['pending', 'Starts ' + when(p.startsAt)]
+    : p.maxUses && p.used >= p.maxUses ? ['failed', 'Used up'] : ['success', 'Live'];
+  const offText = p => (p.kind === 'percent' ? `${p.value}% off${p.maxDiscount ? ` (at most ₦${p.maxDiscount.toLocaleString()})` : ''}` : `₦${p.value.toLocaleString()} off`);
+  const svcText = list => (list && list.length ? list.map(k => SVC[k]?.label || k).join(', ') : 'all services');
+  const shareMsg = p => `🎁 Use code ${p.code} on Master VTU for ${offText(p)} ${p.services?.length ? `on ${svcText(p.services)}` : 'your next order'}${p.minOrder ? ` of ₦${p.minOrder.toLocaleString()} or more` : ''}${p.endsAt ? `. Ends ${when(p.endsAt)}` : ''}. Type it at checkout under "Have a promo code?" ${location.origin}`;
+  const PRESETS = [
+    { label: 'Welcome 10% off', icon: 'fa-hand-sparkles', v: { code: 'WELCOME10', kind: 'percent', value: 10, maxDiscount: 200, minOrder: 500, maxUses: '', perUser: 1, svcs: [], note: 'Welcome offer for new customers' } },
+    { label: '₦50 off data', icon: 'fa-wifi', v: { code: 'DATA50', kind: 'fixed', value: 50, maxDiscount: '', minOrder: 1000, maxUses: 100, perUser: 1, svcs: ['data'], note: 'Data promo' } },
+    { label: 'Weekend airtime 5%', icon: 'fa-phone', v: { code: 'WEEKEND5', kind: 'percent', value: 5, maxDiscount: 100, minOrder: 500, maxUses: 200, perUser: 2, svcs: ['airtime'], days: 3, note: 'Weekend promo' } },
+    { label: 'Light bill ₦100 off', icon: 'fa-bolt', v: { code: 'LIGHT100', kind: 'fixed', value: 100, maxDiscount: '', minOrder: 5000, maxUses: 50, perUser: 1, svcs: ['electricity'], note: 'Electricity promo' } },
+  ];
+  const hint = t => `<div class="hint">${t}</div>`;
   $('#adminBody').innerHTML = `
+    <div class="card pad" style="margin-bottom:1.3rem">
+      <div class="card-head"><h3><i class="fa-solid fa-circle-info" style="color:var(--brand)"></i> How promo codes work</h3></div>
+      <ol class="promo-how">
+        <li><b>Make a code.</b> Tap a starter below or fill the form. Only the <b>Code</b> and <b>Discount</b> boxes are needed; everything else is optional.</li>
+        <li><b>Share it.</b> Tap <b>Share</b> on the code to send it on WhatsApp, Instagram or SMS.</li>
+        <li><b>Customers use it.</b> At checkout they tap <b>“Have a promo code?”</b>, type the code and see the lower price before entering their PIN.</li>
+        <li><b>Watch and stop it.</b> Each code shows how many times it was used and how much discount you gave. Tap <b>Switch off</b> to stop it at any time.</li>
+      </ol>
+      <p class="faint" style="font-size:.8rem;margin:.5rem 0 0">The discount comes out of your profit, so keep it smaller than what you make on the order. A code can’t be used together with Today’s deals, and failed or refunded orders don’t use it up.</p>
+    </div>
     <div class="adm-grid">
       <form class="card pad" id="promoForm" novalidate>
-        <div class="card-head"><h3><i class="fa-solid fa-tag" style="color:var(--brand)"></i> New promo code</h3></div>
-        <div class="row2"><div class="field"><label>Code</label><input class="input mono" name="code" maxlength="20" placeholder="WELCOME10" style="text-transform:uppercase"><div class="err"></div></div>
-          <div class="field"><label>Discount</label><div class="input-group"><input class="input mono" name="value" inputmode="decimal" placeholder="10"><select class="select input" name="kind" style="max-width:7rem"><option value="percent">% off</option><option value="fixed">₦ off</option></select></div><div class="err"></div></div></div>
-        <div class="row2"><div class="field"><label>Max discount (₦, for %)</label><input class="input mono" name="maxDiscount" data-digits placeholder="e.g. 200"></div>
-          <div class="field"><label>Minimum order (₦)</label><input class="input mono" name="minOrder" data-digits placeholder="0"></div></div>
-        <div class="row2"><div class="field"><label>Total uses (blank = no limit)</label><input class="input mono" name="maxUses" data-digits placeholder="e.g. 100"></div>
-          <div class="field"><label>Uses per customer</label><input class="input mono" name="perUser" data-digits value="1"></div></div>
-        <div class="row2"><div class="field"><label>Starts</label><input class="input" type="date" name="startsAt"></div><div class="field"><label>Ends</label><input class="input" type="date" name="endsAt"></div></div>
-        <div class="label">Works on (none ticked = everything)</div>
+        <div class="card-head"><h3 id="promoFormTitle"><i class="fa-solid fa-tag" style="color:var(--brand)"></i> New promo code</h3><button type="button" class="btn btn-ghost btn-sm" id="promoReset" hidden>Start again</button></div>
+        <div class="label">Quick start (fills the form, you can change anything)</div>
+        <div class="chips" style="margin:.2rem 0 1rem">${PRESETS.map((p, i) => `<button type="button" class="chip" data-preset="${i}"><i class="fa-solid ${p.icon}" style="margin-right:.35rem"></i>${esc(p.label)}</button>`).join('')}</div>
+        <div class="row2"><div class="field"><label>1. Code customers type</label><input class="input mono" name="code" maxlength="20" placeholder="WELCOME10" style="text-transform:uppercase">${hint('3–20 letters or numbers, no spaces. Saving a code that already exists updates it.')}<div class="err"></div></div>
+          <div class="field"><label>2. Discount</label><div class="input-group"><input class="input mono" name="value" inputmode="decimal" placeholder="10"><select class="select input" name="kind" style="max-width:7rem"><option value="percent">% off</option><option value="fixed">₦ off</option></select></div>${hint('“% off” takes a share of the order. “₦ off” takes a fixed amount.')}<div class="err"></div></div></div>
+        <div class="row2"><div class="field" id="maxField"><label>Biggest discount (₦)</label><input class="input mono" name="maxDiscount" data-digits placeholder="e.g. 200">${hint('Only for “% off”. Stops a big order from getting a huge discount. Blank = no cap.')}</div>
+          <div class="field"><label>Smallest order (₦)</label><input class="input mono" name="minOrder" data-digits placeholder="0">${hint('The code only works on orders of at least this amount. Blank = any order.')}</div></div>
+        <div class="row2"><div class="field"><label>How many times in total</label><input class="input mono" name="maxUses" data-digits placeholder="No limit">${hint('E.g. 100 = the first 100 orders. Blank = no limit.')}</div>
+          <div class="field"><label>Times each customer can use it</label><input class="input mono" name="perUser" data-digits value="1">${hint('1 = once per customer. Blank = no limit.')}</div></div>
+        <div class="row2"><div class="field"><label>Start date</label><input class="input" type="date" name="startsAt">${hint('Blank = works from today.')}<div class="err"></div></div><div class="field"><label>End date</label><input class="input" type="date" name="endsAt">${hint('Works until the end of this day. Blank = never ends.')}<div class="err"></div></div></div>
+        <div class="label">Which services? (none ticked = all services)</div>
         <div class="chips" style="margin:.2rem 0 .8rem">${SVCS.map(k => `<label class="chip"><input type="checkbox" name="svc_${k}" style="margin-right:.35rem">${esc(SVC[k].label)}</label>`).join('')}</div>
-        <div class="field"><label>Note (only you see it)</label><input class="input" name="note" maxlength="120" placeholder="e.g. Instagram campaign"></div>
-        <button class="btn btn-primary" type="submit">Save promo code</button>
-        <p class="faint" style="font-size:.78rem;margin-top:.6rem">Discounts come out of your profit. Customers always pay at least ₦1, and failed or refunded orders don’t use up a code.</p>
+        <div class="field"><label>Private note (only admins see it)</label><input class="input" name="note" maxlength="120" placeholder="e.g. Instagram campaign"></div>
+        <div class="promo-preview" id="promoPreview"></div>
+        <button class="btn btn-primary btn-block" type="submit" id="promoSave"><i class="fa-solid fa-floppy-disk"></i> Save promo code</button>
       </form>
       <div class="card pad"><div class="card-head"><h3>Your promo codes</h3><span class="pill neutral">${promos.length}</span></div>
-        ${promos.length ? `<div class="ticket-list">${promos.map(p => `<div class="ticket">
-          <div class="ticket-top"><div><strong class="mono">${esc(p.code)}</strong><small>${p.kind === 'percent' ? `${p.value}% off${p.maxDiscount ? ` (max ₦${p.maxDiscount.toLocaleString()})` : ''}` : `₦${p.value.toLocaleString()} off`}${p.minOrder ? ` · min ₦${p.minOrder.toLocaleString()}` : ''} · ${p.services ? p.services.map(k => SVC[k]?.label || k).join(', ') : 'all services'}</small></div><span class="pill ${p.active ? 'success' : 'neutral'}">${p.active ? 'Active' : 'Off'}</span></div>
-          <div class="ticket-txn">Used ${p.used}${p.maxUses ? ` of ${p.maxUses}` : ''} times · ₦${p.discountGiven.toLocaleString()} given · ${p.perUser ? `${p.perUser} per customer` : 'no per-customer limit'} · ${when(p.startsAt)} → ${when(p.endsAt)}${p.note ? ' · ' + esc(p.note) : ''}</div>
-          <div class="ticket-actions"><button class="btn btn-ghost btn-sm" data-toggle="${esc(p.code)}" data-on="${p.active ? 0 : 1}">${p.active ? 'Switch off' : 'Switch on'}</button><button class="btn btn-ghost btn-sm" data-copy="${esc(p.code)}"><i class="fa-regular fa-copy"></i> Copy</button></div></div>`).join('')}</div>`
-          : emptyState('fa-tag', 'No promo codes yet', 'Create one on the left, e.g. WELCOME10 for 10% off.')}</div>
+        ${promos.length ? `<div class="ticket-list">${promos.map(p => { const [cls, label] = state(p); return `<div class="ticket">
+          <div class="ticket-top"><div><strong class="mono">${esc(p.code)}</strong><small>${esc(offText(p))}${p.minOrder ? ` · orders from ₦${p.minOrder.toLocaleString()}` : ''} · ${esc(svcText(p.services))}</small></div><span class="pill ${cls}">${esc(label)}</span></div>
+          <div class="ticket-txn">Used <b>${p.used}</b>${p.maxUses ? ` of ${p.maxUses}` : ''} times · <b>₦${p.discountGiven.toLocaleString()}</b> discount given · ${p.perUser ? `${p.perUser}× per customer` : 'no per-customer limit'}${p.startsAt || p.endsAt ? ` · ${when(p.startsAt) || 'now'} → ${when(p.endsAt) || 'no end'}` : ''}${p.note ? ' · ' + esc(p.note) : ''}</div>
+          <div class="ticket-actions"><button class="btn btn-soft btn-sm" data-share="${esc(p.code)}"><i class="fa-solid fa-share-nodes"></i> Share</button><button class="btn btn-ghost btn-sm" data-edit="${esc(p.code)}"><i class="fa-solid fa-pen"></i> Edit</button><button class="btn btn-ghost btn-sm" data-toggle="${esc(p.code)}" data-on="${p.active ? 0 : 1}">${p.active ? 'Switch off' : 'Switch on'}</button></div></div>`; }).join('')}</div>`
+          : emptyState('fa-tag', 'No promo codes yet', 'Tap a quick start on the left, check the boxes, then Save.')}</div>
     </div>`;
-  const f = $('#promoForm');
+  const f = $('#promoForm'), el = f.elements;
+  const preview = () => {
+    const v = Number(el.value.value) || 0, pct = el.kind.value === 'percent';
+    $('#maxField').style.opacity = pct ? '' : '.45'; el.maxDiscount.disabled = !pct;
+    const min = Number(el.minOrder.value) || 0, cap = pct ? Number(el.maxDiscount.value) || 0 : 0;
+    if (!v) { $('#promoPreview').innerHTML = '<i class="fa-solid fa-calculator"></i> Enter a discount to see what customers will pay.'; return; }
+    const ex = a => { let d = pct ? Math.floor(a * v / 100) : v; if (cap) d = Math.min(d, cap); d = Math.max(0, Math.min(d, a - 1)); return `a <b>₦${a.toLocaleString()}</b> order → customer pays <b>₦${(a - d).toLocaleString()}</b> (you give ₦${d.toLocaleString()})`; };
+    const a1 = Math.max(min, 1000), a2 = Math.max(min, 1000) * 5;
+    $('#promoPreview').innerHTML = `<i class="fa-solid fa-calculator"></i> Example: ${ex(a1)}; ${ex(a2)}.${min ? ` Orders under ₦${min.toLocaleString()} can’t use it.` : ''}`;
+  };
+  const fill = (v, editing) => {
+    el.code.value = v.code || ''; el.kind.value = v.kind || 'percent'; el.value.value = v.value ?? ''; el.maxDiscount.value = v.maxDiscount ?? ''; el.minOrder.value = v.minOrder || '';
+    el.maxUses.value = v.maxUses ?? ''; el.perUser.value = v.perUser ?? ''; el.note.value = v.note || '';
+    el.startsAt.value = v.startsAt ? day(v.startsAt) : v.days ? day(new Date()) : '';
+    el.endsAt.value = v.endsAt ? day(v.endsAt) : v.days ? day(Date.now() + (v.days - 1) * 86400_000) : '';
+    SVCS.forEach(k => { el['svc_' + k].checked = (v.svcs || v.services || []).includes(k); });
+    el.code.readOnly = !!editing;
+    $('#promoFormTitle').innerHTML = editing ? `<i class="fa-solid fa-pen" style="color:var(--brand)"></i> Edit ${esc(v.code)}` : '<i class="fa-solid fa-tag" style="color:var(--brand)"></i> New promo code';
+    $('#promoSave').innerHTML = `<i class="fa-solid fa-floppy-disk"></i> ${editing ? 'Save changes' : 'Save promo code'}`;
+    $('#promoReset').hidden = false; clearErrors(f); preview();
+    f.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  f.addEventListener('input', preview); f.addEventListener('change', preview); preview();
+  f.addEventListener('click', e => {
+    const p = e.target.closest('[data-preset]');
+    if (p) { const v = PRESETS[+p.dataset.preset].v; fill(promos.some(x => x.code === v.code) ? { ...v, code: v.code + new Date().getDate() } : v, false); }
+  });
+  $('#promoReset').addEventListener('click', () => { fill({ perUser: 1 }, false); $('#promoReset').hidden = true; });
   f.addEventListener('submit', async e => {
     e.preventDefault(); clearErrors(f);
-    const el = f.elements;
-    const body = { code: el.code.value, kind: el.kind.value, value: el.value.value, maxDiscount: el.maxDiscount.value, minOrder: el.minOrder.value, maxUses: el.maxUses.value, perUser: el.perUser.value,
-      startsAt: el.startsAt.value || null, endsAt: el.endsAt.value ? el.endsAt.value + 'T23:59:59' : null, note: el.note.value, services: SVCS.filter(k => el['svc_' + k].checked) };
-    try { await api('/admin/promos', { method: 'POST', body }); toast(`Promo ${body.code.toUpperCase()} saved.`); render(); }
-    catch (err) { if (err.field && el[err.field]) fieldError(f, err.field, err.message); else toast(err.message, 'error'); }
+    const body = { code: el.code.value, kind: el.kind.value, value: el.value.value, maxDiscount: el.kind.value === 'percent' ? el.maxDiscount.value : '', minOrder: el.minOrder.value, maxUses: el.maxUses.value, perUser: el.perUser.value,
+      startsAt: el.startsAt.value || null, endsAt: el.endsAt.value ? el.endsAt.value + 'T23:59:59+01:00' : null, note: el.note.value, services: SVCS.filter(k => el['svc_' + k].checked) };
+    if (!body.code.trim()) return fieldError(f, 'code', 'Type the code customers will enter, e.g. WELCOME10.');
+    if (!(Number(body.value) > 0)) return fieldError(f, 'value', 'Enter the discount, e.g. 10.');
+    if (body.startsAt && body.endsAt && body.endsAt < body.startsAt) return fieldError(f, 'endsAt', 'The end date is before the start date.');
+    const editing = el.code.readOnly, old = promos.find(x => x.code === body.code.trim().toUpperCase());
+    if (editing && old) body.active = old.active;
+    const btn = $('#promoSave'); setBusy(btn, true);
+    try { await api('/admin/promos', { method: 'POST', body }); toast(`Promo ${body.code.toUpperCase()} ${editing ? 'updated' : 'saved'}. Tap Share to send it to customers.`); render(); }
+    catch (err) { setBusy(btn, false); if (err.field && el[err.field]) fieldError(f, err.field, err.message); else toast(err.message, 'error'); }
   });
   $('#adminBody').addEventListener('click', async e => {
+    const ed = e.target.closest('[data-edit]');
+    if (ed) { const p = promos.find(x => x.code === ed.dataset.edit); if (p) fill(p, true); return; }
+    const sh = e.target.closest('[data-share]');
+    if (sh) {
+      const p = promos.find(x => x.code === sh.dataset.share); if (!p) return;
+      const msg = shareMsg(p);
+      openModal(`<h3>Share ${esc(p.code)}</h3><p class="faint" style="font-size:.85rem;margin:.3rem 0 .8rem">Send this to your customers. You can edit the words before sending.</p>
+        <textarea class="input" id="promoMsg" rows="5" style="height:auto;line-height:1.45">${esc(msg)}</textarea>
+        <div style="display:grid;gap:.5rem;margin-top:.9rem">
+          <a class="btn btn-primary btn-block" id="promoWa" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i> Share on WhatsApp</a>
+          <button class="btn btn-soft btn-block" id="promoCopy"><i class="fa-regular fa-copy"></i> Copy message</button>
+          <button class="btn btn-ghost btn-block" data-close>Close</button></div>`);
+      const ta = $('#promoMsg'), wa = $('#promoWa'), upd = () => { wa.href = 'https://wa.me/?text=' + encodeURIComponent(ta.value); };
+      ta.addEventListener('input', upd); upd();
+      $('#promoCopy').addEventListener('click', () => copyText(ta.value));
+      return;
+    }
     const b = e.target.closest('[data-toggle]'); if (!b) return;
     await api(`/admin/promos/${encodeURIComponent(b.dataset.toggle)}/active`, { method: 'POST', body: { active: b.dataset.on === '1' } });
     toast(b.dataset.on === '1' ? 'Promo switched on.' : 'Promo switched off.'); render();
