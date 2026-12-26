@@ -87,7 +87,10 @@ router.post('/signup', authLimit, async (req, res) => {
 
   const passHash = await hashSecret(password);
   const details = { name, email, phone, pass_hash: passHash, referrer_id: referrer?.id ?? null };
-  const via = b.via === 'sms' && signupSmsOn() ? 'sms' : 'email'; // where the customer wants the code
+  // Where the customer wants the code. The owner's email and emails invited as admins must prove the email itself
+  // (admin rights come with the email), so they always get the code by email.
+  const adminEmail = (config.adminEmail && email === config.adminEmail) || !!get('SELECT 1 FROM admin_invites WHERE email = ?', email);
+  const via = b.via === 'sms' && signupSmsOn() && !adminEmail ? 'sms' : 'email';
 
   if (!config.requireEmailVerification) {
     const id = createAccount(details);
@@ -301,6 +304,7 @@ router.post('/verify/channel', codeLimit, async (req, res) => {
   const p = loadPending(req);
   if (!p) throw getCookie(req, PENDING_COOKIE) ? signupExpired() : new HttpError(400, 'Nothing is waiting for a code.', { code: 'NO_SIGNUP' });
   const via = req.body?.via === 'sms' ? 'sms' : 'email';
+  if (via === 'sms' && ((config.adminEmail && p.email === config.adminEmail) || get('SELECT 1 FROM admin_invites WHERE email = ?', p.email))) throw new HttpError(400, 'This email must be verified by email.', { code: 'EMAIL_ONLY' });
   if (via === 'sms' && !signupSmsOn()) throw new HttpError(400, 'Codes by SMS aren’t available right now. Use email.', { code: 'SMS_OFF' });
   const last = recentSends(p).at(-1) || 0;
   const wait = Math.ceil(30 - (Date.now() - last) / 1000); // switching is allowed sooner than a resend

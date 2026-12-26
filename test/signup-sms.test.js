@@ -137,3 +137,15 @@ test('password reset for an account verified by SMS goes to the phone, not the u
   assert.equal(done.status, 200, JSON.stringify(done.data));
   assert.equal(get('SELECT email_verified_at FROM users WHERE email = ?', 'gbenga-typo@sms.test').email_verified_at, null, 'an SMS link does not confirm the email');
 });
+
+test('the owner email can never be verified by SMS (admin rights come with the email)', async () => {
+  const c = client();
+  const r = await signup(c, 'Not Boss', 'boss@sms.test', '08036660009', { via: 'sms' });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.verification.via, 'email', 'forced to email');
+  const { run } = await import('../src/db.js');
+  run("UPDATE pending_signups SET sends = '[]' WHERE email = ?", 'boss@sms.test');
+  const sw = await c('/auth/verify/channel', { method: 'POST', body: { via: 'sms' } });
+  assert.equal(sw.status, 400);
+  assert.equal(sw.data.code, 'EMAIL_ONLY');
+});

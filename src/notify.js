@@ -89,10 +89,12 @@ export function notify(userId, kind, data = {}) {
   try {
     const make = TEMPLATES[kind];
     if (!make) return;
-    const u = data.__user || get('SELECT name, email, email_verified_at, email_receipts, status FROM users WHERE id = ?', userId);
+    const u = data.__user || get('SELECT name, email, email_verified_at, phone_verified_at, email_receipts, status FROM users WHERE id = ?', userId);
     if (!u?.email || /@deleted\.invalid$/.test(u.email)) return;
     const msg = make({ ...data, first: String(u.name || '').split(' ')[0] || 'there', when: new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) });
     if (kind !== 'accountDeleted') inbox(userId, { title: msg.title, body: msg.intro.replace(/^Hi [^,]+, /, '').replace(/^./, c => c.toUpperCase()), link: msg.button ? String(msg.button[0]).split('#')[1] || 'app' : 'app', kind });
+    // Verified by SMS, email never confirmed: it may be a stranger's inbox (a typo), so nothing is emailed there.
+    if (!u.email_verified_at && u.phone_verified_at) return;
     if (!msg.security && (!config.alerts.receipts || u.email_receipts === 0 || !u.email_verified_at)) return;
     mailNotice(u.email, msg).catch(() => {});
   } catch (err) { console.error('[notify]', err.message); }

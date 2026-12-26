@@ -183,7 +183,7 @@ router.post('/support/:id/reply', (req, res) => {
   audit(req, 'support.reply', t.ref, { status });
   const fresh = publicTicket(get('SELECT * FROM tickets WHERE id = ?', t.id), { withUser: true });
   const u = getUser(t.user_id);
-  if (u?.email) mailTicketReply(u.email, u.name.split(' ')[0], fresh).catch(() => {});
+  if (u?.email && (u.email_verified_at || !u.phone_verified_at)) mailTicketReply(u.email, u.name.split(' ')[0], fresh).catch(() => {}); // not to an unconfirmed email of an SMS-verified account
   inbox(t.user_id, { title: `Support replied to ${fresh.ref}`, body: reply.slice(0, 200), link: 'app/support', kind: 'support' });
   res.json({ ticket: fresh });
 });

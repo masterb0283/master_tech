@@ -8555,13 +8555,18 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
   try {
     const b = await api('/bootstrap');
     CFG = b.config; CAT = b.catalog; me = b.user; CFG._for = pricingKey();
+    try { sessionStorage.removeItem('mt_boot_retry'); } catch { /* private mode */ }
   } catch (err) {
     const offline = navigator.onLine === false;
     $('#boot').innerHTML = `<div class="empty"><div class="em-ic"><i class="fa-solid ${offline ? 'fa-wifi' : 'fa-signal'}"></i></div><h4>${offline ? 'No internet connection' : err.code === 'NETWORK' ? 'Your network is weak or unstable' : 'Can’t open Master VTU right now'}</h4><p>${esc(err.message)}</p><button class="btn btn-primary btn-sm" id="retryBoot">Try again</button><p class="faint" style="font-size:.8rem;margin-top:.6rem">We’ll try again by ourselves when your connection comes back.</p></div>`;
     window.addEventListener('online', () => location.reload(), { once: true });
     $('#retryBoot').addEventListener('click', () => location.reload());
     // Keep trying quietly in the background too: a weak signal usually comes back within seconds.
-    const probe = setInterval(() => { fetch('/api/health', { cache: 'no-store' }).then(r => { if (r.ok) { clearInterval(probe); location.reload(); } }).catch(() => {}); }, 8000);
+    // Only for network trouble, and at most 3 times in a row (a server error must not reload the page forever).
+    let tries = 0; try { tries = Number(sessionStorage.getItem('mt_boot_retry') || 0); } catch { /* private mode */ }
+    if ((err.code === 'NETWORK' || offline) && tries < 3) {
+      const probe = setInterval(() => { fetch('/api/health', { cache: 'no-store' }).then(r => { if (r.ok) { clearInterval(probe); try { sessionStorage.setItem('mt_boot_retry', String(tries + 1)); } catch { /* */ } location.reload(); } }).catch(() => {}); }, 8000);
+    }
     return;
   }
   $('#demoPill').hidden = !CFG.demoMode;
