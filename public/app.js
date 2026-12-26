@@ -400,6 +400,7 @@ const I18N_ROWS = {
   'Fund wallet': ['Put money', 'Fowó sí àpò', 'Saka kuɗi', 'Tinye ego'],
   'Send': ['Send', 'Fi ránṣẹ́', 'Aika', 'Zipu'],
   'Borrow': ['Borrow', 'Yá owó', 'Aro', 'Gbazite'],
+  'Request': ['Request', 'Béèrè owó', 'Nemi kuɗi', 'Rịọ ego'],
   'More': ['More', 'Síwájú sí i', 'Ƙari', 'Ndị ọzọ'],
   'View all': ['See all', 'Wo gbogbo', 'Duba duka', 'Hụ ha niile'],
   'What do you want to pay for?': ['Wetin you wan pay for?', 'Kí lo fẹ́ sanwó fún?', 'Me kake so ka biya?', 'Gịnị ka ị chọrọ ịkwụ ụgwọ?'],
@@ -2534,7 +2535,7 @@ async function pageDashboard(_params, isStale) {
         </div>
         <div class="card acts4">
           <button class="act" data-go="app/send"><span class="act-ic"><i class="fa-solid fa-arrow-up" style="transform:rotate(45deg)"></i></span>Send</button>
-          <button class="act" data-loan><span class="act-ic"><i class="fa-solid fa-arrow-down" style="transform:rotate(45deg)"></i></span>Borrow</button>
+          <button class="act" data-go="app/send?tab=request"><span class="act-ic"><i class="fa-solid fa-hand-holding-dollar"></i></span>Request</button>
           <button class="act" id="payAct"><span class="act-ic"><i class="fa-solid fa-file-invoice"></i></span>Bills</button>
           <button class="act" data-go="app/services"><span class="act-ic"><i class="fa-solid fa-ellipsis"></i></span>More</button>
         </div>
