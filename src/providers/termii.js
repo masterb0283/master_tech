@@ -50,7 +50,7 @@ export async function termiiBalance() {
 }
 
 /* ---------- Approved sender names (cached, so checking an order needs no API call) ---------- */
-let senders = new Set(), sendersAt = 0;
+let senders = new Set(), senderNames = [], sendersAt = 0;
 const norm = s => String(s || '').trim().toLowerCase();
 /** Reads the sender names Termii has approved (status "active"). Keeps the old list if Termii can't be reached. */
 export async function refreshTermiiSenders() {
@@ -62,14 +62,20 @@ export async function refreshTermiiSenders() {
     for (const r of rows) if (/^active$/i.test(String(r.status || '')) && r.sender_id) names.push(String(r.sender_id));
     if (Array.isArray(d) || d?.last !== false) break;
   }
-  senders = new Set(names.map(norm)); sendersAt = Date.now();
+  senders = new Set(names.map(norm)); senderNames = names; sendersAt = Date.now();
   return names;
 }
 /** True when this sender name is approved on Termii (from the last refresh). */
 export const termiiSenderOk = s => termiiReady() && senders.has(norm(s));
 export const termiiSenderCount = () => (termiiReady() ? senders.size : 0);
 export const termiiSendersAge = () => sendersAt;
-export const _setTermiiSenders = list => { senders = new Set(list.map(norm)); sendersAt = Date.now(); }; // tests
+export const _setTermiiSenders = list => { senders = new Set(list.map(norm)); senderNames = [...list]; sendersAt = Date.now(); }; // tests
+/** An approved Termii sender name, preferring the ones given (exact spelling as approved on Termii), or null. */
+export const termiiPickSender = (...prefer) => {
+  if (!termiiReady()) return null;
+  for (const p of prefer) { const hit = p && senderNames.find(n => norm(n) === norm(p)); if (hit) return hit; }
+  return senderNames[0] || null;
+};
 
 /** Sends one message. Returns { messageId: 'id1,id2', cost, unsent: [phones in batches Termii surely refused] }.
  *  Throws (refund-safe when definite) only if nothing at all was sent. */
