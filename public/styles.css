@@ -1875,3 +1875,12 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .via-pick span { display: flex; align-items: center; justify-content: center; gap: .45rem; padding: .62rem .5rem; border: 1.5px solid var(--border); border-radius: 12px; font-weight: 600; font-size: .92rem; color: var(--text-2); transition: border-color .15s, background .15s, color .15s; }
 .via-pick input:checked + span { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 9%, transparent); color: var(--text); }
 .via-pick input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* Android: the app is installed but the page is open in Chrome */
+.has-app [data-install], .has-app #instCard { display:none !important; }
+.open-app-bar{ position:sticky; top:0; z-index:60; display:flex; align-items:center; gap:.65rem; padding:.55rem .8rem; background:linear-gradient(135deg, var(--brand), #7C3AED); color:#fff; font-size:.85rem; }
+.open-app-bar img{ border-radius:8px; flex-shrink:0; }
+.open-app-bar span{ flex:1; display:flex; flex-direction:column; line-height:1.25; min-width:0; }
+.open-app-bar small{ opacity:.85; font-size:.76rem; }
+.open-app-bar .btn{ background:#fff; color:var(--brand); border-color:#fff; white-space:nowrap; }
+.open-app-bar .oab-x{ background:none; border:0; color:#fff; opacity:.8; font-size:1rem; padding:.3rem; cursor:pointer; }

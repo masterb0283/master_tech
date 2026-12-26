@@ -1197,7 +1197,34 @@ function markInstalled() {
   if (!me || pref.get('instMarked-' + me.id, false)) return;
   api('/me/installed', { method: 'POST', body: {}, quiet: true }).then(() => pref.set('instMarked-' + me.id, true)).catch(() => {});
 }
+/* The app is installed on this phone, but this page is open in the browser (Android Chrome can tell us). */
+let appOnDevice = false;
+async function detectApp() {
+  if (isInstalled() || !navigator.getInstalledRelatedApps) return;
+  let apps = [];
+  try { apps = await navigator.getInstalledRelatedApps(); } catch { return; }
+  if (!apps.length) return;
+  appOnDevice = true;
+  document.documentElement.classList.add('has-app'); // hides every "Install the app" button (styles.css)
+  if (me) markInstalled();
+  try { if (sessionStorage.getItem('mt_openbar_hide')) return; } catch { /* private mode */ }
+  if ($('#openAppBar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'openAppBar'; bar.className = 'open-app-bar no-print';
+  bar.innerHTML = `<img src="/icons/icon-192.png" alt="" width="30" height="30"><span><strong>You have the ${esc(CFG?.brand || 'Master VTU')} app</strong><small>It’s faster and full screen.</small></span>
+    <button type="button" class="btn btn-sm" id="openAppGo">Open app</button><button type="button" class="oab-x" id="openAppX" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>`;
+  document.body.prepend(bar);
+  $('#openAppGo').addEventListener('click', openAppHelp);
+  $('#openAppX').addEventListener('click', () => { bar.remove(); try { sessionStorage.setItem('mt_openbar_hide', '1'); } catch { /* private mode */ } });
+}
+function openAppHelp() {
+  openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><img src="/icons/icon-192.png" alt="" width="26" height="26" style="border-radius:7px"></span><div><h3>Open the app</h3><p>It’s already on your phone.</p></div></div>
+    <ol class="install-steps"><li>Tap the menu <i class="fa-solid fa-ellipsis-vertical"></i> at the top right of Chrome.</li><li>Choose <strong>Open in ${esc(CFG?.brand || 'Master VTU')}</strong>.</li></ol>
+    <p class="muted" style="font-size:.88rem">Or tap the <strong>${esc(CFG?.brand || 'Master VTU')}</strong> icon on your home screen. Links we send you on WhatsApp or SMS open in the app by themselves.</p>
+    <button class="btn btn-primary btn-block" data-close>Got it</button>`);
+}
 async function installApp() {
+  if (appOnDevice) return openAppHelp();
   if (installEvt) {
     const evt = installEvt; installEvt = null;
     try { await evt.prompt(); await evt.userChoice; return; } catch { /* browser refused the prompt: show the manual steps below */ }
@@ -1223,7 +1250,7 @@ async function installApp() {
   }
   openModal(`${head}
     <ol class="install-steps">${ios
-      ? '<li>Tap the <strong>Share</strong> button <i class="fa-solid fa-arrow-up-from-bracket"></i> (at the bottom of Safari; on newer iPhones tap <strong>•••</strong> first).</li><li>Scroll down and choose <strong>Add to Home Screen</strong> <i class="fa-regular fa-square-plus"></i>.</li><li>Tap <strong>Add</strong>. Master VTU is now on your home screen.</li>'
+      ? '<li>Tap <strong>•••</strong> at the bottom right of Safari, then <strong>Share</strong> <i class="fa-solid fa-arrow-up-from-bracket"></i>. (Older iPhones: tap the Share button at the bottom.)</li><li>Scroll down and choose <strong>Add to Home Screen</strong> <i class="fa-regular fa-square-plus"></i>. Don’t see it? Tap <strong>View More</strong> first.</li><li>Keep <strong>Open as Web App</strong> on, then tap <strong>Add</strong>. Master VTU is now on your home screen.</li>'
       : '<li>Open this site in <strong>Chrome</strong> or <strong>Edge</strong>.</li><li>Tap the menu <i class="fa-solid fa-ellipsis-vertical"></i> at the top right.</li><li>Choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>'}</ol>
     <button class="btn btn-primary btn-block" data-close>Got it</button>`);
 }
@@ -1754,7 +1781,7 @@ async function autoPush() {
 }
 /** Asks the browser for permission and registers this device for push notifications. */
 async function enablePush(btn, { quiet = false } = {}) {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) { toast(/iPhone|iPad/.test(navigator.userAgent) ? 'On iPhone: tap Share › Add to Home Screen, open the app from there, then turn notifications on.' : 'This browser doesn’t support notifications. Try Chrome.', 'info'); return false; }
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) { toast(/iPhone|iPad/.test(navigator.userAgent) ? 'On iPhone: tap ••• › Share › Add to Home Screen, open the app from there, then turn notifications on.' : 'This browser doesn’t support notifications. Try Chrome.', 'info'); return false; }
   const btnHtml = btn?.innerHTML; if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>'; }
   try {
     const d = await api('/notifications');
@@ -1862,11 +1889,12 @@ const resumeOrder = {
   },
   peek() { const x = pref.get('resumeOrder', null); return x && x.user === me?.id && Date.now() - x.at < 2 * 3600_000 ? x.order : null; },
 };
-function insufficientModal(total, order = null) {
+function insufficientModal(total, order = null, ptsCut = 0) {
   if (order) resumeOrder.save(order);
+  const short = round2(total - ptsCut - me.wallet);
   openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--danger)"><i class="fa-solid fa-wallet"></i></span><div><h3>Insufficient balance</h3><p>Top up to complete this order.</p></div></div>
-    <div class="kv"><div><span>Order total</span><strong class="mono">${fmt2(total)}</strong></div><div><span>Wallet balance</span><strong class="mono">${fmt2(me.wallet)}</strong></div><div><span>Shortfall</span><strong class="mono" style="color:var(--danger)">${fmt2(total - me.wallet)}</strong></div></div>
-    <button class="btn btn-primary btn-lg btn-block" data-go="app/fund?amount=${Math.ceil(total - me.wallet)}">Fund wallet</button>
+    <div class="kv"><div><span>Order total</span><strong class="mono">${fmt2(total)}</strong></div>${ptsCut ? `<div><span><i class="fa-solid fa-fire" style="color:#F97316"></i> Your points</span><strong class="mono" style="color:var(--success)">−${fmt2(ptsCut)}</strong></div>` : ''}<div><span>Wallet balance</span><strong class="mono">${fmt2(me.wallet)}</strong></div><div><span>Shortfall</span><strong class="mono" style="color:var(--danger)">${fmt2(short)}</strong></div></div>
+    <button class="btn btn-primary btn-lg btn-block" data-go="app/fund?amount=${Math.ceil(short)}">Fund wallet</button>
     ${order ? '<p class="faint" style="font-size:.8rem;text-align:center;margin-top:.7rem"><i class="fa-solid fa-rotate-right"></i> After you pay, we’ll bring you straight back to finish this order.</p>' : ''}`);
 }
 
@@ -1884,7 +1912,10 @@ async function checkout(order) {
   if (DEAL_SVCS.includes(order.service) && (me.points || 0) > 0) {
     try { ptsOffer = (await api('/points/check', { method: 'POST', body: { service: order.service, ...order.payload } })).points; } catch { ptsOffer = null; }
   }
-  if (me.wallet < total) return insufficientModal(total, order);
+  // Points can make up a small shortfall: only "insufficient" when the wallet plus usable points isn't enough.
+  const ptsCut = ptsOffer?.discount || 0;
+  if (me.wallet < round2(total - ptsCut)) return insufficientModal(total, order, ptsCut);
+  const needPts = me.wallet < total;
   if (!me.hasPin) { const ok = await createPinFlow(); if (!ok) return; }
   const s = SVC[order.service];
   const box = openModal(`
@@ -1897,7 +1928,7 @@ async function checkout(order) {
     </div>
     ${['data', 'airtime', 'cable', 'electricity'].includes(order.service) ? `<div class="repeat-row"><i class="fa-solid fa-rotate"></i><span>Repeat automatically</span><select class="select input" id="coRepeat"><option value="">No</option><option value="weekly">Every week</option><option value="monthly">Every month</option></select></div>` : ''}
     ${deal || order.service === 'sms' ? '' : '<div class="promo-box" id="promoBox"><button type="button" class="promo-link" id="promoOpen"><i class="fa-solid fa-tag"></i> Have a promo code?</button></div>'}
-    ${ptsOffer ? `<label class="pts-row"><input type="checkbox" id="coPts"><span><i class="fa-solid fa-fire" style="color:#F97316"></i> Use ${ptsOffer.points} point${ptsOffer.points === 1 ? '' : 's'}</span><b class="mono">−${fmt2(ptsOffer.discount)}</b></label>` : ''}
+    ${ptsOffer ? `<label class="pts-row"><input type="checkbox" id="coPts" ${needPts ? 'checked' : ''}><span><i class="fa-solid fa-fire" style="color:#F97316"></i> Use ${ptsOffer.points} point${ptsOffer.points === 1 ? '' : 's'}</span><b class="mono">−${fmt2(ptsOffer.discount)}</b></label>` : ''}
     <div class="total-row"><span>Total</span><strong id="coTotal">${fmt2(total)}</strong></div>
     <div class="after-note">Balance after: <span class="mono" id="coAfter">${fmt2(me.wallet - total)}</span></div>
     <form id="payForm" novalidate>
@@ -1920,7 +1951,11 @@ async function checkout(order) {
     $('#coTotal', box).innerHTML = promo || usePts ? `<s class="faint" style="font-weight:600;margin-right:.4rem">${fmt2(total)}</s>${fmt2(t)}` : fmt2(t);
     $('#coAfter', box).textContent = fmt2(me.wallet - t);
     $('#coPay', box).innerHTML = `<i class="fa-solid fa-lock"></i> Pay ${fmt2(t)}`;
+    const short = me.wallet < t; // e.g. points switched off when the wallet alone isn't enough
+    $('#coPay', box).disabled = short;
+    $('#coAfter', box).innerHTML = short ? `<span style="color:var(--danger)">Not enough without your points</span>` : fmt2(me.wallet - t);
   };
+  if (needPts) setTimeout(showTotals, 0);
   $('#promoOpen', box)?.addEventListener('click', () => {
     $('#promoBox', box).innerHTML = `<div class="promo-row"><input class="input mono" id="promoCode" maxlength="20" placeholder="Enter code" autocomplete="off" style="text-transform:uppercase"><button type="button" class="btn btn-soft" id="promoApply">Apply</button></div><div class="err" id="promoErr"></div>`;
     const inp = $('#promoCode', box); inp.focus();
@@ -3555,9 +3590,13 @@ function pageSend(params) {
         <button class="btn btn-primary btn-lg btn-block" type="submit" id="sendBtn">Find the person first</button>
         <p class="faint" style="font-size:.78rem;margin-top:.8rem;text-align:center"><i class="fa-solid fa-shield-halved"></i> Check the name before you send. Transfers are instant and can’t be reversed.</p>
       </form>
-      <aside class="sticky-side"><div class="card pad"><div class="card-head"><h3>Good to know</h3></div>
+      <aside class="sticky-side"><div class="card pad" style="margin-bottom:1rem"><div class="card-head"><h3>Receive money</h3></div>
+        <p class="muted" style="font-size:.86rem;margin:0 0 .7rem">Other customers can send to your phone number or your Customer ID:</p>
+        <div class="kv"><div><span>Customer ID</span><strong class="mono">${esc(me.accountNumber || '—')} <button type="button" class="icon-btn sm" data-copy="${esc(me.accountNumber || '')}" aria-label="Copy Customer ID"><i class="fa-regular fa-copy"></i></button></strong></div>${me.phone ? `<div><span>Phone</span><strong class="mono">${esc(me.phone)}</strong></div>` : ''}</div>
+        <p class="faint" style="font-size:.76rem;margin:.6rem 0 0">Your Customer ID is not a bank account. To add money from a bank, use Fund wallet.</p></div>
+        <div class="card pad"><div class="card-head"><h3>Good to know</h3></div>
         <ul style="font-size:.86rem;color:var(--text-2);display:flex;flex-direction:column;gap:.5rem;padding-left:1rem">
-          <li>Your Customer ID is on your dashboard. Share it, or your phone number, to receive money.</li>
+          <li>Find your Customer ID here or in Profile. Share it, or your phone number, to receive money.</li>
           <li>Money arrives in their wallet immediately, and you both get a receipt.</li>
           <li>They can spend it on data, airtime and bills right away.</li></ul></div></aside>
     </div>`;
@@ -5944,6 +5983,7 @@ function pageProfile() {
       <section class="pf-sheet">
         <h2 class="pf-label">Account</h2>
         <div class="pf-list">
+          ${me.accountNumber ? row('fa-regular fa-id-card', 'Customer ID', `<span class="mono">${esc(me.accountNumber)}</span> · for receiving money from other customers`, '<span class="pf-chip"><i class="fa-regular fa-copy"></i> Copy</span>', `data-copy="${esc(me.accountNumber)}"`) : ''}
           ${row('fa-regular fa-user', 'Personal information', `${esc(me.phone || 'Add your phone number')}`, null, 'id="pfInfo"')}
           ${me.emailConfirmed === false ? row('fa-regular fa-envelope', 'Confirm your email', `Get receipts and refunds at ${esc(me.email)}`, '<span class="pf-chip" style="background:var(--warn-50);color:var(--warn)">Confirm</span>', 'id="pfEmailConfirm"') : ''}
           ${row('fa-solid fa-lock', 'Change password', 'Signs you out of other devices', null, 'id="pfPw"')}
@@ -8614,6 +8654,7 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
     const b = await api('/bootstrap');
     CFG = b.config; CAT = b.catalog; me = b.user; CFG._for = pricingKey();
     try { sessionStorage.removeItem('mt_boot_retry'); } catch { /* private mode */ }
+    setTimeout(detectApp, 1200);
   } catch (err) {
     const offline = navigator.onLine === false;
     $('#boot').innerHTML = `<div class="empty"><div class="em-ic"><i class="fa-solid ${offline ? 'fa-wifi' : 'fa-signal'}"></i></div><h4>${offline ? 'No internet connection' : err.code === 'NETWORK' ? 'Your network is weak or unstable' : 'Can’t open Master VTU right now'}</h4><p>${esc(err.message)}</p><button class="btn btn-primary btn-sm" id="retryBoot">Try again</button><p class="faint" style="font-size:.8rem;margin-top:.6rem">We’ll try again by ourselves when your connection comes back.</p></div>`;
