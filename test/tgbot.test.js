@@ -200,3 +200,25 @@ test('PIN page and webhook are closed when the bot is not set up, and the page m
   const r = await pinPage({ initData: 'user=%7B%22id%22%3A1%7D&auth_date=1', id: 'x', pin: '2580' });
   assert.equal(r.status, 401);
 });
+
+test('daily reminders: Telegram and money links are in the rotation; the Telegram one skips customers already connected', async () => {
+  const { dailyTopics, sendDailyNotice } = await import('../src/dailyNotice.js');
+  const config = (await import('../src/config.js')).default;
+  const list = dailyTopics();
+  assert.ok(list.some(t => t.key === 'cashlink'));
+  const i = list.findIndex(t => t.key === 'telegram');
+  assert.ok(i >= 0, 'Telegram reminder is in the rotation when the bot is set up');
+  assert.equal(list[i].link, 'app/profile?telegram=1');
+  // Bola connects Telegram; Ada (disconnected above) doesn't.
+  run('INSERT INTO tg_links (user_id, tg_id, tg_name, linked_at) VALUES ((SELECT id FROM users WHERE email = ?), ?, ?, ?)', 'bola@tg.test', '333', 'Bola', new Date().toISOString());
+  let n = 20000; while (n % list.length !== i) n++;
+  const was = config.alerts.dailyNotice; config.alerts.dailyNotice = true;
+  run(`DELETE FROM settings WHERE key = 'dailyNotice'`);
+  const r = sendDailyNotice({ force: true, at: new Date(n * 86_400_000 + 12 * 3600_000) });
+  config.alerts.dailyNotice = was;
+  assert.match(r.title, /Telegram/);
+  assert.equal(r.notLinked, undefined);
+  const got = email => get(`SELECT COUNT(*) AS n FROM notifications WHERE user_id = (SELECT id FROM users WHERE email = ?) AND title LIKE '%Telegram%' AND kind = 'deal'`, email).n;
+  assert.equal(got('ada@tg.test'), 1);
+  assert.equal(got('bola@tg.test'), 0);
+});

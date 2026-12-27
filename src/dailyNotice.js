@@ -14,6 +14,7 @@ import { accountsReady } from './accounts.js';
 import { internetReady } from './internet.js';
 import { getCheckinSettings } from './checkin.js';
 import { wishesToday } from './seasonal.js';
+import { tgReady } from './tgbot.js';
 
 const dvaReady = () => { try { return dvaOn(); } catch { return false; } };
 
@@ -69,6 +70,7 @@ function topics() {
     ['boost', () => on('boost') && boostReady() && { title: '🚀 Grow your Instagram, TikTok and YouTube', body: `Followers, likes and views from ${naira((config.boost?.minCharge || 100) * 100)}. Paste your link and we do the rest: Social Boost.`, link: 'app/boost' }],
     ['recharge', () => on('recharge') && { title: '🧾 Print recharge cards and resell', body: 'Generate MTN, Airtel, Glo and 9mobile recharge PINs in bulk and print them for your customers.', link: 'app/recharge' }],
     ['data-cheap', data('📶 Cheapest 1GB data today')],
+    ['telegram', () => tgReady() && { title: '✈️ Use your wallet in Telegram', body: 'Connect your Telegram account once (Settings › Connect Telegram). Then buy data, airtime and bills, send money and get your alerts by chatting. Every payment still needs your PIN.', link: 'app/profile?telegram=1', notLinked: true }],
     ['otp', () => on('otp') && otpReady() && { title: '🔐 Get a number for WhatsApp or Telegram codes', body: 'Rent a virtual number for verification codes in minutes. Not received? You’re refunded automatically.', link: 'app/numbers' }],
     ['betting', () => on('betting') && { title: '⚽ Fund your betting wallet instantly', body: 'Top up Bet9ja, SportyBet, 1xBet and more straight from your Master VTU wallet.', link: 'app/betting' }],
     ['internet', () => on('internet') && internetReady() && { title: '🌐 Renew your Smile internet here', body: 'Smile data plans, voice bundles and airtime for your home or office internet. We check the account name before you pay.', link: 'app/internet' }],
@@ -81,6 +83,7 @@ function topics() {
     ['auto', () => (on('data') || on('airtime')) && { title: '🔁 Never run out of data again', body: 'Set an auto top-up once and we renew your data or airtime for you every day, week or month from your wallet.', link: 'app/auto' }],
     ['agent', () => agent && { title: '🏪 Resell and earn as an agent', body: `Upgrade to agent${agent.fee > 0 ? ` for ${naira(agent.fee * 100)}` : ' for free'} and buy cheaper${agentData ? ` (up to ${agentData}% off data)` : ''}, so you make profit on every sale.`, link: 'app/earn' }],
     ['send', () => config.transfer?.enabled && { title: '📤 Send money to friends for free', body: 'Move money from your wallet to any Master VTU user instantly, with no charge.', link: 'app/send' }],
+    ['cashlink', () => config.transfer?.enabled && { title: '💸 Send money to anyone with a link', body: 'Not on Master VTU yet? Send them money by link: they sign up free and claim it. Not claimed in 7 days? It comes back to you.', link: 'app/send' }],
     ['gift', () => (on('data') || on('airtime')) && { title: '🎁 Send data as a gift with a link', body: 'Pay now and share a link on WhatsApp. Your friend types their own number and it’s delivered. Not claimed? Your money comes back.', link: 'app/gift' }],
     ['alerts', () => on('data') && { title: '🔔 Wait for a cheaper price', body: 'Pick a data plan, tap “Tell me when it’s cheaper” and set your price. We’ll notify you the moment it drops.', link: 'app/data' }],
     ['sms-birthday', () => on('sms') && smsReady() && { title: '🎂 Birthday SMS that send themselves', body: 'Add your customers’ or members’ birthdays once, and each one gets a personal message at 8am on their day. You can also schedule any SMS for later.', link: 'app/sms' }],
@@ -117,8 +120,8 @@ export function sendDailyNotice({ force = false, at = new Date() } = {}) {
   if (lastDailyNotice()?.day === t.day) return { skipped: 'sent' };
   try { if (!force && wishesToday(at.getTime()).length) return { skipped: 'celebration' }; } catch { /* never block the notice */ }
   saveDay(t.day); // first, so a restart mid-way never sends twice
-  const msg = dailyMessage(dayNumber(t.day));
-  const users = all(`SELECT id FROM users WHERE status = 'active' AND (email_verified_at IS NOT NULL OR phone_verified_at IS NOT NULL) AND daily_notice <> 0`);
+  const { notLinked, ...msg } = dailyMessage(dayNumber(t.day));
+  const users = all(`SELECT id FROM users WHERE status = 'active' AND (email_verified_at IS NOT NULL OR phone_verified_at IS NOT NULL) AND daily_notice <> 0${notLinked ? ' AND id NOT IN (SELECT user_id FROM tg_links)' : ''}`); // the Telegram reminder skips those already connected
   for (const u of users) inbox(u.id, { ...msg, kind: 'deal' });
   console.log(`[daily-notice] “${msg.title}” sent to ${users.length} customer(s)`);
   return { sent: users.length, ...msg };

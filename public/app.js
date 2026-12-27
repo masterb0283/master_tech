@@ -6264,7 +6264,7 @@ async function adminSupport(isStale, params) {
   });
 }
 
-function pageProfile() {
+function pageProfile(params) {
   const benefs = me.beneficiaries || [];
   const tier = me.role === 'admin' ? 'Admin' : me.tier === 'agent' ? 'Agent' : 'Personal';
   const row = (ic, title, sub, right, attrs = '') => `<${attrs.startsWith('href') ? 'a' : 'button type="button"'} class="pf-row" ${attrs}>
@@ -6358,6 +6358,7 @@ function pageProfile() {
   $('#pfEmailConfirm')?.addEventListener('click', () => confirmEmailFlow());
   $('#pfWhatsapp')?.addEventListener('click', () => whatsappFlow());
   $('#pfTelegram')?.addEventListener('click', () => telegramFlow());
+  if (params?.get?.('telegram') && CFG.telegramBot) telegramFlow(); // from the daily reminder
   $('#pfPw').addEventListener('click', () => {
     openModal(`<h3 style="margin-top:0">Change password</h3>
       <form id="pwForm" novalidate>
