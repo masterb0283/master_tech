@@ -24,6 +24,10 @@ const words = s => String(s || '').toUpperCase().replace(/[^A-Z\s]/g, ' ').split
 /** True when at least two of the customer's names (or their only name) appear in the bank account name. */
 export const nameMatches = (profile, account) => { const a = new Set(words(account)), p = words(profile); return p.filter(w => a.has(w)).length >= Math.min(2, p.length); };
 
+/** A first and last name on the profile: with one name, almost any bank account would "match". */
+export const hasFullName = name => words(name).length >= 2;
+const nameRequired = () => new HttpError(409, 'Add your full name (first name and surname, as on your bank account) before you withdraw.', { code: 'NAME_REQUIRED', field: 'name' });
+
 /** What the customer can withdraw now (wallet minus very recent deposits). */
 export function withdrawable(userId) {
   const u = getUser(userId);
@@ -50,7 +54,7 @@ router.get('/withdraw/info', async (req, res) => {
   let banks;
   try { banks = paystackEnabled() ? await paystackBanks() : null; } catch { banks = null; }
   res.json({
-    settings: { ...config.withdraw }, lookup: !!banks,
+    settings: { ...config.withdraw }, lookup: !!banks, needsFullName: !hasFullName(req.user.name),
     banks: banks || BANKS.map(name => ({ name, code: null })),
     available: toNaira(withdrawable(req.user.id)),
     history: all('SELECT * FROM withdrawals WHERE user_id = ? ORDER BY created_at DESC LIMIT 20', req.user.id).map(w => publicWithdrawal(w)),
@@ -70,6 +74,7 @@ router.post('/withdraw/resolve', limit, async (req, res) => {
 router.post('/withdraw', limit, requireVerified, async (req, res) => {
   const c = config.withdraw, b = req.body || {};
   if (!c.enabled) throw new HttpError(503, 'Withdrawals are paused right now.', { code: 'SERVICE_OFF' });
+  if (!hasFullName(req.user.name)) throw nameRequired();
   const amount = parseAmount(b.amount);
   if (!(amount >= c.min && amount <= c.max)) throw bad(`Withdraw from ₦${c.min.toLocaleString()} to ₦${c.max.toLocaleString()} at a time.`, 'amount');
   const accountNumber = String(b.accountNumber || '').trim();

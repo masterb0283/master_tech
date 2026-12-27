@@ -82,7 +82,7 @@ export function savingsSummary(userId) {
 /** Checks a new plan's amount and period; returns the matching plan. */
 export function checkSavingInput(amountNaira, days) {
   const cfg = config.savings;
-  if (!cfg.enabled) throw new HttpError(503, 'Save & Earn is not available right now.', { code: 'SERVICE_OFF' });
+  if (!cfg.enabled) throw new HttpError(503, 'New Invest & Earn plans are paused right now. Plans already running still pay out on their date.', { code: 'SERVICE_OFF' });
   const plan = cfg.plans.find(p => p.days === days);
   if (!plan) throw new HttpError(400, 'Choose a savings period.', { field: 'days', code: 'VALIDATION' });
   if (!(amountNaira >= cfg.minAmount && amountNaira <= cfg.maxAmount)) {

@@ -161,6 +161,13 @@ test('savings: admins set the periods and rates; running plans keep the rate the
   assert.equal(ov.profitOwed, 10);
   await owner('/admin/settings', { method: 'PATCH', body: { savings: { enabled: false } } });
   assert.equal((await save(ada, { days: 30 })).data.code, 'SERVICE_OFF');
+  // Paused: no new plans, but customers with a running plan keep the link to it and it still pays out.
+  assert.match((await save(ada, { days: 30 })).data.error, /New Invest & Earn plans are paused/);
+  assert.equal((await ada('/me')).data.user.investing, true, 'Invest & Earn stays in reach');
+  assert.equal((await bola('/me')).data.user.investing, false);
+  const paused = (await ada('/savings')).data;
+  assert.equal(paused.settings.enabled, false);
+  assert.ok(paused.savings.some(x => x.id === r.data.saving.id && x.status === 'active'), 'running plan still listed');
   await owner('/admin/settings', { method: 'PATCH', body: { savings: { enabled: true, allowEarlyWithdrawal: false } } });
   assert.equal((await ada(`/savings/${r.data.saving.id}/withdraw`, { method: 'POST', body: { pin: '2580' } })).data.code, 'LOCKED');
 });

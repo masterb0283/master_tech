@@ -120,3 +120,22 @@ test('requests sent at the same moment can’t withdraw more than allowed', asyn
   assert.equal(rs.filter(r => r.status === 201).length, 1, rs.map(r => r.status + ' ' + (r.data.code || '')).join(', '));
   assert.ok(withdrawable(adaId) >= 0);
 });
+
+test('a customer with one name must add their full name before withdrawing', async () => {
+  const solo = client();
+  const id = (await solo('/auth/signup', { method: 'POST', body: { name: 'Chidi', email: 'chidi@wd.test', phone: '08051234567', password: 'Secret123!', agree: true } })).data.user.id;
+  await solo('/me/pin', { method: 'POST', body: { pin: '2580' } });
+  await solo('/wallet/fund', { method: 'POST', body: { amount: '5000' } });
+  run(`UPDATE transactions SET created_at = ? WHERE user_id = ?`, new Date(Date.now() - 2 * 86400_000).toISOString(), id);
+  assert.equal((await solo('/withdraw/info')).data.needsFullName, true);
+  const body = { ...good, accountName: 'CHIDI EZE', amount: '2000' };
+  const r = await solo('/withdraw', { method: 'POST', body });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.code, 'NAME_REQUIRED');
+  assert.equal((await solo('/me')).data.user.wallet, 5000, 'nothing taken');
+  assert.equal((await solo('/me', { method: 'PATCH', body: { name: 'Chidi Eze', phone: '08051234567' } })).status, 200);
+  assert.equal((await solo('/withdraw/info')).data.needsFullName, false);
+  const ok = await solo('/withdraw', { method: 'POST', body });
+  assert.equal(ok.status, 201, JSON.stringify(ok.data));
+  assert.equal(ok.data.withdrawal.nameMatch, true);
+});

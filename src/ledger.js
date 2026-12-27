@@ -19,6 +19,7 @@ export function publicUser(u) {
     tier: u.tier || 'customer', rewards: toNaira(u.rewards_kobo || 0), points: u.points || 0, gift: giftStatus(u), emailReceipts: u.email_receipts !== 0, emailReminders: u.email_reminders !== 0, dailyNotice: u.daily_notice !== 0,
     unread: get('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL', u.id).n,
     telegram: !!get('SELECT 1 AS x FROM tg_links WHERE user_id = ?', u.id),
+    investing: !!get(`SELECT 1 AS x FROM savings WHERE user_id = ? AND status = 'active' LIMIT 1`, u.id), // keeps Invest & Earn in reach while new plans are paused
     avatar: u.avatar_at ? `/api/avatar/${u.id}?v=${encodeURIComponent(u.avatar_at)}` : null,
     beneficiaries: all('SELECT id, kind, number, network, provider, extra, label FROM beneficiaries WHERE user_id = ? ORDER BY created_at DESC', u.id),
   };

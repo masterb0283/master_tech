@@ -76,7 +76,7 @@ const ARTICLES = () => {
       body: `<ol><li>Go to <b>Withdraw</b>, choose your bank and enter your account number. We show the name on the account.</li>
         <li>Enter the amount (${naira(w.min)} to ${naira(w.max)}) and confirm with your PIN.</li></ol>
         <p>The fee is ${naira(w.fee)}. Payouts are usually made the same day and you’re notified with the bank reference. If we can’t pay it, the amount and fee go back to your wallet.</p>
-        <p>For your safety: withdraw to an account in your own name (payouts to other people’s accounts may be declined), and money added in the last ${w.holdHours} hours can be withdrawn after that time.</p>
+        <p>For your safety: withdraw to an account in your own name (payouts to other people’s accounts may be declined). If your profile has only one name, the Withdraw page first asks for your first name and surname exactly as your bank shows them. Money added in the last ${w.holdHours} hours can be withdrawn after that time.</p>
         ${app('app/withdraw', 'Withdraw')}` },
     { slug: 'start-a-vtu-business', cat: 'Business', title: 'Start your own data and airtime business',
       desc: 'Agent prices, bulk buying and an API to sell data from your own website or WhatsApp bot.',

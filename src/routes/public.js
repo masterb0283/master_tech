@@ -118,6 +118,12 @@ router.get('/qr.svg', async (req, res) => {
   res.set('Content-Type', 'image/svg+xml').set('Cache-Control', 'public, max-age=3600').send(svg);
 });
 
-router.get('/health', (_req, res) => res.json({ ok: true, time: new Date().toISOString() }));
+/** For an uptime monitor (e.g. UptimeRobot): 200 only when the server AND the database answer, 503 otherwise. */
+router.get('/health', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  let db = false;
+  try { db = get('SELECT COUNT(*) AS n FROM settings')?.n >= 0; } catch { db = false; }
+  res.status(db ? 200 : 503).json({ ok: db, db, time: new Date().toISOString() });
+});
 
 export default router;
