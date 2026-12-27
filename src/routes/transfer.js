@@ -160,6 +160,10 @@ export function cancelCashLink(user, id) {
   if (!l) throw new HttpError(404, 'Money link not found.');
   if (!tx(() => refundCashLink(l, 'cancelled'))) throw new HttpError(409, 'This link was already claimed or closed.', { code: 'LINK_CLOSED' });
 }
+/** Account closing: the customer's open money links are cancelled and refunded first. Returns how many. */
+export function closeCashLinksFor(userId) {
+  return tx(() => all(`SELECT * FROM cash_links WHERE user_id = ? AND status = 'open'`, userId).filter(l => refundCashLink(l, 'cancelled')).length);
+}
 /** Refunds links nobody claimed in time (run by the regular checks in src/alerts.js). */
 export function expireCashLinks() {
   let n = 0;

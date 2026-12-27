@@ -19,6 +19,7 @@ import { HttpError, maskPhone, newId, normalizePhone, isPhone, now, parseAmount 
 import { NETWORKS, DISCOS, CABLE, EXAMS } from './catalog.js';
 import { networkOf } from './bulk.js';
 import { isVerified } from './security.js';
+import provider from './providers/index.js';
 
 const ORDER_TTL_MIN = 10, LINK_TTL_MIN = 15, STATE_TTL_MIN = 20;
 const SEND_KINDS = ['send', 'payreq', 'cashlink'];
@@ -165,13 +166,16 @@ function tooMany(tgId) { // at most 40 messages or taps in 10 minutes from one T
 
 /* ---------------- Menus ---------------- */
 const on = k => config.services[k] !== false;
+const has = (o, k) => !!o && Object.hasOwn(o, k); // never match built-in names ("constructor") sent as button data
+const rechargeOk = () => on('recharge') && typeof provider.buyRechargePins === 'function';
+const bettingOk = () => on('betting') && typeof provider.fundBetting === 'function';
 function menu(tgId, user, intro) {
   const rows = [
     [btn('💰 Balance', 'bal'), btn('🏦 Fund wallet', 'fund')],
     [on('data') && btn('📶 Data', 'd'), on('airtime') && btn('📞 Airtime', 'a')].filter(Boolean),
     [on('electricity') && btn('💡 Electricity', 'e'), on('cable') && btn('📺 Cable TV', 'c')].filter(Boolean),
-    [on('exam') && btn('🎓 Exam PINs', 'ex'), on('recharge') && btn('🎟 Recharge cards', 'r')].filter(Boolean),
-    [on('betting') && btn('⚽ Betting', 'b'), btn('🧾 History', 'hist')].filter(Boolean),
+    [on('exam') && btn('🎓 Exam PINs', 'ex'), rechargeOk() && btn('🎟 Recharge cards', 'r')].filter(Boolean),
+    [bettingOk() && btn('⚽ Betting', 'b'), btn('🧾 History', 'hist')].filter(Boolean),
     ...(config.transfer.enabled ? [[btn('💸 Send money', 's'), btn('🙏 Request money', 'q')], [btn('🔗 Send by link', 'l'), btn('➕ More', 'more')]] : [[btn('➕ More', 'more')]]),
   ];
   return say(tgId, intro || `Hi ${esc(first(user))} 👋 What would you like to do?`, kb(rows));
@@ -184,7 +188,8 @@ const amountIn = t => { const m = /(\d[\d,]*(?:\.\d+)?)/.exec(String(t || '').re
 const phoneIn = t => { const m = /(?:\+?234|0)[789][01]\d{8}/.exec(String(t || '').replace(/[\s-]/g, '')); return m ? normalizePhone(m[0]) : null; };
 const amountButtons = (prefix, list) => pairs(list.map(v => btn(N(v * 100), `${prefix}:${v}`))).concat([backRow()]);
 
-async function catalogPlans(user) { const { publicCatalog } = await import('./routes/public.js'); return publicCatalog(user).plans; }
+async function catalog(user) { const { publicCatalog } = await import('./routes/public.js'); return publicCatalog(user); }
+const catalogPlans = async user => (await catalog(user)).plans;
 
 /* ---------------- Orders ---------------- */
 /** Saves an order and shows it with its price and a "Pay with PIN" button that opens our PIN page in Telegram. */
@@ -224,7 +229,11 @@ async function execute(o, user, link) {
   const b = JSON.parse(o.body);
   if (o.kind === 'buy') {
     if (!link.buy_on) throw new HttpError(403, 'Buying in Telegram is switched off for your account.');
-    const { performPurchase } = await import('./routes/services.js');
+    const { performPurchase, builders } = await import('./routes/services.js');
+    if (['data', 'airtime', 'exam', 'recharge'].includes(b.service)) { // these price without asking the supplier: never charge more than the chat showed
+      const now2 = await builders[b.service](b, user);
+      if (now2.amountKobo + (now2.feeKobo || 0) > o.amount_kobo) throw new HttpError(409, 'The price changed since we showed it. Start again in the chat to see the new price.', { code: 'PRICE_CHANGED' });
+    }
     const r = await performPurchase(user, b, { pinChecked: true });
     const t = r.body.transaction;
     const bal = N(getUser(user.id).wallet_kobo);
@@ -395,8 +404,11 @@ async function route(tgId, from, text, data) {
   }
   if (data.startsWith('cx:')) { run(`UPDATE tg_orders SET status = 'cancelled' WHERE id = ? AND tg_id = ? AND status = 'open'`, data.slice(3), tgId); setState(tgId, null); return menu(tgId, user, 'Cancelled. What next?'); }
   if (data === 'more') {
+    const sellOpen = config.sellAirtime?.enabled && Object.values(config.sellAirtime.networks || {}).some(n => n.enabled && n.number);
     const items = [['🚀 Social Boost', 'boost', 'boost'], ['🔢 Virtual numbers', 'numbers', 'otp'], ['👤 Buy accounts', 'accounts', 'accounts'], ['✉️ Bulk SMS', 'sms', 'sms'],
-      ['🎁 Gift by link', 'gift', 'data'], ['📈 Invest & Earn', 'savings', null], ['🏧 Withdraw to bank', 'withdraw', null], ['⚙️ Settings', 'profile', null]].filter(([, , k]) => !k || on(k));
+      ['🌐 Smile internet', 'internet', typeof provider.buySmile === 'function' ? 'internet' : false], ['📦 Bulk buy', 'bulk', 'data'], ['🔁 Auto top-up', 'auto', 'data'],
+      ['🎁 Gift by link', 'gift', 'data'], ['💸 Sell airtime', 'sell', sellOpen ? null : false], ['📈 Invest & Earn', 'savings', null], ['🏪 Earn & agent', 'earn', null],
+      ['🤝 Refer friends', 'referrals', null], ['🏧 Withdraw to bank', 'withdraw', null], ['⚙️ Settings', 'profile', null]].filter(([, , k]) => k !== false && (!k || on(k)));
     return say(tgId, 'These open in the app inside Telegram (log in once):', kb([...pairs(items.map(([t, p]) => webBtn(t, `/#app/${p}`))), backRow()]));
   }
 
@@ -407,7 +419,7 @@ async function route(tgId, from, text, data) {
   /* Data: network → plan type → plan → number */
   if (data === 'd') return say(tgId, '📶 <b>Buy data</b>: which network?', kb([...pairs(Object.keys(NETWORKS).map(n => btn(n, `dn:${n}`))), backRow()]));
   if (data.startsWith('dn:')) {
-    const net = data.slice(3); if (!NETWORKS[net]) return menu(tgId, user);
+    const net = data.slice(3); if (!has(NETWORKS, net)) return menu(tgId, user);
     const types = [...new Set((await catalogPlans(user)).filter(p => p.network === net).map(p => p.type))];
     if (!types.length) return say(tgId, `No ${esc(net)} plans right now.`, kb([backRow()]));
     return say(tgId, `📶 ${esc(net)}: which kind of plan?`, kb([...pairs(types.map(t => btn(t, `dt:${net}:${t}`.slice(0, 64)))), backRow()]));
@@ -434,7 +446,7 @@ async function route(tgId, from, text, data) {
     setState(tgId, { step: 'a_amount', phone, network: net });
     return say(tgId, `${esc(net)} · ${maskPhone(phone)}\n<b>How much?</b> Tap or type an amount.`, kb(amountButtons('aa', [100, 200, 500, 1000, 2000, 5000])));
   }
-  if (st?.step === 'a_net' && data.startsWith('an:') && NETWORKS[data.slice(3)]) {
+  if (st?.step === 'a_net' && data.startsWith('an:') && has(NETWORKS, data.slice(3))) {
     setState(tgId, { step: 'a_amount', phone: st.phone, network: data.slice(3) });
     return say(tgId, '<b>How much?</b> Tap or type an amount.', kb(amountButtons('aa', [100, 200, 500, 1000, 2000, 5000])));
   }
@@ -454,19 +466,24 @@ async function route(tgId, from, text, data) {
 
   /* Cable TV: provider → smartcard → package (the smartcard is checked and its name shown) */
   if (data === 'c') return say(tgId, '📺 <b>Cable TV</b>: which provider?', kb([...pairs(Object.keys(CABLE).map(p => btn(p, `cp:${p}`))), backRow()]));
-  if (data.startsWith('cp:') && CABLE[data.slice(3)]) { setState(tgId, { step: 'c_iuc', provider: data.slice(3) }); return say(tgId, `Type the <b>${esc(data.slice(3))} smartcard / IUC number</b> (10 or 11 digits).`, kb([backRow()])); }
+  if (data.startsWith('cp:') && has(CABLE, data.slice(3))) { setState(tgId, { step: 'c_iuc', provider: data.slice(3) }); return say(tgId, `Type the <b>${esc(data.slice(3))} smartcard / IUC number</b> (10 or 11 digits).`, kb([backRow()])); }
   if (st?.step === 'c_iuc' && /^\d{10,11}$/.test(text.replace(/\s/g, ''))) {
     setState(tgId, { ...st, step: 'c_pkg', iuc: text.replace(/\s/g, '') });
-    return say(tgId, 'Which package (1 month)?', kb([...CABLE[st.provider].map((p, i) => [btn(`${p[0]} · ₦${Number(p[1]).toLocaleString('en-NG')}`, `ck:${i}`)]), backRow()]));
+    const pkgs = (await catalog(user)).cable[st.provider] || [];
+    return say(tgId, 'Which package (1 month)?', kb([...pkgs.map((p, i) => [btn(`${p[0]} · ₦${Number(p[1]).toLocaleString('en-NG')}`, `ck:${i}`)]), backRow()]));
   }
   if (st?.step === 'c_pkg' && data.startsWith('ck:')) {
-    const pkg = CABLE[st.provider]?.[Number(data.slice(3))]; if (!pkg) return menu(tgId, user);
+    const pkg = has(CABLE, st.provider) ? CABLE[st.provider][Number(data.slice(3))] : null; if (!pkg) return menu(tgId, user);
     await say(tgId, '🔎 Checking the smartcard…');
     return offerBuy(tgId, user, link, { service: 'cable', provider: st.provider, iuc: st.iuc, package: pkg[0] });
   }
 
   /* Exam PINs: exam → quantity (JAMB: profile code) */
-  if (data === 'ex') return say(tgId, '🎓 <b>Exam PINs</b>: which one?', kb([...EXAMS.map(x => [btn(`${x.name} · ₦${x.price.toLocaleString('en-NG')}`, `ee:${x.id}`)]), backRow()]));
+  if (data === 'ex') {
+    const exams = (await catalog(user)).exams;
+    if (!exams.length) return say(tgId, 'Exam PINs are not available right now.', kb([backRow()]));
+    return say(tgId, '🎓 <b>Exam PINs</b>: which one?', kb([...exams.map(x => [btn(`${x.name} · ₦${Number(x.price).toLocaleString('en-NG')}`, `ee:${x.id}`)]), backRow()]));
+  }
   if (data.startsWith('ee:')) {
     const x = EXAMS.find(e => e.id === data.slice(3)); if (!x) return menu(tgId, user);
     if (x.jamb) { setState(tgId, { step: 'ex_profile', exam: x.id }); return say(tgId, 'Type your 10-digit <b>JAMB profile code</b>.', kb([backRow()])); }
@@ -477,6 +494,7 @@ async function route(tgId, from, text, data) {
   if (st?.step === 'ex_qty' && data.startsWith('eq:')) return offerBuy(tgId, user, link, { service: 'exam', exam: st.exam, quantity: data.slice(3) });
 
   /* Recharge cards: network → value → quantity */
+  if (data === 'r' || data.startsWith('rn:')) { if (!rechargeOk()) return say(tgId, 'Recharge cards are not available right now.', kb([backRow()])); }
   if (data === 'r') {
     const { publicRecharge } = await import('./recharge.js');
     const rc = publicRecharge();
@@ -487,12 +505,13 @@ async function route(tgId, from, text, data) {
     const { publicRecharge } = await import('./recharge.js');
     const rc = publicRecharge(), net = data.slice(3); if (!rc.networks.includes(net)) return menu(tgId, user);
     setState(tgId, { step: 'r_value', network: net });
-    return say(tgId, `${esc(net)}: which card value?`, kb([rc.values.map(v => btn(`₦${v} card · ₦${rc.prices[net][v].toLocaleString('en-NG')}`, `rv:${v}`)), backRow()]));
+    return say(tgId, `${esc(net)}: which card value?`, kb([...pairs(rc.values.map(v => btn(`₦${v} card · ₦${rc.prices[net][v].toLocaleString('en-NG')}`, `rv:${v}`))), backRow()]));
   }
   if (st?.step === 'r_value' && data.startsWith('rv:')) { setState(tgId, { ...st, step: 'r_qty', value: Number(data.slice(3)) }); return say(tgId, 'How many cards?', kb([[1, 2, 5, 10].map(q => btn(String(q), `rq:${q}`)), [20, 50].map(q => btn(String(q), `rq:${q}`)), backRow()])); }
   if (st?.step === 'r_qty' && data.startsWith('rq:')) return offerBuy(tgId, user, link, { service: 'recharge', network: st.network, value: st.value, quantity: Number(data.slice(3)) });
 
   /* Betting: company → customer ID → amount (the account is checked and its name shown) */
+  if (data === 'b' || data.startsWith('bc:')) { if (!bettingOk()) return say(tgId, 'Betting top-ups are not available right now.', kb([backRow()])); }
   if (data === 'b') {
     const { publicBetting } = await import('./betting.js');
     let bt; try { bt = publicBetting(); } catch { bt = { companies: [] }; }

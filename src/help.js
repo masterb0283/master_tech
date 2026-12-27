@@ -228,6 +228,23 @@ const ARTICLES = () => {
         ${app('signup', 'Start free')} ${app('app/earn', 'See agent prices')}`,
       faq: [['Can I make money selling data in Nigeria?', 'Yes. Buy at agent prices on a VTU platform and resell to friends and customers with a small profit on each sale.'],
         ['How much do I need to start a data business?', 'You can start with a few thousand naira in your wallet and grow from there.']] },
+    { slug: 'send-and-request-money', cat: 'Wallet', updated: '2026-12-27', title: 'Send money, request money and send money by link',
+      desc: 'Send wallet money free to any customer, ask someone to pay you, or send money to someone who isn’t a customer yet.',
+      body: `<h2>Send money</h2><ol><li>Open <b>Send money</b> and type their phone number or email.</li><li>Check the name we show, enter the amount and confirm with your PIN.</li></ol>
+        <p>It arrives instantly and it’s free. Payments can’t be reversed, so check the name first.</p>
+        <h2>Request money</h2><p>Tap <b>Request</b> on the dashboard, enter the amount and their phone number or email, or get a link to share. They can pay with their PIN or decline. A request never takes money by itself.</p>
+        <h2>Send money by link</h2><p>For someone who isn’t on ${config.brand} yet. Enter the amount on <b>Send money › Send money by link</b> and confirm with your PIN. The money is held at once and you get a link to share. They sign up free and claim it into their wallet.</p>
+        <ul><li>Whoever opens the link first can claim it, so send it only to the right person.</li><li>Not claimed in 7 days, or you tap <b>Cancel</b>: the full amount comes back to your wallet.</li></ul>
+        <p>Never pay a request from someone you don’t know. We will never ask you to pay a request or send money to “unlock” anything.</p>
+        ${app('app/send', 'Send money')}` },
+    { slug: 'use-your-wallet-in-telegram', cat: 'Account', updated: '2026-12-27', title: 'Use your wallet in Telegram',
+      desc: 'Connect Telegram once, then buy, send money and get your alerts by chatting. Every payment needs your PIN.',
+      body: `<ol><li>In the app, open <b>Settings › Connect Telegram</b> and tap <b>Connect Telegram</b>.</li><li>Telegram opens our bot: tap <b>Start</b>. The link works once, for 15 minutes.</li></ol>
+        <p>Now you can check your balance and account number, buy data, airtime, electricity, cable, exam PINs, recharge cards and betting, send and request money, and get your notifications in the chat.</p>
+        <ul><li>Every payment shows the price first and asks for your PIN on a secure ${config.brand} page that opens inside Telegram. Never type your PIN in the chat.</li>
+        <li>Money sent from Telegram is limited to ${naira(config.tgbot.sendDaily)} a day. Withdrawals stay in the app.</li>
+        <li>In <b>Settings › Connect Telegram</b> you can switch buying, sending or alerts off, or disconnect.</li></ul>
+        ${app('app/profile?telegram=1', 'Connect Telegram')}` },
     { slug: 'keep-your-account-safe', cat: 'Account', title: 'Keeping your account safe',
       desc: 'Your PIN, fingerprint login, new device alerts and what we will never ask you for.',
       body: `<ul><li>We will <b>never</b> ask for your password, PIN or the codes we email you. Not on WhatsApp, not by phone.</li>

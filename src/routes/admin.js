@@ -618,8 +618,8 @@ router.post('/users/:id/wallet', (req, res) => {
  * Orders and payments are financial records, so they stay; everything that identifies the person is wiped and the
  * account can never be used again. Money left in the wallet/rewards must be removed explicitly (it is recorded).
  */
-router.post('/users/:id/delete', (req, res) => {
-  const u = targetUser(req);
+router.post('/users/:id/delete', async (req, res) => {
+  let u = targetUser(req);
   protectOwner(req, u);
   notSelf(req, u, 'delete');
   if (isOwner(u)) throw new HttpError(400, 'The store owner’s account can’t be deleted.');
@@ -630,6 +630,9 @@ router.post('/users/:id/delete', (req, res) => {
     + get(`SELECT COUNT(*) AS n FROM airtime_sales WHERE user_id = ? AND status IN ('pending','approved')`, u.id).n
     + get(`SELECT COUNT(*) AS n FROM savings WHERE user_id = ? AND status = 'active'`, u.id).n;
   if (busy) throw new HttpError(409, 'This customer has orders, airtime sales or investments still in progress. Finish or refund them first.', { code: 'BUSY' });
+  // Money links nobody has claimed yet go back to the wallet first, so they are part of the balance below.
+  const { closeCashLinksFor } = await import('./transfer.js');
+  if (closeCashLinksFor(u.id)) u = getUser(u.id);
   const money = u.wallet_kobo + (u.rewards_kobo || 0);
   if (money > 0 && req.body?.removeBalance !== true) {
     throw new HttpError(409, `This account still holds ₦${toNaira(money).toLocaleString()}. Refund it to the customer first, or confirm removing the balance.`, { code: 'HAS_BALANCE', extra: { balance: toNaira(money) } });
@@ -646,6 +649,9 @@ router.post('/users/:id/delete', (req, res) => {
     run('DELETE FROM beneficiaries WHERE user_id = ?', u.id);
     run('DELETE FROM avatars WHERE user_id = ?', u.id);
     run('DELETE FROM codes WHERE user_id = ?', u.id);
+    for (const t of ['tg_links', 'tg_link_tokens', 'wa_links']) { try { run(`DELETE FROM ${t} WHERE user_id = ?`, u.id); } catch { /* table not there */ } }
+    run(`UPDATE tg_orders SET status = 'cancelled' WHERE user_id = ? AND status = 'open'`, u.id);
+    run(`UPDATE money_requests SET status = 'cancelled' WHERE (from_user = ? OR to_user = ?) AND status = 'open'`, u.id, u.id);
     destroyAllSessions(u.id);
   });
   audit(req, 'user.delete', `${before.name} <${before.email}>`, { ...before, note });

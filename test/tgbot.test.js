@@ -253,3 +253,22 @@ test('first start after the bot ids were saved: an old bare bot name that differ
   await bot.setupTgBot();
   assert.equal(get('SELECT COUNT(*) AS n FROM tg_links').n, 1);
 });
+
+test('closing an account refunds its open money links; the bot menu hides what the supplier does not sell', async () => {
+  const { closeCashLinksFor } = await import('../src/routes/transfer.js');
+  const ada = get(`SELECT * FROM users WHERE email = 'ada@tg.test'`);
+  const open = get(`SELECT COUNT(*) AS n, COALESCE(SUM(amount_kobo), 0) AS k FROM cash_links WHERE user_id = ? AND status = 'open'`, ada.id);
+  assert.ok(open.n >= 1);
+  assert.equal(closeCashLinksFor(ada.id), open.n);
+  assert.equal(get('SELECT wallet_kobo FROM users WHERE id = ?', ada.id).wallet_kobo, ada.wallet_kobo + open.k);
+  assert.equal(closeCashLinksFor(ada.id), 0, 'only once');
+  // Built-in names sent as button data are ignored, not crashes.
+  run(`INSERT OR REPLACE INTO tg_links (user_id, tg_id, tg_name, linked_at) VALUES (?, '111', 'Ada', ?)`, ada.id, new Date().toISOString());
+  await tap(111, 'cp:constructor'); await tap(111, 'dn:__proto__');
+  assert.doesNotMatch(last().text, /Something went wrong/);
+  await tap(111, 'more');
+  const more = buttons(last()).map(b => b.text).join(' ');
+  for (const t of ['Social Boost', 'Bulk buy', 'Auto top-up', 'Withdraw', 'Refer']) assert.match(more, new RegExp(t));
+  await tap(111, 'ex');
+  assert.ok(buttons(last()).some(b => b.callback_data?.startsWith('ee:')));
+});
