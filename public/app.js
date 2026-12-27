@@ -6293,7 +6293,7 @@ function pageProfile() {
           ${me.emailConfirmed === false ? row('fa-regular fa-envelope', 'Confirm your email', `Get receipts and refunds at ${esc(me.email)}`, '<span class="pf-chip" style="background:var(--warn-50);color:var(--warn)">Confirm</span>', 'id="pfEmailConfirm"') : ''}
           ${row('fa-solid fa-lock', 'Change password', 'Signs you out of other devices', null, 'id="pfPw"')}
           ${row('fa-solid fa-shield-halved', 'Transaction PIN', me.hasPin ? 'Needed for every purchase' : '<span style="color:var(--danger)">Not set yet</span>', `<span class="pf-chip">${me.hasPin ? 'Change' : 'Set PIN'}</span>`, 'id="pinBtn"')}
-          ${CFG.telegramBot ? row('fa-brands fa-telegram', 'Telegram', 'Buy, send money and get alerts in Telegram', null, 'id="pfTelegram"') : ''}
+          ${CFG.telegramBot ? row('fa-brands fa-telegram', 'Connect Telegram', 'Link your Telegram account to buy, send money and get alerts there', null, 'id="pfTelegram"') : ''}
           ${CFG.whatsapp ? row('fa-brands fa-whatsapp', 'WhatsApp', 'Check your wallet and buy data or airtime in WhatsApp', null, 'id="pfWhatsapp"') : ''}
           ${row('fa-solid fa-fingerprint', 'Fingerprint / Face ID', '<span id="pkSummary">Log in without typing your password</span>', null, 'id="pkManage"')}
           ${row('fa-solid fa-users', 'Switch account', savedAccounts().length > 1 ? `${savedAccounts().length} accounts on this phone` : 'Use another account on this phone', null, 'id="pfSwitch"')}
@@ -6637,11 +6637,11 @@ async function whatsappFlow() {
     catch (err) { toast(err.message, 'error'); }
   });
 }
-// Settings › Telegram: connect the customer bot with a one-time link, then switches for buying, sending and alerts.
+// Settings › Connect Telegram: connect the customer bot with a one-time link, then switches for buying, sending and alerts.
 async function telegramFlow() {
   let s;
   try { s = await api('/me/telegram'); } catch (err) { return toast(err.message, 'error'); }
-  const head = `<div class="card-head"><h3><i class="fa-brands fa-telegram" style="color:#229ED9"></i> Telegram</h3></div>`;
+  const head = `<div class="card-head"><h3><i class="fa-brands fa-telegram" style="color:#229ED9"></i> ${s.linked ? 'Your Telegram is connected' : 'Connect your Telegram account'}</h3></div>`;
   if (!s.linked) {
     const box = openModal(`${head}
       <p class="muted" style="font-size:.92rem">Use your wallet by chatting with our Telegram bot${s.bot ? ` (<strong>@${esc(s.bot)}</strong>)` : ''}, without opening the app.</p>

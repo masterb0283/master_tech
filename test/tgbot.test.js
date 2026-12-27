@@ -76,10 +76,10 @@ test('Telegram bot: link, buy with the PIN page, send money with its daily limit
 
   // Before linking, the bot only explains how to connect.
   await say(ADA, 'balance');
-  assert.match(last().text, /Settings › Telegram/);
+  assert.match(last().text, /Settings › Connect Telegram/);
   assert.doesNotMatch(last().text, /₦50,000/);
 
-  // Settings › Telegram: one-time link, valid 15 minutes.
+  // Settings › Connect Telegram: one-time link, valid 15 minutes.
   assert.equal((await ada('/me/telegram')).data.linked, false);
   const lk = await ada('/me/telegram/link', { method: 'POST', body: {} });
   assert.equal(lk.status, 200);

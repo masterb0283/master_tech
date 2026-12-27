@@ -10,7 +10,7 @@
 //     single use for 10 minutes. Wrong PINs lock payments exactly like in the app.
 //   - Money sent from Telegram (transfers, request payments, money links) has its own daily limit
 //     (config.tgbot.sendDaily, ₦20,000) on top of the normal one; withdrawals stay in the app.
-//   - Customers can switch buying, sending and alerts off, or unlink, in Settings › Telegram.
+//   - Customers can switch buying, sending and alerts off, or unlink, in Settings › Connect Telegram.
 import crypto from 'node:crypto';
 import config from './config.js';
 import { all, get, run, tx } from './db.js';
@@ -113,7 +113,7 @@ async function tryLink(tgId, from, token) {
   const row = get('SELECT * FROM tg_link_tokens WHERE token_hash = ? AND expires_at > ?', sha(token), now());
   if (!row) {
     run('INSERT INTO tg_tries (tg_id, at) VALUES (?,?)', 'link:' + tgId, now());
-    return say(tgId, `That connect link has expired or was already used. In the ${esc(config.brand)} app, open <b>Settings › Telegram</b> and tap <b>Connect</b> again.`);
+    return say(tgId, `That connect link has expired or was already used. In the ${esc(config.brand)} app, open <b>Settings › Connect Telegram</b> and tap <b>Connect Telegram</b> again.`);
   }
   const user = getUser(row.user_id);
   if (!user || user.status !== 'active') return say(tgId, 'This account can’t be connected. Please contact support.');
@@ -124,7 +124,7 @@ async function tryLink(tgId, from, token) {
     run('INSERT INTO tg_links (user_id, tg_id, tg_name, linked_at) VALUES (?,?,?,?)', user.id, tgId, name.slice(0, 60), now());
   });
   const { inbox } = await import('./inbox.js');
-  inbox(user.id, { title: 'Telegram connected', body: `${name} can now use your wallet in Telegram. Every payment needs your PIN. Not you? Disconnect it in Settings › Telegram.`, link: 'app/profile', kind: 'newDevice' });
+  inbox(user.id, { title: 'Telegram connected', body: `${name} can now use your wallet in Telegram. Every payment needs your PIN. Not you? Disconnect it in Settings › Connect Telegram.`, link: 'app/profile', kind: 'newDevice' });
   await say(tgId, `✅ Connected to <b>${esc(user.name)}</b>’s ${esc(config.brand)} account.\nEvery payment needs your PIN on a secure ${esc(config.brand)} page. Never type your PIN in the chat.`);
   return menu(tgId, user);
 }
@@ -181,7 +181,7 @@ async function offer(tgId, user, kind, body, title, amountKobo, lines) {
 }
 const SHOW_FIELDS = /^(network|plan|validity|phone number|phone|disco|meter|meter type|customer|name|address|provider|package|smartcard|exam|quantity|profile code|betting company|customer id|account name|card value|value)$/i;
 async function offerBuy(tgId, user, link, b) {
-  if (!link.buy_on) return say(tgId, 'Buying in Telegram is switched off for your account. Turn it on in the app: Settings › Telegram.', kb([backRow()]));
+  if (!link.buy_on) return say(tgId, 'Buying in Telegram is switched off for your account. Turn it on in the app: Settings › Connect Telegram.', kb([backRow()]));
   if (on(b.service) === false) return say(tgId, 'This service is paused for a short while. Please try again later.', kb([backRow()]));
   const { builders } = await import('./routes/services.js');
   let order;
@@ -194,7 +194,7 @@ async function offerBuy(tgId, user, link, b) {
 }
 function sendBlocked(tgId, link, amountKobo) {
   if (!config.transfer.enabled) return say(tgId, 'Sending money is paused right now.', kb([backRow()]));
-  if (!link.send_on) return say(tgId, 'Sending money from Telegram is switched off for your account. Turn it on in the app: Settings › Telegram.', kb([backRow()]));
+  if (!link.send_on) return say(tgId, 'Sending money from Telegram is switched off for your account. Turn it on in the app: Settings › Connect Telegram.', kb([backRow()]));
   if (amountKobo > sendRoom(link.user_id)) return say(tgId, `From Telegram you can send up to ${N(config.tgbot.sendDaily * 100)} a day (${N(sendRoom(link.user_id))} left today). For more, use the app.`, kb([[webBtn('Open the app', '/#app/send')], backRow()]));
   return null;
 }
@@ -346,7 +346,7 @@ async function route(tgId, from, text, data) {
   const link = get('SELECT * FROM tg_links WHERE tg_id = ?', tgId);
   const user = link && getUser(link.user_id);
   if (!link || !user) {
-    return say(tgId, `Hello${from.first_name ? ' ' + esc(from.first_name) : ''} 👋 This is <b>${esc(config.brand)}</b>: data, airtime, bills and more from one wallet.\n\n<b>Already a customer?</b> In the app, open <b>Settings › Telegram</b> and tap <b>Connect</b>.\n<b>New here?</b> Create a free account, then connect Telegram from Settings.`,
+    return say(tgId, `Hello${from.first_name ? ' ' + esc(from.first_name) : ''} 👋 This is <b>${esc(config.brand)}</b>: data, airtime, bills and more from one wallet.\n\n<b>Already a customer?</b> In the app, open <b>Settings › Connect Telegram</b> and tap <b>Connect Telegram</b>.\n<b>New here?</b> Create a free account, then connect Telegram from Settings.`,
       kb([[webBtn('✨ Create a free account', '/#signup')], [webBtn('🔑 Log in', '/#login')]]));
   }
   run('UPDATE tg_links SET last_msg_at = ? WHERE user_id = ?', now(), user.id);

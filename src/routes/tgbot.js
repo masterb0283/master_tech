@@ -1,4 +1,4 @@
-// Telegram customer bot: the account settings (Settings › Telegram), the PIN page's API and Telegram's webhook.
+// Telegram customer bot: the account settings (Settings › Connect Telegram), the PIN page's API and Telegram's webhook.
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { requireAuth, requireVerified, rateLimit } from '../security.js';
