@@ -54,7 +54,7 @@ before(async () => {
 test('admin only, and bad deals are refused with the field to fix', async () => {
   assert.equal((await ada('/admin/deals', { method: 'POST', body: { title: 'x', service: 'data', kind: 'fixed', value: 50, endsAt: inHours(2) } })).status, 403);
   const field = async body => (await owner('/admin/deals', { method: 'POST', body: { title: 'Deal', service: 'data', kind: 'fixed', value: 50, endsAt: inHours(2), ...body } })).data.field;
-  assert.equal(await field({ service: 'betting' }), 'service');
+  assert.equal(await field({ service: 'lottery' }), 'service');
   assert.equal(await field({ target: 'Nokia' }), 'target');
   assert.equal(await field({ value: 0 }), 'value');
   assert.equal(await field({ kind: 'percent', value: 95 }), 'value');

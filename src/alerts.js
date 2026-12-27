@@ -12,7 +12,7 @@ import { moneyReport } from './finance.js';
 import { mailLowBalance, mailDailyReport, mailReceipt } from './mailer.js';
 import { publicTxn } from './ledger.js';
 import { now } from './util.js';
-import { checkPrices } from './priceGuard.js';
+import { checkPrices, guardAllPrices } from './priceGuard.js';
 import pairgate, { pairgateReady } from './providers/pairgate.js';
 import { syncPairgate, lastPairgateSync, pricing } from './providers/pairgateSync.js';
 import { husmodataOn } from './providers/husmodata.js';
@@ -147,6 +147,8 @@ export async function dailyJobs() {
     setState({ priceDate: today });
     await checkPrices().catch(err => console.error('[prices]', err.message));
     if (pairgateReady()) await syncPairgate().catch(err => console.error('[pairgate]', err.message));
+    // After every supplier has updated its costs: no price anywhere below cost + the minimum profit.
+    try { guardAllPrices(); } catch (err) { console.error('[prices]', err.message); }
   }
   if (config.alerts.emailBackup && hour >= 1 && state.backupDate !== today) {
     setState({ backupDate: today });

@@ -1,4 +1,10 @@
-// Price protection: once a day, compare your prices with ClubKonnect's current costs.
+// Price protection, for every supplier:
+//   - guardAllPrices(): every data plan, exam PIN, cable package and the Bulk SMS price is compared with what it
+//     costs at the supplier that delivers it (ClubKonnect, Pairgate, Husmodata, AirtimeNigeria…). Anything selling
+//     below cost + your minimum profit is raised (mode "raise") or reported (mode "alert"). It runs after the daily
+//     check and after the supplier syncs, and a data plan found under cost at checkout is re-priced before it sells.
+//   - Social Boost, virtual numbers and Buy accounts are always priced live from the supplier's cost + your markup.
+// checkPrices() below also refreshes ClubKonnect's own costs once a day:
 //   - Costs are refreshed (so the Money summary stays right).
 //   - Any data plan or exam PIN selling below cost + your minimum profit is raised (mode "raise"), or only reported
 //     (mode "alert"), so you never lose money on an order because ClubKonnect raised its price.
@@ -27,7 +33,7 @@ export const lastPriceCheck = () => { try { return JSON.parse(get(`SELECT value 
  */
 export async function checkPrices({ mode = config.alerts.priceGuard, email = true } = {}) {
   if (mode === 'off') return { skipped: 'Price protection is switched off.' };
-  if (config.provider !== 'clubkonnect') return { skipped: 'Only available with ClubKonnect.' };
+  if (config.provider !== 'clubkonnect') return guardAllPrices({ mode, email }); // other suppliers keep their costs in their syncs
   const minKobo = Math.round((Number(config.alerts.priceMinProfit) || 10) * 100);
   const opts = { markupPercent: config.alerts.dataMarkup ?? lastSync()?.markupPercent ?? 5, minProfit: Number(config.alerts.priceMinProfit) || 10 };
   let plansData, waecData, epinData, betData;
@@ -131,5 +137,76 @@ export async function checkPrices({ mode = config.alerts.priceGuard, email = tru
       rows, button: [`${config.publicUrl}/#admin/plans`, 'Open Data plans'],
     }).catch(() => {});
   }
+  return { ...r, others: guardAllPrices({ mode, email }) };
+}
+
+/** A price that earns at least the minimum profit over this cost, rounded up to ₦5. */
+const safePrice = (costKobo, minKobo) => Math.ceil((costKobo + minKobo) / 500) * 500;
+const minProfitKobo = () => Math.round((Number(config.alerts.priceMinProfit) || 10) * 100);
+const savedJson = key => { try { return JSON.parse(get('SELECT value FROM settings WHERE key = ?', key)?.value || '{}') || {}; } catch { return {}; } };
+
+/**
+ * Every supplier: data plans (the cost of the supplier that delivers each one), exam PINs, cable packages and Bulk SMS.
+ * mode 'raise' fixes prices under cost + minimum profit; 'alert' only reports them.
+ */
+export function guardAllPrices({ mode = config.alerts.priceGuard, email = true } = {}) {
+  if (mode === 'off') return { skipped: 'Price protection is switched off.' };
+  const minKobo = minProfitKobo();
+  const r = { mode, raised: [], losing: [], at: now() };
+  const fix = (name, price, cost, apply) => {
+    if (mode === 'raise') { const to = safePrice(cost, minKobo); apply(to); r.raised.push({ name, from: price, to, cost }); }
+    else r.losing.push({ name, price, cost });
+  };
+  tx(() => {
+    for (const p of all('SELECT * FROM plans WHERE active = 1 AND cost_kobo > 0 AND price_kobo < cost_kobo + ?', minKobo)) {
+      fix(`${p.network} ${p.size} ${p.type}`, p.price_kobo, p.cost_kobo, to => run('UPDATE plans SET price_kobo = ? WHERE id = ?', to, p.id));
+    }
+    const examCosts = savedJson('examCosts'), examPrices = savedJson('examPrices');
+    let exams = false;
+    for (const e of EXAMS) {
+      const cost = Math.round((Number(examCosts[e.id]) || 0) * 100), price = Math.round(Number(examPrices[e.id] ?? e.price) * 100);
+      if (cost > 0 && price < cost + minKobo) fix(e.name, price, cost, to => { examPrices[e.id] = to / 100; exams = true; });
+    }
+    if (exams) save('examPrices', examPrices);
+    const cablePrices = savedJson('cablePrices');
+    let cable = false;
+    for (const c of all('SELECT * FROM cable_packages WHERE cost_kobo > 0')) {
+      const price = Math.round(Number(cablePrices[c.provider]?.[c.name] ?? c.price_kobo / 100) * 100);
+      if (price < c.cost_kobo + minKobo) fix(`${c.provider} ${c.name}`, price, c.cost_kobo, to => { (cablePrices[c.provider] ||= {})[c.name] = to / 100; cable = true; });
+    }
+    if (cable) save('cablePrices', cablePrices);
+    // Bulk SMS: the price per page must stay at least 50 kobo above its cost.
+    const smsP = Math.round(Number(config.fees.smsPrice) * 100), smsC = Math.round(Number(config.fees.smsCost) * 100);
+    if (smsC > 0 && smsP < smsC + 50) {
+      if (mode === 'raise') { save('fees', { ...savedJson('fees'), smsPrice: (smsC + 50) / 100 }); r.raised.push({ name: 'Bulk SMS (per page)', from: smsP, to: smsC + 50, cost: smsC }); }
+      else r.losing.push({ name: 'Bulk SMS (per page)', price: smsP, cost: smsC });
+    }
+    save('priceGuardAll', { at: r.at, mode, raised: r.raised.length, losing: r.losing.length });
+  });
+  if (r.raised.length) reloadSettings();
+  if (email && (r.raised.length || r.losing.length)) {
+    const lines = [...r.raised.map(x => `${x.name}: ₦${x.from / 100} → ₦${x.to / 100} (cost ₦${x.cost / 100})`), ...r.losing.map(x => `${x.name}: price ₦${x.price / 100}, cost ₦${x.cost / 100}`)];
+    tgAlert('prices', r.losing.length ? `⚠️ ${r.losing.length} price(s) below supplier cost` : `🏷️ ${r.raised.length} price(s) raised above supplier cost`, lines.slice(0, 10), 'admin/plans');
+    if (config.adminEmail) mailNotice(config.adminEmail, {
+      subject: r.losing.length ? `⚠️ ${r.losing.length} price${r.losing.length === 1 ? '' : 's'} below supplier cost` : `Prices raised: ${r.raised.length} (supplier costs went up)`,
+      title: 'Price protection',
+      intro: r.losing.length ? `${r.losing.length} of your prices are below what they cost at your supplier + ₦${minKobo / 100}. Price protection is set to “alert only”, so nothing was changed.`
+        : `Your suppliers’ costs went up. These prices were raised so every order still earns at least ₦${minKobo / 100}.`,
+      rows: [...r.raised.map(x => [`Raised: ${x.name}`, `${N(x.from)} → ${N(x.to)} (cost ${N(x.cost)})`]), ...r.losing.map(x => [`Below cost: ${x.name}`, `price ${N(x.price)}, cost ${N(x.cost)}`])].slice(0, 60),
+      button: [`${config.publicUrl}/#admin/plans`, 'Open prices'],
+    }).catch(() => {});
+  }
   return r;
+}
+
+/** At checkout: a data plan now priced under its cost is re-priced at once (mode "raise"). Returns the new price or null. */
+export function guardPlanNow(planId) {
+  if (config.alerts.priceGuard !== 'raise') return null;
+  const minKobo = minProfitKobo();
+  const p = get('SELECT * FROM plans WHERE id = ? AND cost_kobo > 0 AND price_kobo < cost_kobo + ?', String(planId || ''), minKobo);
+  if (!p) return null;
+  const to = safePrice(p.cost_kobo, minKobo);
+  run('UPDATE plans SET price_kobo = ? WHERE id = ?', to, p.id);
+  tgAlert('prices', `🏷️ Price raised at checkout: ${p.network} ${p.size} ${p.type}`, [`₦${p.price_kobo / 100} → ₦${to / 100} (supplier cost ₦${p.cost_kobo / 100})`], 'admin/plans');
+  return to;
 }

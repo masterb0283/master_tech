@@ -13,6 +13,7 @@ import { confirmPayment, paystackEnabled, paystackPayouts } from '../paystack.js
 import { loanStatus, savingsSummary, savingsTotals } from '../extras.js';
 import { awardForPurchase, reverseForTxn, rewardsSummary, rewardsTotals } from '../rewards.js';
 import provider from '../providers/index.js';
+import { bettingCompanies } from '../betting.js';
 import pairgate, { pairgateReady } from '../providers/pairgate.js';
 import { syncPairgate, lastPairgateSync, pairgatePlans, pricing as pairgatePricing } from '../providers/pairgateSync.js';
 import { husmodataReady, husmodataOn } from '../providers/husmodata.js';
@@ -119,7 +120,8 @@ router.delete('/reviews/:id', (req, res) => {
 });
 
 /* ---------------- Today's deals ---------------- */
-const dealTargets = () => ({ data: Object.keys(NETWORKS), airtime: Object.keys(NETWORKS), electricity: DISCOS.map(d => d.id), cable: Object.keys(CABLE), exam: EXAMS.map(e => e.id) });
+const dealTargets = () => ({ data: Object.keys(NETWORKS), airtime: Object.keys(NETWORKS), electricity: DISCOS.map(d => d.id), cable: Object.keys(CABLE), exam: EXAMS.map(e => e.id),
+  betting: (() => { try { return bettingCompanies().map(c => c.code); } catch { return []; } })(), recharge: Object.keys(NETWORKS), internet: [], sms: [], boost: [], otp: [], accounts: [] });
 router.get('/deals', (_req, res) => res.json({ deals: listDeals() }));
 router.get('/checkin', (_req, res) => res.json({ settings: getCheckinSettings(), stats: checkinStats() }));
 router.put('/checkin', (req, res) => {
@@ -296,7 +298,7 @@ router.get('/settings', (_req, res) => res.json({
     mailProvider: config.mail.provider, mailLive: mailIsLive(), adminSessionMinutes: config.adminSessionMinutes,
     adminIps: config.adminIps, secureCookies: config.secureCookies, sessionDays: config.sessionDays, backupKeep: config.backupKeep,
     readiness: readinessChecks(),
-    priceCheck: lastPriceCheck(), backupPasswordSet: backupPassword().length >= 12,
+    priceCheck: lastPriceCheck(), priceCheckAll: (() => { try { return JSON.parse(get(`SELECT value FROM settings WHERE key = 'priceGuardAll'`)?.value || 'null'); } catch { return null; } })(), backupPasswordSet: backupPassword().length >= 12,
     winback: { due: dueForReminder(config.alerts.winbackDays || 3, 100000).length, sent30: get(`SELECT COUNT(*) AS n FROM users WHERE winback_at >= ?`, new Date(Date.now() - 30 * 86_400_000).toISOString()).n,
       off: get(`SELECT COUNT(*) AS n FROM users WHERE email_reminders = 0 AND status = 'active'`).n },
     paystackWebhook: (() => { try { return JSON.parse(get(`SELECT value FROM settings WHERE key = 'paystackWebhook'`)?.value || 'null'); } catch { return null; } })(),

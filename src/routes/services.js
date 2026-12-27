@@ -197,6 +197,7 @@ const builders = {
     if (!(amount >= co.min && amount <= co.max)) throw bad(`Enter an amount from ₦${co.min.toLocaleString()} to ₦${co.max.toLocaleString()}.`, 'amount');
     const customer = await provider.verifyBetting({ company: co.code, customerId }); // never fund an unknown account
     return {
+      dealKey: { target: co.code },
       title: `${co.name} top-up ₦${amount.toLocaleString()}`, amountKobo: toKobo(amount), feeKobo: toKobo(Number(config.fees.bettingFee) || 0),
       fields: [['Betting company', co.name], ['Customer ID', customerId], ['Account name', customer.name], ['Amount', `₦${amount.toLocaleString()}`]],
       again: `app/betting?company=${encodeURIComponent(co.code)}&id=${encodeURIComponent(customerId)}`,
@@ -228,6 +229,7 @@ const builders = {
     }
     const customer = await provider.verifySmile({ account }); // never pay into an unknown account
     return {
+      dealKey: { target: null },
       title, amountKobo, feeKobo: 0,
       fields: [['Provider', 'Smile'], ['Plan', label], ['Account ID', account], ['Customer', customer.name]],
       again: `app/internet?account=${account}`,
@@ -242,6 +244,7 @@ const builders = {
     const p = planSms(user, b);
     const n = p.numbers.length;
     return {
+      dealKey: { target: null },
       title: `SMS to ${n} number${n === 1 ? '' : 's'}`, amountKobo: p.amountKobo, feeKobo: 0,
       fields: [['Sender name', p.sender], ['Numbers', String(n)], ['Pages', String(p.pages)], ['Message', p.message.length > 80 ? p.message.slice(0, 77) + '...' : p.message]],
       again: 'app/sms',
@@ -264,6 +267,7 @@ const builders = {
     const p = await planAccount(b, user);
     const each = p.priceKobo / p.quantity;
     return {
+      dealKey: { target: null },
       title: `${p.svc.group} account${p.quantity > 1 ? ` × ${p.quantity}` : ''}`, amountKobo: p.priceKobo, feeKobo: 0,
       fields: [['Account', p.svc.name.slice(0, 90)], ['Quantity', String(p.quantity)], ['Price each', `₦${(each / 100).toLocaleString()}`], ['Sent to', p.email]],
       again: `app/accounts?group=${encodeURIComponent(p.svc.group)}`,
@@ -288,6 +292,7 @@ const builders = {
   async boost(b, user) {
     const p = await planBoost(b);
     return {
+      dealKey: { target: null },
       title: `${p.platformLabel} boost × ${p.quantity.toLocaleString()}`, amountKobo: p.priceKobo, feeKobo: 0,
       fields: [['Platform', p.platformLabel], ['Service', p.svc.name.slice(0, 90)], ['Quantity', p.quantity.toLocaleString()], ['Link', p.link.slice(0, 80)]],
       again: `app/boost?platform=${encodeURIComponent(p.svc.platform)}`,
@@ -313,6 +318,7 @@ const builders = {
   async otp(b, user) {
     const p = await planOtp(b);
     return {
+      dealKey: { target: null },
       title: `${p.svc.name} number · ${p.cty.name}`, amountKobo: p.priceKobo, feeKobo: 0,
       fields: [['App', p.svc.name], ['Country', `${p.cty.flag} ${p.cty.name}`.trim()], ['Valid for', `${p.minutes} minutes`]],
       again: `app/numbers?service=${encodeURIComponent(p.svc.id)}`,
@@ -343,6 +349,7 @@ const builders = {
     const quantity = Number(b.quantity);
     if (!(Number.isInteger(quantity) && quantity >= 1 && quantity <= RECHARGE_MAX_QTY)) throw bad(`Quantity must be between 1 and ${RECHARGE_MAX_QTY}.`, 'quantity');
     return {
+      dealKey: { target: network },
       title: `${network} ₦${value} recharge card${quantity > 1 ? 's × ' + quantity : ''}`,
       amountKobo: rechargePriceKobo(network, value) * quantity, feeKobo: 0,
       fields: [['Network', network], ['Card value', `₦${value}`], ['Quantity', String(quantity)]],
@@ -405,6 +412,12 @@ export async function performPurchase(user, b, { pinChecked = false, quiet = fal
   if (config.maintenance && user.role !== 'admin') throw new HttpError(503, 'We’re doing quick maintenance. Purchases are paused for a few minutes.', { code: 'MAINTENANCE' });
   if (config.services[b.service] === false) throw new HttpError(503, 'This service is temporarily unavailable. Please try again later.', { code: 'SERVICE_OFF' });
   const order = await build(b, user);
+  // Price protection at checkout: a data plan now selling under what it costs the supplier is re-priced first.
+  if (b.service === 'data' && order.costKobo > 0 && order.amountKobo < order.costKobo) {
+    const { guardPlanNow } = await import('../priceGuard.js');
+    const to = guardPlanNow(b.planId);
+    if (to) throw new HttpError(409, `The price of this plan has just changed to ₦${toNaira(to).toLocaleString()}. Please check and try again.`, { code: 'PRICE_CHANGED' });
+  }
   // Today's deal: applied automatically to single purchases made in the app (not bulk orders or repeats).
   const dealArgs = () => ({ userId: user.id, service: b.service, ...order.dealKey, amountKobo: order.amountKobo, feeKobo: order.feeKobo, costKobo: order.costKobo ?? null });
   const deal = deals && order.dealKey ? findDeal(dealArgs()) : null;
@@ -587,14 +600,14 @@ function quoteFor(user, b) {
   return q;
 }
 /** Preview today's deal at checkout. */
-router.post('/deal/check', verifyLimit, (req, res) => {
-  const b = req.body || {}, q = quoteFor(req.user, b);
+router.post('/deal/check', verifyLimit, async (req, res) => {
+  const b = req.body || {}, q = await dealQuote(req.user, b);
   const d = q ? findDeal({ userId: req.user.id, service: b.service, ...q }) : null;
   res.json({ deal: d ? { id: d.id, title: d.title, discount: toNaira(d.discountKobo) } : null });
 });
 /** Preview how many check-in points this order can use (after any deal). */
-router.post('/points/check', verifyLimit, (req, res) => {
-  const b = req.body || {}, q = quoteFor(req.user, b);
+router.post('/points/check', verifyLimit, async (req, res) => {
+  const b = req.body || {}, q = await dealQuote(req.user, b);
   if (!q) return res.json({ points: null });
   const d = findDeal({ userId: req.user.id, service: b.service, ...q });
   // With a promo code applied (promos and deals don't mix), points come after the promo, as in the real order.
@@ -622,11 +635,26 @@ function promoQuote(user, b) {
   }
   return null;
 }
+/** Price, fee, cost and deal target of any order for the checkout previews (deals, promo codes, points).
+ *  Uses the same pricing as the real order. Social Boost, virtual numbers, Buy accounts and Bulk SMS are priced by
+ *  their order builders (live supplier prices); bills that need an account check skip that check here. */
+const BUILDER_QUOTE = ['sms', 'boost', 'otp', 'accounts'];
+async function dealQuote(user, b) {
+  const q = quoteFor(user, b);
+  if (q) return q;
+  if (BUILDER_QUOTE.includes(b.service)) {
+    try { const o = await builders[b.service](b, user); return { target: o.dealKey?.target ?? null, amountKobo: o.amountKobo, feeKobo: o.feeKobo || 0, costKobo: o.costKobo ?? null }; } catch { return null; }
+  }
+  let p = null; try { p = promoQuote(user, b); } catch { p = null; }
+  if (!p) return null;
+  const target = b.service === 'betting' ? String(b.company || '') : b.service === 'recharge' ? String(b.network || '') : null;
+  return { target, ...p };
+}
 /** Preview a promo code at checkout: { promoCode, service, ...the order } (older apps: { code, service, amount }). */
-router.post('/promo/check', verifyLimit, (req, res) => {
+router.post('/promo/check', verifyLimit, async (req, res) => {
   const b = req.body || {};
   // The app sends the whole order (as for deals and points), so the preview knows the real price and cost.
-  let q = null; try { q = promoQuote(req.user, b); } catch { q = null; }
+  let q = null; try { q = await dealQuote(req.user, b); } catch { q = null; }
   const amountKobo = q?.amountKobo ?? Math.round(Number(b.orderAmount ?? b.amount) * 100);
   if (!(amountKobo > 0)) throw bad('Enter the order amount.', 'amount');
   const p = promoDiscount(b.promoCode ?? b.code, { userId: req.user.id, service: String(b.service || ''), amountKobo, feeKobo: q?.feeKobo || 0, costKobo: q?.costKobo ?? null });

@@ -616,7 +616,8 @@ async function render() {
         const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, internet: pageInternet, gift: pageGift, paylinks: pagePayLinks, recharge: pageRecharge, sms: pageSms, boost: pageBoost, accounts: pageAccounts, numbers: pageNumbers, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
         await (pages[parts[1] || ''] || pageDashboard)(params, isStale);
         if (!isStale() && BUY_SERVICES.includes(parts[1])) serviceStatusBanner(parts[1]);
-        if (!isStale() && DEAL_SVCS.includes(parts[1])) dealStrip(parts[1], isStale).catch(() => {});
+        const dsvc = ROUTE_SVC[parts[1]] || parts[1];
+        if (!isStale() && DEAL_SVCS.includes(dsvc)) dealStrip(dsvc, isStale).catch(() => {});
         if (!isStale() && !parts[1]) { bindCheckin(); fillDashDeals(isStale).catch(() => {}); }
       }
     } catch (err) {
@@ -6000,7 +6001,7 @@ async function adminCheckin(isStale) {
     <div class="row2"><div class="field"><label>Most off one order (% of the price)</label><input class="input mono" name="maxPct" data-digits value="${s.maxPct}"><div class="err"></div></div>
       <div class="field"><label>Most off one order (₦)</label><input class="input mono" name="maxNaira" data-digits value="${s.maxNaira}"><div class="err"></div></div></div>
     <button class="btn btn-primary" type="submit">Save check-in settings</button>
-    <p class="faint" style="font-size:.78rem;margin-top:.6rem">With the standard settings a customer who checks in every day collects 18 points (₦18) a week, and it only costs you when they buy. Points never take a price below your ClubKonnect cost.</p>
+    <p class="faint" style="font-size:.78rem;margin-top:.6rem">With the standard settings a customer who checks in every day collects 18 points (₦18) a week, and it only costs you when they buy. Points never take a price below your supplier cost.</p>
   </form>`;
   const f = $('#ckForm');
   f.addEventListener('submit', async e => {
@@ -6017,9 +6018,10 @@ async function adminCheckin(isStale) {
 async function adminDeals(isStale) {
   const { deals } = await api('/admin/deals');
   if (isStale()) return;
-  const SV = ['data', 'airtime', 'electricity', 'cable', 'exam'];
-  const targetsOf = svc => svc === 'data' || svc === 'airtime' ? NET_KEYS.map(n => [n, n]) : svc === 'electricity' ? CAT.discos.map(d => [d.id, d.short])
-    : svc === 'cable' ? Object.keys(CAT.cable).map(c => [c, c]) : CAT.exams.map(x => [x.id, x.short]);
+  const SV = DEAL_SVCS.filter(k => SVC[k]);
+  const targetsOf = svc => svc === 'data' || svc === 'airtime' || svc === 'recharge' ? NET_KEYS.map(n => [n, n]) : svc === 'electricity' ? CAT.discos.map(d => [d.id, d.short])
+    : svc === 'cable' ? Object.keys(CAT.cable).map(c => [c, c]) : svc === 'exam' ? CAT.exams.map(x => [x.id, x.short])
+    : svc === 'betting' ? (CAT.betting?.companies || []).map(c => [c.code, c.name]) : [];
   const pad = n => String(n).padStart(2, '0');
   const local = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const endOfDay = new Date(); endOfDay.setHours(23, 59, 0, 0);
@@ -6043,7 +6045,7 @@ async function adminDeals(isStale) {
         <div class="notice" id="dlPreview" style="text-align:left;word-break:normal" hidden></div>
         <div class="field"><label>Note (only you see it)</label><input class="input" name="note" maxlength="120" placeholder="e.g. Friday promo"></div>
         <button class="btn btn-primary" type="submit">Save deal</button>
-        <p class="faint" style="font-size:.78rem;margin-top:.6rem">Discounts come out of your profit, but a deal never takes a price below what the order costs you at ClubKonnect (+ ₦1). Customers get it automatically on single purchases; it can’t be combined with promo codes.</p>
+        <p class="faint" style="font-size:.78rem;margin-top:.6rem">Discounts come out of your profit, but a deal never takes a price below what the order costs you at your supplier (+ ₦1). Customers get it automatically on single purchases; it can’t be combined with promo codes.</p>
       </form>
       <div class="card pad"><div class="card-head"><h3>Your deals</h3><span class="pill neutral">${deals.length}</span></div>
         ${deals.length ? `<div class="ticket-list">${deals.map(d => { const [cls, txt] = state(d); return `<div class="ticket">
@@ -6056,8 +6058,10 @@ async function adminDeals(isStale) {
   const f = $('#dealForm'), el = f.elements;
   const fillTargets = () => {
     const svc = el.service.value;
-    $('#dlTargetLbl').textContent = { data: 'Network', airtime: 'Network', electricity: 'DisCo', cable: 'TV provider', exam: 'Exam' }[svc];
-    el.target.innerHTML = `<option value="">All</option>${targetsOf(svc).map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('')}`;
+    $('#dlTargetLbl').textContent = { data: 'Network', airtime: 'Network', recharge: 'Network', electricity: 'DisCo', cable: 'TV provider', exam: 'Exam', betting: 'Betting company' }[svc] || 'Applies to';
+    const list = targetsOf(svc);
+    el.target.innerHTML = `<option value="">${list.length ? 'All' : `All ${esc(SVC[svc].label)} orders`}</option>${list.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('')}`;
+    el.target.disabled = !list.length;
     fillPlans();
   };
   const fillPlans = () => {
@@ -6074,7 +6078,7 @@ async function adminDeals(isStale) {
     let k = el.kind.value === 'percent' ? p.price * v / 100 : v;
     if (el.maxDiscount.value) k = Math.min(k, Number(el.maxDiscount.value));
     box.hidden = false;
-    box.innerHTML = `<i class="fa-solid fa-calculator"></i> Customers would pay about <b>${fmt(Math.max(1, p.price - k))}</b> instead of ${fmt(p.price)}. If that's below your ClubKonnect cost, the deal is reduced to cost + ₦1.`;
+    box.innerHTML = `<i class="fa-solid fa-calculator"></i> Customers would pay about <b>${fmt(Math.max(1, p.price - k))}</b> instead of ${fmt(p.price)}. If that's below your supplier cost, the deal is reduced to cost + ₦1.`;
   };
   el.service.addEventListener('change', fillTargets);
   el.target.addEventListener('change', fillPlans);
@@ -6114,7 +6118,7 @@ async function adminDeals(isStale) {
 async function adminPromos(isStale) {
   const { promos } = await api('/admin/promos');
   if (isStale()) return;
-  const SVCS = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'internet'];
+  const SVCS = PROMO_SVCS.filter(k => SVC[k]);
   const when = v => (v ? new Date(v).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
   const day = v => (v ? new Date(new Date(v).getTime() + 3600_000).toISOString().slice(0, 10) : ''); // Lagos date for the date box
   const nowIso = new Date().toISOString();
@@ -6139,7 +6143,7 @@ async function adminPromos(isStale) {
         <li><b>Customers use it.</b> At checkout they tap <b>“Have a promo code?”</b>, type the code and see the lower price before entering their PIN.</li>
         <li><b>Watch and stop it.</b> Each code shows how many times it was used and how much discount you gave. Tap <b>Switch off</b> to stop it at any time.</li>
       </ol>
-      <p class="faint" style="font-size:.8rem;margin:.5rem 0 0">The discount comes out of your profit. To protect you, a code never takes an order below what it costs you: if it would, the discount is made smaller. Codes work on the services listed in the form (not Social Boost, Virtual numbers, Buy accounts or Bulk SMS), can’t be used together with Today’s deals, and failed or refunded orders don’t use them up.</p>
+      <p class="faint" style="font-size:.8rem;margin:.5rem 0 0">The discount comes out of your profit. To protect you, a code never takes an order below what it costs you: if it would, the discount is made smaller. Codes work on every service ticked in the form (all of them by default, including Social Boost, Virtual numbers, Buy accounts and Bulk SMS), can’t be used together with Today’s deals, and failed or refunded orders don’t use them up.</p>
     </div>
     <div class="adm-grid">
       <form class="card pad" id="promoForm" novalidate>
@@ -7189,9 +7193,10 @@ function refProgress(u, r) {
 
 /* ---------- Today's deals ---------- */
 const DEALS = { list: [], at: 0 };
-const DEAL_SVCS = ['data', 'airtime', 'electricity', 'cable', 'exam'];
+const DEAL_SVCS = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'internet', 'sms', 'boost', 'otp', 'accounts'];
+const ROUTE_SVC = { numbers: 'otp' }; // app pages whose name differs from the service
 // Services a promo code can be used on (the same list as SERVICES_OK in src/promos.js and the Admin › Promos ticks).
-const PROMO_SVCS = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'internet'];
+const PROMO_SVCS = DEAL_SVCS;
 async function loadDeals(force = false) {
   if (!force && Date.now() - DEALS.at < 60_000) return DEALS.list;
   try { DEALS.list = (await api('/deals')).deals || []; DEALS.at = Date.now(); } catch { /* keep the last list */ }
@@ -7209,6 +7214,7 @@ function dealTargetName(d) {
   if (!d.target) return '';
   if (d.service === 'electricity') return CAT.discos.find(x => x.id === d.target)?.short || d.target;
   if (d.service === 'exam') return CAT.exams.find(x => x.id === d.target)?.short || d.target;
+  if (d.service === 'betting') return CAT.betting?.companies?.find(x => x.code === d.target)?.name || d.target;
   return d.target;
 }
 function dealLink(d) {
@@ -7217,7 +7223,10 @@ function dealLink(d) {
   if (d.service === 'airtime') return `app/airtime${q('net', d.target)}`;
   if (d.service === 'electricity') return `app/electricity${q('disco', d.target)}`;
   if (d.service === 'cable') return `app/cable${q('provider', d.target)}`;
-  return `app/exam${q('exam', d.target)}`;
+  if (d.service === 'exam') return `app/exam${q('exam', d.target)}`;
+  if (d.service === 'betting') return `app/betting${q('company', d.target)}`;
+  if (d.service === 'recharge') return `app/recharge${q('net', d.target)}`;
+  return { otp: 'app/numbers' }[d.service] || `app/${d.service}`;
 }
 function dealCard(d, signedIn = true) {
   const what = d.plan ? `${d.plan.network} ${d.plan.size} ${d.plan.type} · ${d.plan.validity}` : `${SVC[d.service].label}${d.target ? ' · ' + dealTargetName(d) : ''}`;
@@ -8826,12 +8835,13 @@ async function adminSettings(isStale) {
           <div class="field"><label>Warn me when the ${esc(info.provider)} balance is below (₦, 0 = off)</label><input class="input mono" name="lowBalance" data-digits maxlength="8" inputmode="numeric" value="${s.alerts.lowBalance}"><div class="hint">You get an email, at most every 6 hours while it stays low, so orders don’t start failing.</div><div class="err"></div></div>
           <label class="check"><input type="checkbox" name="dailyReport" ${s.alerts.dailyReport ? 'checked' : ''}> Email me a daily summary each morning (yesterday’s sales, profit, problems)</label>
           <label class="check"><input type="checkbox" name="receipts" ${s.alerts.receipts ? 'checked' : ''}> Email customers a receipt after purchases and top-ups (they can turn it off)</label>
-          <div class="label" style="margin-top:1rem">Price protection (daily, against ${esc(info.provider)} costs)</div>
+          <div class="label" style="margin-top:1rem">Price protection (every supplier: ClubKonnect, Pairgate, Husmodata, AirtimeNigeria…)</div>
           <div class="row2">
             <div class="field"><select class="select input" name="priceGuard"><option value="raise" ${s.alerts.priceGuard === 'raise' ? 'selected' : ''}>Raise prices that would lose money</option><option value="alert" ${s.alerts.priceGuard === 'alert' ? 'selected' : ''}>Only email me</option><option value="off" ${s.alerts.priceGuard === 'off' ? 'selected' : ''}>Off</option></select></div>
-            <div class="field"><input class="input mono" name="priceMinProfit" data-digits maxlength="4" inputmode="numeric" value="${s.alerts.priceMinProfit}" title="Minimum profit per data plan / exam PIN (₦)"><div class="hint">Minimum profit per order (₦)</div><div class="err"></div></div>
+            <div class="field"><input class="input mono" name="priceMinProfit" data-digits maxlength="4" inputmode="numeric" value="${s.alerts.priceMinProfit}" title="Minimum profit per data plan, exam PIN or cable package (₦)"><div class="hint">Minimum profit per order (₦)</div><div class="err"></div></div>
           </div>
-          <p class="faint" style="font-size:.78rem;margin:-.4rem 0 .6rem">${info.priceCheck ? `Last check ${esc(timeAgo(info.priceCheck.at))}: ${info.priceCheck.checked} plans checked, ${info.priceCheck.raised} raised, ${info.priceCheck.hidden} hidden${info.priceCheck.losing ? `, <b style="color:var(--danger)">${info.priceCheck.losing} below cost</b>` : ''}.` : 'Not run yet. It runs every morning from 6am.'}</p>
+          <p class="faint" style="font-size:.78rem;margin:-.4rem 0 .3rem">Checks every data plan, exam PIN, cable package and the Bulk SMS price against what it costs at the supplier that delivers it, each morning and after the suppliers’ price updates. A data plan found under cost is also re-priced at checkout before it can sell. Social Boost, virtual numbers and Buy accounts are always priced from the supplier’s live cost.${info.priceCheckAll ? ` Last all-supplier check ${esc(timeAgo(info.priceCheckAll.at))}: ${info.priceCheckAll.raised} raised${info.priceCheckAll.losing ? `, <b style="color:var(--danger)">${info.priceCheckAll.losing} below cost</b>` : ''}.` : ''}</p>
+          <p class="faint" style="font-size:.78rem;margin:0 0 .6rem">${info.priceCheck ? `Last check ${esc(timeAgo(info.priceCheck.at))}: ${info.priceCheck.checked} plans checked, ${info.priceCheck.raised} raised, ${info.priceCheck.hidden} hidden${info.priceCheck.losing ? `, <b style="color:var(--danger)">${info.priceCheck.losing} below cost</b>` : ''}.` : 'Not run yet. It runs every morning from 6am.'}</p>
           <label class="check"><input type="checkbox" name="winback" ${s.alerts.winback ? 'checked' : ''}> Remind customers who haven’t bought anything for a while</label>
           <label class="check" style="margin-left:1.7rem"><input type="checkbox" name="winbackApproval" ${s.alerts.winbackApproval ? 'checked' : ''}> Let me see and approve each reminder before it’s sent (in the <a href="#admin/reminders">Reminders</a> tab)</label>
           <div class="field" style="margin:-.2rem 0 .3rem 1.7rem"><div style="display:flex;align-items:center;gap:.5rem"><span class="faint" style="font-size:.85rem">after</span><input class="input mono" name="winbackDays" data-digits maxlength="2" inputmode="numeric" value="${s.alerts.winbackDays}" style="width:4.5rem"><span class="faint" style="font-size:.85rem">days</span></div><div class="hint">One friendly email per quiet spell (daytime only), with their wallet balance and your cheapest 1GB price. Customers can unsubscribe in one tap.${info.winback ? ` ${info.winback.sent30} sent in the last 30 days · ${info.winback.due} due now · ${info.winback.off} unsubscribed.` : ''}</div><div class="err"></div></div>

@@ -8,7 +8,7 @@ import { all, get, run } from './db.js';
 import { HttpError, newId, now, toNaira } from './util.js';
 import { inbox } from './inbox.js';
 
-export const DEAL_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam'];
+export const DEAL_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'internet', 'sms', 'boost', 'otp', 'accounts'];
 
 const usedCount = (dealId, userId = null) => get(`SELECT COUNT(*) AS n FROM deal_uses u JOIN transactions t ON t.id = u.txn_id
   WHERE u.deal_id = ? AND t.status IN ('success','pending') ${userId ? 'AND u.user_id = ?' : ''}`, ...[dealId, ...(userId ? [userId] : [])]).n;

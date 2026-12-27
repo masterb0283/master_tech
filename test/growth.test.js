@@ -95,7 +95,7 @@ test('promo codes: admin creates, customers preview and use them, limits hold, f
   assert.equal((await bola('/promo/check', { method: 'POST', body: { code: 'SAVE10', service: 'data', amount: 560 } })).status, 400, 'switched off');
 });
 
-test('promo codes never sell below cost, the preview matches the charge, and only listed services take a code', async () => {
+test('promo codes never sell below cost, the preview matches the charge, and every service takes a code', async () => {
   const { get, run } = await import('../src/db.js');
   const before = get('SELECT cost_kobo FROM plans WHERE id = ?', plan.id).cost_kobo;
   run('UPDATE plans SET cost_kobo = 50000 WHERE id = ?', plan.id); // costs us ₦500, sold at ₦560
@@ -110,7 +110,7 @@ test('promo codes never sell below cost, the preview matches the charge, and onl
   assert.equal(r.data.transaction.total, Math.round((560 - chk.data.discount) * 100) / 100, 'charged what the preview showed');
   assert.ok(r.data.transaction.total >= cost + 1, 'never below cost');
   for (const service of ['boost', 'otp', 'accounts', 'sms']) {
-    assert.equal((await bola('/promo/check', { method: 'POST', body: { code: 'HALF', service, amount: 1000 } })).data.code, 'PROMO', service);
+    assert.equal((await bola('/promo/check', { method: 'POST', body: { code: 'HALF', service, amount: 1000 } })).data.code, 'HALF', service); // every service takes a code now
   }
   await owner('/admin/promos/HALF/active', { method: 'POST', body: { active: false } });
   run('UPDATE plans SET cost_kobo = ? WHERE id = ?', before, plan.id);
