@@ -596,6 +596,25 @@ CREATE TABLE IF NOT EXISTS money_requests (id TEXT PRIMARY KEY, from_user TEXT N
 CREATE INDEX IF NOT EXISTS idx_mreq_to ON money_requests (to_user, status);
 CREATE INDEX IF NOT EXISTS idx_mreq_from ON money_requests (from_user, created_at);
 CREATE TABLE IF NOT EXISTS request_blocks (user_id TEXT NOT NULL, blocked_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, blocked_id));`);
+
+// Send money by link (src/routes/transfer.js): the money is held ('held' transaction) until someone claims it once,
+// or it goes back to the sender (cancelled, or not claimed within 7 days). Only the token's hash is stored.
+db.exec(`CREATE TABLE IF NOT EXISTS cash_links (id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, user_id TEXT NOT NULL REFERENCES users(id),
+  txn_id TEXT NOT NULL, amount_kobo INTEGER NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'open', claimed_by TEXT, via TEXT,
+  created_at TEXT NOT NULL, expires_at TEXT NOT NULL, closed_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_cash_user ON cash_links (user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_cash_open ON cash_links (status, expires_at);`);
+
+// Telegram customer bot (src/tgbot.js): one Telegram account per customer, linked with a one-time link from the app.
+db.exec(`CREATE TABLE IF NOT EXISTS tg_links (user_id TEXT PRIMARY KEY REFERENCES users(id), tg_id TEXT UNIQUE NOT NULL, tg_name TEXT,
+  linked_at TEXT NOT NULL, buy_on INTEGER NOT NULL DEFAULT 1, send_on INTEGER NOT NULL DEFAULT 1, alerts_on INTEGER NOT NULL DEFAULT 1, last_msg_at TEXT);
+CREATE TABLE IF NOT EXISTS tg_link_tokens (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tg_state (tg_id TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tg_orders (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, tg_id TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL,
+  title TEXT NOT NULL, amount_kobo INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open', ref TEXT, created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_tg_orders_user ON tg_orders (user_id, created_at);
+CREATE TABLE IF NOT EXISTS tg_seen (update_id TEXT PRIMARY KEY, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tg_tries (tg_id TEXT NOT NULL, at TEXT NOT NULL);`);
 addColumn('users', 'installed_at', 'TEXT'); // first time the customer opened the installed app (Get started step 1)
 addColumn('password_resets', 'via', "TEXT NOT NULL DEFAULT 'email'"); // where the reset link went (email | sms)
 addColumn('users', 'phone_verified_at', 'TEXT');

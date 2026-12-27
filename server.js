@@ -30,7 +30,9 @@ import giftLinkRoutes from './src/routes/giftLinks.js';
 import { giftInfo } from './src/giftLinks.js';
 import payLinkRoutes from './src/routes/payLinks.js';
 import passkeyRoutes from './src/routes/passkeys.js';
-import transferRoutes, { requestPreview } from './src/routes/transfer.js';
+import transferRoutes, { requestPreview, cashLinkPreview } from './src/routes/transfer.js';
+import tgBotRoutes, { tgHook } from './src/routes/tgbot.js';
+import { tgReady, setupTgBot } from './src/tgbot.js';
 import importDbRoutes from './src/routes/importDb.js';
 import { runDueSchedules } from './src/schedules.js';
 import { runSmsExtras } from './src/smsExtras.js';
@@ -84,6 +86,7 @@ api.use('/', publicRoutes);
 api.use('/', trackRoutes);    // /t (page views for the admin Analytics tab)
 api.use('/auth', authRoutes);
 api.use('/', passkeyRoutes);  // /passkeys (signed in) and /auth/passkey (log in with fingerprint)
+api.use('/webhooks/telegram', tgHook); // customer bot (secret header checked)
 api.use('/webhooks', webhookRoutes);
 api.use('/admin-auth', adminAuthRoutes); // unlock / lock the admin panel
 api.use('/', adminSmsRoutes); // /admin/sms (sender name approvals)
@@ -94,6 +97,7 @@ api.use('/', businessRoutes);  // /business (agents: My Business)
 api.use('/', extrasRoutes);    // /loan, /savings (Save & Earn)  (auth required)
 api.use('/', keyRoutes);       // /developer (reseller API keys)  (auth required)
 api.use('/', withdrawRoutes);  // /withdraw (to bank)           (auth required)
+api.use('/', tgBotRoutes);     // /me/telegram (Settings › Telegram), /tg/order + /tg/pay (PIN page in Telegram)
 api.use('/', transferRoutes);  // /transfer (send money)       (auth required)
 api.use('/', otpRoutes);       // /otp (virtual numbers)           (auth required)
 api.use('/', buyAccountRoutes);   // /accounts (Buy accounts listings + orders) (auth required)
@@ -192,6 +196,30 @@ app.get('/r/:token', (req, res) => {
   html = html.replace(/<title>[^<]*<\/title>/, `<title>${escAttr(title)}</title>`).replace('</head>', '<meta name="robots" content="noindex">\n</head>');
   res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).send(html);
 });
+// /m/<token>: a money link. The preview says who is sending how much; the app then opens the claim screen.
+app.get('/m/:token', (req, res) => {
+  let title = `💸 Money for you on ${config.brand}`, desc = 'Open the link to claim it into your wallet. New here? Create a free account in a minute.';
+  try {
+    const t = String(req.params.token);
+    const r = /^[A-Za-z0-9_-]{20,40}$/.test(t) ? cashLinkPreview(t) : null;
+    if (r?.status === 'open') title = `💸 ${r.from} sent you ₦${r.amount.toLocaleString('en-NG')}`;
+    else if (r) title = `💸 A money link on ${config.brand} (${r.status === 'claimed' ? 'already claimed' : 'no longer open'})`;
+  } catch { /* unknown link: the generic preview */ }
+  const swap = (html, prop, v) => html.replace(new RegExp(`(<meta (?:property|name)="${prop}" content=")[^"]*(">)`), (_, a, b) => a + escAttr(v) + b);
+  let html = renderPage();
+  for (const [p, v] of [['og:title', title], ['twitter:title', title], ['og:description', desc], ['twitter:description', desc], ['description', desc], ['og:url', `${config.publicUrl}/m/${req.params.token}`]]) html = swap(html, p, v);
+  html = html.replace(/<title>[^<]*<\/title>/, `<title>${escAttr(title)}</title>`).replace('</head>', '<meta name="robots" content="noindex">\n</head>');
+  res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).send(html);
+});
+// /tg/pin: the PIN page that opens inside Telegram. Telegram Web shows it in a frame, so only that site may frame it.
+const tgPinHtml = fs.readFileSync(path.join(publicDir, 'tg-pin.html'), 'utf8');
+app.get('/tg/pin', (_req, res) => {
+  res.removeHeader('X-Frame-Options');
+  res.set({
+    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org; base-uri 'none'; form-action 'none'",
+  }).send(tgPinHtml);
+});
 app.get('/.well-known/assetlinks.json', (_req, res) => {
   const { package: pkg, sha256 } = config.android;
   if (!pkg || !sha256.length) return res.status(404).type('application/json').send('[]');
@@ -275,6 +303,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(config.roo
   startPaymentReconciler(); // confirms Paystack payments whose customer never came back to the site
   startDva(); // own bank account for every verified customer; credits transfers missed by the webhook
   startAlerts(); // low provider balance alert + daily summary email to the owner
+  if (tgReady()) setupTgBot().then(() => console.log('[tgbot] webhook set')).catch(err => console.error('[tgbot] setup', err.message)); // customer bot
   startOtpChecker(); // virtual numbers: follow waiting numbers, refund those with no code in time
   setTimeout(async () => console.log('[indexnow] startup', JSON.stringify(await submitIndexNow()), `key file /${indexNowKey()}.txt`), 60_000).unref(); // tell Bing about the pages (at most once a day)
   setInterval(() => submitIndexNow(), 6 * 3600_000).unref();

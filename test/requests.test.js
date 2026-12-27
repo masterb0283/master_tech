@@ -154,3 +154,43 @@ test('scam guards: staff-looking names can’t request; notes can’t carry link
   assert.equal(t.status, 400, 'transfer notes follow the same rule');
   assert.equal(get('SELECT COUNT(*) AS n FROM money_requests WHERE from_user = (SELECT id FROM users WHERE email = ?)', 'fake@req.test').n, 0);
 });
+
+test('money links: held at once, claimed once by someone else, cancel and expiry give it back, counts in the daily limit', async () => {
+  const eve = await customer('Eve Musa', 'eve@req.test', '08031110011', 3000);
+  const fola = await customer('Fola Ade', 'fola@req.test', '08031110012');
+  assert.equal((await eve('/cashlinks', { method: 'POST', body: { amount: '1000', pin: '9999' } })).status, 401, 'wrong PIN');
+  const made = await eve('/cashlinks', { method: 'POST', body: { amount: '1000', note: 'Happy birthday', pin: '2580' } });
+  assert.equal(made.status, 201, JSON.stringify(made.data));
+  assert.equal(wallet('eve@req.test'), 2000, 'held from the sender at once');
+  const token = made.data.link.url.split('/m/')[1];
+  assert.ok(token.length >= 20);
+  const page = await fetch(`${base}/m/${token}`).then(r => r.text());
+  assert.match(page, /Eve M\. sent you ₦1,000/);
+  assert.equal((await eve(`/cashlinks/claim/${token}`, { method: 'POST', body: {} })).status, 400, 'not your own link');
+  const info = await fola(`/cashlinks/claim/${token}`);
+  assert.deepEqual([info.data.link.from, info.data.link.amount, info.data.link.status], ['Eve M.', 1000, 'open']);
+  const [a, b] = await Promise.all([fola(`/cashlinks/claim/${token}`, { method: 'POST', body: {} }), ada(`/cashlinks/claim/${token}`, { method: 'POST', body: {} })]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409], 'claimed once only');
+  const winner = a.status === 200 ? 'fola@req.test' : 'ada@req.test';
+  assert.ok(wallet(winner) >= 1000);
+  assert.equal(get('SELECT status FROM transactions WHERE id = (SELECT txn_id FROM cash_links WHERE id = ?)', made.data.link.id).status, 'success');
+  // cancel gives it back
+  const c = await eve('/cashlinks', { method: 'POST', body: { amount: '500', pin: '2580' } });
+  assert.equal(wallet('eve@req.test'), 1500);
+  assert.equal((await eve(`/cashlinks/${c.data.link.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal(wallet('eve@req.test'), 2000);
+  assert.equal((await fola(`/cashlinks/claim/${c.data.link.url.split('/m/')[1]}`, { method: 'POST', body: {} })).status, 409, 'cancelled link can’t be claimed');
+  // expiry gives it back
+  const x = await eve('/cashlinks', { method: 'POST', body: { amount: '300', pin: '2580' } });
+  run('UPDATE cash_links SET expires_at = ? WHERE id = ?', new Date(Date.now() - 1000).toISOString(), x.data.link.id);
+  const { expireCashLinks } = await import('../src/routes/transfer.js');
+  assert.equal(expireCashLinks(), 1);
+  assert.equal(wallet('eve@req.test'), 2000);
+  assert.equal(get('SELECT status FROM transactions WHERE id = (SELECT txn_id FROM cash_links WHERE id = ?)', x.data.link.id).status, 'refunded');
+  // links count towards the daily send limit (refunded ones don't)
+  const { default: config } = await import('../src/config.js');
+  const daily = config.transfer.daily; config.transfer.daily = 1500;
+  const over = await eve('/cashlinks', { method: 'POST', body: { amount: '600', pin: '2580' } });
+  config.transfer.daily = daily;
+  assert.equal(over.data.code, 'DAILY_LIMIT', '₦1,000 claimed + ₦600 > ₦1,500');
+});

@@ -1,0 +1,202 @@
+// Telegram customer bot: linking with a one-time link, the chat menus, paying with the PIN page (signed initData,
+// single use, wrong Telegram user refused), sending money with the Telegram daily limit, money links and request alerts.
+// Telegram itself is faked: nothing leaves the machine.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const TOKEN = '123456:TESTtokenTESTtokenTESTtokenXYZ';
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-tg-'));
+Object.assign(process.env, {
+  VTU_PROVIDER: 'mock', MOCK_FAILURE_RATE: '0', CLUBKONNECT_USER_ID: '', CLUBKONNECT_API_KEY: '', PAYSTACK_SECRET_KEY: '',
+  DB_FILE: path.join(tmp, 'tg.db'), DEMO_MODE: 'true', ADMIN_EMAIL: 'boss@tg.test', BACKUP_KEEP: '0',
+  REQUIRE_EMAIL_VERIFICATION: 'false', MAIL_PROVIDER: 'console', BREVO_API_KEY: '', RESEND_API_KEY: '',
+  WELCOME_BONUS: '0', REFERRAL_BONUS: '0', TG_BOT_TOKEN: TOKEN, TG_SEND_DAILY: '20000',
+});
+const realLog = console.log;
+console.log = (...a) => { if (!String(a[0]).includes('[mail]')) realLog(...a); };
+const { app } = await import('../server.js');
+const { get, run } = await import('../src/db.js');
+const bot = await import('../src/tgbot.js');
+
+const sent = []; // every Bot API call the server made
+bot.setTgFetch(async (url, opts) => {
+  const method = url.split('/').pop(), body = JSON.parse(opts.body || '{}');
+  sent.push({ method, body });
+  const result = method === 'getMe' ? { id: 1, is_bot: true, username: 'mt_test_bot' } : method === 'sendMessage' ? { message_id: sent.length } : true;
+  return { status: 200, json: async () => ({ ok: true, result }) };
+});
+const msgs = () => sent.filter(s => s.method === "sendMessage").map(s => s.body);
+const last = () => msgs().at(-1);
+const buttons = m => (m?.reply_markup?.inline_keyboard || []).flat();
+
+let server, base;
+before(() => new Promise(r => { server = app.listen(0, () => { base = `http://127.0.0.1:${server.address().port}`; r(); }); }));
+after(() => { server.close(); bot.setTgFetch(null); console.log = realLog; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows */ } });
+
+function client() {
+  let cookie = '';
+  return async (p, { method = 'GET', body } = {}) => {
+    const res = await fetch(base + '/api' + p, { method, headers: { 'X-MT-Client': 'web', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const set = res.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    let data = null; try { data = await res.json(); } catch { /* empty */ }
+    return { status: res.status, data };
+  };
+}
+async function customer(name, email, phone, fund = 0) {
+  const c = client();
+  assert.equal((await c('/auth/signup', { method: 'POST', body: { name, email, phone, password: 'Secret123!', agree: true } })).status, 201);
+  assert.equal((await c('/me/pin', { method: 'POST', body: { pin: '2580' } })).status, 200);
+  if (fund) assert.equal((await c('/wallet/fund', { method: 'POST', body: { amount: String(fund) } })).status, 200);
+  return c;
+}
+const wallet = email => get('SELECT wallet_kobo FROM users WHERE email = ?', email).wallet_kobo / 100;
+
+let upd = 1000;
+const from = (id, first_name = 'Ada') => ({ id, is_bot: false, first_name });
+const say = (tgId, text) => bot.handleUpdate({ update_id: ++upd, message: { message_id: upd, from: from(tgId), chat: { id: tgId, type: 'private' }, text } });
+const tap = (tgId, data) => bot.handleUpdate({ update_id: ++upd, callback_query: { id: 'q' + upd, from: from(tgId), message: { chat: { id: tgId, type: 'private' } }, data } });
+/** Telegram's signed launch data for the PIN page, as Telegram would make it for this user. */
+function initData(tgId, { token = TOKEN, authDate = Math.floor(Date.now() / 1000) } = {}) {
+  const p = { auth_date: String(authDate), query_id: 'AAE' + tgId, user: JSON.stringify({ id: tgId, first_name: 'Ada' }) };
+  const data = Object.entries(p).map(([k, v]) => `${k}=${v}`).sort().join('\n');
+  const secret = crypto.createHmac('sha256', 'WebAppData').update(token).digest();
+  return new URLSearchParams({ ...p, hash: crypto.createHmac('sha256', secret).update(data).digest('hex') }).toString();
+}
+const openOrder = tgId => get(`SELECT * FROM tg_orders WHERE tg_id = ? AND status = 'open' ORDER BY created_at DESC, rowid DESC LIMIT 1`, String(tgId));
+const pinPage = (body) => fetch(base + '/api/tg/pay', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-MT-Client': 'web' }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, data: await r.json() }));
+
+test('Telegram bot: link, buy with the PIN page, send money with its daily limit, money links and request alerts', async () => {
+  const ada = await customer('Ada Obi', 'ada@tg.test', '08031234567', 50000);
+  const bola = await customer('Bola Ade', 'bola@tg.test', '08091234567', 5000);
+  const ADA = 111, EVE = 222;
+
+  // Before linking, the bot only explains how to connect.
+  await say(ADA, 'balance');
+  assert.match(last().text, /Settings › Telegram/);
+  assert.doesNotMatch(last().text, /₦50,000/);
+
+  // Settings › Telegram: one-time link, valid 15 minutes.
+  assert.equal((await ada('/me/telegram')).data.linked, false);
+  const lk = await ada('/me/telegram/link', { method: 'POST', body: {} });
+  assert.equal(lk.status, 200);
+  assert.match(lk.data.url, /^https:\/\/t\.me\/mt_test_bot\?start=[\w-]{16,}$/);
+  const token = lk.data.url.split('start=')[1];
+
+  // The webhook refuses calls without our secret header.
+  const hook = (secret, body) => fetch(base + '/api/webhooks/telegram', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(secret ? { 'X-Telegram-Bot-Api-Secret-Token': secret } : {}) }, body: JSON.stringify(body) });
+  assert.equal((await hook(null, { update_id: 1 })).status, 401);
+  assert.equal((await hook('wrong'.padEnd(48, 'x'), { update_id: 2 })).status, 401);
+  assert.equal((await hook(bot.tgSecret(), { update_id: ++upd, message: { message_id: 1, from: from(ADA), chat: { id: ADA, type: 'private' }, text: `/start ${token}` } })).status, 200);
+  for (let i = 0; i < 50 && !get('SELECT 1 FROM tg_links WHERE tg_id = ?', String(ADA)); i++) await new Promise(r => setTimeout(r, 20));
+  const st = (await ada('/me/telegram')).data;
+  assert.equal(st.linked, true); assert.equal(st.name, 'Ada'); assert.equal(st.buyOn, true); assert.equal(st.sendOn, true);
+  // The link works once.
+  await say(EVE, `/start ${token}`);
+  assert.match(last().text, /expired or was already used/);
+  assert.equal(get('SELECT user_id FROM tg_links WHERE tg_id = ?', String(EVE)), undefined);
+
+  // Balance and funding details.
+  await tap(ADA, 'bal');
+  assert.match(last().text, /₦50,000/);
+  await tap(ADA, 'fund'); assert.ok(last().text.length > 10);
+
+  // Buy data: network → type → plan → my number → offer with a PIN button.
+  const plan = get(`SELECT * FROM plans WHERE network = 'MTN' AND active = 1 ORDER BY price_kobo LIMIT 1`);
+  await tap(ADA, 'd'); await tap(ADA, 'dn:MTN');
+  assert.ok(buttons(last()).some(b => b.callback_data === `dt:MTN:${plan.type}`));
+  await tap(ADA, `dp:${plan.id}`); await tap(ADA, 'me');
+  const o1 = openOrder(ADA);
+  assert.ok(o1, 'an order is waiting for the PIN');
+  assert.equal(o1.kind, 'buy');
+  assert.ok(buttons(last()).some(b => b.web_app?.url.endsWith(`/tg/pin?o=${o1.id}`)));
+  const price = o1.amount_kobo / 100;
+
+  // The PIN page: only the Telegram account that started the order, with valid signed data.
+  const peek = await fetch(base + '/api/tg/order', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-MT-Client': 'web' }, body: JSON.stringify({ initData: initData(ADA), id: o1.id }) }).then(r => r.json());
+  assert.equal(peek.status, 'open'); assert.equal(peek.amount, price);
+  assert.equal((await pinPage({ initData: initData(EVE), id: o1.id, pin: '2580' })).status, 404);
+  assert.equal((await pinPage({ initData: initData(ADA, { token: '999:otherbotTOKENotherbotTOKEN' }), id: o1.id, pin: '2580' })).status, 401);
+  assert.equal((await pinPage({ initData: initData(ADA, { authDate: Math.floor(Date.now() / 1000) - 2 * 86400 }), id: o1.id, pin: '2580' })).status, 401);
+  assert.equal((await pinPage({ initData: initData(ADA).replace('Ada', 'Eve'), id: o1.id, pin: '2580' })).status, 401); // tampered
+  const wrong = await pinPage({ initData: initData(ADA), id: o1.id, pin: '1111' });
+  assert.equal(wrong.status, 401); assert.equal(get('SELECT status FROM tg_orders WHERE id = ?', o1.id).status, 'open');
+  const paid = await pinPage({ initData: initData(ADA), id: o1.id, pin: '2580' });
+  assert.equal(paid.status, 200, JSON.stringify(paid.data)); assert.equal(paid.data.ok, true);
+  assert.equal(wallet('ada@tg.test'), 50000 - price);
+  assert.match(last().text, /✅/);
+  assert.equal((await pinPage({ initData: initData(ADA), id: o1.id, pin: '2580' })).status, 409, 'single use');
+  assert.equal(get('SELECT COUNT(*) AS n FROM transactions WHERE user_id = (SELECT id FROM users WHERE email = ?) AND service = ?', 'ada@tg.test', 'data').n, 1);
+
+  // Send money: who → name shown → amount → PIN.
+  await tap(ADA, 's'); await say(ADA, 'bola@tg.test');
+  assert.match(last().text, /Bola A\./);
+  await tap(ADA, 'sa:5000');
+  const o2 = openOrder(ADA); assert.equal(o2.kind, 'send');
+  assert.equal((await pinPage({ initData: initData(ADA), id: o2.id, pin: '2580' })).status, 200);
+  assert.equal(wallet('bola@tg.test'), 10000);
+
+  // Money link (for someone not yet a customer) from Telegram: held at once.
+  await tap(ADA, 'l'); await tap(ADA, 'la:2000');
+  const o3 = openOrder(ADA); assert.equal(o3.kind, 'cashlink');
+  assert.equal((await pinPage({ initData: initData(ADA), id: o3.id, pin: '2580' })).status, 200);
+  const cl = get(`SELECT * FROM cash_links WHERE user_id = (SELECT id FROM users WHERE email = 'ada@tg.test')`);
+  assert.equal(cl.amount_kobo, 200000); assert.equal(cl.status, 'open'); assert.equal(cl.via, 'telegram');
+  assert.match(msgs().at(-1).text, /\/m\/[\w-]{20,}/);
+
+  // A request from Bola arrives in Ada's Telegram with Pay / Decline buttons; Pay needs the PIN page.
+  const rq = await bola('/requests', { method: 'POST', body: { amount: 1000, to: 'ada@tg.test', note: 'Lunch' } });
+  assert.equal(rq.status, 201, JSON.stringify(rq.data));
+  await new Promise(r => setTimeout(r, 50));
+  const alert = msgs().reverse().find(m => buttons(m).some(b => b.callback_data?.startsWith('pr:')));
+  assert.ok(alert, "the request alert has a Pay button");
+  await tap(ADA, buttons(alert).find(b => b.callback_data.startsWith('pr:')).callback_data);
+  const o4 = openOrder(ADA); assert.equal(o4.kind, 'payreq');
+  assert.equal((await pinPage({ initData: initData(ADA), id: o4.id, pin: '2580' })).status, 200);
+  assert.equal(get('SELECT status FROM money_requests WHERE id = ?', JSON.parse(o4.body).reqId).status, 'paid');
+  assert.equal(wallet('bola@tg.test'), 11000);
+
+  // Declining from the alert: confirm, then declined.
+  const rq2 = await bola('/requests', { method: 'POST', body: { amount: 700, to: 'ada@tg.test' } });
+  await tap(ADA, `dr:${rq2.data.request.id}`);
+  await tap(ADA, `dr:${rq2.data.request.id}:ok`);
+  assert.match(last().text, /declined/);
+  assert.equal(get('SELECT status FROM money_requests WHERE id = ?', rq2.data.request.id).status, 'declined');
+
+  // The Telegram daily limit: ₦5,000 + ₦2,000 + ₦1,000 sent today, so ₦12,000 is left.
+  await tap(ADA, 's'); await say(ADA, 'bola@tg.test'); await say(ADA, '13000');
+  assert.match(last().text, /up to ₦20,000 a day \(₦12,000 left today\)/);
+  // An order made under the limit is still checked again when paid.
+  await tap(ADA, 's'); await say(ADA, 'bola@tg.test'); await tap(ADA, 'sa:5000');
+  const o5 = openOrder(ADA);
+  await tap(ADA, 'l'); await say(ADA, '9000');
+  const o6 = openOrder(ADA);
+  assert.equal((await pinPage({ initData: initData(ADA), id: o6.id, pin: '2580' })).status, 200);
+  const over = await pinPage({ initData: initData(ADA), id: o5.id, pin: '2580' });
+  assert.equal(over.status, 403); assert.equal(over.data.code, 'TG_SEND_LIMIT');
+
+  // Switches: sending off blocks sends; buying off blocks buys.
+  assert.equal((await ada('/me/telegram', { method: 'POST', body: { sendOn: false, buyOn: false } })).data.sendOn, false);
+  await tap(ADA, 's'); assert.match(last().text, /switched off/);
+  await tap(ADA, `dp:${plan.id}`); await tap(ADA, 'me'); assert.match(last().text, /switched off/);
+
+  // Disconnect: the chat no longer sees the account and open orders can't be paid.
+  await ada('/me/telegram', { method: 'POST', body: { sendOn: true, buyOn: true } });
+  await tap(ADA, 'a'); await tap(ADA, 'me'); await tap(ADA, 'aa:100');
+  const o7 = openOrder(ADA); assert.equal(o7.kind, 'buy');
+  assert.equal((await ada('/me/telegram', { method: 'DELETE' })).data.linked, false);
+  assert.ok([403, 409].includes((await pinPage({ initData: initData(ADA), id: o7.id, pin: '2580' })).status));
+  await tap(ADA, 'bal'); assert.doesNotMatch(last().text, /Wallet:/);
+});
+
+test('PIN page and webhook are closed when the bot is not set up, and the page may be framed only by Telegram Web', async () => {
+  const page = await fetch(base + '/tg/pin?o=x');
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-security-policy'), /frame-ancestors https:\/\/web\.telegram\.org/);
+  assert.equal(page.headers.get('x-frame-options'), null);
+  const r = await pinPage({ initData: 'user=%7B%22id%22%3A1%7D&auth_date=1', id: 'x', pin: '2580' });
+  assert.equal(r.status, 401);
+});

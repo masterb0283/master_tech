@@ -186,7 +186,7 @@ function netLogo(n, size = '') {
 function svcIcon(key, cls = 'txn-ic') { const s = SVC[key] || SVC.admin; return `<span class="${cls}" style="--c:${s.color}"><i class="fa-solid ${s.icon}"></i></span>`; }
 // "an MTN line", "a Glo line"
 const anNet = n => `${/^(MTN|Airtel)/.test(n) ? 'an' : 'a'} ${esc(n)}`;
-function statusLabel(s) { return { success: 'Successful', refunded: 'Refunded', failed: 'Failed', pending: 'Pending', held: 'Gift: not claimed yet' }[s] || s; }
+function statusLabel(s) { return { success: 'Successful', refunded: 'Refunded', failed: 'Failed', pending: 'Pending', held: 'Not claimed yet' }[s] || s; }
 function activePlans(net) { return CAT.plans.filter(p => p.network === net).sort((a, b) => CAT.planTypes.indexOf(a.type) - CAT.planTypes.indexOf(b.type) || a.price - b.price); }
 function copyText(text, msg = 'Copied to clipboard') {
   const done = () => toast(msg, 'success');
@@ -3607,7 +3607,11 @@ async function pageSend(params) {
         <button class="btn btn-primary btn-lg btn-block" type="submit" id="sendBtn">Find the person first</button>
         <p class="faint" style="font-size:.78rem;margin-top:.8rem;text-align:center"><i class="fa-solid fa-shield-halved"></i> Check the name before you send. Transfers are instant and can’t be reversed.</p>
       </form>
-      <aside class="sticky-side"><div class="card pad" style="margin-bottom:1rem"><div class="card-head"><h3>Receive money</h3></div>
+      <aside class="sticky-side"><div class="card pad cash-card" style="margin-bottom:1rem"><div class="card-head"><h3><i class="fa-solid fa-link" style="color:var(--brand);margin-right:.35rem"></i>Send money by link</h3></div>
+        <p class="muted" style="font-size:.86rem;margin:0 0 .8rem">Not on ${esc(CFG.brand || 'Master VTU')} yet? Send a link on WhatsApp or SMS. They sign up free and claim it into their wallet. Not claimed in 7 days? It comes back to you.</p>
+        <button type="button" class="btn btn-soft btn-block" id="cashNew"><i class="fa-solid fa-link"></i> Create a money link</button>
+        <div id="cashMine" style="margin-top:.8rem"></div></div>
+        <div class="card pad" style="margin-bottom:1rem"><div class="card-head"><h3>Receive money</h3></div>
         <p class="muted" style="font-size:.86rem;margin:0 0 .7rem">Other customers can send to your phone number or email:</p>
         <div class="kv">${me.phone ? `<div><span>Phone</span><strong class="mono">${esc(me.phone)} <button type="button" class="icon-btn sm" data-copy="${esc(me.phone)}" aria-label="Copy phone number"><i class="fa-regular fa-copy"></i></button></strong></div>` : ''}<div><span>Email</span><strong>${esc(me.email)}</strong></div></div></div>
         <div class="card pad"><div class="card-head"><h3>Good to know</h3></div>
@@ -3736,6 +3740,21 @@ async function pageSend(params) {
   $('#reqIncoming').addEventListener('click', onReqClick);
   $('#reqPane').addEventListener('click', onReqClick);
   await loadRequests();
+  // Money links: the sender's list (with Cancel), and the claim screen when opened from a link (?cash=<token>).
+  const loadCash = async () => {
+    let d; try { d = await api('/cashlinks'); } catch { return; }
+    const pill = s => `<span class="pill ${s === 'claimed' ? 'success' : s === 'open' ? 'pending' : 'neutral'}">${s === 'open' ? 'Waiting' : s === 'claimed' ? 'Claimed' : s === 'cancelled' ? 'Cancelled' : 'Refunded'}</span>`;
+    $('#cashMine').innerHTML = d.links.length ? `<div class="txn-list">${d.links.slice(0, 6).map(l => `<div class="txn" style="cursor:default">${svcIcon('transfer', 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${fmt2(l.amount)}${l.note ? ' · ' + esc(l.note) : ''}</span>
+      <span class="txn-sub">${l.claimedBy ? 'Claimed by ' + esc(l.claimedBy) + ' · ' : ''}${esc(timeAgo(l.createdAt))}${l.status === 'open' ? ` · <button type="button" class="link-btn" data-ccancel="${esc(l.id)}">Cancel</button>` : ''}</span></span>${pill(l.status)}</div>`).join('')}</div>` : '';
+  };
+  $('#cashNew').addEventListener('click', () => newCashLink(loadCash));
+  $('#cashMine').addEventListener('click', async e => {
+    const b = e.target.closest('[data-ccancel]'); if (!b) return;
+    if (!(await confirmDialog({ title: 'Cancel this money link?', message: 'The link will stop working and the full amount goes back to your wallet.', okText: 'Cancel link', danger: true }))) return;
+    try { const r = await api(`/cashlinks/${encodeURIComponent(b.dataset.ccancel)}`, { method: 'DELETE' }); me = r.user; refreshChrome(); toast('Link cancelled. The money is back in your wallet.'); loadCash(); } catch (err) { toast(err.message, 'error'); }
+  });
+  loadCash();
+  if (params.get('cash')) openCashClaim(params.get('cash'));
   // Opened from a notification (?req=<id>) or a shared link (?link=<token>): show that request straight away.
   try {
     if (params.get('req')) { const r = (await api(`/requests/${encodeURIComponent(params.get('req'))}`)).request; openRequest(r, null, after); }
@@ -3743,12 +3762,66 @@ async function pageSend(params) {
   } catch (err) { toast(err.message, 'error'); }
 }
 
-/** One request, before paying: who is asking, how much, and the choices. */
 /** The same note rule as the server (src/routes/transfer.js cleanNote), checked before the PIN screen. */
 function noteProblem(note) {
   const bad = /https?:|www\.|\b[a-z0-9-]+\.(com|ng|net|org|io|ly|me|link|xyz|app)\b|wa\.me|t\.me|master\s*-?\s*vtu|\badmin|customer\s*care|\bpin\b|\botp\b|\bbvn\b|\bnin\b|password|passcode|verif|unlock|activat|suspend|block(ed)? account|refund team/i;
   return note && (bad.test(note) || /(?:\d[\s.-]?){10,}/.test(note)) ? 'Keep the note short and simple, e.g. “For lunch”. Links, phone numbers and words about PINs, codes or accounts aren’t allowed.' : '';
 }
+/** Send money by link: amount and note, PIN, then the link to share. */
+function newCashLink(after) {
+  const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-link"></i></span><div><h3>Send money by link</h3><p>For someone who isn’t on ${esc(CFG.brand || 'Master VTU')} yet, or whose number you don’t have.</p></div></div>
+    <form id="cashForm" novalidate>
+      <div class="field"><label>Amount</label><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="6" inputmode="numeric" placeholder="Amount"></div><div class="err"></div>
+        <div class="chips">${[500, 1000, 2000, 5000].map(v => `<button type="button" class="chip" data-camt="${v}">${fmt(v)}</button>`).join('')}</div><div class="hint">Wallet balance: ${fmt2(me.wallet)}</div></div>
+      <div class="field"><label>Note (optional)</label><input class="input" name="note" maxlength="80" placeholder="e.g. Happy birthday"><div class="err"></div></div>
+      <p class="faint" style="font-size:.8rem;margin:.2rem 0 1rem"><i class="fa-solid fa-shield-halved"></i> Anyone who has the link can claim it, so send it only to the right person. You can cancel it until it’s claimed.</p>
+      <button class="btn btn-primary btn-lg btn-block" type="submit"><i class="fa-solid fa-lock"></i> Continue</button></form>`);
+  const form = $('#cashForm', box);
+  box.addEventListener('click', e => { const c = e.target.closest('[data-camt]'); if (c) form.elements.amount.value = c.dataset.camt; });
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    const a = parseInt(form.elements.amount.value || '0', 10), note = form.elements.note.value.trim();
+    if (!(a >= 50)) return fieldError(form, 'amount', 'Enter at least ₦50.');
+    if (noteProblem(note)) return fieldError(form, 'note', noteProblem(note));
+    if (me.wallet < a) { closeModal(); return insufficientModal(a); }
+    if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
+    const r = await askPin({ title: `Money link of ${fmt(a)}`, sub: 'The money is held until someone claims the link.', icon: 'fa-link', button: `Create link · ${fmt(a)}`,
+      onPin: async pin => {
+        try { return await api('/cashlinks', { method: 'POST', body: { amount: String(a), note, pin } }); }
+        catch (err) { if (err.code === 'INSUFFICIENT') { closeModal(); insufficientModal(a); return null; } throw err; }
+      } });
+    if (!r) return;
+    me = r.user; refreshChrome(); after?.(); shareCashLink(r.link);
+  });
+}
+function shareCashLink(l) {
+  const text = `I sent you ${fmt(l.amount)}${l.note ? ' (' + l.note + ')' : ''} on ${CFG.brand || 'Master VTU'}. Tap to claim it into your wallet:`;
+  const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:#25D366"><i class="fa-solid fa-share-nodes"></i></span><div><h3>Your money link is ready</h3><p>${fmt2(l.amount)}${l.note ? ' · ' + esc(l.note) : ''}</p></div></div>
+    <p class="muted" style="font-size:.88rem;margin:0 0 .8rem">Send it now: this is the only time the link is shown. Not claimed by ${esc(new Date(l.expiresAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }))}? The money comes back to you.</p>
+    <div class="input-group" style="margin-bottom:.8rem"><input class="input mono" readonly value="${esc(l.url)}" style="font-size:.8rem"><button type="button" class="btn btn-soft" id="clCopy">Copy</button></div>
+    <a class="btn btn-primary btn-lg btn-block" href="https://wa.me/?text=${encodeURIComponent(text + ' ' + l.url)}" target="_blank" rel="noopener" style="background:#25D366;border-color:#25D366"><i class="fa-brands fa-whatsapp"></i> Share on WhatsApp</a>
+    ${navigator.share ? '<button class="btn btn-soft btn-block" id="clNative" style="margin-top:.5rem"><i class="fa-solid fa-share-nodes"></i> More ways to share</button>' : ''}
+    <button class="btn btn-ghost btn-block" data-close style="margin-top:.5rem">Done</button>`);
+  $('#clCopy', box).addEventListener('click', () => copyText(l.url, 'Link copied'));
+  $('#clNative', box)?.addEventListener('click', () => navigator.share({ title: 'Money for you', text, url: l.url }).catch(() => {}));
+}
+/** Someone opened a money link: show who sent how much, then claim it into the wallet. */
+async function openCashClaim(token) {
+  let l;
+  try { l = (await api(`/cashlinks/claim/${encodeURIComponent(token)}`)).link; } catch (err) { return toast(err.message, 'error'); }
+  if (l.mine) return toast(l.status === 'open' ? 'This is your own money link. Share it with the person, or cancel it below to get the money back.' : 'This is your own money link.', 'info');
+  if (l.status !== 'open') return toast(l.status === 'claimed' ? 'This money link has already been claimed.' : 'This money link is no longer available.', 'info');
+  const box = openModal(`<div class="sheet-head"><span class="txn-ic" style="--c:var(--success)"><i class="fa-solid fa-gift"></i></span><div><h3>${esc(l.from)} sent you ${fmt2(l.amount)}</h3><p>${l.note ? '“' + esc(l.note) + '”' : 'Money link'}</p></div></div>
+    <p class="muted" style="font-size:.88rem;margin:0 0 1rem">Claim it into your ${esc(CFG.brand || 'Master VTU')} wallet. You can spend it on data, airtime and bills straight away.</p>
+    <button class="btn btn-primary btn-lg btn-block" id="clClaim"><i class="fa-solid fa-wallet"></i> Claim ${fmt2(l.amount)}</button>
+    <button class="btn btn-ghost btn-block" data-close style="margin-top:.5rem">Not now</button>`);
+  $('#clClaim', box).addEventListener('click', async e => {
+    setBusy(e.currentTarget, true, 'Claiming…');
+    try { const r = await api(`/cashlinks/claim/${encodeURIComponent(token)}`, { method: 'POST', body: {} }); me = r.user; refreshChrome(); cacheTxns([r.transaction]); showReceipt(r.transaction, true); }
+    catch (err) { setBusy(e.currentTarget, false); toast(err.message, 'error'); }
+  });
+}
+/** One request, before paying: who is asking, how much, and the choices. */
 function openRequest(r, token, after) {
   if (!r) return;
   if (r.mine) { if (r.status === 'open' && r.url) shareRequest(r); else toast(`This is your own request (${r.status}).`, 'info'); return; }
@@ -6220,6 +6293,7 @@ function pageProfile() {
           ${me.emailConfirmed === false ? row('fa-regular fa-envelope', 'Confirm your email', `Get receipts and refunds at ${esc(me.email)}`, '<span class="pf-chip" style="background:var(--warn-50);color:var(--warn)">Confirm</span>', 'id="pfEmailConfirm"') : ''}
           ${row('fa-solid fa-lock', 'Change password', 'Signs you out of other devices', null, 'id="pfPw"')}
           ${row('fa-solid fa-shield-halved', 'Transaction PIN', me.hasPin ? 'Needed for every purchase' : '<span style="color:var(--danger)">Not set yet</span>', `<span class="pf-chip">${me.hasPin ? 'Change' : 'Set PIN'}</span>`, 'id="pinBtn"')}
+          ${CFG.telegramBot ? row('fa-brands fa-telegram', 'Telegram', 'Buy, send money and get alerts in Telegram', null, 'id="pfTelegram"') : ''}
           ${CFG.whatsapp ? row('fa-brands fa-whatsapp', 'WhatsApp', 'Check your wallet and buy data or airtime in WhatsApp', null, 'id="pfWhatsapp"') : ''}
           ${row('fa-solid fa-fingerprint', 'Fingerprint / Face ID', '<span id="pkSummary">Log in without typing your password</span>', null, 'id="pkManage"')}
           ${row('fa-solid fa-users', 'Switch account', savedAccounts().length > 1 ? `${savedAccounts().length} accounts on this phone` : 'Use another account on this phone', null, 'id="pfSwitch"')}
@@ -6283,6 +6357,7 @@ function pageProfile() {
 
   $('#pfEmailConfirm')?.addEventListener('click', () => confirmEmailFlow());
   $('#pfWhatsapp')?.addEventListener('click', () => whatsappFlow());
+  $('#pfTelegram')?.addEventListener('click', () => telegramFlow());
   $('#pfPw').addEventListener('click', () => {
     openModal(`<h3 style="margin-top:0">Change password</h3>
       <form id="pwForm" novalidate>
@@ -6559,6 +6634,61 @@ async function whatsappFlow() {
   $('#waUnlink', box).addEventListener('click', async () => {
     if (!(await confirmDialog({ title: 'Unlink WhatsApp?', message: 'That WhatsApp number will no longer see your wallet or buy for you.', okText: 'Unlink', danger: true }))) return;
     try { await api('/me/whatsapp', { method: 'DELETE' }); toast('WhatsApp unlinked.'); closeModal(); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+}
+// Settings › Telegram: connect the customer bot with a one-time link, then switches for buying, sending and alerts.
+async function telegramFlow() {
+  let s;
+  try { s = await api('/me/telegram'); } catch (err) { return toast(err.message, 'error'); }
+  const head = `<div class="card-head"><h3><i class="fa-brands fa-telegram" style="color:#229ED9"></i> Telegram</h3></div>`;
+  if (!s.linked) {
+    const box = openModal(`${head}
+      <p class="muted" style="font-size:.92rem">Use your wallet by chatting with our Telegram bot${s.bot ? ` (<strong>@${esc(s.bot)}</strong>)` : ''}, without opening the app.</p>
+      <ul class="muted" style="font-size:.88rem;padding-left:1.1rem;margin:.6rem 0 1rem">
+        <li>Balance, your account number and history.</li>
+        <li>Buy data, airtime, electricity, cable, exam PINs, recharge cards and betting.</li>
+        <li>Send money, request money and send money by link (up to ${fmt(s.sendDaily)} a day from Telegram).</li>
+        <li>Your alerts, with Pay and Decline buttons for money requests.</li>
+        <li>Every payment needs your PIN on a secure ${esc(CFG.brand)} page. Never type your PIN in the chat.</li>
+      </ul>
+      <button class="btn btn-primary btn-lg btn-block" id="tgLink" type="button"><i class="fa-brands fa-telegram"></i> Connect Telegram</button>
+      <p class="faint" style="font-size:.8rem;text-align:center;margin-top:.6rem">The link works once, for 15 minutes. Tap <strong>Start</strong> in Telegram.</p>`);
+    $('#tgLink', box).addEventListener('click', async e => {
+      const btn = e.currentTarget; setBusy(btn, true, 'Getting link…');
+      let r;
+      try { r = await api('/me/telegram/link', { method: 'POST', body: {} }); } catch (err) { setBusy(btn, false); return toast(err.message, 'error'); }
+      window.open(r.url, '_blank', 'noopener');
+      btn.outerHTML = `<a class="btn btn-primary btn-lg btn-block" href="${esc(r.url)}" target="_blank" rel="noopener"><i class="fa-brands fa-telegram"></i> Open Telegram and tap Start</a>
+        <p class="muted" id="tgWait" style="text-align:center;font-size:.88rem;margin-top:.6rem"><i class="fa-solid fa-spinner fa-spin"></i> Waiting for Telegram…</p>`;
+      const until = Date.now() + r.expiresIn * 60_000;
+      const poll = async () => {
+        if (!box.isConnected) return;
+        if (Date.now() > until) { const w = $('#tgWait', box); if (w) w.textContent = 'The link expired. Close this and tap Connect again.'; return; }
+        try { const st = await api('/me/telegram'); if (st.linked) { toast('Telegram connected.'); closeModal(); return telegramFlow(); } } catch { /* try again */ }
+        setTimeout(poll, 3000);
+      };
+      setTimeout(poll, 3000);
+    });
+    return;
+  }
+  const sw = (id, title, sub, on) => `<div class="settings-row"><div class="sr-txt"><strong>${title}</strong><small>${sub}</small></div><label class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span></span></label></div>`;
+  const box = openModal(`${head}
+    <p class="muted" style="font-size:.92rem">Connected to <strong>${esc(s.name)}</strong>.${s.bot ? ` <a href="https://t.me/${esc(s.bot)}" target="_blank" rel="noopener">Open the chat</a>` : ''}</p>
+    ${sw('tgBuyOn', 'Buy in Telegram', 'Data, airtime, bills and more. Each payment needs your PIN.', s.buyOn)}
+    ${sw('tgSendOn', 'Send money in Telegram', `Transfers, request payments and money links, up to ${fmt(s.sendDaily)} a day.`, s.sendOn)}
+    ${sw('tgAlertsOn', 'Alerts in Telegram', 'Your notifications, also sent to the chat.', s.alertsOn)}
+    <button class="btn btn-block" type="button" id="tgUnlink" style="margin-top:1rem;color:var(--danger)"><i class="fa-solid fa-link-slash"></i> Disconnect Telegram</button>`);
+  for (const [id, key, label] of [['tgBuyOn', 'buyOn', 'Buying'], ['tgSendOn', 'sendOn', 'Sending money'], ['tgAlertsOn', 'alertsOn', 'Alerts']]) {
+    $('#' + id, box).addEventListener('change', async e => {
+      const on = e.target.checked;
+      try { await api('/me/telegram', { method: 'POST', body: { [key]: on } }); toast(`${label} in Telegram is ${on ? 'on' : 'off'}.`); }
+      catch (err) { e.target.checked = !on; toast(err.message, 'error'); }
+    });
+  }
+  $('#tgUnlink', box).addEventListener('click', async () => {
+    if (!(await confirmDialog({ title: 'Disconnect Telegram?', message: 'That Telegram account will no longer see your wallet, buy or send for you.', okText: 'Disconnect', danger: true }))) return;
+    try { await api('/me/telegram', { method: 'DELETE' }); toast('Telegram disconnected.'); closeModal(); }
     catch (err) { toast(err.message, 'error'); }
   });
 }
@@ -8872,6 +9002,9 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
   // A request link (/r/<token>) opens the request on the Send & request page (after signing up or logging in).
   const reqPath = /^\/r\/([A-Za-z0-9_-]{20,40})\/?$/.exec(location.pathname);
   if (reqPath) history.replaceState(null, '', '/#app/send?link=' + reqPath[1]);
+  // A money link (/m/<token>) opens the claim screen on the Send money page (after signing up or logging in).
+  const cashPath = /^\/m\/([A-Za-z0-9_-]{20,40})\/?$/.exec(location.pathname);
+  if (cashPath) history.replaceState(null, '', '/#app/send?cash=' + cashPath[1]);
   startTranslating();
   applyTheme(pref.get('theme', null) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   $('#menuBtn').addEventListener('click', openDrawer);

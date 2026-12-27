@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="robots" content="noindex">
+<title>Pay with PIN</title>
+<style>
+  :root { --bg:#fff; --fg:#14112b; --muted:#6b6880; --btn:#4F2BD9; --btn-fg:#fff; --card:#f4f2fd; --err:#d33; --ok:#12925b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:420px; margin:0 auto; padding:24px 20px 40px; text-align:center; }
+  .lock { font-size:34px; }
+  h1 { font-size:18px; margin:8px 0 4px; }
+  .amt { font-size:30px; font-weight:800; margin:6px 0 2px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .card { background:var(--card); border-radius:14px; padding:14px; margin:16px 0; }
+  .pin { display:flex; justify-content:center; gap:10px; margin:18px 0 8px; }
+  .pin span { width:46px; height:54px; border-radius:12px; border:2px solid var(--muted); display:flex; align-items:center; justify-content:center; font-size:26px; }
+  .pin span.on { border-color:var(--btn); }
+  .pad { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin-top:14px; }
+  .pad button { height:56px; border-radius:14px; border:0; background:var(--card); color:var(--fg); font-size:22px; font-weight:600; }
+  .pad button:active { opacity:.6; }
+  .go { width:100%; height:52px; margin-top:16px; border:0; border-radius:14px; background:var(--btn); color:var(--btn-fg); font-size:17px; font-weight:700; }
+  .go:disabled { opacity:.5; }
+  .err { color:var(--err); min-height:22px; font-size:14px; margin-top:6px; }
+  .done { color:var(--ok); font-size:48px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div id="load" class="muted">Loading…</div>
+  <section id="pay" hidden>
+    <div class="lock">🔒</div>
+    <h1 id="title"></h1>
+    <div class="amt" id="amt"></div>
+    <div class="muted" id="brand"></div>
+    <div class="pin" id="dots"><span></span><span></span><span></span><span></span></div>
+    <div class="muted">Enter your 4-digit transaction PIN</div>
+    <div class="err" id="err"></div>
+    <div class="pad" id="pad">
+      <button>1</button><button>2</button><button>3</button><button>4</button><button>5</button><button>6</button>
+      <button>7</button><button>8</button><button>9</button><button data-k="x">⌫</button><button>0</button><button data-k="c">✕</button>
+    </div>
+    <button class="go" id="go" disabled>Pay</button>
+    <div class="card muted">Your PIN goes straight to our server, never into the chat. Our staff will never ask for it.</div>
+  </section>
+  <section id="end" hidden>
+    <div class="done" id="endIcon">✅</div>
+    <h1 id="endMsg"></h1>
+    <div class="muted">You can close this page. The receipt is in the chat.</div>
+    <button class="go" id="close">Back to the chat</button>
+  </section>
+</main>
+<script src="/tg-pin.js"></script>
+</body>
+</html>

@@ -40,6 +40,7 @@ export function inbox(userId, { title, body = '', link = 'app', kind = 'info' })
     // keep the newest 100 per customer
     run(`DELETE FROM notifications WHERE user_id = ? AND id NOT IN (SELECT id FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 100)`, userId, userId);
     sendPush(userId, { title, body, link }).catch(() => {});
+    if (kind !== 'newDevice') { const at = Date.now(); import('./tgbot.js').then(m => m.tgNotify(userId, { title, body, link, at })).catch(() => {}); } // the customer's Telegram, if connected
   } catch (err) { console.error('[inbox]', err.message); }
 }
 

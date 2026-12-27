@@ -102,6 +102,8 @@ const config = {
   signupSms: bool(env.SIGNUP_SMS, true), signupSmsDaily: Number(env.SIGNUP_SMS_DAILY) || 300,
   // WhatsApp assistant (Meta WhatsApp Business Platform, Cloud API). Off until WA_TOKEN, WA_PHONE_ID, WA_APP_SECRET and
   // WA_VERIFY_TOKEN are set. The PIN box (a WhatsApp Flow) also needs WA_PIN_FLOW_ID and WA_FLOW_PRIVATE_KEY (PEM).
+  // Telegram customer bot (src/tgbot.js): a separate bot from the owner's alert bot (TELEGRAM_BOT_TOKEN).
+  tgbot: { token: str(env.TG_BOT_TOKEN, ''), sendDaily: Math.max(0, Number(env.TG_SEND_DAILY ?? 20000) || 0) }, // ₦ a day a customer can send from Telegram
   whatsapp: {
     token: str(env.WA_TOKEN, ''), phoneId: str(env.WA_PHONE_ID, ''), appSecret: str(env.WA_APP_SECRET, ''), verifyToken: str(env.WA_VERIFY_TOKEN, ''),
     number: str(env.WA_NUMBER, '').replace(/\D/g, ''), // the WhatsApp number customers message, e.g. 2348012345678

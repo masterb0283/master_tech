@@ -169,6 +169,7 @@ export function startAlerts() {
     try { sendDailyNotice(); } catch (err) { console.error('[daily-notice]', err.message); }
     try { checkPriceAlerts(); } catch (err) { console.error('[price-alerts]', err.message); }
     try { expireGifts(); } catch (err) { console.error('[gifts]', err.message); }
+    import('./routes/transfer.js').then(m => m.expireCashLinks()).catch(err => console.error('[money-links]', err.message)); // lazy: transfer → services → alerts
     try { sendSeasonalWishes(); } catch (err) { console.error('[season]', err.message); } // e.g. Christmas wishes on 25 Dec
     emailSeasonalWishes().catch(err => console.error('[season] email', err.message)); // and by email
     try { sendExpiryReminders(); } catch (err) { console.error('[expiry]', err.message); } // 'your data runs out tomorrow'
