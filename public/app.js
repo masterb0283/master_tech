@@ -3648,7 +3648,16 @@ async function pageSend(params) {
     if (!to) { fieldError(form, 'to', 'Enter their phone number or email.'); return false; }
     const token = ++st.looking, btn = $('#findBtn'); setBusy(btn, true, '');
     try { const r = await api('/transfer/lookup', { method: 'POST', body: { to } }); if (token !== st.looking) return false; st.found = r; draw(); return true; }
-    catch (err) { if (token === st.looking) { st.found = null; draw(); fieldError(form, 'to', err.message); } return false; }
+    catch (err) {
+      if (token === st.looking) {
+        st.found = null; draw(); fieldError(form, 'to', err.message);
+        if (err.status === 404) { // not a customer yet: offer a money link they can claim after signing up
+          const e = form.elements.to.closest('.field')?.querySelector('.err');
+          if (e) { e.insertAdjacentHTML('beforeend', ' <button type="button" class="link-btn" id="toCashLink">Send by link instead</button>'); $('#toCashLink').addEventListener('click', () => newCashLink(loadCash)); }
+        }
+      }
+      return false;
+    }
     finally { setBusy(btn, false); }
   };
   $('#findBtn').addEventListener('click', find);
