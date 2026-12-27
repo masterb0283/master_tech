@@ -52,23 +52,43 @@ const urlBtn = (text, url) => ({ text, url });
 const pairs = list => list.reduce((rows, b, i) => (i % 2 ? rows[rows.length - 1].push(b) : rows.push([b]), rows), []);
 const say = (chatId, text, keyboard) => safe(call('sendMessage', { chat_id: chatId, text: String(text).slice(0, 4000), parse_mode: 'HTML', disable_web_page_preview: true, ...(keyboard ? { reply_markup: keyboard } : {}) }));
 
-let botName = null;
-/** The bot's @username (asked from Telegram once, then remembered). */
-export async function botUsername() {
-  if (botName) return botName;
-  const saved = get(`SELECT value FROM settings WHERE key = 'tgbot_name'`)?.value;
-  if (saved) return (botName = saved);
+let botName = null, oldName = null;
+const botId = () => config.tgbot.token.split(':')[0];
+const saveSetting = (key, value) => run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, 'tgbot') ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, key, value, now());
+/** The saved name, only if it belongs to the bot of the current token ("<bot id>:<username>"). */
+const savedName = () => { const v = get(`SELECT value FROM settings WHERE key = 'tgbot_name'`)?.value || ''; const [id, name] = v.split(':'); return id === botId() && name ? name : null; };
+/** The bot's @username (asked from Telegram once per token, then remembered). */
+export async function botUsername({ fresh = false } = {}) {
+  if (botName && !fresh) return botName;
+  if (!fresh && savedName()) return (botName = savedName());
   const me = await call('getMe');
   botName = me.username;
-  run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('tgbot_name', ?, ?, 'tgbot') ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, botName, now());
+  saveSetting('tgbot_name', `${botId()}:${botName}`);
   return botName;
 }
-export const knownBotName = () => botName || get(`SELECT value FROM settings WHERE key = 'tgbot_name'`)?.value || null;
+export const knownBotName = () => botName || savedName();
+
+/** A new bot token (a different bot): customers connected to the old bot must connect again, so they are told. */
+async function switchedBot() {
+  const last = get(`SELECT value FROM settings WHERE key = 'tgbot_id'`)?.value;
+  saveSetting('tgbot_id', botId());
+  const changed = last ? last !== botId() : oldName && oldName !== botName; // before bot ids were saved: the old name tells
+  if (!changed) return 0;
+  const users = all('SELECT user_id FROM tg_links');
+  run('DELETE FROM tg_links'); run('DELETE FROM tg_state'); run(`UPDATE tg_orders SET status = 'cancelled' WHERE status = 'open'`);
+  const { inbox } = await import('./inbox.js');
+  for (const u of users) inbox(u.user_id, { title: 'Please connect Telegram again', body: `We moved to a new Telegram bot (@${botName}). Open Settings › Connect Telegram and tap Connect Telegram to use it.`, link: 'app/profile?telegram=1', kind: 'newDevice' });
+  return users.length;
+}
 
 /** Points Telegram at our webhook and sets the bot's menu (run when the server starts). */
 export async function setupTgBot() {
   if (!tgReady()) return;
-  await botUsername();
+  const prev = get(`SELECT value FROM settings WHERE key = 'tgbot_name'`)?.value || '';
+  oldName = prev.includes(':') ? null : prev; // saved by the first version, as a bare name
+  await botUsername({ fresh: true });
+  const moved = await switchedBot();
+  if (moved) console.log(`[tgbot] new bot: ${moved} customer(s) asked to connect again`);
   await call('setWebhook', { url: `${config.publicUrl}/api/webhooks/telegram`, secret_token: tgSecret(), allowed_updates: ['message', 'callback_query'] });
   await call('setMyCommands', { commands: [
     { command: 'menu', description: 'Everything you can do' }, { command: 'balance', description: 'Wallet balance' },

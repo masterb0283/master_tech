@@ -26,7 +26,7 @@ const sent = []; // every Bot API call the server made
 bot.setTgFetch(async (url, opts) => {
   const method = url.split('/').pop(), body = JSON.parse(opts.body || '{}');
   sent.push({ method, body });
-  const result = method === 'getMe' ? { id: 1, is_bot: true, username: 'mt_test_bot' } : method === 'sendMessage' ? { message_id: sent.length } : true;
+  const result = method === 'getMe' ? { id: 1, is_bot: true, username: url.includes('/bot654321:') ? 'new_test_bot' : 'mt_test_bot' } : method === 'sendMessage' ? { message_id: sent.length } : true;
   return { status: 200, json: async () => ({ ok: true, result }) };
 });
 const msgs = () => sent.filter(s => s.method === "sendMessage").map(s => s.body);
@@ -221,4 +221,35 @@ test('daily reminders: Telegram and money links are in the rotation; the Telegra
   const got = email => get(`SELECT COUNT(*) AS n FROM notifications WHERE user_id = (SELECT id FROM users WHERE email = ?) AND title LIKE '%Telegram%' AND kind = 'deal'`, email).n;
   assert.equal(got('ada@tg.test'), 1);
   assert.equal(got('bola@tg.test'), 0);
+});
+
+test('a new bot token: the new bot name is used and connected customers are asked to connect again', async () => {
+  const config = (await import('../src/config.js')).default;
+  await bot.setupTgBot();
+  assert.equal(bot.knownBotName(), 'mt_test_bot');
+  assert.ok(sent.some(s => s.method === 'setWebhook' && s.body.secret_token === bot.tgSecret()));
+  run(`INSERT OR REPLACE INTO tg_links (user_id, tg_id, tg_name, linked_at) VALUES ((SELECT id FROM users WHERE email = ?), ?, ?, ?)`, 'ada@tg.test', '111', 'Ada', new Date().toISOString());
+  const old = config.tgbot.token;
+  config.tgbot.token = '654321:NEWtokenNEWtokenNEWtokenNEW';
+  try {
+    await bot.setupTgBot();
+    assert.equal(bot.knownBotName(), 'new_test_bot');
+    assert.equal(get('SELECT COUNT(*) AS n FROM tg_links').n, 0);
+    assert.ok(get(`SELECT 1 FROM notifications WHERE user_id = (SELECT id FROM users WHERE email = 'ada@tg.test') AND title = 'Please connect Telegram again'`));
+    await bot.setupTgBot(); // restarting with the same token changes nothing
+    assert.equal(get(`SELECT COUNT(*) AS n FROM notifications WHERE title = 'Please connect Telegram again'`).n, 2); // Ada and Bola, once each
+  } finally { config.tgbot.token = old; }
+});
+
+test('first start after the bot ids were saved: an old bare bot name that differs still counts as a new bot', async () => {
+  run(`DELETE FROM settings WHERE key IN ('tgbot_id', 'tgbot_name')`);
+  run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('tgbot_name', 'Old_bot', ?, 'tgbot')`, new Date().toISOString());
+  run(`INSERT OR REPLACE INTO tg_links (user_id, tg_id, tg_name, linked_at) VALUES ((SELECT id FROM users WHERE email = ?), ?, ?, ?)`, 'ada@tg.test', '111', 'Ada', new Date().toISOString());
+  await bot.setupTgBot();
+  assert.equal(bot.knownBotName(), 'mt_test_bot');
+  assert.equal(get('SELECT COUNT(*) AS n FROM tg_links').n, 0);
+  // Same bot on the next start: links are kept.
+  run(`INSERT INTO tg_links (user_id, tg_id, tg_name, linked_at) VALUES ((SELECT id FROM users WHERE email = ?), ?, ?, ?)`, 'ada@tg.test', '111', 'Ada', new Date().toISOString());
+  await bot.setupTgBot();
+  assert.equal(get('SELECT COUNT(*) AS n FROM tg_links').n, 1);
 });
