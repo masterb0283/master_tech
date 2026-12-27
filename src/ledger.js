@@ -18,6 +18,7 @@ export function publicUser(u) {
     hasPin: !!u.pin_hash, passkeys: get('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?', u.id)?.n || 0, createdAt: u.created_at, emailVerified: !!(u.email_verified_at || u.phone_verified_at), emailConfirmed: !!u.email_verified_at, phoneVerified: !!u.phone_verified_at,
     tier: u.tier || 'customer', rewards: toNaira(u.rewards_kobo || 0), points: u.points || 0, gift: giftStatus(u), emailReceipts: u.email_receipts !== 0, emailReminders: u.email_reminders !== 0, dailyNotice: u.daily_notice !== 0,
     unread: get('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL', u.id).n,
+    telegram: !!get('SELECT 1 AS x FROM tg_links WHERE user_id = ?', u.id),
     avatar: u.avatar_at ? `/api/avatar/${u.id}?v=${encodeURIComponent(u.avatar_at)}` : null,
     beneficiaries: all('SELECT id, kind, number, network, provider, extra, label FROM beneficiaries WHERE user_id = ? ORDER BY created_at DESC', u.id),
   };

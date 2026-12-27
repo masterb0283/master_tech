@@ -2426,6 +2426,20 @@ function installBanner() {
     <span class="inst-acts"><button type="button" class="btn btn-primary btn-sm" data-install><i class="fa-solid fa-download"></i> ${ios ? 'Add' : 'Install'}</button><button type="button" class="inst-x" id="instHide" aria-label="Not now"><i class="fa-solid fa-xmark"></i></button></span>
   </div>`;
 }
+/* ---------- Dashboard: connect Telegram (until connected, or for 30 days after "Not now") ---------- */
+function telegramBanner() {
+  if (!CFG.telegramBot || me?.telegram) return '';
+  try { if (Number(localStorage.getItem('mt_tg_hide') || 0) > Date.now()) return ''; } catch { /* private mode */ }
+  return `<div class="inst-card" id="tgCard">
+    <span class="inst-ic" style="width:48px;height:48px;border-radius:12px;flex-shrink:0;background:#229ED9;color:#fff;display:flex;align-items:center;justify-content:center;font-size:1.6rem"><i class="fa-brands fa-telegram"></i></span>
+    <span class="inst-main"><strong>Use your wallet in Telegram</strong><small>Buy, send money and get alerts by chatting. Every payment still needs your PIN.</small></span>
+    <span class="inst-acts"><button type="button" class="btn btn-primary btn-sm" id="tgCardGo"><i class="fa-brands fa-telegram"></i> Connect</button><button type="button" class="inst-x" id="tgCardHide" aria-label="Not now"><i class="fa-solid fa-xmark"></i></button></span>
+  </div>`;
+}
+function bindTelegramBanner() {
+  $('#tgCardGo')?.addEventListener('click', () => telegramFlow());
+  $('#tgCardHide')?.addEventListener('click', () => { try { localStorage.setItem('mt_tg_hide', String(Date.now() + 30 * 86_400_000)); } catch { /* private mode */ } $('#tgCard')?.remove(); });
+}
 function bindInstallBanner() {
   $('#instHide')?.addEventListener('click', () => { try { localStorage.setItem('mt_install_hide', String(Date.now() + 7 * 86_400_000)); } catch { /* private mode */ } $('#instCard')?.remove(); });
 }
@@ -2528,7 +2542,7 @@ async function pageDashboard(_params, isStale) {
     <div class="dash">
       <div class="dash-left">
         <div class="hello"><h1 title="${esc(me.name)}">Hello <span>${esc(firstName(me.name))}</span>!</h1><p>What would you like to pay for today?</p></div>
-        ${onboardingCard(d.onboarding) ? '' : installBanner()}
+        ${onboardingCard(d.onboarding) ? '' : (installBanner() || telegramBanner())}
         ${netBarHTML(d.netStatus || [])}
         ${onboardingCard(d.onboarding)}
         <div class="wstack">
@@ -2605,7 +2619,7 @@ async function pageDashboard(_params, isStale) {
   });
   $$('[data-loan]').forEach(b => b.addEventListener('click', loanModal));
   bindHighlights();
-  bindInstallBanner(); bindReviewAsk();
+  bindInstallBanner(); bindTelegramBanner(); bindReviewAsk();
 }
 
 /** Loans: customers see a simple message. The rules and amounts are private (admins see them in Customers). */
@@ -6668,17 +6682,25 @@ async function telegramFlow() {
       const btn = e.currentTarget; setBusy(btn, true, 'Getting link…');
       let r;
       try { r = await api('/me/telegram/link', { method: 'POST', body: {} }); } catch (err) { setBusy(btn, false); return toast(err.message, 'error'); }
-      window.open(r.url, '_blank', 'noopener');
-      btn.outerHTML = `<a class="btn btn-primary btn-lg btn-block" href="${esc(r.url)}" target="_blank" rel="noopener"><i class="fa-brands fa-telegram"></i> Open Telegram and tap Start</a>
-        <p class="muted" id="tgWait" style="text-align:center;font-size:.88rem;margin-top:.6rem"><i class="fa-solid fa-spinner fa-spin"></i> Waiting for Telegram…</p>`;
+      // Open the Telegram app directly. A new tab with t.me would be left behind as a blank white page on phones.
+      const openTg = () => { location.href = r.app || r.url; };
+      openTg();
+      btn.outerHTML = `<button class="btn btn-primary btn-lg btn-block" type="button" id="tgOpen"><i class="fa-brands fa-telegram"></i> Open Telegram and tap Start</button>
+        <p class="muted" id="tgWait" style="text-align:center;font-size:.88rem;margin-top:.6rem"><i class="fa-solid fa-spinner fa-spin"></i> Waiting for Telegram…</p>
+        <p class="faint" style="text-align:center;font-size:.8rem">Telegram didn’t open? <a href="${esc(r.url)}" target="_blank" rel="noopener">Use this link</a> (or install Telegram first).</p>`;
+      $('#tgOpen', box).addEventListener('click', openTg);
       const until = Date.now() + r.expiresIn * 60_000;
+      let timer = null, done = false;
       const poll = async () => {
-        if (!box.isConnected) return;
-        if (Date.now() > until) { const w = $('#tgWait', box); if (w) w.textContent = 'The link expired. Close this and tap Connect again.'; return; }
-        try { const st = await api('/me/telegram'); if (st.linked) { toast('Telegram connected.'); closeModal(); return telegramFlow(); } } catch { /* try again */ }
-        setTimeout(poll, 3000);
+        clearTimeout(timer);
+        if (done || !box.isConnected) return document.removeEventListener('visibilitychange', onBack);
+        if (Date.now() > until) { const w = $('#tgWait', box); if (w) w.textContent = 'The link expired. Close this and tap Connect Telegram again.'; return; }
+        try { const st = await api('/me/telegram'); if (st.linked && !done) { done = true; if (me) me.telegram = true; $('#tgCard')?.remove(); document.removeEventListener('visibilitychange', onBack); toast('Telegram connected.'); closeModal(); return telegramFlow(); } } catch { /* try again */ }
+        timer = setTimeout(poll, 3000);
       };
-      setTimeout(poll, 3000);
+      const onBack = () => { if (document.visibilityState === 'visible') poll(); }; // check at once when they come back from Telegram
+      document.addEventListener('visibilitychange', onBack);
+      timer = setTimeout(poll, 3000);
     });
     return;
   }
@@ -6698,7 +6720,7 @@ async function telegramFlow() {
   }
   $('#tgUnlink', box).addEventListener('click', async () => {
     if (!(await confirmDialog({ title: 'Disconnect Telegram?', message: 'That Telegram account will no longer see your wallet, buy or send for you.', okText: 'Disconnect', danger: true }))) return;
-    try { await api('/me/telegram', { method: 'DELETE' }); toast('Telegram disconnected.'); closeModal(); }
+    try { await api('/me/telegram', { method: 'DELETE' }); if (me) me.telegram = false; toast('Telegram disconnected.'); closeModal(); }
     catch (err) { toast(err.message, 'error'); }
   });
 }
@@ -7449,6 +7471,32 @@ async function paystackSettlements() {
     ${d.settlements.length ? `<details class="ps-list"><summary>Recent payouts (${d.settlements.length})</summary>${d.settlements.slice(0, 8).map(x => `<div class="ps-row"><span>${esc(day(x.date))}</span><strong>${fmt2(x.amount)}</strong>${pill(x.status)}</div>`).join('')}</details>` : ''}`);
   $('#psRefresh')?.addEventListener('click', paystackSettlements);
 }
+// Admin › Settings: the customer Telegram bot at a glance, its daily send limit and the one-time announcement.
+async function adminTelegramCard() {
+  const box = $('#tgAdmin'); if (!box) return;
+  let t; try { t = await api('/admin/tgbot'); } catch { return; }
+  if (!$('#tgAdmin')) return;
+  box.hidden = false;
+  if (!t.ready) { box.innerHTML = '<div class="card-head"><h3><i class="fa-brands fa-telegram" style="color:#229ED9"></i> Telegram bot for customers</h3></div><p class="muted" style="font-size:.88rem">Off. Create a bot with @BotFather and set <span class="mono">TG_BOT_TOKEN</span> on Railway to switch it on.</p>'; return; }
+  box.innerHTML = `<div class="card-head"><h3><i class="fa-brands fa-telegram" style="color:#229ED9"></i> Telegram bot for customers</h3>${t.bot ? `<a class="btn btn-ghost btn-sm" href="https://t.me/${esc(t.bot)}" target="_blank" rel="noopener">@${esc(t.bot)}</a>` : ''}</div>
+    <div class="kv"><div><span>Customers connected</span><strong>${t.linked.toLocaleString()}${t.linkedToday ? ` (+${t.linkedToday} today)` : ''}</strong></div><div><span>Paid in Telegram today</span><strong>${t.ordersToday} order${t.ordersToday === 1 ? '' : 's'}</strong></div><div><span>Sent from Telegram today</span><strong class="mono">${fmt2(t.sentToday)}</strong></div></div>
+    <form class="settings-row" id="tgLimitForm" novalidate><div class="sr-txt"><strong>Daily send limit per customer</strong><small>Transfers, request payments and money links made in Telegram. 0 = no sending from Telegram.</small></div>
+      <div style="display:flex;gap:.4rem;align-items:center;flex-shrink:0"><span class="faint">₦</span><input class="input mono" name="sendDaily" inputmode="numeric" data-digits maxlength="6" value="${esc(String(t.sendDaily))}" style="width:6.4rem;height:38px" aria-label="Daily limit in naira"><button class="btn btn-soft btn-sm" type="submit">Save</button></div></form>
+    <div class="settings-row"><div class="sr-txt"><strong>Tell customers about it</strong><small>${t.announced ? `Sent ${esc(timeAgo(t.announced.at))} by ${esc(t.announced.by || 'admin')}: ${t.announced.bell.toLocaleString()} notifications, ${t.announced.emails.toLocaleString()} emails.` : 'Once: a notification to every verified customer who hasn’t connected yet, and an email to those who get reminders.'}</small></div>
+      ${t.announced ? '<span class="pill">Sent</span>' : '<button class="btn btn-primary btn-sm" type="button" id="tgAnnounce">Send now</button>'}</div>`;
+  $('#tgLimitForm', box).addEventListener('submit', async e => {
+    e.preventDefault();
+    const v = Number(e.target.elements.sendDaily.value || 0);
+    try { await api('/admin/tgbot', { method: 'POST', body: { sendDaily: v } }); toast(v ? `Telegram limit set to ${fmt(v)} a day.` : 'Sending money from Telegram is off.'); }
+    catch (err) { toast(err.message, 'error'); }
+  });
+  $('#tgAnnounce', box)?.addEventListener('click', async e => {
+    if (!(await confirmDialog({ title: 'Tell all customers?', message: 'Every verified customer who hasn’t connected Telegram gets a notification, and an email if they get reminders. This can only be sent once.', okText: 'Send now' }))) return;
+    setBusy(e.currentTarget, true, 'Sending…');
+    try { const r = await api('/admin/tgbot/announce', { method: 'POST', body: {} }); toast(`Sent: ${r.bell} notifications, ${r.emails} emails (going out over the next minutes).`); adminTelegramCard(); }
+    catch (err) { setBusy(e.currentTarget, false); toast(err.message, 'error'); }
+  });
+}
 async function adminMoney(isStale) {
   const st = { period: 'month', from: '', to: '' };
   $('#adminBody').innerHTML = `
@@ -7485,6 +7533,7 @@ async function adminMoney(isStale) {
       ${now.suppliers?.length ? `<div class="metrics sup-metrics">${now.suppliers.map(s => `<div class="card stat" style="--c:#7C3AED"><div class="st-lbl"><i class="fa-solid fa-plug-circle-bolt"></i>${esc(s.name)} balance</div><div class="st-val">${s.balance != null ? fmt2(s.balance) : '—'}</div><small class="faint" style="font-size:.74rem">${esc(s.use)}</small>${s.error ? `<small style="color:var(--danger);font-size:.72rem;display:block">Couldn’t check: ${esc(s.error)}</small>` : s.balance != null && s.balance < 1000 ? '<small style="color:var(--danger);font-size:.74rem;display:block">Low: top it up so orders don’t fail</small>' : ''}</div>`).join('')}</div>` : ''}
       ${short ? `<div class="notice" style="word-break:normal"><i class="fa-solid fa-triangle-exclamation"></i> Customers can spend <b>${fmt2(now.owed.wallets)}</b>, but your ClubKonnect balance is only <b>${fmt2(now.providerBalance)}</b>. Top up ClubKonnect from your bank so orders don’t fail.</div>` : ''}
       ${now.owed.pendingOrders || now.owed.bankPayouts ? `<p class="faint" style="font-size:.82rem;margin:-.4rem 0 1rem">Also waiting: ${now.owed.pendingOrders ? `${fmt2(now.owed.pendingOrders)} in pending orders` : ''}${now.owed.pendingOrders && now.owed.bankPayouts ? ' · ' : ''}${now.owed.bankPayouts ? `${fmt2(now.owed.bankPayouts)} airtime-to-cash bank transfers to send` : ''}.</p>` : ''}
+      ${now.owed.heldLinks ? `<div class="card pad" id="mnHeld" style="margin-bottom:1rem"><div class="card-head"><h3><i class="fa-solid fa-link"></i> Held in links: ${fmt2(now.owed.heldLinks)}</h3></div><p class="faint" style="font-size:.82rem;margin:-.3rem 0 .6rem">${now.owed.heldLinksCount} money link${now.owed.heldLinksCount === 1 ? '' : 's'} or gift${now.owed.heldLinksCount === 1 ? '' : 's'} not claimed yet. This money is already out of the senders’ wallets; it goes to whoever claims it, or back to the sender after 7 days.</p><div id="mnHeldList">${loadingView()}</div></div>` : ''}
       <div class="mn-grid">
         <div class="card pad mn-profit">
           <div class="card-head"><h3>Profit · ${esc(r.period.label)}</h3></div>
@@ -7520,6 +7569,24 @@ async function adminMoney(isStale) {
         ${r.days.length ? r.days.map(d => `<tr><td>${esc(new Date(d.date).toLocaleDateString('en-NG', { weekday: 'short', day: 'numeric', month: 'short' }))}</td><td class="mono" style="text-align:right">${fmt2(d.moneyIn)}</td><td class="mono" style="text-align:right">${d.orders}</td><td class="mono" style="text-align:right">${fmt2(d.sales)}</td><td class="mono muted" style="text-align:right">${fmt2(d.cost)}</td><td class="mono" style="text-align:right;color:${d.profit < 0 ? 'var(--danger)' : 'var(--success)'}">${signed(d.profit)}</td></tr>`).join('')
           : `<tr><td colspan="6">${emptyState('fa-sack-dollar', 'No activity', 'Nothing happened in this period.')}</td></tr>`}
       </tbody></table></div>`;
+    if (now.owed.heldLinks) heldLinks();
+  };
+  const heldLinks = async () => {
+    const box = $('#mnHeldList'); if (!box) return;
+    let d; try { d = await api('/admin/cashlinks'); } catch (err) { box.innerHTML = `<p class="muted">${esc(err.message)}</p>`; return; }
+    if (!$('#mnHeldList')) return;
+    box.innerHTML = d.links.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>From</th><th style="text-align:right">Amount</th><th>Made</th><th>Note</th><th></th></tr></thead><tbody>${d.links.map(l => `<tr>
+      <td><strong>${esc(l.from.name)}</strong><br><small class="faint">${esc(l.from.email)} · ${esc(l.from.phone)}${l.via === 'telegram' ? ' · Telegram' : ''}</small></td>
+      <td class="mono" style="text-align:right">${fmt2(l.amount)}</td><td><small>${esc(timeAgo(l.createdAt))}</small></td><td><small>${esc(l.note)}</small></td>
+      <td><button class="btn btn-soft btn-sm" data-lcancel="${esc(l.id)}" style="color:var(--danger)">Cancel &amp; refund</button></td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="muted" style="font-size:.88rem">No money links waiting (the rest are data or airtime gifts).</p>';
+    box.addEventListener('click', async e => {
+      const b = e.target.closest('[data-lcancel]'); if (!b) return;
+      if (!(await confirmDialog({ title: 'Cancel this money link?', message: 'The link stops working and the sender gets the full amount back in their wallet. They’ll be told our team cancelled it.', okText: 'Cancel & refund', danger: true }))) return;
+      setBusy(b, true, '');
+      try { await api(`/admin/cashlinks/${encodeURIComponent(b.dataset.lcancel)}/cancel`, { method: 'POST', body: { reason: 'cancelled for safety' } }); toast('Cancelled. The sender has been refunded.'); load(); }
+      catch (err) { setBusy(b, false); toast(err.message, 'error'); }
+    });
   };
   $('#mnSeg').addEventListener('click', e => {
     const b = e.target.closest('[data-p]'); if (!b) return;
@@ -8590,6 +8657,7 @@ async function adminServices(isStale) {
       </div>
       <button class="btn btn-primary" type="submit">Save Invest & Earn settings</button>
     </form>
+    <div class="card pad" id="tgAdmin" style="margin-top:1.3rem" hidden></div>
     <div class="card pad" style="margin-top:1.3rem">
       <div class="card-head"><h3>Cable TV package prices</h3><span class="faint" style="font-size:.8rem">Service fee is set in Settings</span></div>
       <form id="cableForm" novalidate><div class="cable-grid">${Object.entries(s.cablePrices).map(([prov, pkgs]) => `<div><div class="label" style="color:${CABLE_COLOR[prov] || 'inherit'}">${esc(prov)}</div>${Object.entries(pkgs).map(([n, p]) => `<div class="price-row"><span>${esc(n)}</span><input class="price-input" data-prov="${esc(prov)}" data-pkg="${esc(n)}" value="${p}" data-digits maxlength="7" inputmode="numeric"></div>`).join('')}</div>`).join('')}</div>
@@ -8608,6 +8676,7 @@ async function adminServices(isStale) {
       if (!ok) t.checked = !t.checked; else t.closest('.settings-row').querySelector('small').textContent = t.checked ? 'Active: customers can buy' : 'Paused: hidden from purchase';
     }
   });
+  adminTelegramCard();
   $('#lossForm').addEventListener('submit', async e => {
     e.preventDefault();
     const v = Number(e.target.elements.backupMaxLoss.value);

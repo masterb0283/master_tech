@@ -48,7 +48,9 @@ async function call(method, body = {}) {
 const safe = p => p.catch(err => { console.error('[tgbot]', err.message); return null; });
 const kb = rows => ({ inline_keyboard: rows.filter(r => r && r.length) });
 const btn = (text, data) => ({ text, callback_data: String(data).slice(0, 64) });
-const webBtn = (text, path) => ({ text, web_app: { url: config.publicUrl + path } });
+// App pages open through /tg/app, which signs the connected customer in with Telegram's signed data (no second login).
+const appUrl = path => config.publicUrl + (path.startsWith('/#app') ? `/tg/app?to=${encodeURIComponent(path.slice(2))}` : path);
+const webBtn = (text, path) => ({ text, web_app: { url: appUrl(path) } });
 const urlBtn = (text, url) => ({ text, url });
 const pairs = list => list.reduce((rows, b, i) => (i % 2 ? rows[rows.length - 1].push(b) : rows.push([b]), rows), []);
 const say = (chatId, text, keyboard) => safe(call('sendMessage', { chat_id: chatId, text: String(text).slice(0, 4000), parse_mode: 'HTML', disable_web_page_preview: true, ...(keyboard ? { reply_markup: keyboard } : {}) }));
@@ -95,7 +97,58 @@ export async function setupTgBot() {
     { command: 'menu', description: 'Everything you can do' }, { command: 'balance', description: 'Wallet balance' },
     { command: 'fund', description: 'How to add money' }, { command: 'history', description: 'Last transactions' }, { command: 'help', description: 'Help and support' },
   ] });
-  if (config.publicUrl.startsWith('https://')) await call('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Open app', web_app: { url: `${config.publicUrl}/#app` } } });
+  if (config.publicUrl.startsWith('https://')) await call('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Open app', web_app: { url: appUrl('/#app') } } });
+}
+
+/* ---------------- Admin › Settings › Telegram ---------------- */
+const getSetting = key => { try { return JSON.parse(get('SELECT value FROM settings WHERE key = ?', key)?.value ?? 'null'); } catch { return null; } };
+// The daily send limit chosen in Admin › Settings (overrides TG_SEND_DAILY).
+try { const v = getSetting('tg_send_daily'); if (Number.isFinite(v)) config.tgbot.sendDaily = v; } catch { /* first start */ }
+export function tgAdminStatus() {
+  const day = lagosDayStart();
+  return {
+    ready: tgReady(), bot: knownBotName(), sendDaily: config.tgbot.sendDaily,
+    linked: get('SELECT COUNT(*) AS n FROM tg_links').n,
+    linkedToday: get('SELECT COUNT(*) AS n FROM tg_links WHERE linked_at >= ?', day).n,
+    ordersToday: get(`SELECT COUNT(*) AS n FROM tg_orders WHERE status = 'done' AND created_at >= ?`, day).n,
+    sentToday: get(`SELECT COALESCE(SUM(amount_kobo), 0) AS s FROM tg_orders WHERE status = 'done' AND kind IN ('send','payreq','cashlink') AND created_at >= ?`, day).s / 100,
+    announced: getSetting('tg_announce'),
+  };
+}
+export function setTgSendDaily(v) {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > 500_000) throw new HttpError(400, 'Enter a whole amount from ₦0 to ₦500,000 (0 = no sending from Telegram).', { field: 'sendDaily' });
+  saveSetting('tg_send_daily', JSON.stringify(n));
+  config.tgbot.sendDaily = n;
+  return tgAdminStatus();
+}
+/** Once: tells every verified customer who hasn't connected yet (bell, and email unless they turned reminders off). */
+export function announceTg(by) {
+  if (!tgReady()) throw new HttpError(503, 'Add TG_BOT_TOKEN first.', { code: 'SERVICE_OFF' });
+  if (getSetting('tg_announce')) throw new HttpError(409, 'Customers were already told about the Telegram bot.', { code: 'ALREADY_SENT' });
+  const users = all(`SELECT id, name, email, email_verified_at, email_reminders FROM users WHERE status = 'active' AND (email_verified_at IS NOT NULL OR phone_verified_at IS NOT NULL)
+    AND id NOT IN (SELECT user_id FROM tg_links)`);
+  const mails = users.filter(u => u.email_verified_at && u.email_reminders !== 0 && u.email && !/@deleted\.invalid$/.test(u.email));
+  saveSetting('tg_announce', JSON.stringify({ at: now(), by, bell: users.length, emails: mails.length })); // first, so it can never go twice
+  const bot = knownBotName();
+  const title = '✈️ New: use your wallet in Telegram';
+  const body = 'Connect your Telegram account once (Settings › Connect Telegram). Then buy data, airtime and bills, send money and get your alerts by chatting. Every payment still needs your PIN.';
+  import('./inbox.js').then(({ inbox }) => { for (const u of users) inbox(u.id, { title, body, link: 'app/profile?telegram=1', kind: 'deal' }); });
+  // Emails go out one by one in the background, so the mail service isn't flooded.
+  (async () => {
+    const { mailNotice } = await import('./mailer.js');
+    for (const u of mails) {
+      const first = String(u.name || '').trim().split(/\s+/)[0] || 'there';
+      await mailNotice(u.email, { subject: `New: use your ${config.brand} wallet in Telegram`, title: 'Your wallet, now in Telegram',
+        intro: `Hi ${first}, you can now check your balance, buy data, airtime and bills, send money and get your alerts by chatting with our Telegram bot${bot ? ` (@${bot})` : ''}.`,
+        rows: [['How to start', 'Settings › Connect Telegram'], ['Safety', 'Every payment needs your PIN']],
+        note: 'We will never ask for your PIN in a chat. Don’t want emails like this? Turn off reminders in Profile & settings.',
+        button: [`${config.publicUrl}/#app/profile?telegram=1`, 'Connect Telegram'] }).catch(() => {});
+      await new Promise(r => setTimeout(r, 400));
+    }
+    console.log(`[tgbot] announcement: ${users.length} bell, ${mails.length} email(s)`);
+  })().catch(err => console.error('[tgbot] announce', err.message));
+  return { bell: users.length, emails: mails.length };
 }
 
 /* ---------------- Linking ---------------- */
@@ -107,7 +160,8 @@ export async function createTgLink(userId) {
     run('INSERT INTO tg_link_tokens (token_hash, user_id, expires_at) VALUES (?,?,?)', sha(token), userId, new Date(Date.now() + LINK_TTL_MIN * 60_000).toISOString());
   });
   const name = await botUsername();
-  return { url: `https://t.me/${name}?start=${token}`, bot: name, expiresIn: LINK_TTL_MIN };
+  // app: opens the Telegram app straight away (no empty browser tab is left behind); url: the web fallback.
+  return { url: `https://t.me/${name}?start=${token}`, app: `tg://resolve?domain=${name}&start=${token}`, bot: name, expiresIn: LINK_TTL_MIN };
 }
 export function tgLinkStatus(userId) {
   const l = get('SELECT * FROM tg_links WHERE user_id = ?', userId);
@@ -186,6 +240,12 @@ const tgSentToday = userId => get(`SELECT COALESCE(SUM(amount_kobo), 0) AS s FRO
 const sendRoom = userId => Math.max(0, config.tgbot.sendDaily * 100 - tgSentToday(userId));
 const amountIn = t => { const m = /(\d[\d,]*(?:\.\d+)?)/.exec(String(t || '').replace(/(?:\+?234|0)[789][01]\d{8}/g, '')); return m ? parseAmount(m[1].replace(/,/g, '')) : NaN; };
 const phoneIn = t => { const m = /(?:\+?234|0)[789][01]\d{8}/.exec(String(t || '').replace(/[\s-]/g, '')); return m ? normalizePhone(m[0]) : null; };
+/** Saved numbers (from earlier purchases) as buttons: tapping one is the same as typing it. */
+function savedRows(user, kind, provider = null, skip = null) {
+  return all('SELECT number, network, label FROM beneficiaries WHERE user_id = ? AND kind = ? AND (? IS NULL OR provider = ?) ORDER BY created_at DESC LIMIT 8', user.id, kind, provider, provider)
+    .filter(b => b.number !== skip && /^[\w-]{3,30}$/.test(b.number)).slice(0, 4)
+    .map(b => [btn(kind === 'phone' ? `📒 ${b.network ? b.network + ' ' : ''}${b.number}` : `📒 ${b.label}`, `sv:${b.number}`)]);
+}
 const amountButtons = (prefix, list) => pairs(list.map(v => btn(N(v * 100), `${prefix}:${v}`))).concat([backRow()]);
 
 async function catalog(user) { const { publicCatalog } = await import('./routes/public.js'); return publicCatalog(user); }
@@ -240,7 +300,7 @@ async function execute(o, user, link) {
     if (r.status === 200) {
       const vals = t.secret?.values || [], secret = vals.length ? [`${esc(t.secret.label || 'Your PIN')}:`, ...vals.slice(0, 10).map(v => `<code>${esc(v)}</code>`), ...(vals.length > 10 ? [`…and ${vals.length - 10} more in the app (History).`] : [])] : [];
       await say(o.tg_id, [`✅ <b>${esc(t.title)}</b>`, ...secret, `${N(Math.round(t.total * 100))} · Ref <code>${esc(t.ref)}</code>`, `Wallet: ${bal}`].join('\n'),
-        kb([...(b.service === 'recharge' ? [[webBtn('🖨 Print the cards', '/#app/history')]] : []), [btn('🧾 History', 'hist'), btn('⬅️ Menu', 'm')]]));
+        kb([...(b.service === 'recharge' ? [[webBtn('🖨 Print the cards', '/#app/history')]] : []), [btn('🔁 Buy again', `ag:${o.id}`)], [btn('🧾 History', 'hist'), btn('⬅️ Menu', 'm')]]));
       return { ok: true, ref: t.ref, message: `Done: ${t.title}` };
     }
     if (r.status === 202) {
@@ -282,7 +342,7 @@ async function execute(o, user, link) {
 
 /* ---------------- The PIN page (Telegram mini app) ---------------- */
 /** Checks Telegram's signed launch data and returns the Telegram user id. */
-export function checkInitData(raw) {
+export function checkInitData(raw, { maxAgeSec = 24 * 3600 } = {}) {
   const p = new URLSearchParams(String(raw || ''));
   const hash = p.get('hash');
   if (!hash || !tgReady()) throw new HttpError(401, 'Open this page from the bot in Telegram.', { code: 'TG_AUTH' });
@@ -292,7 +352,7 @@ export function checkInitData(raw) {
   const want = Buffer.from(crypto.createHmac('sha256', secret).update(data).digest('hex'));
   const got = Buffer.from(hash);
   if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) throw new HttpError(401, 'Open this page from the bot in Telegram.', { code: 'TG_AUTH' });
-  if (!(Number(p.get('auth_date')) * 1000 > Date.now() - 24 * 3600_000)) throw new HttpError(401, 'This page has expired. Tap the button in the chat again.', { code: 'TG_AUTH' });
+  if (!(Number(p.get('auth_date')) * 1000 > Date.now() - maxAgeSec * 1000)) throw new HttpError(401, 'This page has expired. Tap the button in the chat again.', { code: 'TG_AUTH' });
   let user; try { user = JSON.parse(p.get('user') || '{}'); } catch { user = {}; }
   if (!user.id) throw new HttpError(401, 'Open this page from the bot in Telegram.', { code: 'TG_AUTH' });
   return String(user.id);
@@ -302,6 +362,15 @@ function orderFor(initData, id) {
   const o = get('SELECT * FROM tg_orders WHERE id = ?', String(id || ''));
   if (!o || o.tg_id !== tgId) throw new HttpError(404, 'This payment wasn’t found. Start again in the chat.', { code: 'TG_ORDER' });
   return o;
+}
+/** /tg/app: signs in the customer whose Telegram is connected (signed data no older than an hour). */
+export const SAFE_ROUTE = /^app(?:\/[\w-]+)?(?:\?[\w=&%.-]*)?$/;
+export function tgLogin(initData) {
+  const tgId = checkInitData(initData, { maxAgeSec: 3600 });
+  const link = get('SELECT * FROM tg_links WHERE tg_id = ?', tgId);
+  const user = link && getUser(link.user_id);
+  if (!user || user.status !== 'active') throw new HttpError(403, 'Connect Telegram in the app first: Settings › Connect Telegram.', { code: 'TG_UNLINKED' });
+  return user;
 }
 export function miniOrder(initData, id) {
   const o = orderFor(initData, id);
@@ -380,6 +449,7 @@ async function route(tgId, from, text, data) {
   }
   run('UPDATE tg_links SET last_msg_at = ? WHERE user_id = ?', now(), user.id);
   if (user.status !== 'active') return say(tgId, 'This account is on hold. Please contact support.');
+  if (data.startsWith('sv:')) { text = data.slice(3); data = ''; } // a saved number tapped = typed
   const lower = text.toLowerCase();
   const st = getState(tgId);
 
@@ -416,6 +486,15 @@ async function route(tgId, from, text, data) {
   if (!isVerified(user)) return say(tgId, 'Please verify your account in the app first.', kb([[webBtn('Open the app', '/#app')]]));
   if (!user.pin_hash) return say(tgId, 'Set your 4-digit transaction PIN in the app first (Settings › Transaction PIN). Then you can pay here.', kb([[webBtn('Set my PIN', '/#app/profile')]]));
 
+  /* Buy again (button on a receipt): the same order, priced again */
+  if (data.startsWith('ag:')) {
+    const prev = get(`SELECT * FROM tg_orders WHERE id = ? AND tg_id = ? AND kind = 'buy'`, data.slice(3), tgId);
+    if (!prev) return menu(tgId, user);
+    const b = JSON.parse(prev.body);
+    if (['electricity', 'cable', 'betting'].includes(b.service)) await say(tgId, '🔎 Checking…');
+    return offerBuy(tgId, user, link, b);
+  }
+
   /* Data: network → plan type → plan → number */
   if (data === 'd') return say(tgId, '📶 <b>Buy data</b>: which network?', kb([...pairs(Object.keys(NETWORKS).map(n => btn(n, `dn:${n}`))), backRow()]));
   if (data.startsWith('dn:')) {
@@ -434,12 +513,12 @@ async function route(tgId, from, text, data) {
     const plan = (await catalogPlans(user)).find(p => p.id === data.slice(3));
     if (!plan) return say(tgId, 'That plan is no longer available.', kb([backRow()]));
     setState(tgId, { step: 'd_phone', planId: plan.id });
-    return say(tgId, `${esc(plan.network)} ${esc(plan.size)} · ₦${plan.price.toLocaleString('en-NG')}\n<b>Which number?</b> Type it, or tap My number.`, kb([[btn(`📱 My number (${maskPhone(user.phone)})`, 'me')], backRow()]));
+    return say(tgId, `${esc(plan.network)} ${esc(plan.size)} · ₦${plan.price.toLocaleString('en-NG')}\n<b>Which number?</b> Type it, or tap one below.`, kb([[btn(`📱 My number (${maskPhone(user.phone)})`, 'me')], ...savedRows(user, 'phone', null, user.phone), backRow()]));
   }
   if (st?.step === 'd_phone' && (data === 'me' || phoneIn(text))) return offerBuy(tgId, user, link, { service: 'data', planId: st.planId, phone: data === 'me' ? user.phone : phoneIn(text) });
 
   /* Airtime: number → (network) → amount */
-  if (data === 'a') { setState(tgId, { step: 'a_phone' }); return say(tgId, '📞 <b>Buy airtime</b>: type the number, or tap My number.', kb([[btn(`📱 My number (${maskPhone(user.phone)})`, 'me')], backRow()])); }
+  if (data === 'a') { setState(tgId, { step: 'a_phone' }); return say(tgId, '📞 <b>Buy airtime</b>: type the number, or tap one below.', kb([[btn(`📱 My number (${maskPhone(user.phone)})`, 'me')], ...savedRows(user, 'phone', null, user.phone), backRow()])); }
   if (st?.step === 'a_phone' && (data === 'me' || phoneIn(text))) {
     const phone = data === 'me' ? user.phone : phoneIn(text), net = networkOf(phone);
     if (!net) { setState(tgId, { step: 'a_net', phone }); return say(tgId, 'Which network is this number on?', kb([...pairs(Object.keys(NETWORKS).map(n => btn(n, `an:${n}`))), backRow()])); }
@@ -457,7 +536,7 @@ async function route(tgId, from, text, data) {
   /* Electricity: company → prepaid/postpaid → meter → amount (the meter is checked and its name shown) */
   if (data === 'e') return say(tgId, '💡 <b>Electricity</b>: which company?', kb([...pairs(DISCOS.map(d => btn(d.short || d.name, `ed:${d.id}`))), backRow()]));
   if (data.startsWith('ed:') && DISCOS.some(d => d.id === data.slice(3))) { setState(tgId, { step: 'e_type', disco: data.slice(3) }); return say(tgId, 'Prepaid or postpaid meter?', kb([[btn('Prepaid', 'et:prepaid'), btn('Postpaid', 'et:postpaid')], backRow()])); }
-  if (st?.step === 'e_type' && data.startsWith('et:')) { setState(tgId, { ...st, step: 'e_meter', type: data.slice(3) === 'postpaid' ? 'postpaid' : 'prepaid' }); return say(tgId, 'Type the <b>meter number</b> (11 to 13 digits).', kb([backRow()])); }
+  if (st?.step === 'e_type' && data.startsWith('et:')) { setState(tgId, { ...st, step: 'e_meter', type: data.slice(3) === 'postpaid' ? 'postpaid' : 'prepaid' }); return say(tgId, 'Type the <b>meter number</b> (11 to 13 digits).', kb([...savedRows(user, 'meter', st.disco), backRow()])); }
   if (st?.step === 'e_meter' && /^\d{11,13}$/.test(text.replace(/\s/g, ''))) { setState(tgId, { ...st, step: 'e_amount', meter: text.replace(/\s/g, '') }); return say(tgId, '<b>How much?</b> (₦1,000 to ₦500,000) Tap or type an amount.', kb(amountButtons('ea', [1000, 2000, 3000, 5000, 10000, 20000]))); }
   if (st?.step === 'e_amount' && (data.startsWith('ea:') || amountIn(text) > 0)) {
     await say(tgId, '🔎 Checking the meter…');
@@ -466,7 +545,7 @@ async function route(tgId, from, text, data) {
 
   /* Cable TV: provider → smartcard → package (the smartcard is checked and its name shown) */
   if (data === 'c') return say(tgId, '📺 <b>Cable TV</b>: which provider?', kb([...pairs(Object.keys(CABLE).map(p => btn(p, `cp:${p}`))), backRow()]));
-  if (data.startsWith('cp:') && has(CABLE, data.slice(3))) { setState(tgId, { step: 'c_iuc', provider: data.slice(3) }); return say(tgId, `Type the <b>${esc(data.slice(3))} smartcard / IUC number</b> (10 or 11 digits).`, kb([backRow()])); }
+  if (data.startsWith('cp:') && has(CABLE, data.slice(3))) { setState(tgId, { step: 'c_iuc', provider: data.slice(3) }); return say(tgId, `Type the <b>${esc(data.slice(3))} smartcard / IUC number</b> (10 or 11 digits).`, kb([...savedRows(user, 'iuc', data.slice(3)), backRow()])); }
   if (st?.step === 'c_iuc' && /^\d{10,11}$/.test(text.replace(/\s/g, ''))) {
     setState(tgId, { ...st, step: 'c_pkg', iuc: text.replace(/\s/g, '') });
     const pkgs = (await catalog(user)).cable[st.provider] || [];
@@ -518,7 +597,7 @@ async function route(tgId, from, text, data) {
     if (!bt.companies.length) return say(tgId, 'Betting top-ups are not available right now.', kb([backRow()]));
     return say(tgId, '⚽ <b>Fund betting</b>: which company?', kb([...pairs(bt.companies.map(c => btn(c.name, `bc:${c.code}`))), backRow()]));
   }
-  if (data.startsWith('bc:')) { setState(tgId, { step: 'b_id', company: data.slice(3) }); return say(tgId, 'Type your <b>betting user ID</b> (as shown in your betting account).', kb([backRow()])); }
+  if (data.startsWith('bc:')) { setState(tgId, { step: 'b_id', company: data.slice(3) }); return say(tgId, 'Type your <b>betting user ID</b> (as shown in your betting account).', kb([...savedRows(user, 'betting', data.slice(3)), backRow()])); }
   if (st?.step === 'b_id' && /^[A-Za-z0-9_-]{3,30}$/.test(text)) { setState(tgId, { ...st, step: 'b_amount', customerId: text }); return say(tgId, '<b>How much?</b> Tap or type an amount.', kb(amountButtons('ba', [500, 1000, 2000, 5000]))); }
   if (st?.step === 'b_amount' && (data.startsWith('ba:') || amountIn(text) > 0)) {
     await say(tgId, '🔎 Checking the betting account…');

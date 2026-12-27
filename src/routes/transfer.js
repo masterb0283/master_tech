@@ -160,6 +160,20 @@ export function cancelCashLink(user, id) {
   if (!l) throw new HttpError(404, 'Money link not found.');
   if (!tx(() => refundCashLink(l, 'cancelled'))) throw new HttpError(409, 'This link was already claimed or closed.', { code: 'LINK_CLOSED' });
 }
+/** Admin › Money: money links nobody has claimed yet (newest first). */
+export function openCashLinksAdmin() {
+  return all(`SELECT l.id, l.amount_kobo, l.note, l.via, l.created_at, l.expires_at, u.name, u.email, u.phone FROM cash_links l JOIN users u ON u.id = l.user_id
+    WHERE l.status = 'open' ORDER BY l.created_at DESC LIMIT 100`).map(l => ({ id: l.id, amount: toNaira(l.amount_kobo), note: l.note || '', via: l.via || 'app',
+    createdAt: l.created_at, expiresAt: l.expires_at, from: { name: l.name, email: l.email, phone: maskPhone(l.phone) } }));
+}
+/** Admin cancels a suspicious money link: the sender gets the full amount back and is told. */
+export function adminCancelCashLink(id, reason) {
+  const l = get('SELECT * FROM cash_links WHERE id = ?', String(id || ''));
+  if (!l) throw new HttpError(404, 'Money link not found.');
+  if (!tx(() => refundCashLink(l, 'cancelled'))) throw new HttpError(409, 'This link was already claimed or closed.', { code: 'LINK_CLOSED' });
+  import('../inbox.js').then(({ inbox }) => inbox(l.user_id, { title: `Money link of ₦${toNaira(l.amount_kobo).toLocaleString('en-NG')} cancelled`, body: `Our team cancelled this link${reason ? ` (${reason})` : ''}. The full amount is back in your wallet.`, link: 'app/send', kind: 'info' })).catch(() => {});
+  return l;
+}
 /** Account closing: the customer's open money links are cancelled and refunded first. Returns how many. */
 export function closeCashLinksFor(userId) {
   return tx(() => all(`SELECT * FROM cash_links WHERE user_id = ? AND status = 'open'`, userId).filter(l => refundCashLink(l, 'cancelled')).length);

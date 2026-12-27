@@ -272,3 +272,75 @@ test('closing an account refunds its open money links; the bot menu hides what t
   await tap(111, 'ex');
   assert.ok(buttons(last()).some(b => b.callback_data?.startsWith('ee:')));
 });
+
+test('sign-in inside Telegram, Buy again, saved numbers, admin status, limit, announcement and held money links', async () => {
+  const ada = get(`SELECT * FROM users WHERE email = 'ada@tg.test'`);
+  run(`INSERT OR REPLACE INTO tg_links (user_id, tg_id, tg_name, linked_at) VALUES (?, '111', 'Ada', ?)`, ada.id, new Date().toISOString());
+  const login = body => fetch(base + '/api/tg/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-MT-Client': 'web' }, body: JSON.stringify(body) });
+
+  // /tg/app signs the connected customer in; others, stale or forged data are refused; only app routes are allowed.
+  const ok = await login({ initData: initData(111), to: 'app/boost' });
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).to, 'app/boost');
+  const cookie = ok.headers.get('set-cookie').split(';')[0];
+  const me = await fetch(base + '/api/me', { headers: { Cookie: cookie, 'X-MT-Client': 'web' } }).then(r => r.json());
+  assert.equal(me.user.email, 'ada@tg.test');
+  assert.equal(me.user.telegram, true);
+  assert.equal((await (await login({ initData: initData(111), to: 'https://evil.example' })).json()).to, 'app');
+  assert.equal((await login({ initData: initData(222) })).status, 403);
+  assert.equal((await login({ initData: initData(111, { authDate: Math.floor(Date.now() / 1000) - 7200 }) })).status, 401);
+  assert.equal((await login({ initData: initData(111, { token: '999:otherbotTOKENotherbotTOKEN' }) })).status, 401);
+  const page = await fetch(base + '/tg/app?to=app/boost');
+  assert.equal(page.status, 200); assert.match(page.headers.get('content-security-policy'), /frame-ancestors https:\/\/web\.telegram\.org/);
+  // Bot buttons for app pages go through /tg/app.
+  await tap(111, 'more');
+  assert.ok(buttons(last()).every(b => !b.web_app || b.web_app.url.includes('/tg/app?to=app')));
+
+  // Saved numbers: earlier purchases become buttons; tapping one works like typing it.
+  run(`INSERT OR IGNORE INTO beneficiaries (id, user_id, kind, number, network, provider, label, created_at) VALUES ('bn1', ?, 'phone', '08051234567', 'Glo', 'Glo', '0805•••4567', ?)`, ada.id, new Date().toISOString());
+  await tap(111, 'a');
+  assert.ok(buttons(last()).some(b => b.callback_data === 'sv:08051234567'));
+  await tap(111, 'sv:08051234567');
+  assert.match(last().text, /Glo/);
+  await tap(111, 'aa:100');
+  const o1 = openOrder(111); assert.equal(JSON.parse(o1.body).phone, '08051234567');
+  assert.equal((await pinPage({ initData: initData(111), id: o1.id, pin: '2580' })).status, 200);
+  // Buy again from the receipt: the same order, priced again.
+  const again = buttons(last()).find(b => b.callback_data === `ag:${o1.id}`);
+  assert.ok(again, 'receipt has Buy again');
+  await tap(111, again.callback_data);
+  const o2 = openOrder(111);
+  assert.notEqual(o2.id, o1.id); assert.equal(o2.body, o1.body); assert.equal(o2.amount_kobo, o1.amount_kobo);
+
+  // Admin: status, the daily limit (saved, used at once), the one-time announcement.
+  const st = bot.tgAdminStatus();
+  assert.equal(st.ready, true); assert.ok(st.linked >= 1); assert.ok(st.ordersToday >= 1);
+  assert.throws(() => bot.setTgSendDaily(-5), /from ₦0/);
+  assert.equal(bot.setTgSendDaily(15000).sendDaily, 15000);
+  assert.equal(get(`SELECT value FROM settings WHERE key = 'tg_send_daily'`).value, '15000');
+  assert.equal((await ada_status()).sendDaily, 15000);
+  bot.setTgSendDaily(20000);
+  const before = get(`SELECT COUNT(*) AS n FROM notifications WHERE title = '✈️ New: use your wallet in Telegram'`).n;
+  const r = bot.announceTg('Boss');
+  assert.ok(r.bell >= 1);
+  await new Promise(res => setTimeout(res, 50));
+  assert.equal(get(`SELECT COUNT(*) AS n FROM notifications WHERE title = '✈️ New: use your wallet in Telegram'`).n - before, r.bell);
+  assert.equal(get(`SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND title = '✈️ New: use your wallet in Telegram' AND created_at >= ?`, ada.id, new Date(Date.now() - 5000).toISOString()).n, 0, 'connected customers are skipped');
+  assert.throws(() => bot.announceTg('Boss'), /already/);
+  assert.equal(bot.tgAdminStatus().announced.by, 'Boss');
+
+  // Held money links: counted in Admin › Money and cancellable by an admin (the sender is refunded).
+  const T = await import('../src/routes/transfer.js');
+  const u = get(`SELECT * FROM users WHERE id = ?`, ada.id);
+  const l = await T.createCashLink(u, 300, '', '2580');
+  const { moneyNow } = await import('../src/finance.js');
+  assert.ok((await moneyNow()).owed.heldLinks >= 300);
+  const listed = T.openCashLinksAdmin().find(x => x.amount === 300);
+  assert.ok(listed); assert.equal(listed.from.email, 'ada@tg.test');
+  const w = get('SELECT wallet_kobo FROM users WHERE id = ?', ada.id).wallet_kobo;
+  T.adminCancelCashLink(listed.id, 'test');
+  assert.equal(get('SELECT wallet_kobo FROM users WHERE id = ?', ada.id).wallet_kobo, w + 30000);
+  assert.throws(() => T.adminCancelCashLink(listed.id), /already/);
+  assert.ok(l.url);
+});
+async function ada_status() { return bot.tgLinkStatus(get(`SELECT id FROM users WHERE email = 'ada@tg.test'`).id); }

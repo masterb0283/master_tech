@@ -213,6 +213,14 @@ app.get('/m/:token', (req, res) => {
 });
 // /tg/pin: the PIN page that opens inside Telegram. Telegram Web shows it in a frame, so only that site may frame it.
 const tgPinHtml = fs.readFileSync(path.join(publicDir, 'tg-pin.html'), 'utf8');
+const tgAppHtml = fs.readFileSync(path.join(publicDir, 'tg-app.html'), 'utf8');
+app.get('/tg/app', (_req, res) => {
+  res.removeHeader('X-Frame-Options');
+  res.set({
+    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors https://web.telegram.org; base-uri 'none'; form-action 'none'",
+  }).send(tgAppHtml);
+});
 app.get('/tg/pin', (_req, res) => {
   res.removeHeader('X-Frame-Options');
   res.set({

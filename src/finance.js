@@ -135,6 +135,8 @@ export async function moneyNow() {
     pendingWithdrawals: toNaira(get(`SELECT COALESCE(SUM(amount_kobo),0) AS s FROM withdrawals WHERE status = 'pending'`).s),
     bankPayouts: toNaira(get(`SELECT COALESCE(SUM(payout_kobo),0) AS s FROM airtime_sales WHERE status = 'approved' AND method = 'bank'`).s),
     savings: toNaira(get(`SELECT COALESCE(SUM(amount_kobo + interest_kobo),0) AS s FROM savings WHERE status = 'active'`).s),
+    heldLinks: toNaira(get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE status = 'held' AND direction = 'debit'`).s), // money links and gifts nobody has claimed yet
+    heldLinksCount: get(`SELECT COUNT(*) AS n FROM transactions WHERE status = 'held' AND direction = 'debit'`).n,
   };
   let providerBalance = null, providerError = null;
   if (typeof provider.balance === 'function') { try { providerBalance = await provider.balance(); } catch (err) { providerError = err.message; } }

@@ -331,6 +331,31 @@ router.get('/money.csv', (req, res) => {
   res.send(toCSV(rows));
 });
 
+// Telegram customer bot: status, the daily send limit, and the one-time announcement to customers.
+router.get('/tgbot', async (_req, res) => { const t = await import('../tgbot.js'); res.json(t.tgAdminStatus()); });
+router.post('/tgbot', async (req, res) => {
+  const t = await import('../tgbot.js');
+  const r = t.setTgSendDaily(req.body?.sendDaily);
+  audit(req, 'telegram.limit', 'Telegram daily send limit', { sendDaily: r.sendDaily });
+  res.json(r);
+});
+router.post('/tgbot/announce', async (req, res) => {
+  const t = await import('../tgbot.js');
+  const r = t.announceTg(req.user.name);
+  audit(req, 'telegram.announce', 'Told customers about the Telegram bot', r);
+  res.json(r);
+});
+// Money links nobody has claimed yet: see them, and cancel a suspicious one (the sender is refunded).
+router.get('/cashlinks', async (_req, res) => { const { openCashLinksAdmin } = await import('./transfer.js'); res.json({ links: openCashLinksAdmin() }); });
+router.post('/cashlinks/:id/cancel', async (req, res) => {
+  const { adminCancelCashLink } = await import('./transfer.js');
+  const reason = String(req.body?.reason || '').trim().slice(0, 120);
+  const l = adminCancelCashLink(req.params.id, reason);
+  const u = getUser(l.user_id);
+  audit(req, 'cashlink.cancel', `${u?.name} <${u?.email}>`, { amount: l.amount_kobo / 100, reason });
+  res.json({ ok: true });
+});
+
 /* ---------------- VTU provider (ClubKonnect) ---------------- */
 const ckConfigured = () => !!(process.env.CLUBKONNECT_USER_ID && process.env.CLUBKONNECT_API_KEY);
 router.get('/provider', async (_req, res) => {

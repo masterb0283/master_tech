@@ -1,9 +1,9 @@
 // Telegram customer bot: the account settings (Settings › Connect Telegram), the PIN page's API and Telegram's webhook.
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { requireAuth, requireVerified, rateLimit } from '../security.js';
+import { requireAuth, requireVerified, rateLimit, createSession } from '../security.js';
 import { HttpError } from '../util.js';
-import { tgReady, tgSecret, createTgLink, tgLinkStatus, updateTgLink, unlinkTg, miniOrder, payOrder, handleUpdate } from '../tgbot.js';
+import { tgReady, tgSecret, createTgLink, tgLinkStatus, updateTgLink, unlinkTg, miniOrder, payOrder, handleUpdate, tgLogin, SAFE_ROUTE } from '../tgbot.js';
 
 const router = Router();
 const linkLimit = rateLimit({ name: 'tglink', windowMs: 10 * 60_000, max: 10 });
@@ -19,6 +19,12 @@ router.delete('/me/telegram', requireAuth, (req, res) => { unlinkTg(req.user.id)
 
 // The PIN page inside Telegram: no website session; Telegram's signed initData proves who is asking.
 router.post('/tg/order', pinLimit, (req, res) => res.json(miniOrder(req.body?.initData, req.body?.id)));
+router.post('/tg/login', pinLimit, (req, res) => {
+  const user = tgLogin(req.body?.initData);
+  createSession(res, user.id, req);
+  const to = String(req.body?.to || 'app');
+  res.json({ ok: true, to: SAFE_ROUTE.test(to) ? to : 'app' });
+});
 router.post('/tg/pay', pinLimit, async (req, res) => res.json(await payOrder(req.body?.initData, req.body?.id, req.body?.pin)));
 
 export default router;
