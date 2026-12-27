@@ -92,10 +92,14 @@ test('purchase requires a PIN, rejects wrong PIN, and charges the server price',
   assert.equal(bad.status, 401);
   assert.equal(bad.data.code, 'BAD_PIN');
   const before = (await ada('/me')).data.user.wallet;
-  const ok = await ada('/purchase', { method: 'POST', body: { service: 'data', planId, phone: '08031234567', pin: '2580', price: 1, saveBeneficiary: true } });
+  const tampered = await ada('/purchase', { method: 'POST', body: { service: 'data', planId, phone: '08031234567', pin: '2580', price: 1 } });
+  assert.equal(tampered.status, 409, 'a client "price" can never lower the charge: below the real price the order is refused');
+  assert.equal(tampered.data.code, 'PRICE_CHANGED');
+  assert.equal((await ada('/me')).data.user.wallet, before, 'nothing charged');
+  const ok = await ada('/purchase', { method: 'POST', body: { service: 'data', planId, phone: '08031234567', pin: '2580', price: plan.price, saveBeneficiary: true } });
   assert.equal(ok.status, 200);
   assert.equal(ok.data.transaction.status, 'success');
-  assert.equal(ok.data.transaction.total, plan.price); // client "price" is ignored
+  assert.equal(ok.data.transaction.total, plan.price); // the server price
   assert.equal(ok.data.user.wallet, before - plan.price);
   assert.equal(ok.data.user.beneficiaries.length, 1);
 });

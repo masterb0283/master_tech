@@ -115,3 +115,19 @@ test('checkout: a plan whose cost just went above its price is re-priced and the
   assert.equal(again.status, 200, JSON.stringify(again.data));
   assert.equal(again.data.transaction.total, 620);
 });
+
+test('checkout: never charges more than the price the app showed', async () => {
+  run('UPDATE plans SET cost_kobo = ?, price_kobo = ? WHERE id = ?', 50000, 65000, plan.id); // the price went up after the page loaded
+  const before = (await ada('/wallet')).data.balance;
+  const r = await ada('/purchase', { method: 'POST', body: { service: 'data', planId: plan.id, phone: '08031234567', price: 620, pin: '2580' } });
+  assert.equal(r.status, 409, JSON.stringify(r.data));
+  assert.equal(r.data.code, 'PRICE_CHANGED');
+  assert.match(r.data.error, /₦650/);
+  assert.equal((await ada('/wallet')).data.balance, before, 'nothing charged');
+  const ok = await ada('/purchase', { method: 'POST', body: { service: 'data', planId: plan.id, phone: '08031234567', price: 650, pin: '2580' } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal(ok.data.transaction.total, 650);
+  run('UPDATE plans SET price_kobo = ? WHERE id = ?', 60000, plan.id);
+  const cheaper = await ada('/purchase', { method: 'POST', body: { service: 'data', planId: plan.id, phone: '08031234567', price: 650, pin: '2580' } });
+  assert.equal(cheaper.data.transaction.total, 600, 'a lower price is simply charged');
+});

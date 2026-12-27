@@ -6,7 +6,7 @@ import provider from '../providers/index.js';
 import { requireAuth, requireVerified, verifySecret, rateLimit } from '../security.js';
 import { debitWallet, getTxn, getUser, publicTxn, publicUser } from '../ledger.js';
 import { sendReceipt } from '../alerts.js';
-import { agentPrice, airtimePayKobo, electricityFeeKobo, awardForPurchase } from '../rewards.js';
+import { agentPrice, airtimePayKobo, electricityFeeKobo, awardForPurchase, cableCostKobo } from '../rewards.js';
 import { NETWORKS, DISCOS, CABLE, EXAMS } from '../catalog.js';
 import { bettingCompany } from '../betting.js';
 import { internetReady, smileCatalog, smilePlan } from '../internet.js';
@@ -92,6 +92,10 @@ const builders = {
     const phone = phoneOf(b.phone);
     const planName = (plan.pg_plan_id ? plan.pg_name : plan.provider_name || (plan.hm_plan_id && /night|nite|weekend|social|bundle|airtime|youtube|tiktok|whatsapp|instagram|\+/i.test(plan.hm_name || '') ? plan.hm_name : null)) || `${plan.size} ${plan.type}`;
     const paidKobo = agentPrice(user, 'data', plan.price_kobo, plan.cost_kobo);
+    // The app sends the price it showed: never charge more than that without telling the customer first.
+    if (b.price != null && b.price !== '' && Number.isFinite(Number(b.price)) && paidKobo > Math.round(Number(b.price) * 100)) {
+      throw new HttpError(409, `The price of this plan has just changed to ₦${toNaira(paidKobo).toLocaleString()}. Please check and try again.`, { code: 'PRICE_CHANGED' });
+    }
     return {
       title: `${plan.network} ${planName}`, amountKobo: paidKobo, feeKobo: 0,
       fields: [['Network', plan.network], ['Plan', planName], ['Validity', plan.validity], ['Phone number', phone]],
@@ -152,7 +156,7 @@ const builders = {
     if (!pkg) throw bad('Choose a package.', 'package');
     const customer = await provider.verifySmartcard({ provider: prov, iuc, packages: CABLE[prov] });
     return {
-      title: `${prov} ${pkg[0]}`, amountKobo: agentPrice(user, 'cable', toKobo(pkg[1])), feeKobo: toKobo(config.fees.cableFee),
+      title: `${prov} ${pkg[0]}`, amountKobo: agentPrice(user, 'cable', toKobo(pkg[1]), cableCostKobo(prov, pkg[2])), feeKobo: toKobo(config.fees.cableFee),
       fields: [['Provider', prov], ['Package', `${pkg[0]} · 1 month`], ['Smartcard', iuc], ['Customer', customer.name]],
       again: `app/cable?provider=${encodeURIComponent(prov)}&iuc=${iuc}`,
       beneficiary: { kind: 'iuc', number: iuc, provider: prov, label: `${prov} · ${iuc.slice(-4)}` },
@@ -592,7 +596,7 @@ function quoteFor(user, b) {
     if (DISCOS.some(d => d.id === b.disco) && amount > 0) q = { target: b.disco, amountKobo: toKobo(amount), feeKobo: electricityFeeKobo(user), costKobo: toKobo(amount) };
   } else if (b.service === 'cable') {
     const pkg = CABLE[b.provider]?.find(p => p[0] === b.package);
-    if (pkg) q = { target: b.provider, amountKobo: agentPrice(user, 'cable', toKobo(pkg[1])), feeKobo: toKobo(config.fees.cableFee), costKobo: (pkg[2] && get('SELECT cost_kobo FROM cable_packages WHERE provider = ? AND code = ?', b.provider, pkg[2])?.cost_kobo) ?? null };
+    if (pkg) q = { target: b.provider, amountKobo: agentPrice(user, 'cable', toKobo(pkg[1]), cableCostKobo(b.provider, pkg[2])), feeKobo: toKobo(config.fees.cableFee), costKobo: (pkg[2] && get('SELECT cost_kobo FROM cable_packages WHERE provider = ? AND code = ?', b.provider, pkg[2])?.cost_kobo) ?? null };
   } else if (b.service === 'exam') {
     const exam = EXAMS.find(x => x.id === b.exam), quantity = parseInt(b.quantity, 10) || 1;
     if (exam) q = { target: exam.id, amountKobo: agentPrice(user, 'exam', toKobo(exam.price), (config.examCosts?.[exam.id] || 0) * 100 || null) * quantity, costKobo: config.examCosts?.[exam.id] ? toKobo(config.examCosts[exam.id]) * quantity : null };

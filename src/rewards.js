@@ -24,6 +24,8 @@ export function agentPrice(user, service, kobo, costKobo = null) {
   const floor = costKobo ? Math.min(kobo, costKobo + 100) : 1;
   return Math.max(floor, Math.round(kobo * (1 - d)));
 }
+/** What a cable package costs at the supplier (synced packages only), so agent discounts never go below it. */
+export const cableCostKobo = (prov, code) => (code && get('SELECT cost_kobo FROM cable_packages WHERE provider = ? AND code = ?', prov, code)?.cost_kobo) || null;
 /** Airtime discount: agents get the agent rate (if higher), customers the normal one. */
 export function airtimeDiscount(user) {
   const normal = config.fees.airtimeDiscount;

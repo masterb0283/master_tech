@@ -21,7 +21,7 @@ import { publicBetting } from '../betting.js';
 import { publicInternet, internetReady } from '../internet.js';
 import { paystackEnabled } from '../paystack.js';
 import { assistantAvailable } from '../assistant.js';
-import { publicRewardsConfig, isAgent, agentPrice, airtimeDiscount, electricityFeeKobo } from '../rewards.js';
+import { publicRewardsConfig, isAgent, agentPrice, airtimeDiscount, electricityFeeKobo, cableCostKobo } from '../rewards.js';
 import { currentSeason } from '../seasonal.js';
 import { signupSmsOn } from './auth.js';
 import { tgReady, knownBotName } from '../tgbot.js';
@@ -42,7 +42,7 @@ export function publicCatalog(user = null) {
       ...(isAgent(user) ? { normalPrice: toNaira(p.price_kobo) } : {}),
     })),
     discos: DISCOS,
-    cable: isAgent(user) ? Object.fromEntries(Object.entries(CABLE).map(([prov, pkgs]) => [prov, pkgs.map(([n, price]) => [n, toNaira(agentPrice(user, 'cable', price * 100))])])) : CABLE,
+    cable: isAgent(user) ? Object.fromEntries(Object.entries(CABLE).map(([prov, pkgs]) => [prov, pkgs.map(([n, price, code]) => [n, toNaira(agentPrice(user, 'cable', price * 100, cableCostKobo(prov, code))), code])])) : CABLE,
     exams: (isAgent(user) ? EXAMS.map(e => ({ ...e, price: toNaira(agentPrice(user, 'exam', e.price * 100, (config.examCosts?.[e.id] || 0) * 100 || null)), normalPrice: e.price })) : EXAMS)
       .filter(e => !provider.supportsExam || provider.supportsExam(e.id)),
     recharge: typeof provider.buyRechargePins === 'function' ? publicRecharge() : null,

@@ -2023,6 +2023,7 @@ async function checkout(order) {
       if (err.code === 'NO_PIN') { me.hasPin = false; closeModal(); return createPinFlow(); }
       if (err.code === 'DEAL_GONE') DEALS.at = 0;
       closeModal();
+      if (err.code === 'PRICE_CHANGED') { await refreshConfig(); render(); } // show the new price before they try again
       toast(err.message, 'error');
     }
   });
@@ -2798,7 +2799,7 @@ function pageData(params) {
     checkout({
       service: 'data', title: `${p.network} ${planName(p)} ${p.type}`, amount: p.price, fee: 0,
       fields: [['Network', p.network], ['Plan', `${planName(p)} · ${p.type}`], ['Validity', p.validity], ['Phone number', phone]],
-      payload: { planId: p.id, phone, saveBeneficiary: form.elements.save.checked },
+      payload: { planId: p.id, phone, price: p.price, saveBeneficiary: form.elements.save.checked },
     });
   });
   // From the home quick-buy box (…&go=1) with everything filled in: open the payment screen straight away.
