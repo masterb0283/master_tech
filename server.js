@@ -332,6 +332,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(config.roo
     try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); } catch { /* already closed */ }
     process.exit(0);
   };
+  // Last resort: a promise nobody caught is logged instead of stopping the whole site.
+  process.on('unhandledRejection', err => console.error('[unhandled]', err?.stack || err));
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 }

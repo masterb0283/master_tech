@@ -8858,7 +8858,7 @@ async function adminSettings(isStale) {
           <div class="card-head"><h3><i class="fa-solid fa-shield-halved" style="color:var(--brand)"></i> Security & system</h3></div>
           <div class="kv">
             <div><span>Email verification for new accounts</span><strong>${yes(info.requireEmailVerification)}</strong></div>
-            <div><span>Email delivery</span><strong>${info.mailLive ? `<span class="pill success">${esc(info.mailProvider)}</span>` : '<span class="pill pending">Not set up (codes shown on screen)</span>'}</strong></div>
+            <div><span>Email delivery</span><strong>${info.mailLive ? `<span class="pill success">${esc(info.mailProvider)}</span>` : '<span class="pill pending" title="Codes are shown on screen until email is set up">Not set up</span>'}</strong></div>
             <div><span>Admin auto-lock</span><strong>${info.adminSessionMinutes} min idle</strong></div>
             <div><span>Admin IP allow-list</span><strong>${info.adminIps.length ? esc(info.adminIps.join(', ')) : 'Any IP'}</strong></div>
             <div><span>Secure (HTTPS-only) cookies</span><strong>${yes(info.secureCookies)}</strong></div>
