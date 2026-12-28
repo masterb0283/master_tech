@@ -276,6 +276,46 @@ test('Husmodata still processing: pending, then finished (or refunded) by the ba
   assert.equal(get('SELECT status FROM transactions WHERE ref = ?', b.data.transaction.ref).status, 'failed');
 });
 
+test('a supplier with an order hanging over 10 minutes goes last for that network, until it is finished', async () => {
+  const { slowSuppliers } = await import('../src/providers/index.js');
+  const p0 = plan(monthly).price_kobo;
+  run('UPDATE plans SET price_kobo = 45000 WHERE id = ?', monthly); // paid ₦450: Pairgate's ₦415 is covered
+  try {
+    hmMode = 'processing';
+    const stuck = await buy(monthly);
+    assert.equal(stuck.status, 202);
+    const ref = stuck.data.transaction.ref;
+    assert.equal(via(ref).provider, 'husmodata');
+    assert.equal(slowSuppliers('MTN').size, 0, 'just sent: not slow yet');
+    run('UPDATE transactions SET created_at = ? WHERE ref = ?', new Date(Date.now() - 15 * 60_000).toISOString(), ref);
+    assert.deepEqual([...slowSuppliers('MTN')], ['husmodata']);
+    assert.equal(slowSuppliers('Glo').size, 0, 'only the network with the hanging order');
+
+    hmMode = 'ok';
+    const hm0 = hmBuys(), pg0 = pgBuys();
+    const next = await buy(monthly);
+    assert.equal(next.status, 200, JSON.stringify(next.data));
+    assert.equal(via(next.data.transaction.ref).provider, 'pairgate', 'sent to the other supplier first');
+    assert.deepEqual([hmBuys(), pgBuys()], [hm0, pg0 + 1]);
+
+    // When the other supplier would cost more than the customer paid (+ the small allowed loss), the slow one is still used.
+    run('UPDATE plans SET price_kobo = 38000 WHERE id = ?', monthly);
+    const third = await buy(monthly);
+    assert.equal(third.status, 200, JSON.stringify(third.data));
+    assert.equal(via(third.data.transaction.ref).provider, 'husmodata');
+
+    // Checked while still processing (the owner is told once): it stays pending, nothing refunded.
+    await checkPendingOrders({ minAgeMs: 0 });
+    await checkPendingOrders({ minAgeMs: 0 });
+    assert.equal(get('SELECT status FROM transactions WHERE ref = ?', ref).status, 'pending');
+    // The hanging order is delivered: back to normal.
+    hmStatus.set(via(ref).provider_ref, 'successful');
+    await checkPendingOrders({ minAgeMs: 0 });
+    assert.equal(get('SELECT status FROM transactions WHERE ref = ?', ref).status, 'success');
+    assert.equal(slowSuppliers('MTN').size, 0);
+  } finally { run('UPDATE plans SET price_kobo = ? WHERE id = ?', p0, monthly); }
+});
+
 test('a Husmodata-only plan that Husmodata refuses is refunded (nobody else sells it)', async () => {
   hmMode = 'refuse';
   const pg0 = pgBuys(), ck0 = ckBuys(), w0 = wallet();

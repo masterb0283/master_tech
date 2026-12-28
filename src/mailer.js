@@ -27,7 +27,7 @@ function layout(title, bodyHtml, opts = {}) {
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0B0D12;">
     <tr><td style="background:#1B1146;background-image:linear-gradient(135deg,#1B1146 0%,#3B1FA8 60%,#4F2BD9 100%);border-radius:16px 16px 0 0;padding:20px 28px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-        <td style="vertical-align:middle;white-space:nowrap;"><span style="display:inline-block;width:30px;height:30px;line-height:30px;text-align:center;background:#ffffff;border-radius:8px;font-size:17px;vertical-align:middle;">&#9889;</span>
+        <td style="vertical-align:middle;white-space:nowrap;"><img src="${esc(config.publicUrl)}/icons/icon-192.png" width="32" height="32" alt="&#9889;" style="display:inline-block;width:32px;height:32px;border:0;border-radius:8px;outline:1.5px solid rgba(255,255,255,.35);vertical-align:middle;">
           <span style="font-weight:800;font-size:19px;color:#ffffff;vertical-align:middle;letter-spacing:.3px;margin-left:8px;">Master <span style="color:#FF8A5B;">VTU</span></span></td>
         <td align="right" style="vertical-align:middle;font-size:10px;color:#C9C2FF;letter-spacing:1.2px;padding-left:10px;text-transform:uppercase;font-weight:700;">${esc(opts.label || 'Data · Airtime · Bills')}</td>
       </tr></table>

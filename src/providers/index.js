@@ -24,6 +24,19 @@ const remember = (ref, who, providerRef) => run(
    ON CONFLICT(ref) DO UPDATE SET provider = excluded.provider, provider_ref = COALESCE(excluded.provider_ref, provider_orders.provider_ref)`,
   ref, who, providerRef ? String(providerRef) : null, now());
 
+/**
+ * Suppliers being slow on this network right now: a data order sent to them in the last 2 hours is still pending
+ * after 10 minutes. New orders on that network try the other suppliers first (each only at a cost the customer's
+ * price covers), so one slow supplier doesn't keep collecting orders that hang.
+ */
+export function slowSuppliers(network) {
+  const t = Date.now();
+  return new Set(all(`SELECT DISTINCT p.provider FROM transactions t JOIN provider_orders p ON p.ref = t.ref
+    WHERE t.service = 'data' AND t.direction = 'debit' AND t.status = 'pending' AND t.created_at >= ? AND t.created_at <= ? AND t.fields LIKE ?`,
+  new Date(t - 2 * 3600_000).toISOString(), new Date(t - 10 * 60_000).toISOString(), `%["Network","${network}"]%`).map(r => r.provider));
+}
+const slowNoticed = new Map(); // network:supplier → when the owner was last told (at most every 30 minutes)
+
 // The main provider, with data orders sent to the cheapest linked supplier first (Husmodata or Pairgate), the other one
 // and then ClubKonnect as backups — a backup only when it costs no more than the customer paid.
 // Object.create keeps the main provider's methods and `this` (e.g. ClubKonnect's airtimeCashback) unchanged.
@@ -40,10 +53,25 @@ const routes = {
     // On a tie: Husmodata, then Pairgate, then AirtimeNigeria (it has no status lookup, so it's only first when cheaper).
     const rank = { husmodata: 0, pairgate: 1, airtimenigeria: 2 };
     chain.sort((a, b) => (a.cost ?? 1e12) - (b.cost ?? 1e12) || rank[a.who] - rank[b.who]);
+    const cheapest = chain[0];
+    // A supplier with orders hanging on this network goes last (it is still used if no one else can take the order).
+    if (chain.length > 1) {
+      const slow = slowSuppliers(network);
+      const fast = chain.filter(s => !slow.has(s.who) && (s === cheapest || (s.cost != null && paid != null && s.cost <= paid + room)));
+      if (slow.size && fast.length && slow.has(cheapest.who)) {
+        chain.splice(0, chain.length, ...fast, ...chain.filter(s => !fast.includes(s)));
+        const key = `${network}:${cheapest.who}`;
+        console.warn(`[data] ${ref}: ${cheapest.name} has ${network} orders hanging; trying ${chain[0].name} first.`);
+        if (!(Date.now() - (slowNoticed.get(key) || 0) < 30 * 60_000)) {
+          slowNoticed.set(key, Date.now());
+          tgAlert('failedOrders', `🐢 ${cheapest.name} is slow on ${network} data`, [`An order sent to it is still pending after 10 minutes, so new ${network} data orders go to ${chain[0].name} first for now.`, 'This stops by itself once its pending orders are delivered or refunded.'], 'admin/transactions');
+        }
+      }
+    }
     let lastErr = null, lastWho = null;
     for (const [i, s] of chain.entries()) {
       // A backup is used only if it costs no more than the customer paid plus the small loss allowed (Admin › Store switches).
-      if (i > 0 && (s.cost == null || paid == null || s.cost > paid + room)) {
+      if (s !== cheapest && (s.cost == null || paid == null || s.cost > paid + room)) {
         console.warn(`[data] ${ref}: not sent to ${s.name}: it costs ₦${(s.cost ?? 0) / 100} there, the customer paid ₦${(paid ?? 0) / 100} (backup allowed up to ₦${room / 100} more).`);
         continue;
       }
@@ -52,7 +80,7 @@ const routes = {
         remember(ref, s.who, r.providerRef);
         const real = Number(r.cost) > 0 ? Math.round(Number(r.cost) * 100) : null; // what the supplier really charged
         if (i === 0 && real != null && paid != null && real > paid) tgAlert('failedOrders', `💸 ${s.name} charged more than the customer paid`, [`${network} ${plan.size} · Ref ${ref}`, `Small loss: ₦${(real - paid) / 100} (its price went up; the customer still got their data). Sync plans to update prices.`], 'admin/plans');
-        if (i > 0) tgAlert('failedOrders', `↪️ ${lastWho.name} refused a data order; ${s.name} delivered it instead`, [`${network} ${plan.size} · Ref ${ref}`, String(lastErr?.message).slice(0, 160), ...(s.cost > paid ? [`Small loss: ₦${(s.cost - paid) / 100} (the customer still got their data)`] : [])], 'admin/plans');
+        if (lastWho) tgAlert('failedOrders', `↪️ ${lastWho.name} refused a data order; ${s.name} delivered it instead`, [`${network} ${plan.size} · Ref ${ref}`, String(lastErr?.message).slice(0, 160), ...(s.cost > paid ? [`Small loss: ₦${(s.cost - paid) / 100} (the customer still got their data)`] : [])], 'admin/plans');
         return r;
       } catch (err) {
         if (err?.definite !== true) {

@@ -19,6 +19,12 @@ import { tgAlert } from './telegram.js';
 // Bulk SMS, Social Boost and virtual numbers aren't ClubKonnect orders (it would answer "not found" and refund them wrongly).
 const svcList = SERVICES.filter(s => !['sms', 'boost', 'otp', 'accounts'].includes(s)).map(s => `'${s}'`).join(',');
 
+// Orders still pending after this long are reported to the owner once (Telegram), so a slow supplier is noticed
+// before the customer complains. Kept in memory: after a restart an order may be reported one more time.
+const STUCK_ALERT_MS = 10 * 60_000;
+const stuckAlerted = new Set();
+const SUPPLIER = { pairgate: 'Pairgate', husmodata: 'Husmodata', airtimenigeria: 'AirtimeNigeria', clubkonnect: 'ClubKonnect' };
+
 export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_400_000 } = {}) {
   if (typeof provider.checkOrder !== 'function') return { checked: 0, completed: 0, refunded: 0 };
   // A gift (src/giftLinks.js) is ordered when it's claimed, not when it was paid for: its age counts from the claim,
@@ -54,7 +60,21 @@ export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_
         completed++;
       });
       sendReceipt(t.id);
-    } else if (r.state === 'failed' || (r.state === 'notfound' && Date.now() - Date.parse(t.started_at) > 15 * 60_000)) {
+    } else if (!(r.state === 'failed' || (r.state === 'notfound' && Date.now() - Date.parse(t.started_at) > 15 * 60_000))) {
+      // Still processing at the supplier: tell the owner once it has waited 10 minutes.
+      if (Date.now() - Date.parse(t.started_at) > STUCK_ALERT_MS && !stuckAlerted.has(t.ref)) {
+        stuckAlerted.add(t.ref);
+        if (stuckAlerted.size > 500) stuckAlerted.delete(stuckAlerted.values().next().value);
+        const who = get('SELECT provider FROM provider_orders WHERE ref = ?', t.ref)?.provider;
+        const mins = Math.round((Date.now() - Date.parse(t.started_at)) / 60_000);
+        tgAlert('failedOrders', `⏳ Order still pending after ${mins} minutes: ${t.title}`, [
+          `₦${(t.total_kobo / 100).toLocaleString('en-NG')} · Ref ${t.ref}${who ? ` · Supplier: ${SUPPLIER[who] || who}` : ''}`,
+          `Supplier says: ${String(r.reason || r.message || 'still processing').slice(0, 120)}`,
+          'We check it every 2 minutes: delivered → marked done, failed → refunded automatically. New orders on this network go to your other suppliers first meanwhile.',
+          'Before “Fail & refund” by hand, check the order on the supplier: if they deliver it later, you pay for it twice.',
+        ], 'admin/transactions');
+      }
+    } else {
       tx(() => {
         const cur = get('SELECT * FROM transactions WHERE id = ?', t.id);
         if (cur.status !== 'pending') return;
