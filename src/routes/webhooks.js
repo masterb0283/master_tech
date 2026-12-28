@@ -61,6 +61,10 @@ router.post('/airtimenigeria/:token', express.urlencoded({ extended: true, limit
   const want = anCallbackToken(), got = String(req.params.token || '');
   if (!anReady() || got.length !== want.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want))) throw new HttpError(404, 'Not found.');
   const { ref, state } = recordAnReport(req.body);
+  // A pending order can be finished now (delivered → successful, failed → refunded), not at the next 2-minute check.
+  if (ref && (state === 'done' || state === 'failed') && get(`SELECT 1 AS x FROM transactions WHERE ref = ? AND status = 'pending'`, ref)) {
+    import('../pending.js').then(m => m.checkPendingOrders({ minAgeMs: 0, ref })).catch(err => console.error('[airtimenigeria] finish', err.message));
+  }
   if (ref && state === 'failed') {
     const t = get('SELECT status, title, total_kobo FROM transactions WHERE ref = ?', ref);
     if (t?.status === 'success') {

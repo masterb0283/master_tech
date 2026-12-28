@@ -36,7 +36,7 @@ const AN_PLANS = [
   anPlan('mtn_tiktok_1gb', 'MTN: 1GB|Tiktok|30days', '30 days', 100),      // app-only bundle: never stands in for normal data
   anPlan('mtn_big', 'MTN: 75GB|DIRECT|30days', '30 days', 14700),          // Pairgate doesn't sell it here: not added
 ];
-let anMode = 'ok'; // ok | refuse | down | failed
+let anMode = 'ok'; // ok | refuse | down | failed | processing
 async function anFetch(url, opts = {}) {
   const u = new URL(String(url));
   assert.equal(u.hostname, 'www.airtimenigeria.com');
@@ -50,7 +50,7 @@ async function anFetch(url, opts = {}) {
     if (anMode === 'refuse') return json({ success: false, status: 'failed', message: `Request Dropped (Price Difference Alert). The max_amount you set is ₦${body.max_amount}.` });
     return json({ success: true, status: 'success', message: 'Order Processed Successfully', details: {
       reference: 'an-' + anCalls.length, customer_reference: body.customer_reference, package: 'MTN: 1GB|SME|30days', recipients: '2348031112222',
-      delivery_status: anMode === 'failed' ? 'FAILED' : 'SUCCESS', gateway_response: anMode === 'failed' ? 'Line not eligible' : 'You have successfully gifted 1GB', unit_cost: 400, total_cost: 400, currency: 'NGN' } });
+      delivery_status: anMode === 'failed' ? 'FAILED' : anMode === 'processing' ? 'PROCESSING' : 'SUCCESS', gateway_response: anMode === 'failed' ? 'Line not eligible' : 'You have successfully gifted 1GB', unit_cost: 400, total_cost: 400, currency: 'NGN' } });
   }
   return json({ message: 'unknown' }, 404);
 }
@@ -196,6 +196,32 @@ test('no answer: the order waits for AirtimeNigeria’s delivery report; a fake 
   await report(an.anCallbackToken(), { customer_reference: ref2, data: { recipient: '2348031112222', status: 'success', delivery_status: 'success' } });
   await checkPendingOrders({ minAgeMs: 0 });
   assert.equal(txn(ref2).status, 'success');
+  anMode = 'ok';
+});
+
+test('accepted but still delivering: never shown as successful; its delivery report finishes it at once (delivered → success, failed → refunded)', async () => {
+  anMode = 'processing';
+  const pg0 = pgBuys(), w0 = wallet();
+  const r = await buy(byAn('mtn_sme_1gb').id);
+  const ref = r.data.transaction?.ref || r.data.ref;
+  assert.equal(txn(ref).status, 'pending', JSON.stringify(r.data));
+  assert.equal(pgBuys(), pg0, 'not sent to a second supplier');
+  assert.equal(via(ref).provider, 'airtimenigeria');
+  await checkPendingOrders({ minAgeMs: 0 });
+  assert.equal(txn(ref).status, 'pending', 'no delivery report yet');
+  assert.equal((await report(an.anCallbackToken(), { customer_reference: ref, delivery_status: 'success' })).status, 200);
+  for (let i = 0; i < 50 && txn(ref).status === 'pending'; i++) await new Promise(res => setTimeout(res, 20));
+  assert.equal(txn(ref).status, 'success', 'finished by the report, without waiting for the 2-minute check');
+
+  const r2 = await buy(byAn('mtn_sme_1gb').id);
+  const ref2 = r2.data.transaction?.ref || r2.data.ref;
+  assert.equal(txn(ref2).status, 'pending');
+  const w1 = wallet();
+  await report(an.anCallbackToken(), { customer_reference: ref2, delivery_status: 'failed', gateway_response: 'Number not eligible' });
+  for (let i = 0; i < 50 && txn(ref2).status === 'pending'; i++) await new Promise(res => setTimeout(res, 20));
+  assert.notEqual(txn(ref2).status, 'pending');
+  assert.equal(wallet(), w1 + txn(ref2).total_kobo, 'refunded automatically');
+  assert.ok(w0 > wallet());
   anMode = 'ok';
 });
 

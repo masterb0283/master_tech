@@ -4,6 +4,8 @@
 //   - max_amount = what the customer paid plus the small loss the owner allows (Admin › Store switches, backupMaxLoss),
 //     so AirtimeNigeria drops an order rather than charge more than that.
 //   - There is no order-status endpoint: results come to our callback URL (secret path derived from the key).
+//     An order it accepted but hasn't delivered yet stays pending until that report says delivered (→ successful) or
+//     failed (→ refunded): it is never shown as successful before AirtimeNigeria confirms delivery.
 //     A late failure of an order already shown as successful is sent to the owner on Telegram, to refund by hand.
 import crypto from 'node:crypto';
 import config from '../config.js';
@@ -91,9 +93,17 @@ export async function anBuyData({ phone, plan, ref }) {
   }
   const b = r.body || {}, d = b.details || {};
   if (r.http >= 200 && r.http < 300 && b.success === true) {
-    const st = stateWord(d.delivery_status || d.order_status);
+    // The delivery report can arrive before this answer: it wins (it is the later news).
+    const report = get('SELECT state FROM an_reports WHERE ref = ?', ref)?.state;
+    const st = report === 'done' || report === 'failed' ? report : stateWord(d.delivery_status || d.order_status);
     if (st === 'failed') throw new ProviderError(`AirtimeNigeria: ${d.gateway_response || b.message || 'failed'}`, { definite: true });
     const cost = Number(d.total_cost) > 0 && String(d.currency || 'NGN').toUpperCase() === 'NGN' ? Number(d.total_cost) : undefined;
+    if (st !== 'done') {
+      // Accepted, not delivered yet: pending until the delivery report (never "successful" on trust).
+      const e = new ProviderError('AirtimeNigeria is still delivering this order.', { definite: false });
+      e.providerRef = d.reference ? String(d.reference) : undefined;
+      throw e;
+    }
     return { providerRef: d.reference ? String(d.reference) : undefined, cost };
   }
   // A clear refusal (bad plan, price above max_amount, low wallet, bad key): nothing was bought.
