@@ -169,8 +169,13 @@ const config = {
     },
   },
   // AI customer assistant. Hidden until the chosen AI service has a key; admins can also switch it off.
-  // Withdraw to bank (₦): fee, per request and daily limits; money added in the last holdHours can't be withdrawn yet.
-  withdraw: { enabled: bool(env.WITHDRAW_ENABLED, true), fee: num(env.WITHDRAW_FEE, 50), min: num(env.WITHDRAW_MIN, 1000), max: num(env.WITHDRAW_MAX, 200_000), daily: num(env.WITHDRAW_DAILY, 300_000), holdHours: num(env.WITHDRAW_HOLD_HOURS, 24) },
+  // Withdraw to bank (₦): fee (the flat fee, or feePercent % of the amount when more, capped at feeCap), per request and
+  // daily limits; money added in the last holdHours can't be withdrawn yet. autoPay: pay safe ones at once through
+  // Paystack Transfers (src/withdrawPay.js) up to instantMax each and autoDaily for the whole app a day; alert when the
+  // Paystack balance drops below lowBalance.
+  withdraw: { enabled: bool(env.WITHDRAW_ENABLED, true), fee: num(env.WITHDRAW_FEE, 50), feePercent: num(env.WITHDRAW_FEE_PERCENT, 0.5), feeCap: num(env.WITHDRAW_FEE_CAP, 300),
+    min: num(env.WITHDRAW_MIN, 1000), max: num(env.WITHDRAW_MAX, 200_000), daily: num(env.WITHDRAW_DAILY, 300_000), holdHours: num(env.WITHDRAW_HOLD_HOURS, 24),
+    autoPay: bool(env.WITHDRAW_AUTO_PAY, false), instantMax: num(env.WITHDRAW_INSTANT_MAX, 20_000), autoDaily: num(env.WITHDRAW_AUTO_DAILY, 300_000), lowBalance: num(env.WITHDRAW_LOW_BALANCE, 20_000) },
   // Send money between customers (₦): per transfer and per day.
   // Reseller API (/v1): customers create a key in the app and sell data/airtime from their own site or app.
   resellerApi: bool(env.RESELLER_API, true),

@@ -204,6 +204,9 @@ export async function reconcilePayments({ minAgeMs = 60_000 } = {}) {
 let timer = null;
 export function startPaymentReconciler() {
   if (timer) return;
-  timer = setInterval(() => { reconcilePayments().catch(err => console.error('[paystack]', err.message)); }, 5 * 60_000);
+  timer = setInterval(() => {
+    reconcilePayments().catch(err => console.error('[paystack]', err.message));
+    import('./withdrawPay.js').then(m => m.checkPayouts()).catch(err => console.error('[paystack] payouts', err.message)); // withdrawals sent through Paystack
+  }, 5 * 60_000);
   timer.unref();
 }

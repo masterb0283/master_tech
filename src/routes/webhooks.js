@@ -13,6 +13,7 @@ import { creditWallet } from '../ledger.js';
 import { HttpError, toKobo } from '../util.js';
 import { validWebhook, confirmPayment } from '../paystack.js';
 import { creditDvaTransfer } from '../dva.js';
+import { onTransferEvent } from '../withdrawPay.js';
 import { tgAlert } from '../telegram.js';
 import { whatsappReady, whatsappPinReady, checkSignature, processWebhook, decryptFlow, encryptFlow, handleFlow } from '../whatsapp.js';
 
@@ -47,6 +48,10 @@ router.post('/paystack', async (req, res) => {
       if (data.channel === 'dedicated_nuban') await creditDvaTransfer(String(data.reference));
       else await confirmPayment(String(data.reference));
     } catch (err) { console.error('[paystack] webhook confirm failed:', err.message); }
+  }
+  if (/^transfer\.(success|failed|reversed)$/.test(event || '') && data?.reference) {
+    // A withdrawal paid through Paystack (src/withdrawPay.js): its result is read from Paystack, not from this message.
+    try { await onTransferEvent(String(data.reference)); } catch (err) { console.error('[paystack] transfer webhook:', err.message); }
   }
   if (event === 'dedicatedaccount.assign.success' || event === 'dedicated_account.assign.success') {
     const a = data?.dedicated_account, code = data?.customer?.customer_code;

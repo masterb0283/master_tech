@@ -75,7 +75,7 @@ const ARTICLES = () => {
       desc: 'Move your wallet balance to your own Nigerian bank account.',
       body: `<ol><li>Go to <b>Withdraw</b>, choose your bank and enter your account number. We show the name on the account.</li>
         <li>Enter the amount (${naira(w.min)} to ${naira(w.max)}) and confirm with your PIN.</li></ol>
-        <p>The fee is ${naira(w.fee)}. Payouts are usually made the same day and you’re notified with the bank reference. If we can’t pay it, the amount and fee go back to your wallet.</p>
+        <p>The fee is ${naira(w.fee)}${Number(w.feePercent) > 0 ? `, or ${w.feePercent}% of the amount when that is more${Number(w.feeCap) > 0 ? ` (at most ${naira(w.feeCap)})` : ''}` : ''}. ${w.autoPay && config.paystack.secretKey ? `Up to ${naira(w.instantMax)} is usually in your bank within minutes; larger amounts and first withdrawals are paid the same day.` : 'Payouts are usually made the same day.'} You’re notified with the bank reference. If we can’t pay it, the amount and fee go back to your wallet.</p>
         <p>For your safety: withdraw to an account in your own name (payouts to other people’s accounts may be declined). If your profile has only one name, the Withdraw page first asks for your first name and surname exactly as your bank shows them. Money added in the last ${w.holdHours} hours can be withdrawn after that time.</p>
         ${app('app/withdraw', 'Withdraw')}` },
     { slug: 'start-a-vtu-business', cat: 'Business', title: 'Start your own data and airtime business',

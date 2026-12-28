@@ -652,7 +652,13 @@ addColumn('users', 'biz_prices', 'TEXT'); // My Business: the agent's selling-pr
 // Daily check-in points (see src/checkin.js)
 addColumn('users', 'points', 'INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0)');
 addColumn('users', 'streak', 'INTEGER NOT NULL DEFAULT 0');
-addColumn('users', 'last_checkin', 'TEXT'); // Nigeria date (YYYY-MM-DD) of the last check-in
+addColumn('users', 'last_checkin', 'TEXT');
+// Withdrawals paid through Paystack Transfers (src/withdrawPay.js): sending | sent | otp | done, when, by whom, the last problem.
+addColumn('withdrawals', 'payout_state', 'TEXT');
+addColumn('withdrawals', 'payout_at', 'TEXT');
+addColumn('withdrawals', 'payout_by', 'TEXT');
+addColumn('withdrawals', 'payout_error', 'TEXT');
+addColumn('withdrawals', 'transfer_code', 'TEXT'); // Nigeria date (YYYY-MM-DD) of the last check-in
 db.exec(`CREATE TABLE IF NOT EXISTS points_ledger (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL,

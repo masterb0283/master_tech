@@ -1,12 +1,13 @@
 // Withdraw to bank: customers cash out their wallet to their own bank account. The money (plus a small fee) is set
-// aside at once; the owner pays it from their bank and marks it paid in Admin › Withdrawals (or rejects it: full refund).
+// aside at once. Safe ones are paid at once through Paystack when automatic payouts are on (src/withdrawPay.js);
+// the rest wait in Admin › Withdrawals: Pay with Paystack, or pay from the bank and mark it paid, or reject (full refund).
 // With Paystack connected, the account name is looked up automatically and compared with the customer's name.
 // Money deposited in the last WITHDRAW_HOLD_HOURS can't be withdrawn yet (stops "stolen card → cash out" fraud).
 import { Router } from 'express';
 import config from '../config.js';
 import { all, get, run, tx } from '../db.js';
 import { requireAuth, requireVerified, rateLimit } from '../security.js';
-import { creditWallet, debitWallet, getTxn, getUser, publicUser } from '../ledger.js';
+import { debitWallet, getUser, publicUser } from '../ledger.js';
 import { checkPin } from './services.js';
 import { paystackEnabled, paystackBanks, resolveAccount } from '../paystack.js';
 import { BANKS, SERVICES } from '../catalog.js';
@@ -14,6 +15,7 @@ import { inbox } from '../inbox.js';
 import { FIRST_BUY_TITLE } from '../rewards.js';
 import { tgAlert } from '../telegram.js';
 import { mailNotice } from '../mailer.js';
+import { assertManualAllowed, autoPayReady, instantBlock, markWithdrawalPaid, payWithdrawal, paystackBalanceKobo, refundWithdrawal, withdrawFeeKobo } from '../withdrawPay.js';
 import { HttpError, bad, newId, newRef, now, parseAmount, toKobo, toNaira } from '../util.js';
 
 const router = Router();
@@ -47,14 +49,17 @@ export function withdrawable(userId) {
 export const publicWithdrawal = (w, admin = false) => w && ({
   id: w.id, ref: w.ref, amount: toNaira(w.amount_kobo), fee: toNaira(w.fee_kobo), bankName: w.bank_name, accountNumber: w.account_number, accountName: w.account_name,
   nameMatch: !!w.name_match, status: w.status, note: w.note, paidRef: w.paid_ref, createdAt: w.created_at, reviewedAt: w.reviewed_at,
-  ...(admin ? { userId: w.user_id, userName: w.user_name, userEmail: w.user_email, userPhone: w.user_phone } : {}),
+  sending: w.status === 'pending' && ['sending', 'sent'].includes(w.payout_state),
+  ...(admin ? { payoutState: w.payout_state || null, payoutError: w.payout_error || null, viaPaystack: !!w.payout_state, canPaystack: !!w.bank_code, instantBlock: w.status === 'pending' ? instantBlock(w) : null, userId: w.user_id, userName: w.user_name, userEmail: w.user_email, userPhone: w.user_phone } : {}),
 });
+
+const publicSettings = () => { const c = config.withdraw; return { enabled: c.enabled, fee: c.fee, feePercent: c.feePercent, feeCap: c.feeCap, min: c.min, max: c.max, daily: c.daily, holdHours: c.holdHours, instant: autoPayReady(), instantMax: c.instantMax }; };
 
 router.get('/withdraw/info', async (req, res) => {
   let banks;
   try { banks = paystackEnabled() ? await paystackBanks() : null; } catch { banks = null; }
   res.json({
-    settings: { ...config.withdraw }, lookup: !!banks, needsFullName: !hasFullName(req.user.name),
+    settings: publicSettings(), lookup: !!banks, needsFullName: !hasFullName(req.user.name),
     banks: banks || BANKS.map(name => ({ name, code: null })),
     available: toNaira(withdrawable(req.user.id)),
     history: all('SELECT * FROM withdrawals WHERE user_id = ? ORDER BY created_at DESC LIMIT 20', req.user.id).map(w => publicWithdrawal(w)),
@@ -93,7 +98,7 @@ router.post('/withdraw', limit, requireVerified, async (req, res) => {
     accountName = String(b.accountName || '').trim().slice(0, 80);
     if (accountName.length < 3) throw bad('Enter the account name exactly as your bank shows it.', 'accountName');
   }
-  const fee = toKobo(c.fee), kobo = toKobo(amount);
+  const kobo = toKobo(amount), fee = withdrawFeeKobo(kobo);
   const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
   const today = get(`SELECT COALESCE(SUM(amount_kobo),0) AS s FROM withdrawals WHERE user_id = ? AND status <> 'rejected' AND created_at >= ?`, req.user.id, dayStart.toISOString()).s;
   if (today + kobo > toKobo(c.daily)) throw new HttpError(400, `You can withdraw up to ₦${c.daily.toLocaleString()} a day.`, { field: 'amount', code: 'DAILY_LIMIT' });
@@ -119,7 +124,16 @@ router.post('/withdraw', limit, requireVerified, async (req, res) => {
   });
   if (!id) throw new HttpError(402, 'Insufficient wallet balance.', { code: 'INSUFFICIENT' });
   const label = `₦${amount.toLocaleString('en-NG')} to ${bankName} ${accountNumber} (${accountName})`;
-  tgAlert('deposits', `🏦 Withdrawal request: ₦${amount.toLocaleString('en-NG')}`, [`${req.user.name} → ${bankName} ${accountNumber} · ${accountName}`, match ? '✅ Name matches the account' : '⚠️ Name does NOT match the customer’s name: check before paying'], 'admin/withdrawals');
+  // Safe to pay at once through Paystack? Otherwise it waits for the owner, who is told why.
+  const block = instantBlock(get('SELECT * FROM withdrawals WHERE id = ?', id));
+  const paid = block ? null : await payWithdrawal(id);
+  if (paid && ['paid', 'sent', 'refunded'].includes(paid.state)) {
+    tgAlert('deposits', `🏦 Withdrawal ${paid.state === 'paid' ? 'paid' : paid.state === 'sent' ? 'sending' : 'failed and refunded'} via Paystack: ₦${amount.toLocaleString('en-NG')}`, [`${req.user.name} → ${bankName} ${accountNumber} · ${accountName}`], 'admin/withdrawals');
+    const w = get('SELECT * FROM withdrawals WHERE id = ?', id);
+    if (paid.state === 'sent') inbox(req.user.id, { title: `Withdrawal on its way: ₦${amount.toLocaleString('en-NG')}`, body: `Sent to ${bankName} ${accountNumber}. It usually arrives within minutes.`, link: 'app/withdraw', kind: 'deposit' });
+    return res.status(201).json({ withdrawal: publicWithdrawal(w), user: publicUser(getUser(req.user.id)), payout: paid.state });
+  }
+  tgAlert('deposits', `🏦 Withdrawal request: ₦${amount.toLocaleString('en-NG')}`, [`${req.user.name} → ${bankName} ${accountNumber} · ${accountName}`, match ? '✅ Name matches the account' : '⚠️ Name does NOT match the customer’s name: check before paying', ...(autoPayReady() ? [`Not paid automatically: ${paid?.reason || block}`] : [])], 'admin/withdrawals');
   if (config.adminEmail) mailNotice(config.adminEmail, { subject: `Withdrawal request: ${label}`, title: 'New withdrawal request', intro: `${req.user.name} asked to withdraw ${label}.`,
     rows: [['Customer', `${req.user.name} · ${req.user.phone}`], ['Name check', match ? 'Matches' : 'DOES NOT MATCH: check before paying'], ['Reference', ref]], button: [`${config.publicUrl}/#admin/withdrawals`, 'Open withdrawals'] }).catch(() => {});
   inbox(req.user.id, { title: `Withdrawal requested: ₦${amount.toLocaleString('en-NG')}`, body: `To ${bankName} ${accountNumber}. We’ll pay it shortly and let you know.`, link: 'app/withdraw', kind: 'deposit' });
@@ -129,44 +143,43 @@ router.post('/withdraw', limit, requireVerified, async (req, res) => {
 /* ---------- Admin (mounted under /admin by admin.js) ---------- */
 const ADMIN_SELECT = `SELECT w.*, u.name AS user_name, u.email AS user_email, u.phone AS user_phone FROM withdrawals w JOIN users u ON u.id = w.user_id`;
 export function adminWithdrawalRoutes(r, audit) {
-  r.get('/withdrawals', (req, res) => {
+  r.get('/withdrawals', async (req, res) => {
     const status = ['pending', 'paid', 'rejected'].includes(req.query.status) ? req.query.status : 'pending';
     res.json({
       withdrawals: all(`${ADMIN_SELECT} WHERE w.status = ? ORDER BY w.created_at ${status === 'pending' ? 'ASC' : 'DESC'} LIMIT 200`, status).map(w => publicWithdrawal(w, true)),
+      paystack: { connected: paystackEnabled(), autoPay: autoPayReady(), balance: paystackEnabled() ? await paystackBalanceKobo().then(toNaira).catch(() => null) : null, lowBalance: config.withdraw.lowBalance },
+      settings: { ...config.withdraw },
       counts: Object.fromEntries(['pending', 'paid', 'rejected'].map(k => [k, get('SELECT COUNT(*) AS n FROM withdrawals WHERE status = ?', k).n])),
     });
   });
   r.post('/withdrawals/:id/paid', (req, res) => {
     const paidRef = String(req.body?.reference || '').trim().slice(0, 80);
     if (paidRef.length < 4) throw bad('Enter the bank transfer reference (session ID).', 'reference');
-    const w = tx(() => {
-      const w = get('SELECT * FROM withdrawals WHERE id = ?', req.params.id);
-      if (!w || w.status !== 'pending') throw new HttpError(409, 'This withdrawal has already been handled.');
-      run(`UPDATE withdrawals SET status = 'paid', paid_ref = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ? AND status = 'pending'`, paidRef, req.user.id, now(), w.id);
-      const t = getTxn(w.txn_id);
-      const fields = JSON.parse(t.fields).filter(([k]) => k !== 'Note').concat([['Bank transfer ref', paidRef]]);
-      run(`UPDATE transactions SET status = 'success', fields = ? WHERE id = ?`, JSON.stringify(fields), w.txn_id);
-      return w;
-    });
+    const w = get('SELECT * FROM withdrawals WHERE id = ?', req.params.id);
+    if (!w || w.status !== 'pending') throw new HttpError(409, 'This withdrawal has already been handled.');
+    assertManualAllowed(w);
+    if (!markWithdrawalPaid(w, paidRef, req.user.id)) throw new HttpError(409, 'This withdrawal has already been handled.');
     audit(req, 'withdrawal.paid', w.ref, { amount: toNaira(w.amount_kobo), paidRef });
-    inbox(w.user_id, { title: `Withdrawal paid: ₦${toNaira(w.amount_kobo).toLocaleString('en-NG')}`, body: `Sent to ${w.bank_name} ${w.account_number}. Bank reference ${paidRef}.`, link: 'app/withdraw', kind: 'deposit' });
     res.json({ ok: true });
   });
   r.post('/withdrawals/:id/reject', (req, res) => {
     const note = String(req.body?.note || '').trim().slice(0, 200);
     if (note.length < 3) throw bad('Tell the customer why.', 'note');
-    const w = tx(() => {
-      const w = get('SELECT * FROM withdrawals WHERE id = ?', req.params.id);
-      if (!w || w.status !== 'pending') throw new HttpError(409, 'This withdrawal has already been handled.');
-      run(`UPDATE withdrawals SET status = 'rejected', note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ? AND status = 'pending'`, note, req.user.id, now(), w.id);
-      const t = getTxn(w.txn_id);
-      run(`UPDATE transactions SET status = 'failed', fields = ? WHERE id = ?`, JSON.stringify(JSON.parse(t.fields).filter(([k]) => k !== 'Note').concat([['Note', `Not paid: ${note}. Money returned to your wallet.`]])), w.txn_id);
-      creditWallet(w.user_id, w.amount_kobo + w.fee_kobo, { service: 'refund', title: `Withdrawal returned · ${w.bank_name}`, fields: [['Reason', note], ['Withdrawal ref', w.ref]] });
-      return w;
-    });
+    const w = get('SELECT * FROM withdrawals WHERE id = ?', req.params.id);
+    if (!w || w.status !== 'pending') throw new HttpError(409, 'This withdrawal has already been handled.');
+    assertManualAllowed(w);
+    if (!refundWithdrawal(w, note, req.user.id)) throw new HttpError(409, 'This withdrawal has already been handled.');
     audit(req, 'withdrawal.reject', w.ref, { note });
-    inbox(w.user_id, { title: 'Withdrawal not paid: money returned', body: `${note}. ₦${toNaira(w.amount_kobo + w.fee_kobo).toLocaleString('en-NG')} is back in your wallet.`, link: 'app/withdraw', kind: 'orderRefunded' });
     res.json({ ok: true });
+  });
+  /** Pays one through Paystack Transfers now (from the Paystack balance). */
+  r.post('/withdrawals/:id/paystack', async (req, res) => {
+    const w = get('SELECT * FROM withdrawals WHERE id = ?', req.params.id);
+    if (!w || w.status !== 'pending') throw new HttpError(409, 'This withdrawal has already been handled.');
+    if (!paystackEnabled()) throw new HttpError(400, 'Connect Paystack first.');
+    const r2 = await payWithdrawal(w.id, { by: req.user.id });
+    audit(req, 'withdrawal.paystack', w.ref, { amount: toNaira(w.amount_kobo), result: r2.state, reason: r2.reason || null });
+    res.json(r2);
   });
 }
 

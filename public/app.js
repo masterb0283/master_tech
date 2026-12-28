@@ -2522,6 +2522,7 @@ async function pageDashboard(_params, isStale) {
     + '<button class="q-tile" data-go="app/paylinks" style="--c:#4F2BD9"><i class="fa-solid fa-link"></i>Pay links</button>'
     + '<button class="q-tile" data-go="app/referrals" style="--c:#FF6A3D"><i class="fa-solid fa-user-group"></i>Refer</button>'
     + '<button class="q-tile" data-loan style="--c:#0E9F6E"><i class="fa-solid fa-hand-holding-dollar"></i>Borrow</button>'
+    + '<button class="q-tile" data-go="app/send?tab=request" style="--c:#4F2BD9"><i class="fa-solid fa-file-invoice-dollar"></i>Request</button>'
     + '';
   const again = [], seenAgain = new Set();
   for (const t of d.recent) {
@@ -2552,7 +2553,7 @@ async function pageDashboard(_params, isStale) {
         </div>
         <div class="card acts4">
           <button class="act" data-go="app/send"><span class="act-ic"><i class="fa-solid fa-arrow-up" style="transform:rotate(45deg)"></i></span>Send</button>
-          <button class="act" data-go="app/send?tab=request"><span class="act-ic"><i class="fa-solid fa-hand-holding-dollar"></i></span>Request</button>
+          <button class="act" data-go="app/withdraw"><span class="act-ic"><i class="fa-solid fa-building-columns"></i></span>Withdraw</button>
           <button class="act" id="payAct"><span class="act-ic"><i class="fa-solid fa-file-invoice"></i></span>Bills</button>
           <button class="act" data-go="app/services"><span class="act-ic"><i class="fa-solid fa-ellipsis"></i></span>More</button>
         </div>
@@ -3273,12 +3274,17 @@ async function pageDeveloper(_params, isStale) {
 /* =====================================================================
    WITHDRAW TO BANK
    ===================================================================== */
+/** Same rule as the server (src/withdrawPay.js): the flat fee, or feePercent of the amount when more, capped at feeCap. */
+const wdFee = (c, a) => { let f = Math.max(Number(c.fee) || 0, Math.ceil(a * (Number(c.feePercent) || 0) / 100)); if (Number(c.feeCap) > 0) f = Math.min(f, Math.max(Number(c.feeCap), Number(c.fee) || 0)); return f; };
+const wdFeeText = c => Number(c.feePercent) > 0 ? `${fmt(c.fee)}, or ${c.feePercent}% of the amount when that is more${Number(c.feeCap) > 0 ? ` (at most ${fmt(c.feeCap)})` : ''}` : `${fmt(c.fee)} per withdrawal`;
 const wdPill = s => `<span class="pill ${s === 'paid' ? 'success' : s === 'rejected' ? 'failed' : 'pending'}">${s === 'paid' ? 'Paid' : s === 'rejected' ? 'Returned' : 'Waiting'}</span>`;
 async function pageWithdraw(_params, isStale) {
   $('#appMain').innerHTML = loadingView();
   const d = await api('/withdraw/info');
   if (isStale()) return;
   const c = d.settings, st = { name: null, match: false, looking: 0 };
+  // The most that fits once its own fee is added.
+  const maxOut = (() => { let a = Math.max(0, Math.floor(d.available - wdFee(c, d.available))); while (a > 0 && a + wdFee(c, a) > d.available) a--; return a; })();
   const saved = (() => { try { return JSON.parse(localStorage.getItem('mt_wd_bank') || 'null'); } catch { return null; } })();
   $('#appMain').innerHTML = `
     <div id="wdPage"><div class="page-head"><div><h1>Withdraw to bank</h1><p>Move money from your wallet to your own bank account.</p></div><div class="top-bal" style="display:flex"><i class="fa-solid fa-wallet"></i><span class="mono">${fmt2(me.wallet)}</span></div></div>
@@ -3298,15 +3304,15 @@ async function pageWithdraw(_params, isStale) {
         ${d.lookup ? '<div id="wdName" class="hint" style="margin:-.4rem 0 1rem"></div>' : `<div class="field"><label>Account name</label><input class="input" name="accountName" maxlength="80" placeholder="Exactly as your bank shows it" value="${esc(saved?.accountName || '')}"><div class="err"></div></div>`}
         <div class="step-label"><span>2</span>How much?</div>
         <div class="field"><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="amount" data-digits maxlength="7" inputmode="numeric" placeholder="${esc(`${fmt(c.min)} to ${fmt(c.max)}`)}"></div><div class="err"></div>
-          <div class="hint">You can withdraw <b>${fmt2(Math.max(0, d.available - c.fee))}</b> now.${d.available < me.wallet ? ` Money added in the last ${c.holdHours} hours can be withdrawn after that. Bonuses and cashback can be spent but not withdrawn.` : ''}</div></div>
+          <div class="hint">You can withdraw <b>${fmt2(maxOut)}</b> now.${d.available < me.wallet ? ` Money added in the last ${c.holdHours} hours can be withdrawn after that. Bonuses and cashback can be spent but not withdrawn.` : ''}</div></div>
         <div class="kv" id="wdSum" style="margin-bottom:1rem"></div>
         <button class="btn btn-primary btn-lg btn-block" type="submit" ${c.enabled && !d.needsFullName ? '' : 'disabled'}><i class="fa-solid fa-building-columns"></i> Withdraw</button>
-        <p class="faint" style="font-size:.76rem;margin-top:.7rem;text-align:center"><i class="fa-solid fa-shield-halved"></i> For your safety, withdraw only to an account in your own name. Payouts are usually made the same day.</p>
+        <p class="faint" style="font-size:.76rem;margin-top:.7rem;text-align:center"><i class="fa-solid fa-shield-halved"></i> For your safety, withdraw only to an account in your own name. ${c.instant ? `Up to ${fmt(c.instantMax)} is usually paid within minutes; larger amounts the same day.` : 'Payouts are usually made the same day.'}</p>
       </form>
       <aside class="sticky-side"><div class="card pad"><div class="card-head"><h3>Your withdrawals</h3></div>
-        ${d.history.length ? `<div class="txn-list">${d.history.map(w => `<div class="txn" style="cursor:default">${svcIcon('withdrawal', 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${fmt2(w.amount)} · ${esc(w.bankName)}</span><span class="txn-sub">${esc(w.accountNumber)} · ${esc(timeAgo(w.createdAt))}${w.status === 'paid' && w.paidRef ? ` · Ref ${esc(w.paidRef)}` : ''}${w.status === 'rejected' && w.note ? ` · ${esc(w.note)}` : ''}</span></span>${wdPill(w.status)}</div>`).join('')}</div>` : '<p class="faint" style="font-size:.85rem">None yet.</p>'}
+        ${d.history.length ? `<div class="txn-list">${d.history.map(w => `<div class="txn" style="cursor:default">${svcIcon('withdrawal', 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${fmt2(w.amount)} · ${esc(w.bankName)}</span><span class="txn-sub">${esc(w.accountNumber)} · ${esc(timeAgo(w.createdAt))}${w.status === 'paid' && w.paidRef ? ` · Ref ${esc(w.paidRef)}` : ''}${w.sending ? ' · Sending to your bank' : ''}${w.status === 'rejected' && w.note ? ` · ${esc(w.note)}` : ''}</span></span>${wdPill(w.status)}</div>`).join('')}</div>` : '<p class="faint" style="font-size:.85rem">None yet.</p>'}
         <ul style="font-size:.83rem;color:var(--text-2);display:flex;flex-direction:column;gap:.4rem;padding-left:1rem;margin-top:1rem">
-          <li>Fee: ${fmt(c.fee)} per withdrawal.</li><li>${fmt(c.min)} to ${fmt(c.max)} at a time, up to ${fmt(c.daily)} a day.</li><li>If we can’t pay it, the full amount and fee come back to your wallet.</li></ul></div></aside>
+          <li>Fee: ${wdFeeText(c)}.</li><li>${fmt(c.min)} to ${fmt(c.max)} at a time, up to ${fmt(c.daily)} a day.</li><li>If we can’t pay it, the full amount and fee come back to your wallet.</li></ul></div></aside>
     </div></div>`;
   const nf = $('#wdFullName');
   nf?.addEventListener('submit', async e => {
@@ -3321,7 +3327,8 @@ async function pageWithdraw(_params, isStale) {
   const bankOf = () => d.banks.find(b => (b.code || b.name) === form.elements.bank.value) || null;
   const drawSum = () => {
     const a = parseInt(form.elements.amount.value || '0', 10) || 0;
-    $('#wdSum').innerHTML = a ? `<div><span>You receive</span><strong class="mono">${fmt2(a)}</strong></div><div><span>Fee</span><strong class="mono">${fmt2(c.fee)}</strong></div><div><span>Taken from wallet</span><strong class="mono">${fmt2(a + c.fee)}</strong></div>` : '';
+    const fee = wdFee(c, a);
+    $('#wdSum').innerHTML = a ? `<div><span>You receive</span><strong class="mono">${fmt2(a)}</strong></div><div><span>Fee</span><strong class="mono">${fmt2(fee)}</strong></div><div><span>Taken from wallet</span><strong class="mono">${fmt2(a + fee)}</strong></div>` : '';
   };
   const lookup = async () => {
     if (!d.lookup) return;
@@ -3349,10 +3356,11 @@ async function pageWithdraw(_params, isStale) {
     if (d.lookup && !accountName) return fieldError(form, 'accountNumber', 'We couldn’t confirm this account yet. Check the number and bank.');
     if (!d.lookup && accountName.length < 3) return fieldError(form, 'accountName', 'Enter the account name exactly as your bank shows it.');
     if (amount < c.min || amount > c.max) return fieldError(form, 'amount', `Withdraw from ${fmt(c.min)} to ${fmt(c.max)} at a time.`);
-    if (amount + c.fee > d.available) return fieldError(form, 'amount', `You can withdraw up to ${fmt2(Math.max(0, d.available - c.fee))} right now.`);
+    const fee = wdFee(c, amount);
+    if (amount + fee > d.available) return fieldError(form, 'amount', `You can withdraw up to ${fmt2(maxOut)} right now.`);
     if (!me.hasPin) { const made = await createPinFlow(); if (!made) return; }
     const body = { amount: String(amount), accountNumber: num, ...(b.code ? { bankCode: b.code } : { bankName: b.name, accountName }) };
-    const r = await askPin({ title: `Withdraw ${fmt2(amount)}`, sub: `To ${b.name} ${num} · ${accountName}. ${fmt2(amount + c.fee)} will be taken from your wallet (fee ${fmt(c.fee)}).`, icon: 'fa-building-columns', button: `Withdraw ${fmt2(amount)}`,
+    const r = await askPin({ title: `Withdraw ${fmt2(amount)}`, sub: `To ${b.name} ${num} · ${accountName}. ${fmt2(amount + fee)} will be taken from your wallet (fee ${fmt(fee)}).`, icon: 'fa-building-columns', button: `Withdraw ${fmt2(amount)}`,
       onPin: async pin => {
         try { return await api('/withdraw', { method: 'POST', body: { ...body, pin } }); }
         catch (err) { if (err.code === 'NAME_REQUIRED') { closeModal(); render(); toast(err.message, 'error'); return null; }
@@ -3361,7 +3369,7 @@ async function pageWithdraw(_params, isStale) {
     if (!r) return;
     try { localStorage.setItem('mt_wd_bank', JSON.stringify({ bank: b.code || b.name, accountNumber: num, accountName: d.lookup ? '' : accountName })); } catch { /* private mode */ }
     me = r.user; refreshChrome();
-    toast('Withdrawal requested. We’ll let you know once it’s paid.');
+    toast(r.payout === 'paid' ? 'Paid! The money is in your bank account.' : r.payout === 'sent' ? 'Sent to your bank. It usually arrives within minutes.' : r.payout === 'refunded' ? 'Your bank couldn’t receive it, so the money is back in your wallet.' : 'Withdrawal requested. We’ll let you know once it’s paid.', r.payout === 'refunded' ? 'error' : undefined);
     render();
   });
 }

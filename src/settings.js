@@ -32,6 +32,7 @@ const DEFAULTS = {
   whatsappBuying: config.whatsappBuying,
   backupMaxLoss: config.backupMaxLoss,
   savings: clone(config.savings),
+  withdraw: clone(config.withdraw),
   rewards: clone(config.rewards),
   recharge: clone(config.recharge),
   alerts: clone(config.alerts),
@@ -104,6 +105,7 @@ function validate(patch) {
   if ('whatsappBuying' in patch) out.whatsappBuying = !!patch.whatsappBuying;
   if ('backupMaxLoss' in patch) out.backupMaxLoss = Math.round(numberIn(patch.backupMaxLoss, [0, 500], 'backupMaxLoss'));
   if (patch.savings) out.savings = validateSavings(patch.savings);
+  if (patch.withdraw) out.withdraw = validateWithdraw(patch.withdraw);
   if (patch.rewards) out.rewards = validateRewards(patch.rewards);
   if (patch.recharge) out.recharge = validateRecharge(patch.recharge);
   if (patch.alerts) {
@@ -228,6 +230,18 @@ function validateSavings(p) {
   return cur;
 }
 
+/** Withdraw to bank: fee, limits and automatic Paystack payouts. Merges the change and returns the full, checked object. */
+function validateWithdraw(p) {
+  const cur = clone(config.withdraw);
+  for (const k of ['enabled', 'autoPay']) if (k in p) cur[k] = !!p[k];
+  const ranges = { fee: [0, 5000], feePercent: [0, 10], feeCap: [0, 50_000], min: [100, 1_000_000], max: [100, 10_000_000], daily: [100, 50_000_000], holdHours: [0, 168], instantMax: [0, 10_000_000], autoDaily: [0, 100_000_000], lowBalance: [0, 100_000_000] };
+  for (const [k, r] of Object.entries(ranges)) if (p[k] !== undefined) cur[k] = k === 'feePercent' ? Math.round(numberIn(p[k], r, `withdraw.${k}`) * 100) / 100 : Math.round(numberIn(p[k], r, `withdraw.${k}`));
+  if (cur.min >= cur.max) throw bad('The minimum must be less than the maximum.', 'withdraw.min');
+  if (cur.max > cur.daily) throw bad('The daily limit must be at least the maximum per withdrawal.', 'withdraw.daily');
+  if (cur.feeCap > 0 && cur.feeCap < cur.fee) throw bad('The fee cap can’t be lower than the flat fee.', 'withdraw.feeCap');
+  return cur;
+}
+
 /** Airtime to cash: merges the change onto the current values and returns the full, checked object. */
 function validateSell(p) {
   const cur = clone(config.sellAirtime);
@@ -266,6 +280,7 @@ function apply(s) {
   config.bettingCompanies = Array.isArray(s.bettingCompanies) ? s.bettingCompanies : null; // set by the provider sync
   config.internet = s.internet && typeof s.internet === 'object' ? s.internet : null; // Smile plans, set by the daily refresh
   config.savings = { ...clone(DEFAULTS.savings), ...(s.savings || {}) };
+  config.withdraw = { ...clone(DEFAULTS.withdraw), ...(s.withdraw || {}) };
   const rw = s.rewards || {};
   config.rewards = {
     ...clone(DEFAULTS.rewards), ...rw,
@@ -298,7 +313,7 @@ export function currentSettings() {
   return {
     fees: clone(config.fees), support: clone(config.support), services: clone(config.services),
     maintenance: config.maintenance, signupsOpen: config.signupsOpen, announcement: config.announcement, poster: clone(config.poster),
-    sellAirtime: clone(config.sellAirtime), assistantEnabled: config.assistantEnabled, whatsappBuying: config.whatsappBuying, backupMaxLoss: config.backupMaxLoss, savings: clone(config.savings), rewards: clone(config.rewards),
+    sellAirtime: clone(config.sellAirtime), assistantEnabled: config.assistantEnabled, whatsappBuying: config.whatsappBuying, backupMaxLoss: config.backupMaxLoss, savings: clone(config.savings), withdraw: clone(config.withdraw), rewards: clone(config.rewards),
     recharge: { profit: config.recharge.profit, networks: { ...config.recharge.networks } }, alerts: clone(config.alerts),
     cablePrices: Object.fromEntries(Object.entries(CABLE).map(([prov, pkgs]) => [prov, Object.fromEntries(pkgs.map(([n, p]) => [n, p]))])),
     examPrices: Object.fromEntries(EXAMS.map(e => [e.id, e.price])),

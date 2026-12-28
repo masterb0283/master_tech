@@ -29,19 +29,41 @@ async function adminWithdrawals(isStale) {
   const status = new URLSearchParams(location.hash.split('?')[1] || '').get('status') || 'pending';
   const d = await api('/admin/withdrawals?status=' + status);
   if (isStale()) return;
+  const ps = d.paystack || {}, low = ps.balance != null && ps.balance < (ps.lowBalance || 0);
   $('#adminBody').innerHTML = `
+    <div class="card pad" style="margin-bottom:1rem;display:flex;gap:.8rem;align-items:center;flex-wrap:wrap">
+      <span class="txn-ic" style="--c:#0F766E"><i class="fa-solid fa-building-columns"></i></span>
+      <div style="flex:1;min-width:180px"><strong>${ps.connected ? `Paystack balance: <span class="mono" style="color:${low ? 'var(--danger)' : 'inherit'}">${ps.balance == null ? 'unavailable' : fmt2(ps.balance)}</span>` : 'Paystack isn’t connected'}</strong>
+        <small class="muted" style="display:block">${!ps.connected ? 'Withdrawals are paid by hand from your bank.' : ps.autoPay ? `Automatic payouts are <b>on</b>: safe withdrawals up to ${fmt(d.settings.instantMax)} are paid at once.` : 'Automatic payouts are <b>off</b>: tap Pay with Paystack on each one, or pay from your bank.'}${low ? ' <b style="color:var(--danger)">Low: top up your Paystack balance.</b>' : ''}</small></div>
+      <button class="btn btn-ghost btn-sm" id="wdSettings"><i class="fa-solid fa-sliders"></i> Fees & payouts</button></div>
     <div class="seg" style="margin-bottom:1rem">${[['pending', `To pay (${d.counts.pending})`], ['paid', `Paid (${d.counts.paid})`], ['rejected', `Returned (${d.counts.rejected})`]].map(([k, l]) => `<button data-go="admin/withdrawals?status=${k}" class="${k === status ? 'active' : ''}">${esc(l)}</button>`).join('')}</div>
     <div class="card pad">${d.withdrawals.length ? `<div class="ticket-list">${d.withdrawals.map(w => `<div class="ticket" data-wd="${esc(w.id)}">
       <div class="ticket-top"><div><strong>${fmt2(w.amount)} to ${esc(w.accountName)}</strong><small>${esc(w.userName)} · ${esc(w.userPhone)} · ${esc(w.ref)} · ${esc(timeAgo(w.createdAt))}</small></div>${wdPill(w.status)}</div>
       <div class="ticket-txn"><b>${esc(w.bankName)}</b> · <span class="mono">${esc(w.accountNumber)}</span> <button class="icon-btn sm" data-copy="${esc(w.accountNumber)}" aria-label="Copy account number"><i class="fa-regular fa-copy"></i></button>
         ${w.nameMatch ? '<span class="pill success">Name matches</span>' : '<span class="pill failed">Name does not match the customer</span>'}</div>
       ${w.status === 'paid' ? `<div class="ticket-txn">Bank ref: <span class="mono">${esc(w.paidRef)}</span></div>` : ''}${w.status === 'rejected' ? `<div class="ticket-txn">Reason: ${esc(w.note)}</div>` : ''}
-      ${w.status === 'pending' ? `<div class="ticket-actions"><button class="btn btn-primary btn-sm" data-paid><i class="fa-solid fa-check"></i> Mark as paid</button><button class="btn btn-ghost btn-sm" data-reject>Reject and refund</button></div>` : ''}</div>`).join('')}</div>`
+      ${w.status !== 'pending' && w.viaPaystack ? '<div class="ticket-txn faint">Paid through Paystack</div>' : ''}
+      ${w.status === 'pending' && w.sending ? '<div class="ticket-txn"><span class="pill pending"><i class="fa-solid fa-spinner fa-spin"></i> Paystack is sending it</span> <small class="faint">We check every 5 minutes. Don’t pay it by hand.</small></div>' : ''}
+      ${w.status === 'pending' && w.payoutState === 'otp' ? '<div class="ticket-txn" style="color:var(--warn)"><i class="fa-solid fa-key"></i> Paystack is waiting for your transfer OTP: finish it on Paystack. Pay by hand only if you cancel it there.</div>' : ''}
+      ${w.status === 'pending' && !w.sending && w.payoutError ? `<div class="ticket-txn" style="color:var(--danger)"><i class="fa-solid fa-circle-exclamation"></i> ${esc(w.payoutError)}</div>` : ''}
+      ${w.status === 'pending' && !w.sending && !w.payoutError && ps.autoPay && w.instantBlock ? `<div class="ticket-txn faint">Not paid automatically: ${esc(w.instantBlock)}</div>` : ''}
+      ${w.status === 'pending' && !w.sending ? `<div class="ticket-actions">${ps.connected && w.canPaystack && w.payoutState !== 'otp' ? '<button class="btn btn-primary btn-sm" data-paystack><i class="fa-solid fa-paper-plane"></i> Pay with Paystack</button>' : ''}<button class="btn ${ps.connected && w.canPaystack ? 'btn-soft' : 'btn-primary'} btn-sm" data-paid><i class="fa-solid fa-check"></i> Mark as paid</button><button class="btn btn-ghost btn-sm" data-reject>Reject and refund</button></div>` : ''}</div>`).join('')}</div>`
       : emptyState('fa-building-columns', 'Nothing here', status === 'pending' ? 'No withdrawal is waiting to be paid.' : 'No withdrawals in this list.')}
-      ${status === 'pending' && d.withdrawals.length ? '<p class="faint" style="font-size:.8rem;margin-top:1rem">Send the money from your bank app first, then tap <b>Mark as paid</b> and enter the transfer reference (session ID). Rejecting returns the amount and fee to the customer.</p>' : ''}</div>`;
-  $('#adminBody').addEventListener('click', e => {
+      ${status === 'pending' && d.withdrawals.length ? `<p class="faint" style="font-size:.8rem;margin-top:1rem">${ps.connected ? '<b>Pay with Paystack</b> sends it from your Paystack balance and marks it paid by itself. Or ' : ''}send the money from your bank app, then tap <b>Mark as paid</b> and enter the transfer reference (session ID). Rejecting returns the amount and fee to the customer.</p>` : ''}</div>`;
+  $('#wdSettings').addEventListener('click', () => wdSettingsModal(d.settings, ps));
+  $('#adminBody').addEventListener('click', async e => {
     const card = e.target.closest('[data-wd]'); if (!card) return;
     const w = d.withdrawals.find(x => x.id === card.dataset.wd); if (!w) return;
+    const pay = e.target.closest('[data-paystack]');
+    if (pay) {
+      if (!(await confirmDialog({ title: `Pay ${fmt2(w.amount)} with Paystack?`, message: `From your Paystack balance to ${w.bankName} ${w.accountNumber} · ${w.accountName}.`, okText: 'Send now' }))) return;
+      setBusy(pay, true, 'Sending…');
+      try {
+        const r = await api(`/admin/withdrawals/${encodeURIComponent(w.id)}/paystack`, { method: 'POST', body: {} });
+        toast({ paid: 'Paid. The customer has been told.', sent: 'Sent. Paystack is processing it; it will be marked paid by itself.', refunded: 'The bank refused it: the customer got their money back.', otp: 'Paystack is asking for your transfer OTP. Finish it on Paystack.', manual: `Not sent: ${r.reason || 'try again'}`, skip: r.reason || 'Already handled.' }[r.state] || 'Done.', r.state === 'manual' ? 'error' : undefined);
+      } catch (err) { toast(err.message, 'error'); }
+      render(); return;
+    }
     const paid = !!e.target.closest('[data-paid]'), reject = !!e.target.closest('[data-reject]');
     if (!paid && !reject) return;
     const box = openModal(`<h3>${paid ? 'Mark as paid' : 'Reject and refund'}</h3><p class="faint" style="font-size:.85rem;margin:.3rem 0 1rem">${fmt2(w.amount)} to ${esc(w.bankName)} ${esc(w.accountNumber)} · ${esc(w.accountName)}</p>
@@ -55,6 +77,35 @@ async function adminWithdrawals(isStale) {
       try { await api(`/admin/withdrawals/${encodeURIComponent(w.id)}/${paid ? 'paid' : 'reject'}`, { method: 'POST', body: paid ? { reference: v } : { note: v } }); closeModal(); toast(paid ? 'Marked as paid. The customer has been told.' : 'Rejected. The money is back in their wallet.'); render(); }
       catch (err) { toast(err.message, 'error'); }
     });
+  });
+}
+/** Withdrawal fees, limits and automatic Paystack payouts (Admin › Withdrawals › Fees & payouts). */
+function wdSettingsModal(c, ps) {
+  const num = (k, label, hint, max = 9) => `<div class="field"><label>${label}</label><input class="input mono" name="${k}" ${k === 'feePercent' ? 'inputmode="decimal" maxlength="5"' : `data-digits inputmode="numeric" maxlength="${max}"`} value="${esc(String(c[k]))}">${hint ? `<div class="hint">${hint}</div>` : ''}<div class="err"></div></div>`;
+  const box = openModal(`<h3>Withdrawal fees & payouts</h3>
+    <form id="wdSet" novalidate style="margin-top:.8rem">
+      <div class="settings-row"><div class="sr-txt"><strong>Withdrawals on</strong><small>Off: customers can’t ask for new withdrawals.</small></div><label class="switch"><input type="checkbox" name="enabled" ${c.enabled ? 'checked' : ''}><span></span></label></div>
+      <h4 style="margin:1rem 0 .4rem">Fee</h4>
+      <div class="row2">${num('fee', 'Flat fee (₦)', '', 5)}${num('feePercent', 'Or % of the amount', 'When that is more than the flat fee')}${num('feeCap', 'Fee cap (₦)', '0 = no cap', 6)}</div>
+      <p class="faint" id="wdFeeEx" style="font-size:.8rem;margin:-.3rem 0 .6rem"></p>
+      <h4 style="margin:1rem 0 .4rem">Limits</h4>
+      <div class="row2">${num('min', 'Minimum (₦)')}${num('max', 'Maximum each (₦)')}${num('daily', 'Per customer a day (₦)')}${num('holdHours', 'Hold new deposits (hours)', 'Money added this recently can’t be withdrawn yet', 3)}</div>
+      <h4 style="margin:1rem 0 .4rem">Automatic payouts (Paystack)</h4>
+      ${ps.connected ? '' : '<div class="notice"><i class="fa-solid fa-circle-info"></i> Connect Paystack first (PAYSTACK_SECRET_KEY).</div>'}
+      <div class="settings-row"><div class="sr-txt"><strong>Pay safe withdrawals at once</strong><small>Only to an account Paystack checked, in the customer’s own name, for customers who have bought before. Before turning on: enable Transfers on Paystack and turn off the transfer OTP.</small></div><label class="switch"><input type="checkbox" name="autoPay" ${c.autoPay ? 'checked' : ''} ${ps.connected ? '' : 'disabled'}><span></span></label></div>
+      <div class="row2">${num('instantMax', 'Instant limit each (₦)', 'Larger ones wait for you')}${num('autoDaily', 'Instant total a day, all customers (₦)')}${num('lowBalance', 'Warn me below (₦)', 'Telegram alert when the Paystack balance drops below this')}</div>
+      <button class="btn btn-primary btn-block" type="submit" style="margin-top:.6rem">Save</button>
+    </form>`);
+  const f = $('#wdSet', box);
+  const ex = () => { const v = k => Number(f.elements[k].value) || 0; const fee = a => { let x = Math.max(v('fee'), Math.ceil(a * v('feePercent') / 100)); if (v('feeCap') > 0) x = Math.min(x, Math.max(v('feeCap'), v('fee'))); return x; };
+    $('#wdFeeEx', box).textContent = `Fee on ₦5,000: ${fmt(fee(5000))} · ₦20,000: ${fmt(fee(20000))} · ₦100,000: ${fmt(fee(100000))}. Paystack charges about ₦10 / ₦25 / ₦50 per transfer.`; };
+  f.addEventListener('input', ex); ex();
+  f.addEventListener('submit', async ev => {
+    ev.preventDefault(); clearErrors(f);
+    const body = { enabled: f.elements.enabled.checked, autoPay: f.elements.autoPay.checked };
+    for (const k of ['fee', 'feePercent', 'feeCap', 'min', 'max', 'daily', 'holdHours', 'instantMax', 'autoDaily', 'lowBalance']) body[k] = f.elements[k].value;
+    try { await api('/admin/settings', { method: 'PATCH', body: { withdraw: body } }); closeModal(); toast('Withdrawal settings saved.'); render(); }
+    catch (err) { const k = String(err.field || '').replace(/^withdraw\./, ''); if (f.elements[k]) fieldError(f, k, err.message); else toast(err.message, 'error'); }
   });
 }
 async function adminSms(isStale) {
