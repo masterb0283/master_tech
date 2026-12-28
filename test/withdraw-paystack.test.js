@@ -107,6 +107,9 @@ test('on: a customer who never bought waits; after a purchase it is paid at once
   assert.equal(wallet(), w0 - 2050);
 
   assert.equal((await ada('/purchase', { method: 'POST', body: { service: 'airtime', network: 'MTN', phone: '08031234567', amount: '500', pin: '2580' } })).status, 200);
+  assert.match(wp.instantBlock(wd(r.data.withdrawal.ref)), /First withdrawal to this bank account/);
+  // The owner pays the first one to this account by hand: later ones to the same account go out at once.
+  assert.ok(wp.markWithdrawalPaid(wd(r.data.withdrawal.ref), 'BANKREF001', 'owner'));
   const w1 = wallet(), b0 = balance;
   const r2 = await withdraw('3000');
   assert.equal(r2.data.payout, 'paid');

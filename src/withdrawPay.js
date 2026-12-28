@@ -2,7 +2,7 @@
 //  - Off until the owner turns it on (Admin › Settings › Withdrawals): Paystack Transfers must be enabled and the
 //    transfer OTP turned off on the Paystack dashboard first.
 //  - Paid instantly only when it's safe: Paystack checked the account and its name matches the customer, the
-//    customer has bought something before, the amount is within the instant limit and today's total for the whole
+//    customer has bought something before, the owner already approved a payout to this same account once, the amount is within the instant limit and today's total for the whole
 //    app is within the auto-pay daily limit. Everything else waits in Admin › Withdrawals ("Pay with Paystack" or by hand).
 //  - The Paystack balance is checked first: if it's too low nothing is sent, the withdrawal waits and the owner is
 //    told once. A customer is never refunded just because the balance is low, and never paid twice: our transfer
@@ -42,6 +42,8 @@ export function instantBlock(w) {
   if (w.amount_kobo > Math.round(c.instantMax * 100)) return `Above the instant limit (₦${Number(c.instantMax).toLocaleString('en-NG')})`;
   const svcList = SERVICES.map(s => `'${s}'`).join(',');
   if (!get(`SELECT 1 AS x FROM transactions WHERE user_id = ? AND direction = 'debit' AND status = 'success' AND service IN (${svcList}) LIMIT 1`, w.user_id)) return 'The customer hasn’t bought anything yet';
+  // A new bank account is checked by the owner once (stops "change my name to a stranger's, cash out at once").
+  if (!get(`SELECT 1 AS x FROM withdrawals WHERE user_id = ? AND account_number = ? AND bank_code = ? AND status = 'paid' AND id <> ? LIMIT 1`, w.user_id, w.account_number, w.bank_code, w.id)) return 'First withdrawal to this bank account: check it once';
   const today = get(`SELECT COALESCE(SUM(amount_kobo),0) AS s FROM withdrawals WHERE payout_at >= ? AND status <> 'rejected' AND id <> ?`, dayStart(), w.id).s;
   if (today + w.amount_kobo > Math.round(c.autoDaily * 100)) return 'Today’s automatic payout limit for the app is reached';
   return null;
@@ -97,6 +99,7 @@ export function refundWithdrawal(w, note, by = null) {
 }
 
 const DONE = new Set(['success']);
+const alertedTwice = new Set();
 const FAILED = new Set(['failed', 'reversed', 'abandoned', 'rejected', 'blocked']);
 /** Applies Paystack's word on a transfer to the withdrawal. */
 function settle(w, d) {
@@ -104,6 +107,12 @@ function settle(w, d) {
   const bankRef = String(d?.session?.id || d?.transfer_code || transferRef(w)).slice(0, 80);
   if (DONE.has(status)) {
     if (markWithdrawalPaid(w, bankRef)) return 'paid';
+    const cur = get('SELECT * FROM withdrawals WHERE id = ?', w.id);
+    // Settled by hand meanwhile (e.g. while Paystack waited for the OTP): Paystack paid it as well.
+    if (cur && cur.reviewed_by && cur.paid_ref !== bankRef && !alertedTwice.has(cur.id)) {
+      alertedTwice.add(cur.id);
+      tgAlert('deposits', `🚨 Paystack also paid a withdrawal you handled by hand: ${naira(cur.amount_kobo)}`, [`${get('SELECT name FROM users WHERE id = ?', cur.user_id)?.name || cur.user_id} · ${cur.bank_name} ${cur.account_number} · ${cur.account_name} · Ref ${cur.ref}`, cur.status === 'rejected' ? 'You refunded it to the wallet, and Paystack sent it to the bank too.' : 'You marked it paid from your bank, and Paystack sent it too.', 'Contact the customer to recover the extra payment.'], 'admin/withdrawals');
+    }
     return 'already';
   }
   if (FAILED.has(status)) {
@@ -159,7 +168,7 @@ export async function payWithdrawal(id, { by = null } = {}) {
     t = await paystackApi('/transfer', { method: 'POST', body: { source: 'balance', amount: w.amount_kobo, recipient, reference: transferRef(w), currency: 'NGN', reason: `${config.brand || 'Master VTU'} withdrawal ${w.ref}` } });
   } catch (e) {
     // Paystack clearly refused (e.g. balance, Transfers not enabled): nothing was sent.
-    if (e.paystackStatus >= 400 && e.paystackStatus < 500) {
+    if (e.paystackStatus >= 400 && e.paystackStatus < 500 && !/duplicate/i.test(e.message)) {
       const reason = /balance/i.test(e.message) ? 'Paystack balance too low' : e.message;
       if (/balance/i.test(e.message)) lowBalanceAlert(bal, w.amount_kobo);
       else tgAlert('deposits', '⚠️ Paystack didn’t send a withdrawal', [`${naira(w.amount_kobo)} → ${w.bank_name} ${w.account_number}`, reason.slice(0, 160), 'It is waiting in Admin › Withdrawals. Check that Transfers are enabled on your Paystack account.'], 'admin/withdrawals');

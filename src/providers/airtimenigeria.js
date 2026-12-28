@@ -102,6 +102,7 @@ export async function anBuyData({ phone, plan, ref }) {
       // Accepted, not delivered yet: pending until the delivery report (never "successful" on trust).
       const e = new ProviderError('AirtimeNigeria is still delivering this order.', { definite: false });
       e.providerRef = d.reference ? String(d.reference) : undefined;
+      e.cost = cost; // what it charged: kept on the order so the profit is known once it's delivered
       throw e;
     }
     return { providerRef: d.reference ? String(d.reference) : undefined, cost };

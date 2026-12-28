@@ -147,7 +147,7 @@ export function adminWithdrawalRoutes(r, audit) {
     const status = ['pending', 'paid', 'rejected'].includes(req.query.status) ? req.query.status : 'pending';
     res.json({
       withdrawals: all(`${ADMIN_SELECT} WHERE w.status = ? ORDER BY w.created_at ${status === 'pending' ? 'ASC' : 'DESC'} LIMIT 200`, status).map(w => publicWithdrawal(w, true)),
-      paystack: { connected: paystackEnabled(), autoPay: autoPayReady(), balance: paystackEnabled() ? await paystackBalanceKobo().then(toNaira).catch(() => null) : null, lowBalance: config.withdraw.lowBalance },
+      paystack: { connected: paystackEnabled(), autoPay: autoPayReady(), balance: paystackEnabled() ? await Promise.race([paystackBalanceKobo().then(toNaira), new Promise(r => setTimeout(r, 6000, null))]).catch(() => null) : null, lowBalance: config.withdraw.lowBalance },
       settings: { ...config.withdraw },
       counts: Object.fromEntries(['pending', 'paid', 'rejected'].map(k => [k, get('SELECT COUNT(*) AS n FROM withdrawals WHERE status = ?', k).n])),
     });

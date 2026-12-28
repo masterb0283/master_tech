@@ -86,6 +86,7 @@ const routes = {
         if (err?.definite !== true) {
           // Unknown outcome: this supplier may still deliver it. Never send the same order anywhere else.
           remember(ref, s.who, err?.providerRef);
+          if (Number(err?.cost) > 0) run('UPDATE transactions SET cost_kobo = ? WHERE ref = ? AND cost_kobo IS NULL', Math.round(Number(err.cost) * 100), ref);
           throw err;
         }
         console.warn(`[${s.who}] ${ref} refused (${err.message}).`);

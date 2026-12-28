@@ -212,6 +212,7 @@ test('accepted but still delivering: never shown as successful; its delivery rep
   assert.equal((await report(an.anCallbackToken(), { customer_reference: ref, delivery_status: 'success' })).status, 200);
   for (let i = 0; i < 50 && txn(ref).status === 'pending'; i++) await new Promise(res => setTimeout(res, 20));
   assert.equal(txn(ref).status, 'success', 'finished by the report, without waiting for the 2-minute check');
+  assert.equal(get('SELECT cost_kobo FROM transactions WHERE ref = ?', ref).cost_kobo, 40000, 'its cost is kept, so the profit shows');
 
   const r2 = await buy(byAn('mtn_sme_1gb').id);
   const ref2 = r2.data.transaction?.ref || r2.data.ref;
