@@ -3277,6 +3277,52 @@ async function pageDeveloper(_params, isStale) {
 /** Same rule as the server (src/withdrawPay.js): the flat fee, or feePercent of the amount when more, capped at feeCap. */
 const wdFee = (c, a) => { let f = Math.max(Number(c.fee) || 0, Math.ceil(a * (Number(c.feePercent) || 0) / 100)); if (Number(c.feeCap) > 0) f = Math.min(f, Math.max(Number(c.feeCap), Number(c.fee) || 0)); return f; };
 const wdFeeText = c => Number(c.feePercent) > 0 ? `${fmt(c.fee)}, or ${c.feePercent}% of the amount when that is more${Number(c.feeCap) > 0 ? ` (at most ${fmt(c.feeCap)})` : ''}` : `${fmt(c.fee)} per withdrawal`;
+/** Searchable bank list for the Withdraw page: fills the hidden <select name="bank"> and fires its change event. */
+const BANK_ALIAS = { gtb: 'guaranty', gtbank: 'guaranty', gt: 'guaranty', fbn: 'firstbank', first: 'firstbank', uba: 'unitedbankforafrica', fcmb: 'firstcity', alat: 'wema', stanbic: 'stanbic', ibtc: 'stanbic', eco: 'ecobank', moniepoint: 'moniepoint', monie: 'moniepoint', palm: 'palmpay', o: 'opay' };
+const BANK_POPULAR = ['opay', 'moniepoint', 'palmpay', 'kuda', 'guaranty', 'gtbank', 'access', 'firstbank', 'unitedbankforafrica', 'uba', 'zenith', 'wema'];
+function bankSearch(form, banks) {
+  const input = $('#bpInput'), list = $('#bpList'), sel = form.elements.bank;
+  if (!input || !list || !sel) return;
+  const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const all = banks.map(b => ({ v: b.code || b.name, name: b.name, key: norm(b.name) }));
+  const popRank = b => { const i = BANK_POPULAR.findIndex(p => b.key.startsWith(p) || (p.length > 4 && b.key.includes(p))); return i < 0 ? 99 : i; };
+  let shown = [], hi = -1;
+  const chosenName = () => all.find(b => b.v === sel.value)?.name || '';
+  const open = on => { list.hidden = !on; input.setAttribute('aria-expanded', on ? 'true' : 'false'); };
+  const draw = () => {
+    const q = norm(input.value === chosenName() ? '' : input.value), alias = BANK_ALIAS[q];
+    shown = !q ? [...all].sort((a, b) => popRank(a) - popRank(b) || a.name.localeCompare(b.name))
+      : all.filter(b => b.key.includes(q) || (alias && b.key.includes(alias)))
+        .sort((a, b) => (b.key.startsWith(q) || (alias && b.key.startsWith(alias)) ? 1 : 0) - (a.key.startsWith(q) || (alias && a.key.startsWith(alias)) ? 1 : 0) || a.name.localeCompare(b.name));
+    hi = shown.length ? 0 : -1;
+    list.innerHTML = shown.length ? shown.slice(0, 80).map((b, i) => `<button type="button" class="bp-item${i === hi ? ' on' : ''}${b.v === sel.value ? ' sel' : ''}" role="option" data-i="${i}">${esc(b.name)}${b.v === sel.value ? ' <i class="fa-solid fa-check"></i>' : ''}</button>`).join('')
+      : '<div class="bp-none">No bank found. Check the spelling.</div>';
+    open(true);
+  };
+  const choose = b => {
+    sel.value = b.v; input.value = b.name; open(false);
+    fieldError(form, 'bank', '');
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const mark = () => list.querySelectorAll('.bp-item').forEach((el, i) => { el.classList.toggle('on', i === hi); if (i === hi) el.scrollIntoView({ block: 'nearest' }); });
+  input.addEventListener('focus', () => { draw(); input.select(); });
+  input.addEventListener('input', e => { e.stopPropagation(); draw(); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (list.hidden) draw(); hi = Math.max(0, Math.min(Math.min(shown.length, 80) - 1, hi + (e.key === 'ArrowDown' ? 1 : -1))); mark(); }
+    else if (e.key === 'Enter') { if (!list.hidden && shown[hi]) { e.preventDefault(); choose(shown[hi]); } }
+    else if (e.key === 'Escape') { open(false); input.value = chosenName(); }
+  });
+  // pointerdown (not click) so the choice is made before the field loses focus
+  list.addEventListener('pointerdown', e => { const b = e.target.closest('.bp-item'); if (!b) return; e.preventDefault(); choose(shown[+b.dataset.i]); });
+  input.addEventListener('blur', () => setTimeout(() => {
+    if (list.contains(document.activeElement)) return;
+    open(false);
+    // Typed a name that matches exactly one bank: take it. Otherwise show the bank still chosen.
+    const q = norm(input.value);
+    const exact = q && input.value !== chosenName() ? all.filter(b => b.key === q || (BANK_ALIAS[q] && b.key.startsWith(BANK_ALIAS[q]))) : [];
+    if (exact.length === 1) choose(exact[0]); else input.value = chosenName();
+  }, 120));
+}
 const wdPill = s => `<span class="pill ${s === 'paid' ? 'success' : s === 'rejected' ? 'failed' : 'pending'}">${s === 'paid' ? 'Paid' : s === 'rejected' ? 'Returned' : 'Waiting'}</span>`;
 async function pageWithdraw(_params, isStale) {
   $('#appMain').innerHTML = loadingView();
@@ -3299,7 +3345,10 @@ async function pageWithdraw(_params, isStale) {
     <div class="two-col">
       <form class="card pad" id="wdForm" novalidate>
         <div class="step-label"><span>1</span>Your bank account</div>
-        <div class="field"><label>Bank</label><select class="select input" name="bank"><option value="">Choose your bank…</option>${d.banks.map(b => `<option value="${esc(b.code || b.name)}" ${saved && (saved.bank === (b.code || b.name)) ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select><div class="err"></div></div>
+        <div class="field"><label for="bpInput">Bank</label>
+          <div class="bp-box"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="bpInput" type="search" placeholder="Search your bank" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="bpList" aria-autocomplete="list" value="${esc(d.banks.find(b => saved && saved.bank === (b.code || b.name))?.name || '')}"></div>
+            <div class="bp-list" id="bpList" role="listbox" hidden></div></div>
+          <select name="bank" hidden aria-hidden="true" tabindex="-1"><option value=""></option>${d.banks.map(b => `<option value="${esc(b.code || b.name)}" ${saved && (saved.bank === (b.code || b.name)) ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select><div class="err"></div></div>
         <div class="field"><label>Account number</label><input class="input mono" name="accountNumber" data-digits maxlength="10" inputmode="numeric" placeholder="10 digits" value="${esc(saved?.accountNumber || '')}"><div class="err"></div></div>
         ${d.lookup ? '<div id="wdName" class="hint" style="margin:-.4rem 0 1rem"></div>' : `<div class="field"><label>Account name</label><input class="input" name="accountName" maxlength="80" placeholder="Exactly as your bank shows it" value="${esc(saved?.accountName || '')}"><div class="err"></div></div>`}
         <div class="step-label"><span>2</span>How much?</div>
@@ -3344,6 +3393,7 @@ async function pageWithdraw(_params, isStale) {
       box.innerHTML = `<strong style="color:var(--text)"><i class="fa-solid fa-circle-check" style="color:var(--success)"></i> ${esc(r.accountName)}</strong>${r.match ? '' : '<br><span style="color:var(--warn)">This name doesn’t look like yours. Withdrawals to other people’s accounts may be declined.</span>'}`;
     } catch (err) { if (n === st.looking) box.innerHTML = `<span style="color:var(--danger)">${esc(err.message)}</span>`; }
   };
+  bankSearch(form, d.banks);
   form.addEventListener('input', e => { if (e.target.name === 'amount') drawSum(); if (e.target.name === 'accountNumber' && e.target.value.length === 10) lookup(); });
   form.addEventListener('change', e => { if (e.target.name === 'bank') lookup(); });
   if (saved) lookup();
