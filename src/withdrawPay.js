@@ -9,6 +9,7 @@
 //    reference is fixed per withdrawal and always looked up before a new transfer is started.
 //  - Paystack's result (webhook transfer.success / failed / reversed, or the 5-minute check) settles it: paid →
 //    customer told with the reference; failed or reversed → amount and fee back in the wallet.
+import crypto from 'node:crypto';
 import config from './config.js';
 import { all, get, run, tx } from './db.js';
 import { paystackApi, paystackEnabled } from './paystack.js';
@@ -210,6 +211,68 @@ export async function checkPayouts() {
       run(`UPDATE withdrawals SET payout_state = NULL, payout_error = 'Paystack never received it: pay it again or by hand' WHERE id = ? AND status = 'pending'`, w.id);
     }
   }
+}
+
+/* ---------- Transfer approval (Paystack › Settings › Preferences › Approval URL) ----------
+ * With "Confirm transfers in live mode" on, Paystack asks this address before sending ANY transfer from the account.
+ * We approve only a transfer this app is sending right now for a pending withdrawal, with the same amount (and the
+ * same account, when Paystack includes it). Anything else is rejected and the owner is alerted: e.g. someone who got
+ * hold of the secret key trying to send money to themselves. The owner can allow their own dashboard transfers for a
+ * short time (Admin › Withdrawals). No signature is needed for safety: a fake request can only approve a transfer we
+ * started or reject one. The secret path keeps strangers out of the log. */
+export const approvalToken = () => crypto.createHmac('sha256', String(config.paystack.secretKey || '')).update('mastervtu-transfer-approval').digest('hex').slice(0, 32);
+export const approvalUrl = () => `${config.publicUrl}/api/webhooks/paystack-approve/${approvalToken()}`;
+const readKey = key => { try { return JSON.parse(get('SELECT value FROM settings WHERE key = ?', key)?.value || 'null'); } catch { return null; } };
+const saveKey = (key, value) => run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, 'system')
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, key, JSON.stringify(value), now());
+/** Lets the owner's own dashboard transfers through for a few minutes (0 = stop now). */
+export function allowManualTransfers(minutes, by) {
+  const until = minutes > 0 ? new Date(Date.now() + minutes * 60_000).toISOString() : null;
+  saveKey('transferManualUntil', { until, by });
+  return until;
+}
+export const manualTransfersUntil = () => { const u = readKey('transferManualUntil')?.until; return u && Date.parse(u) > Date.now() ? u : null; };
+/** When Paystack last asked, and what we answered (shown in Admin so the owner sees it works). */
+export const lastApproval = () => readKey('transferApproval');
+
+const pick = (o, ...paths) => { for (const p of paths) { const v = p.split('.').reduce((x, k) => (x == null ? x : x[k]), o); if (v != null && v !== '') return v; } return null; };
+/** One transfer from Paystack's request → { ok, why, ref, amount, account }. */
+function judge(t) {
+  const ref = String(pick(t, 'reference', 'transfer.reference') || '');
+  const amount = Number(pick(t, 'amount', 'transfer.amount'));
+  const account = pick(t, 'recipient.details.account_number', 'recipient.account_number', 'details.account_number', 'account_number');
+  const bank = pick(t, 'recipient.details.bank_code', 'recipient.bank_code', 'details.bank_code', 'bank_code');
+  const m = /^mtwd_(.+)$/.exec(ref);
+  const w = m ? get('SELECT * FROM withdrawals WHERE lower(ref) = ?', m[1]) : null;
+  const base = { ref, amount: Number.isFinite(amount) ? amount : null, account: account ? String(account) : null };
+  if (!w) return { ...base, ok: false, why: 'not started by the app' };
+  if (w.status !== 'pending' || !['sending', 'sent', 'otp'].includes(w.payout_state)) return { ...base, ok: false, why: `withdrawal ${w.ref} is not being paid by the app (status ${w.status})` };
+  if (!Number.isFinite(amount) || Math.round(amount) !== w.amount_kobo) return { ...base, ok: false, why: `amount differs from withdrawal ${w.ref}` };
+  if (account && String(account) !== w.account_number) return { ...base, ok: false, why: `account differs from withdrawal ${w.ref}` };
+  if (bank && w.bank_code && String(bank) !== w.bank_code) return { ...base, ok: false, why: `bank differs from withdrawal ${w.ref}` };
+  return { ...base, ok: true, why: `withdrawal ${w.ref}` };
+}
+/** Paystack's approval request (one transfer, or several for a bulk transfer). true = approve all. */
+export function approveTransfers(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const list = Array.isArray(b) ? b : Array.isArray(b.transfers) ? b.transfers : Array.isArray(b.data) ? b.data : [b.data && typeof b.data === 'object' ? b.data : b];
+  const verdicts = list.map(judge);
+  let ok = verdicts.length > 0 && verdicts.every(v => v.ok);
+  const manual = !ok && manualTransfersUntil();
+  if (manual) ok = true;
+  saveKey('transferApproval', { at: now(), ok, manual: !!manual, count: verdicts.length, why: verdicts.map(v => v.why).join('; ').slice(0, 200) });
+  const total = verdicts.reduce((s, v) => s + (v.amount || 0), 0);
+  if (manual) tgAlert('deposits', `✋ Paystack transfer allowed by hand: ${naira(total)}`, [`${verdicts.map(v => `${v.account || '?'} · ${v.ref || 'no ref'}`).join(', ').slice(0, 200)}`, 'Allowed because you turned on “allow my own transfers” in Admin › Withdrawals.'], 'admin/withdrawals');
+  else if (!ok) {
+    console.warn('[paystack] transfer approval refused:', verdicts.map(v => v.why).join('; '), '| fields:', Object.keys(list[0] || {}).join(','));
+    tgAlert('deposits', `🚨 Paystack transfer BLOCKED: ${naira(total)}`, [
+      `To ${verdicts.map(v => v.account || 'unknown account').join(', ').slice(0, 120)} · Ref ${verdicts.map(v => v.ref || 'none').join(', ').slice(0, 80)}`,
+      `Why: ${verdicts.map(v => v.why).join('; ').slice(0, 160)}`,
+      'If you didn’t start this, someone may have your Paystack secret key: change it on Paystack (Settings › API Keys) and on Railway now.',
+      'If it was you, tap “Allow my own transfers” in Admin › Withdrawals and send it again.',
+    ], 'admin/withdrawals');
+  }
+  return ok;
 }
 
 /** For the admin: can a withdrawal be marked paid / rejected by hand right now? */

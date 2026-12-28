@@ -26,6 +26,8 @@ const calls = [];
 const transfers = new Map(); // reference -> transfer
 let balance = 1_000_000_00;  // kobo
 let mode = 'success';        // success | pending | otp | refuse | down
+let approvalOn = false;      // Paystack › Approval URL: asks the app before each transfer
+let approvals = 0;
 const ok = data => new Response(JSON.stringify({ status: true, message: 'ok', data }));
 const no = (message, status = 400) => new Response(JSON.stringify({ status: false, message }), { status });
 globalThis.fetch = async (url, opts = {}) => {
@@ -42,6 +44,11 @@ globalThis.fetch = async (url, opts = {}) => {
     if (mode === 'down') throw new TypeError('fetch failed');
     if (mode === 'refuse') return no('Your balance is not enough to fulfil this request');
     if (transfers.has(body.reference)) return no('Duplicate Transfer Reference');
+    if (approvalOn) {
+      approvals++;
+      const a = await realFetch(wp.approvalUrl().replace(/^https?:\/\/[^/]+/, base.replace(/\/api$/, '')), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reference: body.reference, amount: body.amount, recipient: { details: { account_number: body.recipient.replace('RCP_', ''), bank_code: '058' } } }) });
+      if (a.status !== 200) return no('Transfer was rejected by your approval URL');
+    }
     const t = { reference: body.reference, amount: body.amount, status: mode, transfer_code: 'TRF_' + transfers.size, session: mode === 'success' ? { id: '000013250101' + transfers.size } : null };
     transfers.set(body.reference, t);
     if (mode === 'success') balance -= body.amount;
@@ -186,5 +193,35 @@ test('no clear answer from Paystack: kept as sending, then the check finds it ne
   assert.equal(after.status, 'pending');
   assert.equal(after.payout_state, null);
   assert.match(after.payout_error, /never received/);
+  updateSettings({ withdraw: { autoPay: false } }, 'test');
+});
+
+test('transfer approval: Paystack is told yes only for a withdrawal the app is paying; anything else is blocked', async () => {
+  const approve = (body, token = wp.approvalToken()) => realFetch(`${base}/webhooks/paystack-approve/${token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await approve({ reference: 'x' }, '0'.repeat(32))).status, 404, 'wrong address');
+  assert.equal((await approve({ reference: 'thief-transfer-1', amount: 5_000_000, recipient: { details: { account_number: '9999999999' } } })).status, 400, 'not ours: blocked');
+  // A real withdrawal goes through with Paystack asking first
+  updateSettings({ withdraw: { autoPay: true } }, 'test');
+  approvalOn = true;
+  const n = approvals;
+  const r = await withdraw('2000');
+  assert.equal(r.data.payout, 'paid', JSON.stringify(r.data));
+  assert.equal(approvals, n + 1, 'Paystack asked the app');
+  assert.equal(wp.lastApproval().ok, true);
+  // Our reference but a different amount or account: blocked
+  const w = wd(r.data.withdrawal.ref);
+  run(`UPDATE withdrawals SET status = 'pending', payout_state = 'sending' WHERE id = ?`, w.id);
+  assert.equal((await approve({ reference: wp.transferRef(w), amount: 9_999_00 })).status, 400, 'amount changed');
+  assert.equal((await approve({ reference: wp.transferRef(w), amount: w.amount_kobo, recipient: { details: { account_number: '1111111111' } } })).status, 400, 'account changed');
+  assert.equal((await approve({ data: { reference: wp.transferRef(w), amount: w.amount_kobo } })).status, 200, 'nested under data works too');
+  run(`UPDATE withdrawals SET status = 'paid', payout_state = 'done' WHERE id = ?`, w.id);
+  assert.equal((await approve({ reference: wp.transferRef(w), amount: w.amount_kobo })).status, 400, 'already paid: never approved again');
+  // The owner's own dashboard transfer: blocked, unless allowed for a while
+  assert.equal((await approve({ reference: 'owner-manual', amount: 100_00 })).status, 400);
+  wp.allowManualTransfers(30, 'owner');
+  assert.equal((await approve({ reference: 'owner-manual', amount: 100_00 })).status, 200);
+  wp.allowManualTransfers(0, 'owner');
+  assert.equal((await approve({ reference: 'owner-manual', amount: 100_00 })).status, 400);
+  approvalOn = false;
   updateSettings({ withdraw: { autoPay: false } }, 'test');
 });

@@ -13,7 +13,7 @@ import { creditWallet } from '../ledger.js';
 import { HttpError, toKobo } from '../util.js';
 import { validWebhook, confirmPayment } from '../paystack.js';
 import { creditDvaTransfer } from '../dva.js';
-import { onTransferEvent } from '../withdrawPay.js';
+import { onTransferEvent, approvalToken, approveTransfers } from '../withdrawPay.js';
 import { tgAlert } from '../telegram.js';
 import { whatsappReady, whatsappPinReady, checkSignature, processWebhook, decryptFlow, encryptFlow, handleFlow } from '../whatsapp.js';
 
@@ -58,6 +58,15 @@ router.post('/paystack', async (req, res) => {
     if (a?.account_number && code) run(`UPDATE users SET dva_bank = ?, dva_number = ?, dva_name = ?, dva_status = 'active', dva_error = NULL WHERE dva_customer = ? AND dva_number IS NULL`, a.bank?.name || null, String(a.account_number), a.account_name || null, code);
   }
   res.json({ ok: true });
+});
+
+/** Paystack transfer approval: 200 = send it, 400 = don't (see src/withdrawPay.js). */
+router.post('/paystack-approve/:token', (req, res) => {
+  const want = Buffer.from(approvalToken()), got = Buffer.from(String(req.params.token || ''));
+  if (!config.paystack.secretKey || want.length !== got.length || !crypto.timingSafeEqual(want, got)) return res.status(404).json({ error: 'Not found.' });
+  let ok = false;
+  try { ok = approveTransfers(req.body); } catch (err) { console.error('[paystack] approval check failed:', err.message); }
+  res.status(ok ? 200 : 400).json({ approved: ok });
 });
 
 /** AirtimeNigeria delivery reports. The secret path (derived from our key) proves it's AirtimeNigeria. A report only

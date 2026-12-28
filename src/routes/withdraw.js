@@ -15,7 +15,7 @@ import { inbox } from '../inbox.js';
 import { FIRST_BUY_TITLE } from '../rewards.js';
 import { tgAlert } from '../telegram.js';
 import { mailNotice } from '../mailer.js';
-import { assertManualAllowed, autoPayReady, instantBlock, markWithdrawalPaid, payWithdrawal, paystackBalanceKobo, refundWithdrawal, withdrawFeeKobo } from '../withdrawPay.js';
+import { allowManualTransfers, approvalUrl, lastApproval, manualTransfersUntil, assertManualAllowed, autoPayReady, instantBlock, markWithdrawalPaid, payWithdrawal, paystackBalanceKobo, refundWithdrawal, withdrawFeeKobo } from '../withdrawPay.js';
 import { HttpError, bad, newId, newRef, now, parseAmount, toKobo, toNaira } from '../util.js';
 
 const router = Router();
@@ -149,6 +149,7 @@ export function adminWithdrawalRoutes(r, audit) {
       withdrawals: all(`${ADMIN_SELECT} WHERE w.status = ? ORDER BY w.created_at ${status === 'pending' ? 'ASC' : 'DESC'} LIMIT 200`, status).map(w => publicWithdrawal(w, true)),
       paystack: { connected: paystackEnabled(), autoPay: autoPayReady(), balance: paystackEnabled() ? await Promise.race([paystackBalanceKobo().then(toNaira), new Promise(r => setTimeout(r, 6000, null))]).catch(() => null) : null, lowBalance: config.withdraw.lowBalance },
       settings: { ...config.withdraw },
+      approval: paystackEnabled() ? { url: approvalUrl(), last: lastApproval(), manualUntil: manualTransfersUntil() } : null,
       counts: Object.fromEntries(['pending', 'paid', 'rejected'].map(k => [k, get('SELECT COUNT(*) AS n FROM withdrawals WHERE status = ?', k).n])),
     });
   });
@@ -171,6 +172,14 @@ export function adminWithdrawalRoutes(r, audit) {
     if (!refundWithdrawal(w, note, req.user.id)) throw new HttpError(409, 'This withdrawal has already been handled.');
     audit(req, 'withdrawal.reject', w.ref, { note });
     res.json({ ok: true });
+  });
+  /** Lets the owner's own Paystack dashboard transfers past the approval check for a while (0 = stop). */
+  r.post('/withdrawals/allow-manual', (req, res) => {
+    const minutes = Math.round(Number(req.body?.minutes));
+    if (!(minutes >= 0 && minutes <= 120)) throw bad('Choose 0 to 120 minutes.', 'minutes');
+    const until = allowManualTransfers(minutes, req.user.id);
+    audit(req, 'transfers.allowManual', null, { minutes });
+    res.json({ until });
   });
   /** Pays one through Paystack Transfers now (from the Paystack balance). */
   r.post('/withdrawals/:id/paystack', async (req, res) => {

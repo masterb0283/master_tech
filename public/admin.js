@@ -36,6 +36,13 @@ async function adminWithdrawals(isStale) {
       <div style="flex:1;min-width:180px"><strong>${ps.connected ? `Paystack balance: <span class="mono" style="color:${low ? 'var(--danger)' : 'inherit'}">${ps.balance == null ? 'unavailable' : fmt2(ps.balance)}</span>` : 'Paystack isn’t connected'}</strong>
         <small class="muted" style="display:block">${!ps.connected ? 'Withdrawals are paid by hand from your bank.' : ps.autoPay ? `Automatic payouts are <b>on</b>: safe withdrawals up to ${fmt(d.settings.instantMax)} are paid at once.` : 'Automatic payouts are <b>off</b>: tap Pay with Paystack on each one, or pay from your bank.'}${low ? ' <b style="color:var(--danger)">Low: top up your Paystack balance.</b>' : ''}</small></div>
       <button class="btn btn-ghost btn-sm" id="wdSettings"><i class="fa-solid fa-sliders"></i> Fees & payouts</button></div>
+    ${d.approval ? `<div class="card pad" style="margin-bottom:1rem">
+      <div class="card-head"><h3><i class="fa-solid fa-shield-halved" style="color:var(--brand);margin-right:.4rem"></i>Transfer approval</h3>${d.approval.last ? `<span class="pill ${d.approval.last.ok ? 'success' : 'failed'}">${d.approval.last.ok ? 'Working' : 'Last one blocked'}</span>` : '<span class="pill pending">Not used yet</span>'}</div>
+      <p class="muted" style="font-size:.85rem;margin:0 0 .7rem">Paystack asks this address before sending any transfer. Only withdrawals this app is paying get through, so a stolen secret key can’t be used to send money. To turn it on: Paystack › Settings › Preferences › Transfer Approval › tick <b>Confirm transfers in live mode</b>, paste this address, save.</p>
+      <div class="input-wrap" style="margin-bottom:.6rem"><input class="input mono" readonly value="${esc(d.approval.url)}" style="font-size:.78rem;padding-right:3rem" aria-label="Approval URL"><span class="trail"><button class="icon-btn sm" data-copy="${esc(d.approval.url)}" aria-label="Copy approval URL"><i class="fa-regular fa-copy"></i></button></span></div>
+      ${d.approval.last ? `<p class="faint" style="font-size:.8rem;margin:0 0 .6rem">Last check ${esc(timeAgo(d.approval.last.at))}: ${d.approval.last.ok ? (d.approval.last.manual ? 'allowed (your own transfer)' : 'approved') : 'blocked'} · ${esc(d.approval.last.why || '')}</p>` : ''}
+      ${d.approval.manualUntil ? `<div class="notice" style="margin-bottom:.6rem"><i class="fa-solid fa-hand"></i> Your own dashboard transfers are allowed until ${esc(new Date(d.approval.manualUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}.</div><button class="btn btn-ghost btn-sm" data-manual="0">Stop allowing now</button>` : '<button class="btn btn-ghost btn-sm" data-manual="30" style="white-space:normal;max-width:100%"><i class="fa-solid fa-hand"></i> Allow my own transfers (30 min)</button> <small class="faint" style="display:block;margin-top:.35rem">Use this before sending money yourself on the Paystack dashboard.</small>'}
+    </div>` : ''}
     <div class="seg" style="margin-bottom:1rem">${[['pending', `To pay (${d.counts.pending})`], ['paid', `Paid (${d.counts.paid})`], ['rejected', `Returned (${d.counts.rejected})`]].map(([k, l]) => `<button data-go="admin/withdrawals?status=${k}" class="${k === status ? 'active' : ''}">${esc(l)}</button>`).join('')}</div>
     <div class="card pad">${d.withdrawals.length ? `<div class="ticket-list">${d.withdrawals.map(w => `<div class="ticket" data-wd="${esc(w.id)}">
       <div class="ticket-top"><div><strong>${fmt2(w.amount)} to ${esc(w.accountName)}</strong><small>${esc(w.userName)} · ${esc(w.userPhone)} · ${esc(w.ref)} · ${esc(timeAgo(w.createdAt))}</small></div>${wdPill(w.status)}</div>
@@ -51,6 +58,12 @@ async function adminWithdrawals(isStale) {
       : emptyState('fa-building-columns', 'Nothing here', status === 'pending' ? 'No withdrawal is waiting to be paid.' : 'No withdrawals in this list.')}
       ${status === 'pending' && d.withdrawals.length ? `<p class="faint" style="font-size:.8rem;margin-top:1rem">${ps.connected ? '<b>Pay with Paystack</b> sends it from your Paystack balance and marks it paid by itself. Or ' : ''}send the money from your bank app, then tap <b>Mark as paid</b> and enter the transfer reference (session ID). Rejecting returns the amount and fee to the customer.</p>` : ''}</div>`;
   $('#wdSettings').addEventListener('click', () => wdSettingsModal(d.settings, ps));
+  $$('[data-manual]').forEach(b => b.addEventListener('click', async () => {
+    setBusy(b, true, 'Saving…');
+    try { const r = await api('/admin/withdrawals/allow-manual', { method: 'POST', body: { minutes: Number(b.dataset.manual) } }); toast(r.until ? 'Your own transfers are allowed for 30 minutes.' : 'Stopped: only the app’s withdrawals get through.'); }
+    catch (err) { toast(err.message, 'error'); }
+    render();
+  }));
   $('#adminBody').addEventListener('click', async e => {
     const card = e.target.closest('[data-wd]'); if (!card) return;
     const w = d.withdrawals.find(x => x.id === card.dataset.wd); if (!w) return;
