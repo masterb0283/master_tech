@@ -186,6 +186,8 @@ const config = {
     emailBackup: bool(env.EMAIL_BACKUP, true),     // email the owner an encrypted database backup every night
     winback: bool(env.WINBACK_EMAILS, true),        // remind customers who haven't bought anything for a while
     winbackDays: num(env.WINBACK_DAYS, 3),          // ...after this many days
+    // Signed up but never bought: a reminder on each of these days after sign-up (many never fund or set a PIN).
+    newbieDays: String(env.NEWBIE_REMINDER_DAYS || '3,15,25').split(',').map(Number).filter(n => n > 0).sort((a, b) => a - b),
     winbackApproval: bool(env.WINBACK_APPROVAL, true), // they wait in Admin › Reminders until the owner approves them
     dailyNotice: bool(env.DAILY_NOTICE, true),       // one notification a day to every customer about a service (9am)
   },

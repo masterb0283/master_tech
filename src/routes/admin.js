@@ -234,7 +234,7 @@ router.delete('/poster-picture', (req, res) => {
 
 /* ---------------- Reminder emails waiting for approval (src/winback.js) ---------------- */
 router.get('/reminders', (_req, res) => res.json({
-  enabled: config.alerts.winback, approval: config.alerts.winbackApproval, days: config.alerts.winbackDays, mailLive: mailIsLive(),
+  enabled: config.alerts.winback, approval: config.alerts.winbackApproval, days: config.alerts.winbackDays, newbieDays: config.alerts.newbieDays, mailLive: mailIsLive(),
   waiting: remindersWaiting(),
   recent: all(`SELECT name, email, winback_at AS at FROM users WHERE winback_at IS NOT NULL ORDER BY winback_at DESC LIMIT 15`),
 }));

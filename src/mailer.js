@@ -239,7 +239,7 @@ export const mailSeasonal = (to, d) => sendMail({ to, ...buildSeasonal(d) });
 /** { kind: 'buyer'|'newbie', subject, message (already filled in), balance (₦), dataFrom (₦ or null), unsubscribe (link) } */
 export const mailWinback = (to, d) => sendMail({ to, ...buildWinback(d) });
 /** The reminder email itself ({ subject, text, html, headers }), also used for the admin's preview. */
-export function buildWinback({ kind = 'buyer', subject, message, balance, dataFrom, unsubscribe, services }) {
+export function buildWinback({ kind = 'buyer', subject, message, balance, dataFrom, unsubscribe, services, progress = null }) {
   const naira = n => '₦' + Number(n).toLocaleString('en-NG', { maximumFractionDigits: 2 });
   const lines = [
     balance > 0 ? `You have ${naira(balance)} in your wallet, ready to use.` : null,
@@ -247,13 +247,23 @@ export function buildWinback({ kind = 'buyer', subject, message, balance, dataFr
     ...(services?.length ? services : ['Data and airtime for MTN, Airtel, Glo and 9mobile, plus electricity tokens, cable TV and exam PINs, in seconds, any time of day.']),
   ].filter(Boolean);
   const newbie = kind === 'newbie';
-  const link = `${config.publicUrl}/#app${newbie && !(balance > 0) ? '/fund' : ''}`;
-  const cta = newbie ? (balance > 0 ? 'Make your first purchase' : 'Fund your wallet') : 'Buy now';
+  const funded = progress ? progress.funded : balance > 0;
+  const link = `${config.publicUrl}/#app${newbie && !funded ? '/fund' : ''}`;
+  const cta = newbie ? (funded ? 'Make your first purchase' : 'Fund your wallet') : 'Buy now';
+  // Never bought: a short checklist of where they are (account → PIN → money → first purchase).
+  const steps = newbie && progress ? [
+    [true, 'Create your account'],
+    [progress.pin, progress.pin ? 'Set your 4-digit PIN' : 'Set your 4-digit PIN (we ask for it at your first purchase; it keeps your wallet safe)'],
+    [progress.funded, progress.funded ? 'Fund your wallet' : 'Fund your wallet: a bank transfer or card, from as little as you like'],
+    [false, `Make your first purchase${dataFrom ? `: 1GB from ${naira(dataFrom)}` : ''}`],
+  ] : null;
+  const stepsHtml = steps ? `<p style="margin:16px 0 6px;font-weight:700">Your next steps</p><table role="presentation" style="border-collapse:collapse;margin:0 0 8px">${steps.map(([done, t]) => `<tr><td style="padding:4px 10px 4px 0;vertical-align:top;font-weight:700;color:${done ? '#16A34A' : '#9AA3B2'}">${done ? '&#10003;' : '&#9675;'}</td><td style="padding:4px 0;${done ? 'color:#6B7280;text-decoration:line-through' : 'font-weight:600'}">${esc(t)}</td></tr>`).join('')}</table>` : '';
+  const stepsText = steps ? ['Your next steps:', ...steps.map(([done, t]) => `${done ? '[done]' : '[ ]'} ${t}`), ''] : [];
   const paras = String(message || '').split(/\n\s*\n|\n/).map(x => x.trim()).filter(Boolean);
   return {
     subject,
-    text: [...paras.flatMap(x => [x, '']), ...lines.map(l => '• ' + l), '', `${cta}: ${link}`, '', `Don’t want these reminders? ${unsubscribe}`].join('\n'),
-    html: layout(newbie ? `Welcome to ${config.brand}` : `We’re here when you need us`, `${paras.map(x => `<p>${esc(x)}</p>`).join('')}
+    text: [...paras.flatMap(x => [x, '']), ...stepsText, ...lines.map(l => '• ' + l), '', `${cta}: ${link}`, '', `Don’t want these reminders? ${unsubscribe}`].join('\n'),
+    html: layout(newbie ? `Welcome to ${config.brand}` : `We’re here when you need us`, `${paras.map(x => `<p>${esc(x)}</p>`).join('')}${stepsHtml}
       <ul style="padding-left:20px;margin:14px 0">${lines.map(l => `<li style="margin:6px 0">${esc(l)}</li>`).join('')}</ul>${button(link, cta)}`,
       { preheader: paras[1] || lines[0], reason: 'You’re receiving this occasional reminder because you have an account with us.', unsubscribe }),
     headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },

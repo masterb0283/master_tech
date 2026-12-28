@@ -235,3 +235,48 @@ test('the owner can change the poster picture, and go back to the family picture
   assert.equal((await owner('/admin/poster-picture', { method: 'DELETE' })).data.picture, null);
   assert.equal((await fetch(root + '/poster-picture', { redirect: 'manual' })).status, 302);
 });
+
+test('signed up, never bought: reminders on day 3, 15 and 25 with their next step, then no more', async () => {
+  const { remindersWaiting } = await import('../src/winback.js');
+  assert.equal((await owner('/admin/settings', { method: 'PATCH', body: { alerts: { winback: true, winbackDays: 3, newbieDays: '3, 15, 25' } } })).status, 200);
+  const dayo = client();
+  const s = await dayo('/auth/signup', { method: 'POST', body: { name: 'Dayo Bello', email: 'dayo@wb.test', phone: '08091234567', password: 'Secret123!', agree: true } });
+  await dayo('/auth/verify', { method: 'POST', body: { code: s.data.verification.devCode } }); // no PIN, no money
+  const id = get(`SELECT id FROM users WHERE email = 'dayo@wb.test'`).id;
+  const at = (created, reminded = null) => run('UPDATE users SET created_at = ?, winback_at = ? WHERE id = ?', daysAgo(created), reminded == null ? null : daysAgo(reminded), id);
+  const send = async () => { mails.length = 0; await sendWinbacks({ force: true }); return mailsTo('dayo@wb.test').join('\n'); };
+
+  at(2); assert.equal(await send(), '', 'day 2: not yet');
+  at(3.2);
+  assert.deepEqual(remindersWaiting().filter(w => w.id === id).map(w => [w.step, w.of, w.hasPin, w.funded]), [[1, 3, false, false]]);
+  let m = await send();
+  assert.match(m, /Your next steps/);
+  assert.match(m, /\[done\] Create your account/);
+  assert.match(m, /\[ \] Set your 4-digit PIN/);
+  assert.match(m, /\[ \] Fund your wallet/);
+  assert.match(m, /Fund your wallet: \S+#app\/fund/);
+  assert.equal(await send(), '', 'one email per step');
+  at(15.2, 12); // reminder 1 went out on day 3
+  assert.equal(remindersWaiting().find(w => w.id === id)?.step, 2);
+  await dayo('/me/pin', { method: 'POST', body: { pin: '2580' } });
+  await dayo('/wallet/fund', { method: 'POST', body: { amount: '1000' } });
+  m = await send();
+  assert.match(m, /\[done\] Set your 4-digit PIN/);
+  assert.match(m, /\[done\] Fund your wallet/);
+  assert.match(m, /Make your first purchase: \S+#app\b/, 'funded: the button goes to the app, not Fund wallet');
+  at(25.2, 10); // reminder 2 went out on day 15
+  assert.equal(remindersWaiting().find(w => w.id === id)?.step, 3);
+  assert.notEqual(await send(), '');
+  at(60, 35); // reminder 3 went out on day 25: nothing more
+  assert.equal(await send(), '', 'no more after the last one');
+  // Found late (30 days after sign-up, never reminded): one email, not three in a row.
+  at(30);
+  assert.notEqual(await send(), '');
+  assert.equal(await send(), '');
+  // The owner can change the days; bad lists are refused.
+  assert.equal((await owner('/admin/settings', { method: 'PATCH', body: { alerts: { newbieDays: '0, 100' } } })).status, 400);
+  const ok = await owner('/admin/settings', { method: 'PATCH', body: { alerts: { newbieDays: '10, 2' } } });
+  assert.equal(ok.status, 200);
+  assert.deepEqual((await owner('/admin/reminders')).data.newbieDays, [2, 10]);
+  await owner('/admin/settings', { method: 'PATCH', body: { alerts: { newbieDays: '3, 15, 25' } } });
+});

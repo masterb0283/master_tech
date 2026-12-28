@@ -54,6 +54,13 @@ function numberIn(v, [min, max], field) {
   return n;
 }
 
+/** "3, 15, 25" (or [3, 15, 25]): the days after sign-up when someone who never bought gets a reminder. */
+function newbieDaysOf(v) {
+  const list = (Array.isArray(v) ? v : String(v ?? '').split(/[\s,]+/)).filter(x => String(x).trim() !== '').map(Number);
+  if (!list.length || list.length > 6 || list.some(n => !Number.isInteger(n) || n < 1 || n > 90)) throw bad('Enter 1 to 6 days from 1 to 90, e.g. 3, 15, 25.', 'alerts.newbieDays');
+  return [...new Set(list)].sort((a, b) => a - b);
+}
+
 /** Validates a partial settings object and returns the clean version. */
 function validate(patch) {
   const out = {};
@@ -105,6 +112,7 @@ function validate(patch) {
       if (k === 'lowBalance') out.alerts.lowBalance = Math.round(numberIn(v, [0, 10_000_000], 'alerts.lowBalance'));
       else if (k === 'dailyReport' || k === 'receipts' || k === 'emailBackup' || k === 'winback' || k === 'winbackApproval' || k === 'dailyNotice') out.alerts[k] = !!v;
       else if (k === 'winbackDays') out.alerts.winbackDays = Math.round(numberIn(v, [1, 60], 'alerts.winbackDays'));
+      else if (k === 'newbieDays') out.alerts.newbieDays = newbieDaysOf(v);
       else if (k === 'priceGuard') { if (!['raise', 'alert', 'off'].includes(v)) throw bad('Choose raise, alert or off.', 'alerts.priceGuard'); out.alerts.priceGuard = v; }
       else if (k === 'priceMinProfit') out.alerts.priceMinProfit = Math.round(numberIn(v, [1, 5000], 'alerts.priceMinProfit'));
       else throw bad(`Unknown alert setting “${k}”.`);
