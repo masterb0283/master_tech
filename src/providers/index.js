@@ -161,6 +161,7 @@ const routes = {
       return anStatus(ref, get('SELECT created_at FROM transactions WHERE ref = ?', ref)?.created_at);
     }
     if (row?.provider === 'gsubz') return gsubzStatus(ref); // looked up by our own reference
+    if (row?.provider === 'gsubz-games' || row?.provider === 'gsubz-giftcards') { const { shopOrderStatus } = await import('../shop.js'); return shopOrderStatus(row.provider.slice(6), ref); }
     if (row?.provider === 'datagift') return scriptOrder(row, ref, { name: 'Datagift', status: datagiftStatus, find: datagiftFind });
     if (row?.provider === 'husmodata') {
       if (!row.provider_ref) {

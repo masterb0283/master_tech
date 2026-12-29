@@ -45,6 +45,7 @@ import { legalPage } from './src/legal.js';
 import { boostRoutes } from './src/routes/boost.js';
 import { otpRoutes } from './src/routes/otp.js';
 import { buyAccountRoutes } from './src/routes/accounts.js';
+import { shopRoutes } from './src/routes/shop.js';
 import { startOtpChecker } from './src/otp.js';
 import { seoPage, seoSlugs, seoLinksHTML } from './src/seoPages.js';
 import { indexNowKey, submitIndexNow } from './src/indexNow.js';
@@ -126,6 +127,7 @@ api.use('/', withdrawRoutes);  // /withdraw (to bank)           (auth required)
 api.use('/', tgBotRoutes);     // /me/telegram (Settings › Telegram), /tg/order + /tg/pay (PIN page in Telegram)
 api.use('/', transferRoutes);  // /transfer (send money)       (auth required)
 api.use('/', otpRoutes);       // /otp (virtual numbers)           (auth required)
+api.use('/', shopRoutes);         // /shop/games, /shop/giftcards (game top-ups and gift cards; auth required)
 api.use('/', buyAccountRoutes);   // /accounts (Buy accounts listings + orders) (auth required)
 api.use('/', boostRoutes);     // /boost (Social Boost services + orders) (auth required)
 api.use('/', payLinkRoutes);   // /paylinks (agents' payment links), /pay/:id (customer pays, no login)

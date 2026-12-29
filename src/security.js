@@ -180,7 +180,7 @@ export function securityHeaders(_req, res, next) {
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com",
       "font-src 'self' data: https://cdnjs.cloudflare.com https://fonts.gstatic.com",
-      "img-src 'self' data:",
+      "img-src 'self' data: https://gsubz.com",
       "connect-src 'self'",
       "frame-ancestors 'none'",
       "base-uri 'self'",

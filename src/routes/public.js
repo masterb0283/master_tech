@@ -4,6 +4,7 @@ import { legalHTML } from '../legal.js';
 import { boostReady } from '../boost.js';
 import { otpReady } from '../otp.js';
 import { accountsReady } from '../accounts.js';
+import { shopOn } from '../shop.js';
 import QRCode from 'qrcode';
 import { HttpError } from '../util.js';
 import config from '../config.js';
@@ -95,6 +96,7 @@ export function publicConfig(user = null, site = null) {
     smsReady: smsReady(),
     boostReady: boostReady() && config.services.boost !== false, // Social Boost (Bigisub)
     accountsReady: accountsReady() && config.services.accounts !== false, // Buy accounts (Sizzle)
+    gamesReady: shopOn('games'), giftcardsReady: shopOn('giftcards'), // game top-ups and gift cards (Gsubz)
     internetReady: typeof provider.buySmile === 'function' && internetReady(), // Smile internet (plans loaded)
     otpReady: otpReady() && config.services.otp !== false, // Virtual numbers (Peyflex) // Bulk SMS has an API token (hidden from menus until it does)
     paystack: paystackEnabled(),
@@ -115,7 +117,7 @@ function storeConfig(user, site) {
   return {
     ...base, pricing: 'customer', season: null, services, fees: { ...base.fees, welcomeBonus: 0, firstBuyBonus: 0, referralBonus: 0 }, announcement: null, whatsapp: null, telegramBot: null, assistant: false, google: false,
     rewards: { ...base.rewards, enabled: false, agent: { ...base.rewards.agent, enabled: false } },
-    stats: { orders: null, customers: null }, smsReady: false, boostReady: false, accountsReady: false, otpReady: false,
+    stats: { orders: null, customers: null }, smsReady: false, boostReady: false, accountsReady: false, gamesReady: false, giftcardsReady: false, otpReady: false,
     withdraw: { ...base.withdraw, enabled: false }, stores: false, savings: { enabled: false, bestRate: 0 }, sellAirtime: { enabled: false, bestRate: 0 },
     site: publicSite(site),
   };

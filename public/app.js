@@ -34,6 +34,8 @@ const SVC = {
   otp:         { label: 'Virtual numbers', icon: 'fa-sim-card',            color: '#0EA5E9', route: 'app/numbers' },
   boost:       { label: 'Social Boost',   icon: 'fa-heart',                color: '#E11D48', route: 'app/boost' },
   accounts:    { label: 'Buy accounts',   icon: 'fa-user-plus',            color: '#7C3AED', route: 'app/accounts' },
+  games:       { label: 'Game top-up',    icon: 'fa-gamepad',              color: '#DB2777', route: 'app/games' },
+  giftcards:   { label: 'Gift cards',     icon: 'fa-gift',                 color: '#D97706', route: 'app/giftcards' },
   transfer:    { label: 'Send money',     icon: 'fa-paper-plane',          color: '#4F2BD9', route: 'app/send' },
   withdrawal:  { label: 'Withdraw to bank', icon: 'fa-building-columns',   color: '#0F766E', route: 'app/withdraw' },
   funding:     { label: 'Wallet funding', icon: 'fa-arrow-down',           color: '#059669' },
@@ -49,9 +51,9 @@ const SVC = {
 };
 const STORE = () => CFG?.site || null; // on an agent's store (its own name, colour and services)
 const STORE_SVCS = ['data', 'airtime', 'electricity', 'cable', 'internet', 'exam'];
-const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'internet', 'exam', 'betting', 'recharge', 'sms', 'boost', 'otp', 'accounts'];
+const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'internet', 'exam', 'betting', 'recharge', 'games', 'giftcards', 'sms', 'boost', 'otp', 'accounts'];
 // What customers see in menus: Bulk SMS only once the SMS account is connected.
-const shownServices = () => BUY_SERVICES.filter(k => (!STORE() || STORE_SVCS.includes(k)) && (k !== 'sms' || CFG.smsReady) && (k !== 'boost' || CFG.boostReady) && (k !== 'otp' || CFG.otpReady) && (k !== 'accounts' || CFG.accountsReady) && (k !== 'internet' || (CFG.internetReady && CAT.internet)));
+const shownServices = () => BUY_SERVICES.filter(k => (!STORE() || STORE_SVCS.includes(k)) && (k !== 'sms' || CFG.smsReady) && (k !== 'boost' || CFG.boostReady) && (k !== 'otp' || CFG.otpReady) && (k !== 'accounts' || CFG.accountsReady) && (k !== 'games' || CFG.gamesReady) && (k !== 'giftcards' || CFG.giftcardsReady) && (k !== 'internet' || (CFG.internetReady && CAT.internet)));
 
 /* =====================================================================
    API CLIENT
@@ -576,7 +578,7 @@ function parseHash() {
   return { parts: decodeURIComponent(path).split('/').filter(Boolean), params: new URLSearchParams(q || '') };
 }
 function go(h) { if (location.hash.slice(1) === h) render(); else location.hash = h; }
-const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', internet: 'Internet', gift: 'Gift by link', paylinks: 'Payment links', recharge: 'Print recharge card', sms: 'Bulk SMS', boost: 'Social Boost', accounts: 'Buy accounts', numbers: 'Virtual numbers', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
+const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', internet: 'Internet', gift: 'Gift by link', paylinks: 'Payment links', recharge: 'Print recharge card', sms: 'Bulk SMS', boost: 'Social Boost', accounts: 'Buy accounts', games: 'Game top-up', giftcards: 'Gift cards', numbers: 'Virtual numbers', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
 
 // Page views for the owner's Analytics tab: our own server only, no cookies, no third parties.
 let trackedOnce = false, lastTracked = null;
@@ -632,7 +634,7 @@ async function render() {
     try {
       if (r === 'admin') await pageAdmin(parts[1] || 'overview', isStale);
       else {
-        const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, internet: pageInternet, gift: pageGift, paylinks: pagePayLinks, recharge: pageRecharge, sms: pageSms, boost: pageBoost, accounts: pageAccounts, numbers: pageNumbers, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
+        const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, internet: pageInternet, gift: pageGift, paylinks: pagePayLinks, recharge: pageRecharge, sms: pageSms, boost: pageBoost, accounts: pageAccounts, games: p => pageShop('games', p), giftcards: p => pageShop('giftcards', p), numbers: pageNumbers, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
         pages.store = pageMyStore;
         if (STORE()) { pages[''] = pageStoreDashboard; delete pages.store; }
         const page = STORE() && !STORE_PAGES.includes(parts[1] || '') ? pageStoreDashboard : pages[parts[1] || ''] || pageDashboard;
@@ -1606,6 +1608,8 @@ function renderShell(parts) {
     ${CFG.boostReady ? link('app/boost', 'fa-heart', 'Social Boost') : ''}
     ${CFG.otpReady ? link('app/numbers', 'fa-sim-card', 'Virtual numbers') : ''}
     ${CFG.accountsReady ? link('app/accounts', 'fa-user-plus', 'Buy accounts') : ''}
+    ${CFG.gamesReady ? link('app/games', 'fa-gamepad', 'Game top-up') : ''}
+    ${CFG.giftcardsReady ? link('app/giftcards', 'fa-gift', 'Gift cards') : ''}
     ${CFG.sellAirtime?.enabled ? link('app/sell', 'fa-money-bill-transfer', 'Sell airtime') : ''}
     ${showSavings() ? link('app/savings', 'fa-chart-line', 'Invest & Earn') : ''}
     <div class="side-label">Account</div>
@@ -4434,6 +4438,124 @@ async function pageAccounts(params, isStale) {
       fields: [['Account', s.name.slice(0, 90)], ['Quantity', String(q)], ['Price each', fmt2(s.price)], ['Sent to', email]],
       payload: { serviceId: s.id, quantity: String(q), email, price: total() },
     });
+  });
+}
+
+/* =====================================================================
+   GAME TOP-UPS AND GIFT CARDS (from Gsubz)
+   ===================================================================== */
+const SHOP_TEXT = {
+  games: { title: 'Game top-up', sub: 'Free Fire, PUBG, Call of Duty, Roblox and more: top up straight to the player’s account.', icon: 'fa-gamepad', what: 'game', search: 'Search games: e.g. Free Fire, PUBG',
+    tips: ['<i class="fa-solid fa-bolt"></i>Most top-ups arrive in the player’s account within minutes.', '<i class="fa-solid fa-user-check"></i>Tap <b>Check player</b> to make sure the ID is right before you pay.', '<i class="fa-solid fa-check"></i>If an order can’t be delivered, your money comes back automatically.'] },
+  giftcards: { title: 'Gift cards', sub: 'Steam, PlayStation, Apple, Google Play, Amazon and more. The code shows on your receipt.', icon: 'fa-gift', what: 'gift card', search: 'Search gift cards: e.g. Steam, iTunes, Amazon',
+    tips: ['<i class="fa-solid fa-earth-africa"></i>A gift card works only in its own country or region: pick the right one.', '<i class="fa-solid fa-receipt"></i>Your code shows on the receipt and stays in Transactions.', '<i class="fa-solid fa-shield-halved" style="color:var(--warn)"></i>Treat the code like cash: delivered codes can’t be returned.'] },
+};
+async function pageShop(kind, params, isStale = () => false) {
+  const T = SHOP_TEXT[kind];
+  const head = `<div class="page-head"><div><h1>${T.title}</h1><p>${T.sub}</p></div></div>`;
+  if (!CFG[kind + 'Ready']) { $('#appMain').innerHTML = head + emptyState(T.icon, `${T.title} is not available right now`, 'Please check back soon.'); return; }
+  $('#appMain').innerHTML = head + loadingView();
+  let d;
+  try { d = await api('/shop/' + kind); } catch (err) { if (isStale()) return; $('#appMain').innerHTML = head + emptyState(T.icon, `${T.title} is not available right now`, esc(err.message || 'Please check back soon.')); return; }
+  if (isStale()) return;
+  const st = { q: '', item: null, line: null, product: null, player: null, checking: false };
+  $('#appMain').innerHTML = `${head}
+    ${needPinBanner()}
+    <div class="two-col">
+      <form class="card pad" id="shopForm" novalidate>
+        <div class="step-label"><span>1</span>Choose a ${T.what}</div>
+        <div class="field" style="margin-bottom:.6rem"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="shopSearch" type="search" placeholder="${esc(T.search)}" autocomplete="off" enterkeyhint="search"></div></div>
+        <div class="shop-grid" id="shopGrid"></div>
+        <div id="shopItem"></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="shopPay" style="margin-top:1rem">Continue</button>
+      </form>
+      <aside class="sticky-side">
+        <div class="card pad summary"><div class="card-head"><h3>Order summary</h3></div><div id="shopSum"></div></div>
+        <div class="card tip-card"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>Good to know</h4><ul>${T.tips.map(t => `<li>${t}</li>`).join('')}</ul></div>
+      </aside>
+    </div>`;
+  const form = $('#shopForm');
+  const img = (src, name) => src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-letter="${esc((name[0] || '?').toUpperCase())}">` : `<b>${esc((name[0] || '?').toUpperCase())}</b>`;
+  // A picture that doesn't load shows the first letter instead.
+  $('#shopGrid').addEventListener('error', e => { const i = e.target; if (i.tagName === 'IMG' && i.dataset.letter) i.replaceWith(Object.assign(document.createElement('b'), { textContent: i.dataset.letter })); }, true);
+  const drawGrid = () => {
+    const words = st.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const list = d.items.filter(g => words.every(w => g.name.toLowerCase().includes(w)));
+    $('#shopGrid').innerHTML = list.length ? list.slice(0, st.q ? 60 : 24).map(g => `<button type="button" class="shop-tile ${st.item?.id === g.id ? 'active' : ''}" data-id="${g.id}"><span class="shop-img">${img(g.image, g.name)}</span><strong>${esc(g.name)}</strong>${g.fromPrice ? `<small>from ${fmt(g.fromPrice)}</small>` : ''}</button>`).join('')
+      : '<p class="muted" style="margin:.4rem 0">Nothing matches. Try another name.</p>';
+  };
+  const drawSum = () => {
+    const p = st.product;
+    $('#shopSum').innerHTML = `<div class="kv"><div><span>${kind === 'games' ? 'Game' : 'Gift card'}</span><strong>${st.item ? esc(st.item.name) : '—'}</strong></div>${st.line && st.item?.lines.length > 1 ? `<div><span>Region</span><strong>${esc(st.line.region || st.line.name)}</strong></div>` : ''}<div><span>Item</span><strong>${p ? esc(p.name) : '—'}</strong></div>${st.player?.found && st.player.playerName ? `<div><span>Player</span><strong>${esc(st.player.playerName)}</strong></div>` : ''}</div><div class="total-row"><span>Total</span><strong>${fmt2(p?.price || 0)}</strong></div>`;
+    $('#shopPay').innerHTML = p ? `Continue · ${fmt2(p.price)}` : 'Continue';
+  };
+  const fieldHtml = q => q.options?.length
+    ? `<div class="field"><label>${esc(q.label)}</label><select class="input" name="rq_${esc(q.field)}"><option value="">Choose…</option>${q.options.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')}</select><div class="err"></div></div>`
+    : `<div class="field"><label>${esc(q.label)}</label><input class="input mono" name="rq_${esc(q.field)}" maxlength="80" autocomplete="off" ${/id|number/i.test(q.field) ? 'inputmode="text"' : ''}><div class="err"></div></div>`;
+  const drawItem = () => {
+    const it = st.item;
+    if (!it) { $('#shopItem').innerHTML = ''; drawSum(); return; }
+    const line = st.line;
+    $('#shopItem').innerHTML = `
+      ${it.note ? `<p class="faint" style="font-size:.85rem;margin:.6rem 0 0">${esc(it.note)}</p>` : ''}
+      ${it.lines.length > 1 ? `<div class="step-label"><span>2</span>${kind === 'games' ? 'Server / region' : 'Country / region'}</div>${it.lines.length > 6 ? `<div class="field"><select class="input" id="shopLineSel">${it.lines.map(l => `<option value="${esc(l.id)}" ${l === line ? 'selected' : ''}>${esc(l.region || l.name)}</option>`).join('')}</select></div>` : `<div class="chips type-chips" id="shopLines">${it.lines.map(l => `<button type="button" class="chip ${l === line ? 'active' : ''}" data-line="${esc(l.id)}">${esc(l.region || l.name)}</button>`).join('')}</div>`}` : ''}
+      <div class="step-label"><span>${it.lines.length > 1 ? 3 : 2}</span>How much</div>
+      <div class="bst-list" id="shopProducts">${line.products.map(p => `<div class="bst-svc-wrap"><button type="button" class="bst-svc ${st.product?.id === p.id ? 'active' : ''}" data-p="${esc(p.id)}" ${p.inStock === false ? 'disabled' : ''}><span class="vc-ring"></span><span class="bst-main"><strong>${esc(p.name)}</strong>${p.inStock === false ? '<small>Out of stock</small>' : ''}</span><span class="bst-price"><b>${fmt2(p.price)}</b></span></button></div>`).join('')}</div>
+      ${line.requirements.length ? `<div class="step-label"><span>${it.lines.length > 1 ? 4 : 3}</span>${kind === 'games' ? 'Player details' : 'Details'}</div>${line.requirements.map(fieldHtml).join('')}
+        ${kind === 'games' ? `<div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap"><button type="button" class="btn btn-outline btn-sm" id="shopCheck"><i class="fa-solid fa-user-check"></i> Check player</button><span id="shopPlayer" class="faint" style="font-size:.88rem"></span></div>` : ''}` : ''}`;
+    drawSum();
+  };
+  const values = () => Object.fromEntries((st.line?.requirements || []).map(q => [q.field, (form.elements['rq_' + q.field]?.value || '').trim()]));
+  const choose = async id => {
+    st.item = null; st.line = null; st.product = null; st.player = null;
+    drawGrid(); $('#shopItem').innerHTML = loadingView();
+    try {
+      const r = await api(`/shop/${kind}/${id}`);
+      st.item = r.item; st.line = r.item.lines[0] || null;
+      if (!st.line) { $('#shopItem').innerHTML = '<p class="muted">Nothing is available for this one right now.</p>'; st.item = null; return; }
+      drawGrid(); drawItem();
+      $('#shopItem').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) { $('#shopItem').innerHTML = `<p class="muted">${esc(err.message || 'Couldn’t load this one. Please try again.')}</p>`; }
+  };
+  let searchT;
+  $('#shopSearch').addEventListener('input', e => { clearTimeout(searchT); searchT = setTimeout(() => { st.q = e.target.value.trim(); drawGrid(); }, 150); });
+  $('#shopSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+  $('#shopGrid').addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (b) choose(Number(b.dataset.id)); });
+  $('#shopItem').addEventListener('click', async e => {
+    const l = e.target.closest('[data-line]');
+    if (l) { st.line = st.item.lines.find(x => x.id === l.dataset.line); st.product = null; st.player = null; drawItem(); return; }
+    const p = e.target.closest('[data-p]');
+    if (p) { st.product = st.line.products.find(x => x.id === p.dataset.p); st.player = null; const keep = values(); drawItem(); for (const [k, v] of Object.entries(keep)) if (form.elements['rq_' + k]) form.elements['rq_' + k].value = v; return; }
+    if (e.target.closest('#shopCheck')) {
+      if (!st.product) { toast('Choose how much first.', 'error'); return; }
+      const btn = $('#shopCheck'); setBusy(btn, true, 'Checking…');
+      try {
+        st.player = await api('/shop/games/validate', { method: 'POST', body: { itemId: st.item.id, productID: st.product.id, fields: values() } });
+        $('#shopPlayer').innerHTML = st.player.found ? `<span style="color:var(--success)"><i class="fa-solid fa-circle-check"></i> ${st.player.playerName ? esc(st.player.playerName) : st.player.noIdNeeded ? 'No player ID needed' : 'Player found'}</span>` : `<span style="color:var(--danger)">${esc(st.player.message)}</span>`;
+        drawSum();
+      } catch (err) { $('#shopPlayer').textContent = err.message; } finally { setBusy(btn, false); }
+    }
+  });
+  $('#shopItem').addEventListener('change', e => { if (e.target.id !== 'shopLineSel') return; st.line = st.item.lines.find(x => x.id === e.target.value); st.product = null; st.player = null; drawItem(); });
+  form.addEventListener('input', e => { if (e.target.name?.startsWith('rq_') && st.player) { st.player = null; $('#shopPlayer') && ($('#shopPlayer').textContent = ''); drawSum(); } });
+  drawGrid(); drawSum();
+  if (params?.get?.('id')) choose(Number(params.get('id')));
+  form.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(form);
+    if (!st.item) { pointTo($('#shopGrid'), `Choose a ${T.what}.`); return; }
+    if (!st.product) { pointTo($('#shopProducts'), 'Choose how much.'); return; }
+    const v = values(); let ok = true;
+    for (const q of st.line.requirements) if (q.required && !v[q.field]) { fieldError(form, 'rq_' + q.field, `Enter ${q.label}.`); ok = false; }
+    if (!ok) return;
+    if (kind === 'games' && st.line.requirements.length && st.player?.found !== true) {
+      const go = await confirmDialog({ title: 'Player not checked', message: 'You haven’t checked the player ID. A top-up sent to a wrong ID can’t be returned. Continue anyway?', okText: 'Continue' });
+      if (!go) return;
+    }
+    const fields = [[kind === 'games' ? 'Game' : 'Gift card', st.item.name], ['Item', st.product.name]];
+    if (st.item.lines.length > 1) fields.push(['Region', st.line.region || st.line.name]);
+    for (const q of st.line.requirements) if (v[q.field]) fields.push([q.label, v[q.field]]);
+    if (st.player?.playerName) fields.push(['Player', st.player.playerName]);
+    checkout({ service: kind, title: `${st.item.name} · ${st.product.name}`, amount: st.product.price, fee: 0, fields, payload: { itemId: st.item.id, productID: st.product.id, fields: v } });
   });
 }
 

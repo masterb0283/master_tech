@@ -49,7 +49,7 @@ export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_
         if (cur.status !== 'pending') return;
         const fields = JSON.parse(cur.fields).filter(([k]) => k !== 'Note');
         if (r.providerRef) fields.push(['Provider ref', String(r.providerRef)]);
-        const secret = r.token ? { label: 'Electricity token', values: [r.token] }
+        const secret = r.secret ? r.secret : r.token ? { label: 'Electricity token', values: [r.token] }
           : card ? rechargeSecret(card.network, card.value, r.pins.slice(0, card.quantity))
           : r.pins?.length ? { label: 'PINs', values: r.pins.map(p => (p.serial ? `PIN ${p.pin} · S/N ${p.serial}` : `PIN ${p.pin}`)) } : null;
         const pref = r.providerRef && !get('SELECT 1 FROM transactions WHERE provider_ref = ?', String(r.providerRef)) ? String(r.providerRef) : null;

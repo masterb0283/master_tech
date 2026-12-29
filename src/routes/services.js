@@ -29,6 +29,7 @@ import { planAccount } from '../accounts.js';
 import { bgBoostOrder, bigisubReady } from '../providers/bigisub.js';
 import { verifyPasskeyApproval } from './passkeys.js';
 import { SITE_SERVICES, siteById, siteCanSell } from '../sites.js';
+import { KINDS, shopOn, findProduct, requirementValues, shopBuy } from '../shop.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -271,6 +272,11 @@ const builders = {
       },
     };
   },
+
+  // Game top-ups and gift cards (Gsubz, src/shop.js): codes are shown on the receipt; a top-up goes straight to the
+  // player's account. Unclear outcomes stay pending and are looked up by our reference (src/pending.js).
+  games: (b, user) => shopOrder('games', b, user),
+  giftcards: (b, user) => shopOrder('giftcards', b, user),
 
   // Buy accounts (Sizzle): the login details are emailed to the address the customer chose. Refunds for anything
   // cancelled or not delivered come later from checkAccountOrders (src/accounts.js).
@@ -661,7 +667,27 @@ function promoQuote(user, b) {
 /** Price, fee, cost and deal target of any order for the checkout previews (deals, promo codes, points).
  *  Uses the same pricing as the real order. Social Boost, virtual numbers, Buy accounts and Bulk SMS are priced by
  *  their order builders (live supplier prices); bills that need an account check skip that check here. */
-const BUILDER_QUOTE = ['sms', 'boost', 'otp', 'accounts'];
+const BUILDER_QUOTE = ['sms', 'boost', 'otp', 'accounts', 'games', 'giftcards'];
+/** A game top-up or gift card order (priced from Gsubz's live product list). */
+async function shopOrder(kind, b) {
+  if (!shopOn(kind)) throw new HttpError(503, `${KINDS[kind].label}s are not available right now.`, { code: 'SERVICE_OFF' });
+  const { item, line, product } = await findProduct(kind, b.itemId, b.productID);
+  if (product.inStock === false) throw bad('That item is out of stock right now. Please choose another.', 'productID');
+  const values = requirementValues(line, b.fields || {});
+  const fields = [[kind === 'games' ? 'Game' : 'Gift card', item.name], ['Item', product.name.slice(0, 90)]];
+  if (line.name && item.lines.length > 1) fields.push(['Region', line.region || line.name]);
+  for (const q of line.requirements) if (values[q.field]) fields.push([q.label.slice(0, 40), values[q.field]]);
+  return {
+    dealKey: { target: null },
+    title: `${item.name} · ${product.name}`.slice(0, 80), amountKobo: product.price * 100, feeKobo: 0,
+    fields, again: `app/${kind}?id=${item.id}`, costKobo: product.costKobo,
+    fulfil: async ref => {
+      run(`INSERT INTO provider_orders (ref, provider, provider_ref, created_at) VALUES (?,?,NULL,?) ON CONFLICT(ref) DO UPDATE SET provider = excluded.provider`, ref, `gsubz-${kind}`, now());
+      const r = await shopBuy(kind, { productId: product.id, values, ref });
+      return { providerRef: r.providerRef, cost: r.cost, secret: r.secret || undefined, fields: r.playerName ? [['Player', r.playerName]] : undefined };
+    },
+  };
+}
 async function dealQuote(user, b) {
   const q = quoteFor(user, b);
   if (q) return q;
