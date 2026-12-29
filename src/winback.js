@@ -74,7 +74,7 @@ export function dueForReminder(days = config.alerts.winbackDays, limit = PER_RUN
   // Bought before: the latest successful purchase. Never bought: null (they follow the sign-up schedule).
   const rows = all(`SELECT * FROM (SELECT u.*, (SELECT MAX(t.created_at) FROM transactions t WHERE t.user_id = u.id AND t.direction = 'debit' AND t.status = 'success' AND t.service IN (${inList})) AS bought_at
     FROM users u
-    WHERE u.status = 'active' AND u.role <> 'admin' AND u.email_verified_at IS NOT NULL AND u.email_reminders <> 0
+    WHERE u.status = 'active' AND u.role <> 'admin' AND u.site_id IS NULL AND u.email_verified_at IS NOT NULL AND u.email_reminders <> 0
     AND u.created_at < ?)
     WHERE bought_at IS NULL OR (bought_at < ? AND (winback_at IS NULL OR winback_at < bought_at))`,
   ...SERVICES, new Date(Date.now() - Math.min(days, newbieSchedule()[0]) * 86_400_000).toISOString(), cutoff);

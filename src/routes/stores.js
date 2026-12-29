@@ -192,6 +192,8 @@ adminStoreRoutes.post('/stores/:id/status', (req, res) => {
   const to = { approve: 'active', suspend: 'suspended', resume: 'active', close: 'closed' }[action];
   run(`UPDATE sites SET status = ?, status_note = ?, approved_at = CASE WHEN ? = 'approve' THEN ? ELSE approved_at END, updated_at = ? WHERE id = ?`,
     to, action === 'suspend' ? note || 'admin' : action === 'close' ? note : null, action, now(), now(), s.id);
+  // The month starts when the store opens, not when it was asked for (the setup fee covers the first month).
+  if (action === 'approve') run('UPDATE sites SET paid_until = ? WHERE id = ? AND (paid_until IS NULL OR paid_until < ?)', new Date(Date.now() + 30 * 86_400_000).toISOString(), s.id, new Date(Date.now() + 30 * 86_400_000).toISOString());
   forgetSites();
   const msg = {
     approve: ['Your store is open', `${s.name} is approved and open at ${siteUrl(s)}. Share the link with your customers.`],

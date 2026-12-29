@@ -24,6 +24,7 @@ import { refreshCkExtras } from '../internet.js';
 import { checkPendingOrders } from '../pending.js';
 import { moneyReport, moneyNow } from '../finance.js';
 import { mailIsLive, mailSaleUpdate, mailTicketReply } from '../mailer.js';
+import { asSiteOf } from '../sites.js';
 import { publicTicket } from './support.js';
 import { checkProviderBalance, sendDailyReport } from '../alerts.js';
 import { dueForReminder, sendWinbacks, remindersWaiting, reminderPreview, skipReminders, getTemplates, saveTemplates, templateSample, checkWording, DEFAULT_TEMPLATES } from '../winback.js';
@@ -185,7 +186,7 @@ router.post('/support/:id/reply', (req, res) => {
   audit(req, 'support.reply', t.ref, { status });
   const fresh = publicTicket(get('SELECT * FROM tickets WHERE id = ?', t.id), { withUser: true });
   const u = getUser(t.user_id);
-  if (u?.email && (u.email_verified_at || !u.phone_verified_at)) mailTicketReply(u.email, u.name.split(' ')[0], fresh).catch(() => {}); // not to an unconfirmed email of an SMS-verified account
+  if (u?.email && (u.email_verified_at || !u.phone_verified_at)) asSiteOf(u, () => mailTicketReply(u.email, u.name.split(' ')[0], fresh).catch(() => {})); // not to an unconfirmed email of an SMS-verified account
   inbox(t.user_id, { title: `Support replied to ${fresh.ref}`, body: reply.slice(0, 200), link: 'app/support', kind: 'support' });
   res.json({ ticket: fresh });
 });

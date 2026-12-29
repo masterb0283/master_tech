@@ -21,6 +21,7 @@ let hmTriedAt = 0, pgTriedAt = 0, anTriedAt = 0;
 import { emailBackup } from './backupMail.js';
 import { tgAlert } from './telegram.js';
 import { inbox } from './inbox.js';
+import { asSiteOf } from './sites.js';
 import { payDueReferralBonuses } from './gift.js';
 import { sendDailyNotice } from './dailyNotice.js';
 import { checkBoostOrders, boostCatalog } from './boost.js';
@@ -109,9 +110,9 @@ export function sendReceipt(txnId) {
       ? { title: `Wallet funded: +${amt}`, body: `${t.title} · Ref ${t.ref}`, link: 'app/history', kind: 'deposit' }
       : { title: `Successful: ${t.title}`, body: `${amt} · Ref ${t.ref}`, link: 'app/history', kind: 'order' });
     if (!config.alerts.receipts) return;
-    const u = get('SELECT name, email, email_verified_at, email_receipts FROM users WHERE id = ?', t.user_id);
+    const u = get('SELECT name, email, email_verified_at, email_receipts, site_id FROM users WHERE id = ?', t.user_id);
     if (!u?.email || !u.email_verified_at || u.email_receipts === 0) return;
-    mailReceipt(u.email, String(u.name).split(' ')[0], publicTxn(t)).catch(() => {});
+    asSiteOf(u, () => mailReceipt(u.email, String(u.name).split(' ')[0], publicTxn(t)).catch(() => {})); // a store's customer: the store's name
   } catch (err) { console.error('[receipt]', err.message); }
 }
 

@@ -1940,7 +1940,7 @@ async function checkout(order) {
       ${deal ? `<div><span><i class="fa-solid fa-fire" style="color:#F97316"></i> ${esc(deal.title)}</span><strong class="mono" style="color:var(--success)">−${fmt2(deal.discount)}</strong></div>` : ''}
     </div>
     ${['data', 'airtime', 'cable', 'electricity'].includes(order.service) ? `<div class="repeat-row"><i class="fa-solid fa-rotate"></i><span>Repeat automatically</span><select class="select input" id="coRepeat"><option value="">No</option><option value="weekly">Every week</option><option value="monthly">Every month</option></select></div>` : ''}
-    ${deal || !PROMO_SVCS.includes(order.service) ? '' : '<div class="promo-box" id="promoBox"><button type="button" class="promo-link" id="promoOpen"><i class="fa-solid fa-tag"></i> Have a promo code?</button></div>'}
+    ${deal || STORE() || !PROMO_SVCS.includes(order.service) ? '' : '<div class="promo-box" id="promoBox"><button type="button" class="promo-link" id="promoOpen"><i class="fa-solid fa-tag"></i> Have a promo code?</button></div>'}
     ${ptsOffer ? `<label class="pts-row"><input type="checkbox" id="coPts" ${needPts ? 'checked' : ''}><span><i class="fa-solid fa-fire" style="color:#F97316"></i> Use ${ptsOffer.points} point${ptsOffer.points === 1 ? '' : 's'}</span><b class="mono">−${fmt2(ptsOffer.discount)}</b></label>` : ''}
     <div class="total-row"><span>Total</span><strong id="coTotal">${fmt2(total)}</strong></div>
     <div class="after-note">Balance after: <span class="mono" id="coAfter">${fmt2(me.wallet - total)}</span></div>

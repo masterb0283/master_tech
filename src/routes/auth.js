@@ -539,6 +539,7 @@ router.get('/google/callback', authLimit, async (req, res) => {
   if (g.unverified) return gFail(res, 'Your Google email isn’t verified. Please use another way to sign in.');
 
   const user = get('SELECT * FROM users WHERE google_sub = ?', g.sub) || get('SELECT * FROM users WHERE email = ?', g.email);
+  if (user?.site_id) return gFail(res, 'This email belongs to an account on an agent’s store. Log in on that store’s website.');
   if (user) {
     if (user.status === 'deleted') return gFail(res, 'This account was closed. Contact support if you’d like it back.');
     if (user.status !== 'active') return gFail(res, 'This account has been suspended. Contact support.');

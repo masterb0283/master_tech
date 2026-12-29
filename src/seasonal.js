@@ -196,7 +196,7 @@ export async function emailSeasonalWishes(t = Date.now()) {
   let sent = 0;
   for (const [s, o] of today) {
     const key = `${o.key}-mail`;
-    const users = all(`SELECT id, name, email, unsub_token FROM users WHERE status = 'active' AND email_verified_at IS NOT NULL AND email_reminders <> 0
+    const users = all(`SELECT id, name, email, unsub_token FROM users WHERE status = 'active' AND site_id IS NULL AND email_verified_at IS NOT NULL AND email_reminders <> 0
       AND email IS NOT NULL AND email <> '' AND id NOT IN (SELECT user_id FROM season_wishes WHERE key = ?) LIMIT 250`, key);
     let n = 0;
     for (const u of users) {
@@ -223,7 +223,7 @@ export function sendSeasonalWishes(t = Date.now()) {
     const key = o.key;
     const stamp = new Date(t).toISOString();
     let n = 0;
-    for (const u of all(`SELECT id FROM users WHERE status = 'active' AND id NOT IN (SELECT user_id FROM season_wishes WHERE key = ?)`, key)) {
+    for (const u of all(`SELECT id FROM users WHERE status = 'active' AND site_id IS NULL AND id NOT IN (SELECT user_id FROM season_wishes WHERE key = ?)`, key)) {
       const ins = run('INSERT OR IGNORE INTO season_wishes (key, user_id, sent_at) VALUES (?,?,?)', key, u.id, stamp);
       if (!ins.changes) continue;
       inbox(u.id, { title: s.title(o.year), body: s.body(o.year), link: s.link, kind: 'info' });

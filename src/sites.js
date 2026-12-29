@@ -63,7 +63,8 @@ export const siteOfOwner = ownerId => load('owner_id = ?', ownerId);
 export function siteForHost(hostname) {
   const h = String(hostname || '').toLowerCase().replace(/\.$/, '');
   const base = baseDomain();
-  if (!h || !base || h === base || h === 'www.' + base || h === 'localhost' || h === '127.0.0.1' || h.endsWith('.up.railway.app')) return null;
+  if (!h || !base || h === base || h === 'www.' + base || h === 'localhost' || h.endsWith('.up.railway.app') || h.endsWith('.railway.internal')
+    || /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.includes(':') || h.startsWith('[')) return null; // your main site, its Railway address, or a bare IP
   fresh();
   const k = 'host:' + h;
   if (cache.has(k)) return cache.get(k);

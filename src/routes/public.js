@@ -112,7 +112,7 @@ function storeConfig(user, site) {
   const services = Object.fromEntries(Object.keys(config.services).map(k => [k, SITE_SERVICES.includes(k) && config.services[k] !== false]));
   for (const k of SITE_SERVICES) if (!(k in services)) services[k] = true;
   return {
-    ...base, pricing: 'customer', services, fees: { ...base.fees, welcomeBonus: 0, firstBuyBonus: 0, referralBonus: 0 }, announcement: null, whatsapp: null, telegramBot: null, assistant: false, google: false,
+    ...base, pricing: 'customer', season: null, services, fees: { ...base.fees, welcomeBonus: 0, firstBuyBonus: 0, referralBonus: 0 }, announcement: null, whatsapp: null, telegramBot: null, assistant: false, google: false,
     rewards: { ...base.rewards, enabled: false, agent: { ...base.rewards.agent, enabled: false } },
     stats: { orders: null, customers: null }, smsReady: false, boostReady: false, accountsReady: false, otpReady: false,
     withdraw: { ...base.withdraw, enabled: false }, savings: { enabled: false, bestRate: 0 }, sellAirtime: { enabled: false, bestRate: 0 },
@@ -127,7 +127,7 @@ router.get('/legal/:type', (req, res) => {
 });
 router.get('/bootstrap', optionalAuth, (req, res) => {
   const who = req.user || (req.site && !req.site.missing ? { site_id: req.site.id } : null); // a store's visitor sees the store's prices
-  res.json({ config: publicConfig(req.user, req.site), catalog: publicCatalog(who), user: publicUser(req.user) });
+  res.json({ config: publicConfig(who, req.site), catalog: publicCatalog(who), user: publicUser(req.user) });
 });
 
 router.get('/catalog', optionalAuth, (req, res) => res.json(publicCatalog(req.user || (req.site && !req.site.missing ? { site_id: req.site.id } : null))));

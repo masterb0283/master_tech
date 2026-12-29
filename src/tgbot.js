@@ -126,7 +126,7 @@ export function setTgSendDaily(v) {
 export function announceTg(by) {
   if (!tgReady()) throw new HttpError(503, 'Add TG_BOT_TOKEN first.', { code: 'SERVICE_OFF' });
   if (getSetting('tg_announce')) throw new HttpError(409, 'Customers were already told about the Telegram bot.', { code: 'ALREADY_SENT' });
-  const users = all(`SELECT id, name, email, email_verified_at, email_reminders FROM users WHERE status = 'active' AND (email_verified_at IS NOT NULL OR phone_verified_at IS NOT NULL)
+  const users = all(`SELECT id, name, email, email_verified_at, email_reminders FROM users WHERE status = 'active' AND site_id IS NULL AND (email_verified_at IS NOT NULL OR phone_verified_at IS NOT NULL)
     AND id NOT IN (SELECT user_id FROM tg_links)`);
   const mails = users.filter(u => u.email_verified_at && u.email_reminders !== 0 && u.email && !/@deleted\.invalid$/.test(u.email));
   saveSetting('tg_announce', JSON.stringify({ at: now(), by, bell: users.length, emails: mails.length })); // first, so it can never go twice

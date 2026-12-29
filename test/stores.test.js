@@ -269,3 +269,18 @@ test('emails to a store\'s customers carry the store\'s name and address', async
   assert.equal(config.brand, 'Master VTU', 'outside, your own name');
   assert.equal(brandScope.getStore(), undefined);
 });
+
+test('your profit report counts store fees as income and store owners\' earnings as a cost; IP addresses are your main site', async () => {
+  const { moneyReport } = await import('../src/finance.js');
+  const r = moneyReport({ period: 'today' });
+  assert.ok(r.otherIncome.storeFees >= 10_000 + 3000, 'setup + monthly fees');
+  assert.equal(r.givenAway.storeEarnings, 0, 'the one earning paid was taken back on refund');
+  assert.equal(sites.siteForHost('153.52.255.57'), null);
+  assert.equal(sites.siteForHost('mt.test'), null);
+});
+
+test('your marketing never goes to a store\'s customers', async () => {
+  const { dueForReminder } = await import('../src/winback.js');
+  run(`UPDATE users SET created_at = ? WHERE email = 'bola@st.test'`, new Date(Date.now() - 40 * 86_400_000).toISOString());
+  assert.ok(!dueForReminder(1, 500).some(u => u.email === 'bola@st.test'));
+});

@@ -909,6 +909,8 @@ async function adminMoney(isStale) {
           ${line('= Profit on sales', signed(r.sales.grossProfit), 'sub')}
           ${line('+ Funding charges − Paystack fees', signed(r.otherIncome.fundingMargin))}
           ${r.otherIncome.agentFees ? line('+ Agent upgrade fees', fmt2(r.otherIncome.agentFees)) : ''}
+          ${r.otherIncome.storeFees ? line('+ Store fees', fmt2(r.otherIncome.storeFees)) : ''}
+          ${r.givenAway.storeEarnings ? line('− Paid to store owners', signed(-r.givenAway.storeEarnings)) : ''}
           ${line('− Cashback & referral commission', signed(-r.givenAway.rewards))}
           ${line('− Welcome & referral bonuses', signed(-r.givenAway.bonuses))}
           ${r.givenAway.savingsInterest ? line('− Savings interest', signed(-r.givenAway.savingsInterest)) : ''}
