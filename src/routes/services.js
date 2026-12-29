@@ -28,6 +28,7 @@ import { szBoostOrder, szAccountOrder, sizzleReady as sizzleReadyNow } from '../
 import { planAccount } from '../accounts.js';
 import { bgBoostOrder, bigisubReady } from '../providers/bigisub.js';
 import { verifyPasskeyApproval } from './passkeys.js';
+import { SITE_SERVICES, siteById, siteCanSell } from '../sites.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -102,6 +103,7 @@ const builders = {
       again: `app/data?net=${encodeURIComponent(plan.network)}&phone=${phone}`,
       beneficiary: { kind: 'phone', number: phone, network: plan.network, provider: plan.network, label: maskPhone(phone) },
       costKobo: plan.cost_kobo ?? null, // what the plan costs you at the provider
+      ownerTotal: o => agentPrice(o, 'data', plan.price_kobo, plan.cost_kobo), // a store order: what the store owner pays
       dealKey: { target: plan.network, planId: plan.id },
       fulfil: async ref => { const r = await provider.buyData({ network: plan.network, phone, plan: { id: plan.id, size: plan.size, type: plan.type, code: plan.provider_code, pgPlanId: plan.pg_plan_id, pgCostKobo: plan.pg_cost_kobo ?? null, hmPlanId: plan.hm_plan_id, hmNetwork: plan.hm_network, hmCostKobo: plan.hm_cost_kobo ?? null, anCode: plan.an_code, anCostKobo: plan.an_cost_kobo ?? null, ckCostKobo: plan.ck_cost_kobo ?? null, paidKobo }, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
     };
@@ -122,6 +124,7 @@ const builders = {
       again: `app/airtime?net=${encodeURIComponent(network)}&phone=${phone}&amount=${amount}`,
       beneficiary: { kind: 'phone', number: phone, network, provider: network, label: maskPhone(phone) },
       costKobo,
+      ownerTotal: o => airtimeQuote(o, network, amount).payKobo,
       dealKey: { target: network },
       fulfil: async ref => { const r = await provider.buyAirtime({ network, phone, amount, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
     };
@@ -138,6 +141,7 @@ const builders = {
       again: `app/electricity?disco=${disco.id}&type=${type}&meter=${meter}`,
       beneficiary: { kind: 'meter', number: meter, provider: disco.id, extra: type, label: `${disco.short} · ${meter.slice(-4)}` },
       costKobo: toKobo(amount),
+      ownerTotal: o => toKobo(amount) + electricityFeeKobo(o),
       dealKey: { target: disco.id },
       fulfil: async ref => {
         const r = await provider.payElectricity({ disco: disco.id, type, meter, amount, phone: user.phone, ref });
@@ -162,6 +166,7 @@ const builders = {
       beneficiary: { kind: 'iuc', number: iuc, provider: prov, label: `${prov} · ${iuc.slice(-4)}` },
       costKobo: (pkg[2] && get('SELECT cost_kobo FROM cable_packages WHERE provider = ? AND code = ?', prov, pkg[2])?.cost_kobo) ?? null,
       dealKey: { target: prov },
+      ownerTotal: o => agentPrice(o, 'cable', toKobo(pkg[1]), cableCostKobo(prov, pkg[2])) + toKobo(config.fees.cableFee),
       fulfil: async ref => {
         const r = await provider.payCable({ provider: prov, iuc, packageName: pkg[0], packageCode: pkg[2], phone: user.phone, ref });
         return { providerRef: r.providerRef, cost: r.cost, fields: r.activeUntil ? [['Active until', fmtDate(r.activeUntil)]] : [] };
@@ -187,6 +192,7 @@ const builders = {
       title: `${exam.short} ${exam.jamb ? 'e-PIN' : 'PIN'}${quantity > 1 ? ' × ' + quantity : ''}`,
       amountKobo: agentPrice(user, 'exam', toKobo(exam.price), (config.examCosts?.[exam.id] || 0) * 100 || null) * quantity, feeKobo: 0, fields, again: `app/exam?exam=${exam.id}`,
       costKobo: config.examCosts?.[exam.id] ? toKobo(config.examCosts[exam.id]) * quantity : null,
+      ownerTotal: o => agentPrice(o, 'exam', toKobo(exam.price), (config.examCosts?.[exam.id] || 0) * 100 || null) * quantity,
       dealKey: { target: exam.id },
       fulfil: async ref => {
         const r = await provider.buyExamPins({ exam, quantity, profileCode, phone: user.phone, ref });
@@ -215,7 +221,7 @@ const builders = {
   async internet(b, user) {
     const account = smileOf(b);
     const cat = smileCatalog();
-    let title, amountKobo, costKobo, label, code = null, amount = null;
+    let title, amountKobo, costKobo, label, code = null, amount = null, ownerTotal = () => amountKobo;
     if (String(b.plan || '') === 'airtime') {
       const a = cat.airtime;
       amount = parseAmount(b.amount);
@@ -230,6 +236,7 @@ const builders = {
       title = `Smile ${p.name}`; label = p.validity ? `${p.name} · ${p.validity}` : p.name;
       costKobo = toKobo(p.cost);
       amountKobo = agentPrice(user, 'internet', toKobo(p.price), costKobo);
+      ownerTotal = o => agentPrice(o, 'internet', toKobo(p.price), costKobo);
     }
     const customer = await provider.verifySmile({ account }); // never pay into an unknown account
     return {
@@ -238,7 +245,7 @@ const builders = {
       fields: [['Provider', 'Smile'], ['Plan', label], ['Account ID', account], ['Customer', customer.name]],
       again: `app/internet?account=${account}`,
       beneficiary: { kind: 'internet', number: account, provider: 'smile', label: `Smile · ${account.slice(-4)}` },
-      costKobo,
+      costKobo, ownerTotal,
       fulfil: async ref => { const r = await provider.buySmile({ account, code, amount, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
     };
   },
@@ -415,7 +422,18 @@ export async function performPurchase(user, b, { pinChecked = false, quiet = fal
   if (!build) throw bad('Unknown service.', 'service');
   if (config.maintenance && user.role !== 'admin') throw new HttpError(503, 'We’re doing quick maintenance. Purchases are paused for a few minutes.', { code: 'MAINTENANCE' });
   if (config.services[b.service] === false) throw new HttpError(503, 'This service is temporarily unavailable. Please try again later.', { code: 'SERVICE_OFF' });
+  // A store's customer: only the store's services, only while the store is open, and no deals, promo codes or points
+  // (those are yours). The owner's cost is worked out with the owner's own agent price.
+  const site = user.site_id ? siteById(user.site_id) : null;
+  if (user.site_id) {
+    if (!siteCanSell(site)) throw new HttpError(403, 'This store is paused right now. Please try again later.', { code: 'STORE_PAUSED' });
+    if (!SITE_SERVICES.includes(b.service)) throw new HttpError(403, 'This service isn’t available here.', { code: 'SERVICE_OFF' });
+    deals = false; b = { ...b, promo: null, dealId: null, usePoints: false };
+  }
   const order = await build(b, user);
+  const owner = site ? getUser(site.owner_id) : null;
+  if (site && (!owner || owner.status !== 'active' || typeof order.ownerTotal !== 'function')) throw new HttpError(403, 'This store is paused right now. Please try again later.', { code: 'STORE_PAUSED' });
+  const siteCost = site ? order.ownerTotal(owner) : null;
   // Price protection at checkout: a data plan now selling under what it costs the supplier is re-priced first.
   if (b.service === 'data' && order.costKobo > 0 && order.amountKobo < order.costKobo) {
     const { guardPlanNow } = await import('../priceGuard.js');
@@ -469,6 +487,7 @@ export async function performPurchase(user, b, { pinChecked = false, quiet = fal
     throw new HttpError(402, 'Insufficient wallet balance.', { code: 'INSUFFICIENT', extra: { balance: toNaira(bal), total: toNaira(total) } });
   }
   if (order.costKobo != null) run('UPDATE transactions SET cost_kobo = ? WHERE id = ?', order.costKobo, txnId);
+  if (site) run('UPDATE transactions SET site_id = ?, site_cost_kobo = ? WHERE id = ?', site.id, Math.min(siteCost, total), txnId);
   const ref = getTxn(txnId).ref;
 
   // 2) Ask the provider to deliver.

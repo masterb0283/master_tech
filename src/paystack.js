@@ -12,6 +12,7 @@ import { all, get, run, tx } from './db.js';
 import { creditWallet } from './ledger.js';
 import { HttpError, now, randomDigits, toNaira } from './util.js';
 import { sendReceipt } from './alerts.js';
+import { checkStoreFunding, urlForUser } from './sites.js';
 import { tgAlert, telegramSettings } from './telegram.js';
 
 const API = 'https://api.paystack.co';
@@ -73,6 +74,7 @@ export async function startFunding(user, amountNaira) {
     throw new HttpError(400, `Enter an amount from ₦${minFunding.toLocaleString()} to ₦${maxFunding.toLocaleString()}.`, { field: 'amount', code: 'VALIDATION' });
   }
   const amountKobo = amountNaira * 100, feeKobo = fundingFeeKobo(amountKobo), totalKobo = amountKobo + feeKobo;
+  checkStoreFunding(user, amountKobo); // a store's customer: the store must be open, within the daily limits
   const reference = `MTF${Date.now()}${randomDigits(4)}`;
   run('INSERT INTO payments (reference, user_id, amount_kobo, fee_kobo, total_kobo, status, created_at) VALUES (?,?,?,?,?,?,?)',
     reference, user.id, amountKobo, feeKobo, totalKobo, 'initialized', now());
@@ -80,7 +82,7 @@ export async function startFunding(user, amountNaira) {
     method: 'POST',
     body: {
       email: user.email, amount: totalKobo, currency: 'NGN', reference,
-      callback_url: `${config.publicUrl}/?paystack=return`,
+      callback_url: `${urlForUser(user)}/?paystack=return`, // back to the customer's store, or your main site
       metadata: { user_id: user.id, purpose: 'wallet_funding', credit_naira: amountNaira, custom_fields: [{ display_name: 'Customer', variable_name: 'customer', value: user.name }] },
     },
   });

@@ -12,13 +12,19 @@ import { maybeUnlockGift, maybePayReferralBonus } from './gift.js';
 import { HttpError, newId, now, toNaira } from './util.js';
 import { notify } from './notify.js';
 import { inbox } from './inbox.js';
+import { siteById, markupOf, electricityExtraKobo, recordSiteEarning, reverseSiteEarning } from './sites.js';
 
 /* ---------------- Prices ---------------- */
 export const isAgent = user => !!user && user.tier === 'agent' && config.rewards.enabled && config.rewards.agent.enabled;
 
 /** Price after the agent discount (data, cable, exam). Customers pay the normal price.
  *  When the provider cost is known, an agent price never goes below cost + ₦1. */
+/** A store customer's price: your normal price ± the store's markup, never below what the store owner pays for it.
+ *  (Store customers are identified by user.site_id; a visitor who isn't signed in on a store is { site_id }.) */
+const storeOwner = user => { const s = user?.site_id ? siteById(user.site_id) : null; const o = s && !s.missing ? getUser(s.owner_id) : null; return o ? { s, o } : null; };
 export function agentPrice(user, service, kobo, costKobo = null) {
+  const st = storeOwner(user);
+  if (st) return Math.max(agentPrice(st.o, service, kobo, costKobo), Math.round(kobo * (1 + markupOf(st.s, service) / 100)));
   if (!isAgent(user)) return kobo;
   const d = config.rewards.agent.discounts[service] || 0;
   const floor = costKobo ? Math.min(kobo, costKobo + 100) : 1;
@@ -29,15 +35,19 @@ export const cableCostKobo = (prov, code) => (code && get('SELECT cost_kobo FROM
 /** Airtime discount: agents get the agent rate (if higher), customers the normal one. */
 export function airtimeDiscount(user) {
   const normal = config.fees.airtimeDiscount;
+  const st = storeOwner(user);
+  if (st) return Math.round((1 - Math.max(1 - airtimeDiscount(st.o), Math.min(1, (1 - normal) * (1 + markupOf(st.s, 'airtime') / 100)))) * 10000) / 10000;
   return isAgent(user) ? Math.max(normal, config.rewards.agent.discounts.airtime || 0) : normal;
 }
 /** What a customer pays for airtime (kobo): the face value less their discount, but never below what it costs us
  *  (plus minMargin × face value, e.g. 0.01 on small Pairgate top-ups). */
 export function airtimePayKobo(user, faceKobo, costKobo, minMargin = 0) {
+  const st = storeOwner(user);
+  if (st) return Math.min(faceKobo, Math.max(airtimePayKobo(st.o, faceKobo, costKobo, minMargin), Math.round(airtimePayKobo(null, faceKobo, costKobo, minMargin) * (1 + markupOf(st.s, 'airtime') / 100))));
   const pay = Math.round(faceKobo * (1 - airtimeDiscount(user)));
   return costKobo == null ? pay : Math.max(pay, Math.min(faceKobo, costKobo + Math.round(faceKobo * minMargin)));
 }
-export const electricityFeeKobo = user => (isAgent(user) && config.rewards.agent.waiveElectricityFee ? 0 : Math.round(config.fees.electricityFee * 100));
+export const electricityFeeKobo = user => { const st = storeOwner(user); if (st) return electricityFeeKobo(st.o) + electricityExtraKobo(st.s); return isAgent(user) && config.rewards.agent.waiveElectricityFee ? 0 : Math.round(config.fees.electricityFee * 100); };
 
 /* ---------------- Awards ---------------- */
 function addReward(userId, kind, amountKobo, txnId, note) {
@@ -69,6 +79,8 @@ export function awardForPurchase(txnId) {
   const t = get('SELECT * FROM transactions WHERE id = ?', txnId);
   if (!t || t.status !== 'success' || t.direction !== 'debit' || !SERVICES.includes(t.service)) return;
   const buyer = getUser(t.user_id);
+  // A store customer: the store owner earns the margin; your bonuses, cashback and referral rewards don't apply.
+  if (buyer.site_id) { recordSiteEarning(t); return; }
   maybeFirstBuyBonus(buyer, t);
   if (buyer.referred_by) {
     maybePayReferralBonus(buyer.id); // the referrer's bonus, once this friend has bought enough
@@ -94,6 +106,7 @@ export function awardForPurchase(txnId) {
 
 /** When an order is refunded, take back the cashback and commission it earned. Must run inside tx(). */
 export function reverseForTxn(txnId) {
+  reverseSiteEarning(txnId); // a store order: the owner's earning is cancelled or taken back
   for (const e of all(`SELECT * FROM rewards_ledger WHERE txn_id = ? AND kind IN ('cashback','commission')`, txnId)) {
     const u = get('SELECT rewards_kobo FROM users WHERE id = ?', e.user_id);
     const take = Math.min(u.rewards_kobo, e.amount_kobo); // what's already been moved to the wallet stays there

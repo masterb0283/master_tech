@@ -14,8 +14,16 @@ import { sendCodeSms, smsCodesReady } from '../sms.js';
 import { notify } from '../notify.js';
 import { tgAlert } from '../telegram.js';
 import { afterLogin } from '../devices.js';
+import { siteOpen } from '../sites.js';
 
 const router = Router();
+// On a store, only the store's own accounts exist: no Google sign-in (it's set up for your main address) and no referral codes.
+const storeId = req => (req.site && !req.site.missing ? req.site.id : null);
+const belongsHere = (user, req) => !!user && (user.site_id ?? null) === storeId(req);
+function storeSignupCheck(req) {
+  if (req.site?.missing) throw new HttpError(404, 'This store doesn’t exist.', { code: 'NO_STORE' });
+  if (req.site && !siteOpen(req.site)) throw new HttpError(403, 'This store isn’t taking new customers right now.', { code: 'STORE_CLOSED' });
+}
 const authLimit = rateLimit({ name: 'auth', windowMs: 15 * 60_000, max: 25 });
 const resetLimit = rateLimit({ name: 'reset', windowMs: 60 * 60_000, max: 8 });
 // Site-wide cap on "Forgot password" lookups (it says when no account matches), so nobody can test a long list of emails.
@@ -45,6 +53,7 @@ function payBonuses(userId) {
     const u = getUser(userId);
     if (!u || u.bonus_paid) return;
     run('UPDATE users SET bonus_paid = 1 WHERE id = ?', userId);
+    if (u.site_id) { notify(userId, 'welcome', { referralCode: '' }); return; } // a store's customer: your welcome gift doesn't apply
     if (config.fees.welcomeBonus > 0) {
       // Locked until enough referred friends have bought something (see src/gift.js); otherwise paid now.
       if (config.fees.welcomeReferrals > 0) run('UPDATE users SET gift_locked_kobo = ? WHERE id = ?', toKobo(config.fees.welcomeBonus), userId);
@@ -68,12 +77,13 @@ async function sendVerification(user) {
 
 router.post('/signup', authLimit, async (req, res) => {
   if (!config.signupsOpen) throw new HttpError(403, 'New sign-ups are paused right now. Please try again later.', { code: 'SIGNUPS_CLOSED' });
+  storeSignupCheck(req);
   const b = req.body || {};
   const name = cleanName(b.name);
   const email = String(b.email || '').trim().toLowerCase();
   const phone = normalizePhone(b.phone);
   const password = String(b.password || '');
-  const refCode = String(b.ref || '').trim().toUpperCase();
+  const refCode = storeId(req) ? '' : String(b.ref || '').trim().toUpperCase();
 
   if (name.length < 2 || name.length > 80 || !/\p{L}/u.test(name)) throw bad('Enter your name or a username (at least 2 letters).', 'name');
   if (!isEmail(email)) throw bad('Enter a valid email address.', 'email');
@@ -86,10 +96,10 @@ router.post('/signup', authLimit, async (req, res) => {
   if (refCode && !referrer) throw bad('This referral code doesn’t exist.', 'ref');
 
   const passHash = await hashSecret(password);
-  const details = { name, email, phone, pass_hash: passHash, referrer_id: referrer?.id ?? null };
+  const details = { name, email, phone, pass_hash: passHash, referrer_id: referrer?.id ?? null, site_id: storeId(req) };
   // Where the customer wants the code. The owner's email and emails invited as admins must prove the email itself
   // (admin rights come with the email), so they always get the code by email.
-  const adminEmail = (config.adminEmail && email === config.adminEmail) || !!get('SELECT 1 FROM admin_invites WHERE email = ?', email);
+  const adminEmail = !details.site_id && (config.adminEmail && email === config.adminEmail) || !!get('SELECT 1 FROM admin_invites WHERE email = ?', email);
   const via = b.via === 'sms' && signupSmsOn() && !adminEmail ? 'sms' : 'email';
 
   if (!config.requireEmailVerification) {
@@ -104,9 +114,9 @@ router.post('/signup', authLimit, async (req, res) => {
   const token = randomToken(), pid = newId('p');
   tx(() => {
     run('DELETE FROM pending_signups WHERE email = ? OR phone = ?', email, phone); // an earlier unfinished try
-    run(`INSERT INTO pending_signups (id, token_hash, name, email, phone, pass_hash, referrer_id, code_hash, code_expires_at, expires_at, created_at, via)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-      pid, sha256(token), name, email, phone, passHash, details.referrer_id, '', now(), new Date(Date.now() + PENDING_TTL_MS).toISOString(), now(), via);
+    run(`INSERT INTO pending_signups (id, token_hash, name, email, phone, pass_hash, referrer_id, code_hash, code_expires_at, expires_at, created_at, via, site_id)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      pid, sha256(token), name, email, phone, passHash, details.referrer_id, '', now(), new Date(Date.now() + PENDING_TTL_MS).toISOString(), now(), via, details.site_id);
   });
   const verification = await sendPendingCode(get('SELECT * FROM pending_signups WHERE id = ?', pid));
   setNamedCookie(res, PENDING_COOKIE, token, PENDING_TTL_MS / 1000);
@@ -121,13 +131,15 @@ function createAccount(p, how = 'email') {
     if (get('SELECT 1 FROM users WHERE email = ?', p.email)) throw new HttpError(409, 'This email is already registered.', { field: 'email' });
     if (get('SELECT 1 FROM users WHERE phone = ?', p.phone)) throw new HttpError(409, 'This number is already registered.', { field: 'phone' });
     // Admin only for the owner (ADMIN_EMAIL) or an email the owner approved in Admin › Admins.
-    const invited = !!get('SELECT 1 FROM admin_invites WHERE email = ?', p.email);
-    const role = (config.adminEmail && p.email === config.adminEmail) || invited ? 'admin' : 'user';
+    // A store's customer is never an admin and never has a referrer (stores have no referral rewards).
+    const site = p.site_id || null;
+    const invited = !site && !!get('SELECT 1 FROM admin_invites WHERE email = ?', p.email);
+    const role = !site && ((config.adminEmail && p.email === config.adminEmail) || invited) ? 'admin' : 'user';
     if (invited) run('DELETE FROM admin_invites WHERE email = ?', p.email);
-    const referrer = p.referrer_id && get('SELECT id FROM users WHERE id = ?', p.referrer_id) ? p.referrer_id : null;
-    run(`INSERT INTO users (id, name, email, phone, pass_hash, role, referral_code, referred_by, account_number, created_at, email_verified_at, phone_verified_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-      id, p.name, p.email, p.phone, p.pass_hash, role, uniqueReferralCode(p.name), referrer, uniqueAccountNumber(), now(), how === 'sms' ? null : now(), how === 'sms' ? now() : null);
+    const referrer = !site && p.referrer_id && get('SELECT id FROM users WHERE id = ?', p.referrer_id) ? p.referrer_id : null;
+    run(`INSERT INTO users (id, name, email, phone, pass_hash, role, referral_code, referred_by, account_number, created_at, email_verified_at, phone_verified_at, site_id)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, p.name, p.email, p.phone, p.pass_hash, role, uniqueReferralCode(p.name), referrer, uniqueAccountNumber(), now(), how === 'sms' ? null : now(), how === 'sms' ? now() : null, site);
   });
   return id;
 }
@@ -143,7 +155,8 @@ setInterval(purgePending, 10 * 60_000).unref();
 function loadPending(req) {
   const token = getCookie(req, PENDING_COOKIE);
   if (!token) return null;
-  return get('SELECT * FROM pending_signups WHERE token_hash = ? AND expires_at > ? AND completed_at IS NULL', sha256(token), now()) || null;
+  const p = get('SELECT * FROM pending_signups WHERE token_hash = ? AND expires_at > ? AND completed_at IS NULL', sha256(token), now());
+  return p && (p.site_id ?? null) === storeId(req) ? p : null;
 }
 const recentSends = p => { const t = Date.now(); return JSON.parse(p.sends || '[]').filter(x => t - x < 3600_000); };
 function checkSendCap(p) {
@@ -259,7 +272,7 @@ router.post('/verify/link', codeLimit, optionalAuth, (req, res) => {
   const gone = () => new HttpError(400, 'This link has expired or was already used. Log in, or sign up again.', { code: 'LINK_EXPIRED' });
   if (kind === 'p' && id) {
     const p = get('SELECT * FROM pending_signups WHERE id = ? AND expires_at > ?', id, now());
-    if (!p) throw gone();
+    if (!p || (p.site_id ?? null) !== storeId(req)) throw gone();
     if (p.completed_at) throw new HttpError(400, 'Your email is already verified. Log in to continue.', { code: 'ALREADY' });
     try { checkPendingCode(p, code); } catch (err) { throw staleLink(err); }
     const uid = createAccount(p);
@@ -378,7 +391,8 @@ router.post('/login', authLimit, async (req, res) => {
   const password = String(req.body?.password || '');
   if (!id) throw bad('Enter your email or phone number.', 'id');
   if (!password) throw bad('Enter your password.', 'password');
-  const user = findAccount(id);
+  const found = findAccount(id);
+  const user = belongsHere(found, req) ? found : null; // an account from another store (or your main site) isn't found here
   const f = user && loginFails.get(user.id);
   if (f?.lockedUntil > Date.now()) {
     const mins = Math.ceil((f.lockedUntil - Date.now()) / 60000);
@@ -414,7 +428,8 @@ router.post('/forgot', resetLimit, resetLookupCap, async (req, res) => {
   // The owner chose to tell customers plainly when no account matches (sign-up already says "already registered",
   // so this reveals nothing new). The rate limit above stops anyone from checking many emails or numbers.
   const byEmail = id.includes('@');
-  const user = findAccount(id);
+  const found = findAccount(id);
+  const user = belongsHere(found, req) ? found : null;
   if (!user || user.status === 'deleted') {
     throw new HttpError(404, `We couldn’t find an account with this ${byEmail ? 'email address' : 'phone number'}. Check it for typos, or create a new account.`, { code: 'NO_ACCOUNT', field: 'id' });
   }
@@ -484,7 +499,7 @@ const goHash = (res, hash) => res.redirect(302, `/#${hash}`);
 const gFail = (res, msg) => goHash(res, `login?gerr=${encodeURIComponent(msg)}`);
 
 router.get('/google/start', authLimit, (req, res) => {
-  if (!googleOn()) return gFail(res, 'Google sign-in is not available right now.');
+  if (!googleOn() || req.site) return gFail(res, 'Google sign-in is not available right now.');
   const state = randomToken();
   const ref = String(req.query.ref || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
   setNamedCookie(res, G_STATE, `${state}.${ref}`, 10 * 60);
@@ -513,7 +528,7 @@ async function googleIdentity(code) {
 router.get('/google/callback', authLimit, async (req, res) => {
   const [state, ref = ''] = String(getCookie(req, G_STATE) || '').split('.');
   setNamedCookie(res, G_STATE, '', 0);
-  if (!googleOn()) return gFail(res, 'Google sign-in is not available right now.');
+  if (!googleOn() || req.site) return gFail(res, 'Google sign-in is not available right now.');
   if (req.query.error) return gFail(res, req.query.error === 'access_denied' ? 'Google sign-in was cancelled.' : 'Google sign-in didn’t finish. Please try again.');
   // The state must match this browser's cookie, so nobody can sign you into their account with a forged link.
   const a = Buffer.from(String(req.query.state || '')), b = Buffer.from(state || '');
@@ -558,7 +573,7 @@ router.get('/google/pending', (req, res) => {
 });
 router.post('/google/finish', authLimit, async (req, res) => {
   const p = loadGooglePending(req);
-  if (!p) throw new HttpError(401, 'Your Google sign-in expired. Please tap “Continue with Google” again.', { code: 'SIGNUP_EXPIRED' });
+  if (!p || req.site) throw new HttpError(401, 'Your Google sign-in expired. Please tap “Continue with Google” again.', { code: 'SIGNUP_EXPIRED' });
   if (!config.signupsOpen) throw new HttpError(403, 'New sign-ups are paused right now. Please try again later.', { code: 'SIGNUPS_CLOSED' });
   const phone = normalizePhone(req.body?.phone);
   if (!isPhone(phone)) throw bad('Enter a valid 11-digit Nigerian number.', 'phone');

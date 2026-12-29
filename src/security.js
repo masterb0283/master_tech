@@ -61,6 +61,9 @@ export function destroyAllSessions(userId) {
   run('DELETE FROM sessions WHERE user_id = ?', userId);
 }
 
+/** The store this request is on (its id), or null on your main site. */
+export const siteIdOf = req => (req?.site && !req.site.missing ? req.site.id : null);
+
 function loadUser(req, res) {
   const token = parseCookies(req.headers.cookie)[COOKIE];
   if (!token) return null;
@@ -68,6 +71,8 @@ function loadUser(req, res) {
   const row = get(`SELECT u.*, s.expires_at AS session_expires_at, s.admin_until AS session_admin_until FROM sessions s JOIN users u ON u.id = s.user_id
                    WHERE s.token_hash = ? AND s.expires_at > ?`, hash, now());
   if (!row || row.status !== 'active') return null;
+  // A store's customers sign in only on that store, everyone else only on your main site.
+  if ((row.site_id ?? null) !== siteIdOf(req)) return null;
   req.session = { hash, adminUntil: row.session_admin_until };
   delete row.session_admin_until;
   // Sliding sessions: anyone who keeps using the app stays signed in. Once less than half of the

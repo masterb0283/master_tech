@@ -591,11 +591,112 @@ async function adminSupport(isStale, params) {
     });
   });
 }
+/* ---------- Stores (agents' own websites) ---------- */
+async function adminStores(isStale) {
+  const r = await api('/admin/stores');
+  if (isStale()) return;
+  const c = r.settings;
+  const pill = s => ({ active: '<span class="pill success">Open</span>', pending: '<span class="pill warn">Waiting</span>', suspended: '<span class="pill danger">Paused</span>', closed: '<span class="pill neutral">Closed</span>' }[s.status] || '');
+  const card = s => `<div class="card pad" style="margin-bottom:.8rem" data-store="${esc(s.id)}">
+      <div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;justify-content:space-between">
+        <div style="min-width:0"><h3 style="margin:0;overflow-wrap:anywhere">${esc(s.name)} ${pill(s)}${s.statusNote === 'fee' ? ' <small class="faint">fee unpaid</small>' : ''}</h3>
+          <a class="mono" href="${esc(s.url)}" target="_blank" rel="noopener" style="font-size:.84rem;overflow-wrap:anywhere">${esc(s.url.replace(/^https?:\/\//, ''))}</a>
+          <div class="faint" style="font-size:.82rem">${esc(s.owner?.name || '')} · ${esc(s.owner?.phone || '')}${s.owner?.tier !== 'agent' ? ' · <b style="color:var(--danger)">not an agent now</b>' : ''}</div></div>
+        <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+          ${s.status === 'pending' ? '<button class="btn btn-sm btn-primary" data-act="approve">Approve</button>' : ''}
+          ${['active', 'pending'].includes(s.status) ? '<button class="btn btn-sm btn-outline" data-act="suspend">Suspend</button>' : ''}
+          ${s.status === 'suspended' ? '<button class="btn btn-sm btn-primary" data-act="resume">Resume</button>' : ''}
+          ${s.status !== 'closed' ? '<button class="btn btn-sm btn-ghost" data-act="close">Close</button>' : ''}
+          <button class="btn btn-sm btn-outline" data-edit>Fees & limits</button></div></div>
+      <div class="kv" style="margin-top:.8rem">
+        <div><span>Customers</span><span class="mono">${s.stats.customers}</span></div>
+        <div><span>Sales (30 days)</span><span class="mono">${fmt(s.stats.month.sales)} · ${s.stats.month.orders} orders</span></div>
+        <div><span>Owner profit (30 days)</span><span class="mono">${fmt(s.stats.earnedMonth)} · ${fmt(s.stats.earningsHeld)} on hold</span></div>
+        <div><span>Customers' balances</span><span class="mono">${fmt(s.customerBalances)}</span></div>
+        <div><span>Monthly fee</span><span class="mono">${fmt(s.monthlyFee)} · paid until ${s.paidUntil ? esc(new Date(s.paidUntil).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })) : '—'}</span></div>
+        ${s.domain ? `<div><span>Domain</span><span class="mono">${esc(s.domain.name)} · ${esc(s.domain.status)}${s.domain.target ? ' → ' + esc(s.domain.target) : ''}</span></div>` : ''}
+      </div>
+      ${s.domain && s.domain.status !== 'active' ? `<div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.7rem"><button class="btn btn-sm btn-primary" data-dom="target">${s.domain.target ? 'Change target' : 'Set Railway target'}</button>${s.domain.target ? '<button class="btn btn-sm btn-outline" data-dom="check">Check</button>' : ''}<button class="btn btn-sm btn-ghost" data-dom="reject">Reject</button></div>` : ''}
+    </div>`;
+  $('#adminBody').innerHTML = `
+    <div class="card pad" style="margin-bottom:1rem">
+      <div class="card-head"><h3>Store settings</h3><button class="btn btn-sm btn-outline" id="stSet">Change</button></div>
+      <div class="kv"><div><span>Stores</span><span>${c.enabled ? 'On' : 'Off'}${c.autoApprove ? ' · open at once' : ' · you approve each one'}</span></div>
+        <div><span>Setup / monthly fee</span><span class="mono">${fmt(c.setupFee)} / ${fmt(c.monthlyFee)}</span></div>
+        <div><span>Highest markup</span><span class="mono">${c.maxMarkup}%</span></div>
+        <div><span>Profit held for</span><span class="mono">${c.holdHours} hours</span></div>
+        <div><span>Grace before pausing</span><span class="mono">${c.graceDays} days</span></div>
+        <div><span>Card funding limits</span><span class="mono">${fmt(c.customerDailyFunding)}/customer · ${fmt(c.storeDailyFunding)}/store a day</span></div></div>
+      <p class="faint" style="font-size:.8rem;margin:.7rem 0 0">Stores live at <b class="mono">name.${esc(r.baseDomain)}</b>. Needs a wildcard DNS record (*.${esc(r.baseDomain)}) and the wildcard domain added in Railway.</p>
+    </div>
+    ${r.stores.length ? r.stores.map(card).join('') : emptyState('fa-store', 'No stores yet', 'Agents open their own store from My Store.')}`;
+  $('#stSet').addEventListener('click', () => {
+    const num = (k, l, hint = '') => `<div class="field"><label>${l}</label><input class="input mono" name="${k}" inputmode="numeric" value="${esc(c[k])}">${hint ? `<div class="hint">${hint}</div>` : ''}<div class="err"></div></div>`;
+    openModal(`<h3 style="margin-top:0">Store settings</h3><form id="stForm" novalidate>
+      <label class="check"><input type="checkbox" name="enabled" ${c.enabled ? 'checked' : ''}> Agents can open stores</label>
+      <label class="check" style="margin-bottom:1rem"><input type="checkbox" name="autoApprove" ${c.autoApprove ? 'checked' : ''}> Open new stores at once (no approval)</label>
+      <div class="row2">${num('setupFee', 'Setup fee (₦)')}${num('monthlyFee', 'Monthly fee (₦)')}</div>
+      <div class="row2">${num('maxMarkup', 'Highest markup (%)')}${num('holdHours', 'Hold profit (hours)', 'Refunds come out of it first')}</div>
+      ${num('graceDays', 'Days before an unpaid store is paused')}
+      <div class="row2">${num('customerDailyFunding', 'Card funding per customer a day (₦)')}${num('storeDailyFunding', 'Card funding per store a day (₦)')}</div>
+      <button class="btn btn-primary btn-block" type="submit">Save</button></form>`);
+    const f = $('#stForm');
+    f.addEventListener('submit', async e => {
+      e.preventDefault(); clearErrors(f);
+      const body = { enabled: f.elements.enabled.checked, autoApprove: f.elements.autoApprove.checked };
+      for (const k of ['setupFee', 'monthlyFee', 'maxMarkup', 'holdHours', 'graceDays', 'customerDailyFunding', 'storeDailyFunding']) body[k] = Number(f.elements[k].value);
+      try { await api('/admin/settings', { method: 'PATCH', body: { sites: body } }); closeModal(); toast('Store settings saved.'); render(); }
+      catch (err) { if (err.field?.startsWith('sites.')) fieldError(f, err.field.slice(6), err.message); else toast(err.message, 'error'); }
+    });
+  });
+  $$('[data-store]').forEach(el => {
+    const s = r.stores.find(x => x.id === el.dataset.store);
+    $$('[data-act]', el).forEach(b => b.addEventListener('click', async () => {
+      const act = b.dataset.act;
+      const words = { approve: ['Approve this store?', `${s.name} opens for customers now.`], suspend: ['Suspend this store?', 'Customers can’t buy or add money until you resume it.'], resume: ['Resume this store?', 'Customers can buy and add money again.'], close: ['Close this store for good?', `Its customers hold ${fmt(s.customerBalances)} in their wallets: settle that with the owner first.`] }[act];
+      if (!(await confirmDialog({ title: words[0], message: words[1], okText: act[0].toUpperCase() + act.slice(1) }))) return;
+      const note = act === 'suspend' || act === 'close' ? (prompt('Reason (the owner sees it):', '') || '') : '';
+      try { await api(`/admin/stores/${s.id}/status`, { method: 'POST', body: { action: act, note } }); toast('Done.'); render(); } catch (err) { toast(err.message, 'error'); }
+    }));
+    $('[data-edit]', el).addEventListener('click', () => {
+      openModal(`<h3 style="margin-top:0">${esc(s.name)}: fees & limits</h3><form id="seForm" novalidate>
+        <div class="field"><label>Monthly fee (₦)</label><input class="input mono" name="monthlyFee" inputmode="numeric" value="${esc(s.monthlyFee)}"><div class="err"></div></div>
+        <div class="row2"><div class="field"><label>Card funding per customer a day (₦)</label><input class="input mono" name="customerDailyFunding" inputmode="numeric" value="${esc(s.limits.customerDailyFunding || '')}" placeholder="${esc(c.customerDailyFunding)}"><div class="err"></div></div>
+        <div class="field"><label>Card funding for the store a day (₦)</label><input class="input mono" name="storeDailyFunding" inputmode="numeric" value="${esc(s.limits.storeDailyFunding || '')}" placeholder="${esc(c.storeDailyFunding)}"><div class="err"></div></div></div>
+        <div class="field"><label>Add free days</label><input class="input mono" name="addDays" inputmode="numeric" placeholder="0"><div class="hint">Moves "paid until" forward (or back, with a minus).</div><div class="err"></div></div>
+        <button class="btn btn-primary btn-block" type="submit">Save</button></form>`);
+      const f = $('#seForm');
+      f.addEventListener('submit', async e => {
+        e.preventDefault(); clearErrors(f);
+        const body = { monthlyFee: Number(f.elements.monthlyFee.value), limits: { customerDailyFunding: f.elements.customerDailyFunding.value, storeDailyFunding: f.elements.storeDailyFunding.value } };
+        if (Number(f.elements.addDays.value)) body.addDays = Number(f.elements.addDays.value);
+        try { await api(`/admin/stores/${s.id}`, { method: 'PATCH', body }); closeModal(); toast('Saved.'); render(); }
+        catch (err) { if (err.field) fieldError(f, err.field.replace(/^limits\./, ''), err.message); else toast(err.message, 'error'); }
+      });
+    });
+    $$('[data-dom]', el).forEach(b => b.addEventListener('click', async () => {
+      const what = b.dataset.dom;
+      try {
+        if (what === 'target') {
+          const target = prompt(`In Railway › your service › Settings › Networking, add the custom domain ${s.domain.name}. Paste the CNAME target Railway shows:`, s.domain.target || '');
+          if (!target) return;
+          await api(`/admin/stores/${s.id}/domain`, { method: 'POST', body: { target } }); toast('Saved. The owner has been told which DNS record to add.');
+        } else if (what === 'check') {
+          const x = await api(`/admin/stores/${s.id}/domain/check`, { method: 'POST', body: {} }); toast(x.ok ? 'The domain is live.' : x.reason, x.ok ? 'success' : 'info');
+        } else {
+          if (!(await confirmDialog({ title: 'Reject this domain?', message: 'The store stays on its free address.', okText: 'Reject' }))) return;
+          await api(`/admin/stores/${s.id}/domain`, { method: 'POST', body: { action: 'reject' } });
+        }
+        render();
+      } catch (err) { toast(err.message, 'error'); }
+    }));
+  });
+}
 /* =====================================================================
    ADMIN
    ===================================================================== */
 const ADMIN_TABS = [
-  ['overview', 'Overview', 'fa-chart-line'], ['money', 'Money', 'fa-sack-dollar'], ['users', 'Customers', 'fa-users'], ['transactions', 'Transactions', 'fa-receipt'], ['sales', 'Airtime to cash', 'fa-money-bill-transfer'], ['analytics', 'Analytics', 'fa-chart-column'], ['support', 'Support', 'fa-headset'], ['withdrawals', 'Withdrawals', 'fa-building-columns'], ['sms', 'Bulk SMS', 'fa-comment-sms'], ['reminders', 'Reminders', 'fa-envelope-open-text'], ['deals', 'Deals', 'fa-fire'], ['promos', 'Promos', 'fa-tag'],
+  ['overview', 'Overview', 'fa-chart-line'], ['money', 'Money', 'fa-sack-dollar'], ['users', 'Customers', 'fa-users'], ['transactions', 'Transactions', 'fa-receipt'], ['sales', 'Airtime to cash', 'fa-money-bill-transfer'], ['analytics', 'Analytics', 'fa-chart-column'], ['support', 'Support', 'fa-headset'], ['withdrawals', 'Withdrawals', 'fa-building-columns'], ['stores', 'Stores', 'fa-store'], ['sms', 'Bulk SMS', 'fa-comment-sms'], ['reminders', 'Reminders', 'fa-envelope-open-text'], ['deals', 'Deals', 'fa-fire'], ['promos', 'Promos', 'fa-tag'],
   ['plans', 'Data plans', 'fa-wifi'], ['services', 'Services & prices', 'fa-sliders'], ['settings', 'Settings', 'fa-gear'], ['admins', 'Admins', 'fa-user-shield'], ['audit', 'Audit log', 'fa-clipboard-list'],
 ];
 let adminTick = null;
@@ -621,7 +722,7 @@ async function adminPage(tab, isStale) {
   };
   tick(); adminTick = setInterval(tick, 1000);
   $('.tabs .active')?.scrollIntoView({ block: 'nearest', inline: 'center' }); // on phones the tab row scrolls
-  await ({ overview: adminOverview, money: adminMoney, users: adminUsers, transactions: adminTxns, sales: adminSales, analytics: adminAnalytics, support: adminSupport, withdrawals: adminWithdrawals, sms: adminSms, reminders: adminReminders, deals: adminDeals, promos: adminPromos, plans: adminPlans, services: adminServices, settings: adminSettings, admins: adminAdmins, audit: adminAudit })[tab](isStale);
+  await ({ overview: adminOverview, money: adminMoney, users: adminUsers, transactions: adminTxns, sales: adminSales, analytics: adminAnalytics, support: adminSupport, withdrawals: adminWithdrawals, stores: adminStores, sms: adminSms, reminders: adminReminders, deals: adminDeals, promos: adminPromos, plans: adminPlans, services: adminServices, settings: adminSettings, admins: adminAdmins, audit: adminAudit })[tab](isStale);
 }
 function adminUnlock(st) {
   $('#appMain').innerHTML = `<div class="unlock-wrap fade-in"><div class="card pad unlock-card">

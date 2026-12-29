@@ -33,6 +33,7 @@ const DEFAULTS = {
   backupMaxLoss: config.backupMaxLoss,
   savings: clone(config.savings),
   withdraw: clone(config.withdraw),
+  sites: clone(config.sites),
   rewards: clone(config.rewards),
   recharge: clone(config.recharge),
   alerts: clone(config.alerts),
@@ -106,6 +107,7 @@ function validate(patch) {
   if ('backupMaxLoss' in patch) out.backupMaxLoss = Math.round(numberIn(patch.backupMaxLoss, [0, 500], 'backupMaxLoss'));
   if (patch.savings) out.savings = validateSavings(patch.savings);
   if (patch.withdraw) out.withdraw = validateWithdraw(patch.withdraw);
+  if (patch.sites) out.sites = validateSites(patch.sites);
   if (patch.rewards) out.rewards = validateRewards(patch.rewards);
   if (patch.recharge) out.recharge = validateRecharge(patch.recharge);
   if (patch.alerts) {
@@ -242,6 +244,15 @@ function validateWithdraw(p) {
   return cur;
 }
 
+/** Agents' own stores: fees, the price cap, earnings hold and customer limits. Returns the full, checked object. */
+function validateSites(p) {
+  const cur = clone(config.sites);
+  for (const k of ['enabled', 'autoApprove']) if (k in p) cur[k] = !!p[k];
+  const ranges = { setupFee: [0, 1_000_000], monthlyFee: [0, 500_000], maxMarkup: [0, 100], holdHours: [0, 720], graceDays: [0, 30], customerDailyFunding: [1000, 10_000_000], storeDailyFunding: [1000, 100_000_000] };
+  for (const [k, r] of Object.entries(ranges)) if (p[k] !== undefined) cur[k] = Math.round(numberIn(p[k], r, `sites.${k}`));
+  return cur;
+}
+
 /** Airtime to cash: merges the change onto the current values and returns the full, checked object. */
 function validateSell(p) {
   const cur = clone(config.sellAirtime);
@@ -281,6 +292,7 @@ function apply(s) {
   config.internet = s.internet && typeof s.internet === 'object' ? s.internet : null; // Smile plans, set by the daily refresh
   config.savings = { ...clone(DEFAULTS.savings), ...(s.savings || {}) };
   config.withdraw = { ...clone(DEFAULTS.withdraw), ...(s.withdraw || {}) };
+  config.sites = { ...clone(DEFAULTS.sites), ...(s.sites || {}), baseDomain: DEFAULTS.sites.baseDomain };
   const rw = s.rewards || {};
   config.rewards = {
     ...clone(DEFAULTS.rewards), ...rw,
@@ -313,7 +325,7 @@ export function currentSettings() {
   return {
     fees: clone(config.fees), support: clone(config.support), services: clone(config.services),
     maintenance: config.maintenance, signupsOpen: config.signupsOpen, announcement: config.announcement, poster: clone(config.poster),
-    sellAirtime: clone(config.sellAirtime), assistantEnabled: config.assistantEnabled, whatsappBuying: config.whatsappBuying, backupMaxLoss: config.backupMaxLoss, savings: clone(config.savings), withdraw: clone(config.withdraw), rewards: clone(config.rewards),
+    sellAirtime: clone(config.sellAirtime), assistantEnabled: config.assistantEnabled, whatsappBuying: config.whatsappBuying, backupMaxLoss: config.backupMaxLoss, savings: clone(config.savings), withdraw: clone(config.withdraw), sites: clone(config.sites), rewards: clone(config.rewards),
     recharge: { profit: config.recharge.profit, networks: { ...config.recharge.networks } }, alerts: clone(config.alerts),
     cablePrices: Object.fromEntries(Object.entries(CABLE).map(([prov, pkgs]) => [prov, Object.fromEntries(pkgs.map(([n, p]) => [n, p]))])),
     examPrices: Object.fromEntries(EXAMS.map(e => [e.id, e.price])),

@@ -2,13 +2,14 @@
 //   console  (default) – printed in the server log; nothing leaves the machine. Good for local testing.
 //   resend   – https://resend.com  (set RESEND_API_KEY and MAIL_FROM with a verified domain)
 //   brevo    – https://brevo.com   (set BREVO_API_KEY and MAIL_FROM with a verified sender)
-import config from './config.js';
+import config, { brandScope } from './config.js';
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function parseFrom(from) {
   const m = /^\s*(.*?)\s*<([^>]+)>\s*$/.exec(from);
-  return m ? { name: m[1] || config.brand, email: m[2] } : { name: config.brand, email: from.trim() };
+  const store = !!brandScope.getStore(); // a store's email goes out under the store's name
+  return m ? { name: store ? config.brand : m[1] || config.brand, email: m[2] } : { name: config.brand, email: from.trim() };
 }
 
 /**
@@ -112,8 +113,8 @@ export const mailIsLive = () =>
   (config.mail.provider === 'resend' || config.mail.provider === 'brevo') && (!!config.mail.resendKey || !!config.mail.brevoKey);
 
 export const mailVerifyCode = (to, name, code, link = null) => sendMail({
-  to, subject: `${code} is your Master VTU verification code`,
-  text: `Hi ${name},\n\nYour Master VTU verification code is: ${code}\n${link ? `\nOr verify with one tap: ${link}\n` : ''}\nIt expires in 15 minutes.`,
+  to, subject: `${code} is your ${config.brand} verification code`,
+  text: `Hi ${name},\n\nYour ${config.brand} verification code is: ${code}\n${link ? `\nOr verify with one tap: ${link}\n` : ''}\nIt expires in 15 minutes.`,
   html: layout('Verify your email', `<p>Hi ${esc(name)}, ${link ? 'tap the button to verify your email and activate your wallet, or enter this code in the app' : 'enter this code to verify your email and activate your wallet'}:</p>${codeBlock(code, link)}<p style="color:#4A5261;font-size:14px">The code expires in 15 minutes.</p>`, { reason: 'If you didn’t request this, you can safely ignore this email.', preheader: `Your code is ${code}` }),
 });
 export const mailAdminCode = (to, name, code, ip) => sendMail({
@@ -122,7 +123,7 @@ export const mailAdminCode = (to, name, code, ip) => sendMail({
   html: layout('Admin sign-in code', `<p>Hi ${esc(name)}, use this code to unlock the admin panel. Request from IP <strong>${esc(ip)}</strong>.</p>${codeBlock(code)}<p style="color:#4A5261;font-size:14px">Expires in 10 minutes. If this wasn’t you, change your password immediately.</p>`, { reason: 'If you didn’t request this, you can safely ignore this email.', preheader: `Your admin code is ${code}` }),
 });
 export const mailResetLink = (to, name, link) => sendMail({
-  to, subject: 'Reset your Master VTU password',
+  to, subject: `Reset your ${config.brand} password`,
   text: `Hi ${name},\n\nReset your password with this link (valid for 30 minutes):\n${link}`,
   html: layout('Reset your password', `<p>Hi ${esc(name)}, click the button below to choose a new password. The link is valid for 30 minutes.</p><p style="margin:22px 0"><a href="${esc(link)}" style="background:#4F2BD9;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;display:inline-block">Reset password</a></p>`, { reason: 'If you didn’t request this, you can safely ignore this email.', preheader: 'Reset your password with the link inside' }),
 });
@@ -137,7 +138,7 @@ export const mailNewSale = (to, s, customer) => sendMail({
 export function mailSaleUpdate(to, name, s) {
   const amount = naira(s.payout_kobo);
   const msg = {
-    paid: s.method === 'bank' ? `We’ve sent ${amount} to your ${s.bank_name} account ${s.account_number}.` : `${amount} has been added to your Master VTU wallet.`,
+    paid: s.method === 'bank' ? `We’ve sent ${amount} to your ${s.bank_name} account ${s.account_number}.` : `${amount} has been added to your ${config.brand} wallet.`,
     approved: `We received your airtime. ${amount} is on its way to your ${s.bank_name} account ${s.account_number}.`,
     rejected: `We couldn’t confirm your airtime, so this request was declined.${s.note ? ' Reason: ' + s.note : ''} If you did send it, reply to this email with a screenshot of the transfer message.`,
   }[s.status];

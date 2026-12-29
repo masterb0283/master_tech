@@ -7,6 +7,7 @@ import config from './config.js';
 import { get } from './db.js';
 import { mailNotice } from './mailer.js';
 import { inbox } from './inbox.js';
+import { asSiteOf } from './sites.js';
 
 const N = n => '₦' + Number(n || 0).toLocaleString('en-NG', { maximumFractionDigits: 2 });
 const app = path => `${config.publicUrl}/#${path}`;
@@ -111,8 +112,14 @@ export function notify(userId, kind, data = {}) {
   try {
     const make = TEMPLATES[kind];
     if (!make) return;
-    const u = data.__user || get('SELECT name, email, email_verified_at, phone_verified_at, email_receipts, status FROM users WHERE id = ?', userId);
+    const u = data.__user || get('SELECT name, email, email_verified_at, phone_verified_at, email_receipts, status, site_id FROM users WHERE id = ?', userId);
     if (!u?.email || /@deleted\.invalid$/.test(u.email)) return;
+    if (u.site_id === undefined) u.site_id = get('SELECT site_id FROM users WHERE id = ?', userId)?.site_id ?? null;
+    asSiteOf(u, () => send(userId, kind, make, data, u)); // a store's customer hears from the store, not from you
+  } catch (err) { console.error('[notify]', err.message); }
+}
+function send(userId, kind, make, data, u) {
+  try {
     const msg = make({ ...data, first: String(u.name || '').split(' ')[0] || 'there', when: new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }) });
     if (kind !== 'accountDeleted') inbox(userId, { title: msg.title, body: msg.intro.replace(/^Hi [^,]+, /, '').replace(/^./, c => c.toUpperCase()), link: msg.button ? String(msg.button[0]).split('#')[1] || 'app' : 'app', kind });
     // Verified by SMS, email never confirmed: it may be a stranger's inbox (a typo), so nothing is emailed there.

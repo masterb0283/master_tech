@@ -44,10 +44,14 @@ const SVC = {
   sellairtime: { label: 'Airtime to cash', icon: 'fa-money-bill-transfer', color: '#0D9488', route: 'app/sell' },
   savings:     { label: 'Invest & Earn',     icon: 'fa-piggy-bank',          color: '#16A34A', route: 'app/savings' },
   reserve:     { label: 'Emergency data (ended)', icon: 'fa-life-ring',    color: '#64748B' },
+  storefee:    { label: 'Store fee',      icon: 'fa-store',                color: '#0EA5E9', route: 'app/store' },
+  siteprofit:  { label: 'Store earnings', icon: 'fa-store',                color: '#059669', route: 'app/store' },
 };
+const STORE = () => CFG?.site || null; // on an agent's store (its own name, colour and services)
+const STORE_SVCS = ['data', 'airtime', 'electricity', 'cable', 'internet', 'exam'];
 const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'internet', 'exam', 'betting', 'recharge', 'sms', 'boost', 'otp', 'accounts'];
 // What customers see in menus: Bulk SMS only once the SMS account is connected.
-const shownServices = () => BUY_SERVICES.filter(k => (k !== 'sms' || CFG.smsReady) && (k !== 'boost' || CFG.boostReady) && (k !== 'otp' || CFG.otpReady) && (k !== 'accounts' || CFG.accountsReady) && (k !== 'internet' || (CFG.internetReady && CAT.internet)));
+const shownServices = () => BUY_SERVICES.filter(k => (!STORE() || STORE_SVCS.includes(k)) && (k !== 'sms' || CFG.smsReady) && (k !== 'boost' || CFG.boostReady) && (k !== 'otp' || CFG.otpReady) && (k !== 'accounts' || CFG.accountsReady) && (k !== 'internet' || (CFG.internetReady && CAT.internet)));
 
 /* =====================================================================
    API CLIENT
@@ -153,7 +157,7 @@ function normalizePhone(v) {
   if (/^234[789][01]\d{8}$/.test(d)) d = '0' + d.slice(3);
   return d;
 }
-const brandHTML = () => 'Master <b>VTU</b>';
+const brandHTML = () => (STORE() ? esc(STORE().name) : 'Master <b>VTU</b>');
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 function timeAgo(iso) {
   const s = Math.floor((Date.now() - new Date(iso)) / 1000);
@@ -617,6 +621,7 @@ async function render() {
       location.replace(known ? '#login' : '#signup'); return;
     }
     if (needsVerification()) { nextRoute = location.hash.slice(1); location.replace('#verify'); return; }
+    if (r === 'admin' && STORE()) { location.replace('#app'); return; }
     if (r === 'admin' && me.role !== 'admin') { toast('Admin access only.', 'error'); location.replace('#app'); return; }
     show('shell');
     renderShell(parts);
@@ -628,7 +633,11 @@ async function render() {
       if (r === 'admin') await pageAdmin(parts[1] || 'overview', isStale);
       else {
         const pages = { '': pageDashboard, deals: pageDeals, business: pageBusiness, services: pageServices, data: pageData, airtime: pageAirtime, electricity: pageElectricity, cable: pageCable, exam: pageExam, betting: pageBetting, internet: pageInternet, gift: pageGift, paylinks: pagePayLinks, recharge: pageRecharge, sms: pageSms, boost: pageBoost, accounts: pageAccounts, numbers: pageNumbers, about: pageAbout, send: pageSend, withdraw: pageWithdraw, auto: pageAuto, bulk: pageBulk, developer: pageDeveloper, support: pageSupport, sell: pageSell, savings: pageSavings, earn: pageEarn, fund: pageFund, history: pageHistory, referrals: pageReferrals, profile: pageProfile };
-        await (pages[parts[1] || ''] || pageDashboard)(params, isStale);
+        pages.store = pageMyStore;
+        if (STORE()) { pages[''] = pageStoreDashboard; delete pages.store; }
+        const page = STORE() && !STORE_PAGES.includes(parts[1] || '') ? pageStoreDashboard : pages[parts[1] || ''] || pageDashboard;
+        await page(params, isStale);
+        if (STORE()) return;
         if (!isStale() && BUY_SERVICES.includes(parts[1])) serviceStatusBanner(parts[1]);
         const dsvc = ROUTE_SVC[parts[1]] || parts[1];
         if (!isStale() && DEAL_SVCS.includes(dsvc)) dealStrip(dsvc, isStale).catch(() => {});
@@ -700,12 +709,13 @@ async function render() {
     if (me && r !== 'reset') { location.replace('#app'); return; }
     show('authView');
     pageAuth(r, params);
+    if (STORE()) $$('#refOpen,#refField,#pkLogin,#authView .or-line').forEach(e => e.remove()); // no referral codes or passkeys on stores
     window.scrollTo({ top: 0, behavior: 'instant' });
   } else {
     show('site');
     renderSiteActions();
     joinBar();
-    if (r === 'pricing') pagePricing(); else pageHome();
+    if (STORE()) pageStoreHome(); else if (r === 'pricing') pagePricing(); else pageHome();
     document.title = 'Master VTU — Data, Airtime & Bills';
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
@@ -1560,6 +1570,17 @@ function renderShell(parts) {
   $('#backBtn').hidden = onHome;
   document.querySelector('.topbar').classList.toggle('has-back', !onHome);
   document.title = `${title} · Master VTU`;
+  if (STORE()) {
+    const l = (r, icon, label) => `<button class="side-link ${route === r ? 'active' : ''}" data-go="${r}"><i class="fa-solid ${icon}"></i>${label}</button>`;
+    $('#sideNav').innerHTML = `${isInstalled() ? '' : '<button class="side-link side-install" data-install><i class="fa-solid fa-download"></i>Install the app<small>Free</small></button>'}
+      ${l('app', 'fa-house', 'Dashboard')}${l('app/fund', 'fa-wallet', 'Wallet')}${l('app/history', 'fa-clock-rotate-left', 'Transactions')}
+      <div class="side-label">Services</div>${shownServices().map(k => l(SVC[k].route, SVC[k].icon, esc(SVC[k].label))).join('')}
+      <div class="side-label">Account</div>${l('app/profile', 'fa-gear', 'Settings')}${l('app/support', 'fa-headset', 'Help & support')}
+      <button class="side-link" data-theme-toggle><i class="fa-solid fa-moon"></i>Toggle theme</button>`;
+    $$('#bottomNav button').forEach(b => b.classList.toggle('active', b.dataset.r === route || (b.dataset.r === 'app/services' && BUY_SERVICES.some(s => route === 'app/' + s))));
+    refreshChrome();
+    return;
+  }
   const link = (r, icon, label) => `<button class="side-link ${route === r || (r === 'admin' && parts[0] === 'admin') ? 'active' : ''}" data-go="${r}"><i class="fa-solid ${icon}"></i>${label}</button>`;
   $('#sideNav').innerHTML = `
     ${isInstalled() ? '' : '<button class="side-link side-install" data-install><i class="fa-solid fa-download"></i>Install the app<small>Free</small></button>'}
@@ -1590,6 +1611,7 @@ function renderShell(parts) {
     <div class="side-label">Account</div>
     ${CFG.rewards?.enabled ? link('app/earn', 'fa-coins', 'Earn & rewards') : ''}
     ${link('app/business', 'fa-store', 'My Business')}
+    ${me.tier === 'agent' ? link('app/store', 'fa-shop', 'My Store') : ''}
     ${link('app/paylinks', 'fa-link', 'Payment links')}
     ${link('app/referrals', 'fa-gift', 'Refer & earn')}
     ${link('app/profile', 'fa-gear', 'Settings')}
@@ -2521,7 +2543,6 @@ async function pageDashboard(_params, isStale) {
     + '<button class="q-tile" data-go="app/business" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i>My Business</button>'
     + '<button class="q-tile" data-go="app/paylinks" style="--c:#4F2BD9"><i class="fa-solid fa-link"></i>Pay links</button>'
     + '<button class="q-tile" data-go="app/referrals" style="--c:#FF6A3D"><i class="fa-solid fa-user-group"></i>Refer</button>'
-    + '<button class="q-tile" data-loan style="--c:#0E9F6E"><i class="fa-solid fa-hand-holding-dollar"></i>Borrow</button>'
     + '<button class="q-tile" data-go="app/send?tab=request" style="--c:#4F2BD9"><i class="fa-solid fa-file-invoice-dollar"></i>Request</button>'
     + '';
   const again = [], seenAgain = new Set();
@@ -2629,6 +2650,10 @@ async function loanModal() {
     </div>`);
 }
 function pageServices() {
+  if (STORE()) {
+    $('#appMain').innerHTML = `<div class="page-head"><div><h1>Pay bills</h1><p>Choose a service to get started.</p></div></div><div class="svc-grid">${shownServices().map(k => `<button class="svc-card" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><span class="s-ic"><i class="fa-solid ${SVC[k].icon}"></i></span><h3>${esc(SVC[k].label)}</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button>`).join('')}</div>`;
+    return;
+  }
   $('#appMain').innerHTML = `<div class="page-head"><div><h1>Pay bills</h1><p>Choose a service to get started.</p></div></div>
     <div class="svc-grid">${shownServices().map(k => `<button class="svc-card" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><span class="s-ic"><i class="fa-solid ${SVC[k].icon}"></i></span><h3>${esc(SVC[k].label)}</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button>`).join('')}
     <button class="svc-card" data-go="app/gift" style="--c:#E11D48"><span class="s-ic"><i class="fa-solid fa-gift"></i></span><h3>Gift by link</h3><span class="go">Send a gift <i class="fa-solid fa-arrow-right"></i></span></button>
@@ -5884,7 +5909,7 @@ function pageProfile(params) {
           ${row('fa-solid fa-shield-halved', 'Transaction PIN', me.hasPin ? 'Needed for every purchase' : '<span style="color:var(--danger)">Not set yet</span>', `<span class="pf-chip">${me.hasPin ? 'Change' : 'Set PIN'}</span>`, 'id="pinBtn"')}
           ${CFG.telegramBot ? row('fa-brands fa-telegram', 'Connect Telegram', 'Link your Telegram account to buy, send money and get alerts there', null, 'id="pfTelegram"') : ''}
           ${CFG.whatsapp ? row('fa-brands fa-whatsapp', 'WhatsApp', 'Check your wallet and buy data or airtime in WhatsApp', null, 'id="pfWhatsapp"') : ''}
-          ${row('fa-solid fa-fingerprint', 'Fingerprint / Face ID', '<span id="pkSummary">Log in without typing your password</span>', null, 'id="pkManage"')}
+          ${STORE() ? '' : row('fa-solid fa-fingerprint', 'Fingerprint / Face ID', '<span id="pkSummary">Log in without typing your password</span>', null, 'id="pkManage"')}
           ${row('fa-solid fa-users', 'Switch account', savedAccounts().length > 1 ? `${savedAccounts().length} accounts on this phone` : 'Use another account on this phone', null, 'id="pfSwitch"')}
           ${row('fa-regular fa-address-book', 'Saved beneficiaries', benefs.length ? `${benefs.length} saved number${benefs.length === 1 ? '' : 's'}` : 'Numbers you save at checkout', null, 'id="pfBenef"')}
         </div>
@@ -6554,11 +6579,287 @@ async function aiSend(text) {
 /** Who the loaded prices are for: agents see agent prices, so reload the catalogue when this changes. */
 const pricingKey = () => (me ? me.id + ':' + (me.tier || 'customer') : 'guest');
 async function refreshConfig() {
-  try { const key = pricingKey(); const b = await api('/bootstrap'); CFG = b.config; CAT = b.catalog; CFG._for = key; applyStoreStatus(); } catch { /* keep current */ }
+  try { const key = pricingKey(); const b = await api('/bootstrap'); CFG = b.config; CAT = b.catalog; CFG._for = key; applyStoreStatus(); startStoreBrand(); } catch { /* keep current */ }
 }
 /** Invest & Earn links: shown while new plans are open, and to anyone with a plan still running. */
 const showSavings = () => !!(CFG.savings?.enabled || me?.investing);
 const serviceOff = k => CFG.services?.[k] === false || (CFG.maintenance && me?.role !== 'admin');
+/* =====================================================================
+   AGENTS' STORES
+   On a store's address (CFG.site) the app shows the store's own name, logo and colour, only the store's services and
+   none of your extras. On your main site, agents open and run their store from "My Store" (#app/store).
+   ===================================================================== */
+const STORE_PAGES = ['', 'services', 'data', 'airtime', 'electricity', 'cable', 'exam', 'internet', 'fund', 'history', 'profile', 'support', 'about'];
+let storeBrandOn = false;
+/** On a store: its name instead of ours everywhere on the page (text added later too), and its logo. */
+function startStoreBrand() {
+  const s = STORE();
+  if (!s) return;
+  document.body.classList.add('is-store');
+  $$('.brand-name').forEach(el => { el.innerHTML = brandHTML(); });
+  $$('.brand-mark').forEach(el => { el.innerHTML = s.logo ? `<img src="${esc(s.logo)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">` : `<span style="font-weight:800">${esc((s.name.match(/\p{L}|\d/u) || ['S'])[0].toUpperCase())}</span>`; el.style.background = s.logo ? 'transparent' : 'var(--brand)'; });
+  if (storeBrandOn) return;
+  storeBrandOn = true;
+  const fix = n => { if (n.nodeValue && n.nodeValue.includes('Master VTU')) n.nodeValue = n.nodeValue.replace(/Master VTU/g, s.name); };
+  const walk = root => {
+    if (!root) return;
+    if (root.nodeType === 3) return fix(root);
+    if (root.nodeType !== 1) return;
+    for (const a of ['aria-label', 'title', 'placeholder', 'alt']) { const v = root.getAttribute?.(a); if (v && v.includes('Master VTU')) root.setAttribute(a, v.replace(/Master VTU/g, s.name)); }
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) fix(n);
+    root.querySelectorAll?.('[aria-label*="Master VTU"],[title*="Master VTU"],[placeholder*="Master VTU"],[alt*="Master VTU"]').forEach(el => { for (const a of ['aria-label', 'title', 'placeholder', 'alt']) { const v = el.getAttribute(a); if (v) el.setAttribute(a, v.replace(/Master VTU/g, s.name)); } });
+  };
+  walk(document.body);
+  new MutationObserver(list => { for (const m of list) { if (m.type === 'characterData') fix(m.target); else m.addedNodes.forEach(walk); } })
+    .observe(document.body, { childList: true, subtree: true, characterData: true });
+  const t = Object.getOwnPropertyDescriptor(Document.prototype, 'title');
+  if (t?.set) Object.defineProperty(document, 'title', { configurable: true, get: () => t.get.call(document), set: v => t.set.call(document, String(v).replace(/Master VTU/g, s.name)) });
+  document.title = document.title;
+}
+const waLink = n => `https://wa.me/${encodeURIComponent(String(n || '').replace(/\D/g, ''))}`;
+/** A store's home page for visitors. */
+function pageStoreHome() {
+  const s = STORE();
+  const svcs = shownServices();
+  const best = NET_KEYS.map(n => ({ net: n, plan: cheapestPerGB(CAT.plans.filter(p => p.network === n)) })).filter(x => x.plan);
+  $('#siteMain').innerHTML = `
+    <section class="store-hero">
+      <div class="container">
+        ${s.paused ? `<div class="banner" style="margin-bottom:1rem"><span class="b-ic"><i class="fa-solid fa-circle-pause"></i></span><div class="b-txt"><strong>${esc(s.paused)}</strong>Please check back soon.</div></div>` : ''}
+        <span class="store-logo">${s.logo ? `<img src="${esc(s.logo)}" alt="">` : esc((s.name.match(/\p{L}|\d/u) || ['S'])[0].toUpperCase())}</span>
+        <h1>${esc(s.name)}</h1>
+        <p class="store-tag">${esc(s.tagline || 'Cheap data, airtime and bill payments, delivered instantly.')}</p>
+        <div class="store-cta">${me ? '<button class="btn btn-primary btn-lg" data-go="app">Open my wallet <i class="fa-solid fa-arrow-right"></i></button>'
+    : '<button class="btn btn-primary btn-lg" data-go="signup">Create free account</button><button class="btn btn-outline btn-lg" data-go="login">Log in</button>'}</div>
+      </div>
+    </section>
+    <section class="container store-sec">
+      <h2>What you can buy</h2>
+      <div class="svc-grid">${svcs.map(k => `<button class="svc-card" data-start="${SVC[k].route}" style="--c:${SVC[k].color}"><span class="s-ic"><i class="fa-solid ${SVC[k].icon}"></i></span><h3>${esc(SVC[k].label)}</h3><span class="go">Buy now <i class="fa-solid fa-arrow-right"></i></span></button>`).join('')}</div>
+    </section>
+    ${best.length ? `<section class="container store-sec"><h2>Data from</h2><div class="store-prices">${best.map(b => `<button class="card pad store-price" data-start="app/data?net=${encodeURIComponent(b.net)}">${netLogo(b.net)}<span><strong>${esc(b.net)}</strong><small>${esc(planName(b.plan))} · ${esc(b.plan.validity || '')}</small></span><b class="mono">${fmt(b.plan.price)}</b></button>`).join('')}</div></section>` : ''}
+    <section class="container store-sec store-contact">
+      <h2>Need help?</h2>
+      <div class="store-cta">${s.whatsapp ? `<a class="btn btn-outline" href="${esc(waLink(s.whatsapp))}" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i> WhatsApp</a>` : ''}${s.email ? `<a class="btn btn-outline" href="mailto:${esc(s.email)}"><i class="fa-solid fa-envelope"></i> Email</a>` : ''}</div>
+    </section>`;
+  $$('#siteMain [data-start]').forEach(b => b.addEventListener('click', () => startOrder(b.dataset.start)));
+}
+/** A store customer's dashboard: wallet, the store's services and recent orders. */
+async function pageStoreDashboard(_params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const d = await api('/dashboard');
+  if (isStale()) return;
+  me = d.user; refreshChrome();
+  const hidden = pref.get('hideBal', false);
+  const s = STORE();
+  $('#appMain').innerHTML = `
+    ${needPinBanner()}
+    ${s.paused ? `<div class="banner"><span class="b-ic"><i class="fa-solid fa-circle-pause"></i></span><div class="b-txt"><strong>${esc(s.paused)}</strong>You can’t add money for now.</div></div>` : ''}
+    <div class="hello"><h1 title="${esc(me.name)}">Hello <span>${esc(firstName(me.name))}</span>!</h1><p>What would you like to pay for today?</p></div>
+    <div class="wstack" style="max-width:520px">
+      <div class="wallet wcard">
+        <div class="w-lbl">Balance <button id="eyeBtn" aria-label="${hidden ? 'Show' : 'Hide'} balance"><i class="fa-solid ${hidden ? 'fa-eye-slash' : 'fa-eye'}"></i></button></div>
+        <div class="w-amt">${hidden ? '₦ ••••••' : fmt2(me.wallet)}</div>
+        <div class="w-who"><strong>${esc(me.name)}</strong></div>
+      </div>
+      <button class="wfund" data-go="app/fund"><span><i class="fa-solid fa-plus"></i></span>Fund wallet</button>
+    </div>
+    <div class="card quick-card" style="margin-top:1.1rem"><div class="card-head"><h3>Services</h3></div>
+      <div class="quick">${shownServices().map(k => `<button class="q-tile ${serviceOff(k) ? 'off' : ''}" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><i class="fa-solid ${SVC[k].icon}"></i>${esc(SVC[k].label)}</button>`).join('')}</div></div>
+    <div class="card" style="margin-top:1.1rem"><div class="card-head pad" style="padding-bottom:0"><h3>Recent</h3><button class="btn btn-ghost btn-sm" data-go="app/history">See all</button></div>
+      <div class="txn-list">${d.recent.length ? d.recent.slice(0, 6).map(t => txnRow(t)).join('') : emptyState('fa-receipt', 'No orders yet', 'Your purchases will show here.')}</div></div>`;
+  $('#eyeBtn')?.addEventListener('click', () => { pref.set('hideBal', !hidden); refreshChrome(); pageStoreDashboard(_params, isStale); });
+}
+
+/* ---------- My Store (an agent's own store) ---------- */
+const STORE_MARKUP_LABELS = [['data', 'Data'], ['airtime', 'Airtime'], ['cable', 'Cable TV'], ['exam', 'Exam PINs'], ['internet', 'Internet (Smile)']];
+const storeStatusPill = s => ({ active: '<span class="pill success">Open</span>', pending: '<span class="pill warn">Waiting for approval</span>', suspended: '<span class="pill danger">Paused</span>', closed: '<span class="pill neutral">Closed</span>' }[s.status] || '');
+/** Shrinks a chosen logo to a 256 px square (small enough to upload). */
+function storeLogoFile(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !/^image\/(png|jpeg|webp)$/.test(file.type)) return reject(new Error('Choose a PNG, JPG or WebP picture.'));
+    const reader = new FileReader(), img = new Image();
+    img.onload = () => {
+      const side = Math.min(img.naturalWidth, img.naturalHeight), size = 256;
+      const c = document.createElement('canvas'); c.width = c.height = size;
+      const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+      g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+      let out = c.toDataURL('image/png');
+      if (out.length > 90_000) { let q = 0.9; out = c.toDataURL('image/jpeg', q); while (out.length > 90_000 && q > 0.4) { q -= 0.1; out = c.toDataURL('image/jpeg', q); } }
+      resolve(out);
+    };
+    img.onerror = () => reject(new Error('That file couldn’t be opened as a picture.'));
+    reader.onload = () => { img.src = reader.result; };
+    reader.readAsDataURL(file);
+  });
+}
+async function pageMyStore(params, isStale) {
+  $('#appMain').innerHTML = loadingView();
+  const r = await api('/store');
+  if (isStale()) return;
+  const head = `<div class="page-head"><div><h1>My Store</h1><p>Your own data and airtime website, with your name, logo and prices.</p></div></div>`;
+  if (!r.enabled) { $('#appMain').innerHTML = head + emptyState('fa-store', 'Stores are not available right now', 'Please check again later.'); return; }
+  if (!r.site) return storeSetup(r, head);
+  const s = r.site, st = r.stats;
+  const tab = ['overview', 'look', 'prices', 'customers', 'sales', 'domain'].includes(params.get('tab')) ? params.get('tab') : 'overview';
+  const tabs = [['overview', 'Overview'], ['look', 'Name & look'], ['prices', 'Prices'], ['customers', 'Customers'], ['sales', 'Sales'], ['domain', 'Domain']];
+  const feeDue = s.paidUntil && Date.parse(s.paidUntil) < Date.now() + 5 * 86_400_000;
+  $('#appMain').innerHTML = `${head}
+    <div class="card pad store-top">
+      <span class="store-logo sm">${s.logo ? `<img src="${esc(s.logo)}" alt="">` : esc((s.name.match(/\p{L}|\d/u) || ['S'])[0].toUpperCase())}</span>
+      <div class="store-top-txt"><h3>${esc(s.name)} ${storeStatusPill(s)}</h3>
+        <a href="${esc(s.url)}" target="_blank" rel="noopener" class="mono store-url">${esc(s.url.replace(/^https?:\/\//, ''))}</a></div>
+      <div class="store-top-act"><button class="btn btn-sm btn-outline" data-copy="${esc(s.url)}"><i class="fa-regular fa-copy"></i> Copy link</button>
+        <a class="btn btn-sm btn-primary" href="https://wa.me/?text=${encodeURIComponent(`Buy cheap data, airtime and pay bills on ${s.name}: ${s.url}`)}" target="_blank" rel="noopener"><i class="fa-brands fa-whatsapp"></i> Share</a></div>
+    </div>
+    ${s.status === 'pending' ? '<div class="banner"><span class="b-ic"><i class="fa-solid fa-hourglass-half"></i></span><div class="b-txt"><strong>Waiting for approval</strong>We’re checking your store. You can set your look and prices meanwhile; customers can sign up once it’s approved.</div></div>' : ''}
+    ${s.status === 'suspended' ? `<div class="banner"><span class="b-ic"><i class="fa-solid fa-circle-pause"></i></span><div class="b-txt"><strong>Your store is paused</strong>${s.statusNote === 'fee' ? `The monthly fee of ${fmt(s.monthlyFee)} wasn’t paid. Customers can still spend their balance but can’t add money.` : 'Contact support to find out more.'}</div>${s.statusNote === 'fee' ? '<button class="btn btn-sm btn-primary" id="payFee">Pay now</button>' : ''}</div>` : ''}
+    ${s.status === 'active' && feeDue ? `<div class="banner"><span class="b-ic"><i class="fa-solid fa-calendar-day"></i></span><div class="b-txt"><strong>Monthly fee due ${esc(new Date(s.paidUntil).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }))}</strong>${fmt(s.monthlyFee)} is taken from your wallet. Keep enough in it so your store isn’t paused.</div><button class="btn btn-sm btn-outline" id="payFee">Pay now</button></div>` : ''}
+    <div class="seg store-tabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" data-go="app/store?tab=${k}" class="${k === tab ? 'active' : ''}">${l}</button>`).join('')}</div>
+    <div id="storeBody"></div>`;
+  $('#payFee')?.addEventListener('click', async () => {
+    const pin = await askPin({ title: 'Pay the monthly fee', sub: `${fmt(s.monthlyFee)} from your wallet`, icon: 'fa-store', button: 'Pay' });
+    if (!pin) return;
+    try { await api('/store/pay-fee', { method: 'POST', body: { pin } }); toast('Paid. Thank you!'); render(); } catch (err) { toast(err.message, 'error'); }
+  });
+  const body = $('#storeBody');
+  if (tab === 'overview') {
+    const tile = (label, v, sub = '') => `<div class="card pad stat-tile"><small class="muted">${label}</small><strong class="mono">${v}</strong>${sub ? `<small class="faint">${sub}</small>` : ''}</div>`;
+    body.innerHTML = `<div class="store-stats">
+        ${tile('Customers', st.customers.toLocaleString())}
+        ${tile('Sales today', fmt(st.today.sales), `${st.today.orders} order${st.today.orders === 1 ? '' : 's'}`)}
+        ${tile('Sales (30 days)', fmt(st.month.sales), `${st.month.orders} order${st.month.orders === 1 ? '' : 's'}`)}
+        ${tile('Profit (30 days)', fmt(st.earnedMonth))}
+        ${tile('Profit on hold', fmt(st.earningsHeld), `Paid into your wallet after ${r.holdHours} hours`)}
+        ${tile('Profit paid to you', fmt(st.earningsPaid), 'Withdraw it from your wallet')}
+      </div>
+      <div class="card pad" style="margin-top:1rem"><h3 style="margin-top:0">How it works</h3>
+        <ul class="biz-feats"><li><i class="fa-solid fa-circle-check"></i>Customers sign up on your link and fund their wallet there.</li>
+        <li><i class="fa-solid fa-circle-check"></i>They pay your price. You pay your agent price. The difference is your profit, added to your wallet ${r.holdHours} hours after each order.</li>
+        <li><i class="fa-solid fa-circle-check"></i>Your customers see only your name and contacts.</li>
+        <li><i class="fa-solid fa-circle-check"></i>Monthly fee: ${fmt(s.monthlyFee)}, taken from your wallet${s.paidUntil ? `; paid until ${esc(new Date(s.paidUntil).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }))}` : ''}.</li></ul></div>`;
+  } else if (tab === 'look') {
+    body.innerHTML = `<form class="card pad" id="lookForm" novalidate>
+        <div class="field"><label>Logo</label><div style="display:flex;gap:.8rem;align-items:center;flex-wrap:wrap"><span class="store-logo sm">${s.logo ? `<img src="${esc(s.logo)}" alt="">` : esc((s.name.match(/\p{L}|\d/u) || ['S'])[0].toUpperCase())}</span>
+          <label class="btn btn-sm btn-outline"><i class="fa-solid fa-upload"></i> Upload<input type="file" id="logoIn" accept="image/png,image/jpeg,image/webp" hidden></label>
+          ${s.logo ? '<button type="button" class="btn btn-sm btn-ghost" id="logoDel">Remove</button>' : ''}</div><div class="hint">Square works best. It’s also the app icon on your customers’ phones.</div></div>
+        <div class="field"><label>Store name</label><input class="input" name="name" maxlength="40" value="${esc(s.name)}"><div class="err"></div></div>
+        <div class="field"><label>Short description</label><input class="input" name="tagline" maxlength="90" value="${esc(s.tagline)}" placeholder="Cheap data, airtime and bills in Ibadan"><div class="err"></div></div>
+        <div class="field"><label>Colour</label><input type="color" name="color" value="${esc(s.color)}" style="width:64px;height:40px;border:0;background:none"><div class="err"></div></div>
+        <div class="row2"><div class="field"><label>WhatsApp number</label><input class="input mono" name="whatsapp" inputmode="numeric" maxlength="14" value="${esc(s.whatsapp ? '0' + s.whatsapp.slice(3) : '')}"><div class="err"></div></div>
+        <div class="field"><label>Support email</label><input class="input" name="email" type="email" value="${esc(s.email)}"><div class="err"></div></div></div>
+        <button class="btn btn-primary" type="submit">Save</button></form>`;
+    const f = $('#lookForm');
+    f.addEventListener('submit', async e => {
+      e.preventDefault(); clearErrors(f);
+      const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+      try { await api('/store', { method: 'PATCH', body: { name: f.elements.name.value, tagline: f.elements.tagline.value, color: f.elements.color.value, whatsapp: f.elements.whatsapp.value, email: f.elements.email.value } }); toast('Saved.'); render(); }
+      catch (err) { showFormError(f, err); } finally { setBusy(btn, false); }
+    });
+    $('#logoIn').addEventListener('change', async e => {
+      try { const logo = await storeLogoFile(e.target.files[0]); await api('/store/logo', { method: 'POST', body: { logo } }); toast('Logo saved.'); render(); }
+      catch (err) { toast(err.message, 'error'); }
+    });
+    $('#logoDel')?.addEventListener('click', async () => { try { await api('/store/logo', { method: 'POST', body: { logo: null } }); render(); } catch (err) { toast(err.message, 'error'); } });
+  } else if (tab === 'prices') {
+    const m = s.markups || {};
+    const ex = CAT.plans.filter(p => p.network === 'MTN' && p.normalPrice).sort((a, b) => a.price - b.price).slice(0, 3);
+    body.innerHTML = `<form class="card pad" id="priceForm" novalidate>
+        <p class="muted" style="margin-top:0">Your customers pay our normal price plus (or minus) your % below. It never goes below what you pay as an agent, so you never sell at a loss.</p>
+        ${STORE_MARKUP_LABELS.map(([k, l]) => `<div class="field"><label>${l}</label><div class="input-wrap"><input class="input mono" name="${k}" inputmode="decimal" value="${esc(m[k] ?? 0)}"><span class="trail" style="padding-right:.8rem">%</span></div><div class="err"></div></div>`).join('')}
+        <div class="field"><label>Extra electricity charge</label><div class="input-wrap"><i class="fa-solid fa-naira-sign lead"></i><input class="input mono" name="electricityFee" inputmode="numeric" value="${esc(m.electricityFee ?? 0)}"></div><div class="hint">Added to the service charge on every token (₦0 to ₦1,000).</div><div class="err"></div></div>
+        <div id="priceEx"></div>
+        <button class="btn btn-primary" type="submit">Save prices</button></form>`;
+    const f = $('#priceForm');
+    const preview = () => {
+      const pct = Math.min(r.maxMarkup, Math.max(-100, Number(f.elements.data.value) || 0));
+      $('#priceEx').innerHTML = ex.length ? `<div class="kv" style="margin-bottom:1rem">${ex.map(p => { const sell = Math.max(p.price, Math.round(p.normalPrice * (1 + pct / 100))); return `<div><span>MTN ${esc(planName(p))}</span><span class="mono">you pay ${fmt(p.price)} · they pay ${fmt(sell)} · <b>+${fmt(sell - p.price)}</b></span></div>`; }).join('')}</div>` : '';
+    };
+    f.elements.data.addEventListener('input', preview); preview();
+    f.addEventListener('submit', async e => {
+      e.preventDefault(); clearErrors(f);
+      const markups = Object.fromEntries([...STORE_MARKUP_LABELS.map(([k]) => k), 'electricityFee'].map(k => [k, Number(f.elements[k].value) || 0]));
+      const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
+      try { await api('/store', { method: 'PATCH', body: { markups } }); toast('Prices saved.'); }
+      catch (err) { if (err.field?.startsWith('markups.')) fieldError(f, err.field.slice(8), err.message); else toast(err.message, 'error'); } finally { setBusy(btn, false); }
+    });
+  } else if (tab === 'customers') {
+    const { customers } = await api('/store/customers');
+    if (isStale()) return;
+    body.innerHTML = `<div class="card">${customers.length ? `<div class="txn-list">${customers.map(c => `<div class="txn"><span class="txn-ic" style="--c:var(--brand)"><i class="fa-solid fa-user"></i></span><span class="txn-main"><span class="txn-title">${esc(c.name)}</span><span class="txn-sub mono">${esc(c.phone)} · joined ${esc(timeAgo(c.joined))}</span></span><span class="txn-end"><span class="txn-amt mono">${fmt(c.spent)}</span><span class="txn-sub">${c.orders} order${c.orders === 1 ? '' : 's'}</span></span></div>`).join('')}</div>`
+      : emptyState('fa-users', 'No customers yet', 'Share your store link on WhatsApp to get your first customers.')}</div>`;
+  } else if (tab === 'sales') {
+    const { sales } = await api('/store/sales');
+    if (isStale()) return;
+    body.innerHTML = `<div class="card">${sales.length ? `<div class="txn-list">${sales.map(t => `<div class="txn">${svcIcon(t.service)}<span class="txn-main"><span class="txn-title">${esc(t.title)}</span><span class="txn-sub">${esc(t.customer)} · ${esc(timeAgo(t.createdAt))}</span></span><span class="txn-end"><span class="txn-amt mono">${fmt(t.total)}</span><span class="txn-sub">${t.earning != null ? `${t.earningStatus === 'reversed' ? 'refunded' : '+' + fmt(t.earning) + (t.earningStatus === 'held' ? ' on hold' : '')}` : esc(t.status)}</span></span></div>`).join('')}</div>`
+      : emptyState('fa-receipt', 'No sales yet', 'Orders on your store will show here.')}</div>`;
+  } else if (tab === 'domain') {
+    const d = s.domain;
+    body.innerHTML = `<div class="card pad">
+      <p class="muted" style="margin-top:0">Your free address is <b class="mono">${esc(s.subdomain)}</b>. You can also use your own domain, like adadata.com (buy one from a domain seller such as Whogohost or Namecheap).</p>
+      ${!d ? `<form id="domForm" novalidate><div class="field"><label>Your domain</label><input class="input mono" name="domain" placeholder="adadata.com" autocapitalize="none"><div class="err"></div></div><button class="btn btn-primary" type="submit">Request domain</button></form>`
+    : `<div class="kv"><div><span>Domain</span><span class="mono">${esc(d.name)}</span></div><div><span>Status</span><span>${{ requested: 'Requested: we’ll set it up soon', waiting: 'Waiting for your DNS record', active: 'Live' }[d.status] || esc(d.status)}</span></div></div>
+      ${d.status === 'waiting' ? `<div class="banner" style="margin-top:1rem"><span class="b-ic"><i class="fa-solid fa-list-check"></i></span><div class="b-txt"><strong>Add this record at your domain seller</strong>Type <b>CNAME</b>, name <b class="mono">${esc(d.name.split('.').length > 2 ? d.name.split('.')[0] : '@')}</b>, value <b class="mono">${esc(d.target)}</b>. Then tap Check.</div></div>
+        <button class="btn btn-primary" id="domCheck" style="margin-top:1rem">Check domain</button>` : ''}
+      <button class="btn btn-ghost" id="domDel" style="margin-top:1rem">Remove domain</button>`}
+    </div>`;
+    $('#domForm')?.addEventListener('submit', async e => {
+      e.preventDefault(); const f = e.target; clearErrors(f);
+      try { await api('/store/domain', { method: 'POST', body: { domain: f.elements.domain.value } }); toast('Requested. We’ll set it up and tell you what to do next.'); render(); } catch (err) { showFormError(f, err); }
+    });
+    $('#domCheck')?.addEventListener('click', async e => {
+      setBusy(e.currentTarget, true, 'Checking…');
+      try { const x = await api('/store/domain/check', { method: 'POST', body: {} }); toast(x.ok ? 'Your domain is live!' : x.reason, x.ok ? 'success' : 'info'); if (x.ok) render(); } catch (err) { toast(err.message, 'error'); } finally { setBusy(e.currentTarget, false); }
+    });
+    $('#domDel')?.addEventListener('click', async () => {
+      if (!(await confirmDialog({ title: 'Remove this domain?', message: 'Your store stays on its free address.', okText: 'Remove' }))) return;
+      try { await api('/store/domain', { method: 'DELETE' }); render(); } catch (err) { toast(err.message, 'error'); }
+    });
+  }
+}
+function storeSetup(r, head) {
+  if (!r.isAgent) {
+    $('#appMain').innerHTML = head + `<div class="card pad biz-upsell"><span class="txn-ic" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i></span>
+      <h3>Become an agent to open your own store</h3><p class="muted">Agents buy at agent prices, so they can sell on their own website and keep the difference.</p>
+      <button class="btn btn-primary" data-go="app/earn">Become an agent</button></div>`;
+    return;
+  }
+  $('#appMain').innerHTML = head + `
+    <div class="card pad"><ul class="biz-feats">
+      <li><i class="fa-solid fa-circle-check"></i>Your own website at <b class="mono">yourname.${esc(r.baseDomain)}</b> (your own domain later if you like)</li>
+      <li><i class="fa-solid fa-circle-check"></i>Your name, logo, colour and WhatsApp. Customers never see ours.</li>
+      <li><i class="fa-solid fa-circle-check"></i>You set the prices. Your profit goes into your wallet automatically.</li>
+      <li><i class="fa-solid fa-circle-check"></i>Setup ${fmt(r.fees.setup)}, then ${fmt(r.fees.monthly)} a month, from your wallet.</li></ul></div>
+    <form class="card pad" id="newStore" novalidate style="margin-top:1rem">
+      <div class="field"><label>Store name</label><input class="input" name="name" maxlength="40" placeholder="Ada Data Hub"><div class="err"></div></div>
+      <div class="field"><label>Web address</label><div class="input-wrap"><input class="input mono" name="slug" maxlength="30" placeholder="adadata" autocapitalize="none"><span class="trail mono" style="padding-right:.8rem;font-size:.85rem">.${esc(r.baseDomain)}</span></div><div class="hint" id="slugHint"></div><div class="err"></div></div>
+      <div class="row2"><div class="field"><label>WhatsApp number</label><input class="input mono" name="whatsapp" inputmode="numeric" maxlength="14" value="${esc(me.phone || '')}"><div class="err"></div></div>
+      <div class="field"><label>Colour</label><input type="color" name="color" value="#4F2BD9" style="width:64px;height:40px;border:0;background:none"><div class="err"></div></div></div>
+      <button class="btn btn-primary btn-lg btn-block" type="submit"><i class="fa-solid fa-store"></i> Open my store · ${fmt(r.fees.setup)}</button>
+    </form>`;
+  const f = $('#newStore');
+  let t = null;
+  f.elements.name.addEventListener('input', () => { if (!f.elements.slug.dataset.touched) { f.elements.slug.value = f.elements.name.value.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 30); f.elements.slug.dispatchEvent(new Event('input')); } });
+  f.elements.slug.addEventListener('keydown', () => { f.elements.slug.dataset.touched = '1'; });
+  f.elements.slug.addEventListener('input', () => {
+    clearTimeout(t);
+    const v = f.elements.slug.value.trim().toLowerCase();
+    if (v.length < 3) { $('#slugHint').textContent = ''; return; }
+    t = setTimeout(async () => {
+      try { const x = await api('/store/slug?slug=' + encodeURIComponent(v)); if (f.elements.slug.value.trim().toLowerCase() !== v) return; $('#slugHint').innerHTML = x.ok ? `<span style="color:var(--success)"><i class="fa-solid fa-circle-check"></i> ${esc(x.address)} is free</span>` : `<span style="color:var(--danger)">${esc(x.problem)}</span>`; } catch { /* offline */ }
+    }, 350);
+  });
+  f.addEventListener('submit', async e => {
+    e.preventDefault(); clearErrors(f);
+    const pin = await askPin({ title: 'Open your store', sub: `${fmt(r.fees.setup)} setup fee from your wallet`, icon: 'fa-store', button: 'Open store' });
+    if (!pin) return;
+    const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Opening…');
+    try { await api('/store', { method: 'POST', body: { name: f.elements.name.value, slug: f.elements.slug.value.trim().toLowerCase(), whatsapp: f.elements.whatsapp.value, color: f.elements.color.value, pin } }); toast('Your store is ready!'); render(); }
+    catch (err) { showFormError(f, err); } finally { setBusy(btn, false); }
+  });
+}
+
 /* ---------- My Business (agents) ---------- */
 const BIZ_RULE_SVCS = [['data', 'Data', 'on top of what you pay'], ['airtime', 'Airtime', 'on top of the airtime value (0 = sell at face value)'], ['electricity', 'Electricity', 'service charge per token'],
   ['cable', 'Cable TV', 'on top of what you pay'], ['exam', 'Exam PINs', 'on top of what you pay'], ['recharge', 'Recharge cards', 'on top of the card value (0 = sell at face value)']];
@@ -7169,6 +7470,7 @@ window.addEventListener('online', () => { $('#offlineBar').hidden = true; });
   }
   $('#demoPill').hidden = !CFG.demoMode;
   applyStoreStatus();
+  startStoreBrand();
   $('#footDemo').textContent = CFG.demoMode ? 'Demo mode · payments are simulated' : '';
   $('#footContact').innerHTML = `<a href="tel:${esc(CFG.support.phone.replace(/\s/g, ''))}"><i class="fa-solid fa-phone"></i>${esc(CFG.support.phone)}</a>
     ${CFG.support.phone2 ? `<a href="tel:${esc(CFG.support.phone2.replace(/\s/g, ''))}"><i class="fa-solid fa-phone"></i>${esc(CFG.support.phone2)} <small>(calls only)</small></a>` : ''}

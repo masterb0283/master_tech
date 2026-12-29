@@ -50,6 +50,8 @@ import { seoPage, seoSlugs, seoLinksHTML } from './src/seoPages.js';
 import { indexNowKey, submitIndexNow } from './src/indexNow.js';
 import { trackRoutes, recordView } from './src/analytics.js';
 import { unsubscribeRoutes } from './src/winback.js';
+import { attachSite, siteLogo, storeIconSvg, storeManifest, themeCss, startSites } from './src/sites.js';
+import storeRoutes, { adminStoreRoutes } from './src/routes/stores.js';
 
 export const app = express();
 app.disable('x-powered-by');
@@ -63,6 +65,28 @@ app.use((req, res, next) => {
     && !req.path.startsWith('/api/') && !req.path.startsWith('/v1')) return res.redirect(302, config.publicUrl + req.originalUrl);
   next();
 });
+
+// Agents' stores (src/sites.js): the address decides which store a request is for (req.site). A store's address only
+// offers its customers' parts of the API; an address with no store behind it shows "store not found".
+app.use(attachSite);
+const STORE_API = new Set(['health', 'bootstrap', 'catalog', 'net-status', 'legal', 'auth', 'me', 'dashboard', 'transactions', 'transactions.csv',
+  'wallet', 'notifications', 'push', 'avatar', 'verify', 'purchase', 'support', 't']);
+const STORE_API_BLOCK = /^\/api\/(me\/telegram|auth\/google|auth\/passkey)/;
+app.use((req, res, next) => {
+  if (!req.site) return next();
+  if (req.path.startsWith('/api/')) {
+    const seg = req.path.split('/')[2] || '';
+    if (req.site.missing && seg !== 'health') return res.status(404).json({ error: 'This store doesn’t exist.', code: 'NO_STORE' });
+    if (!STORE_API.has(seg) || STORE_API_BLOCK.test(req.path)) return res.status(404).json({ error: 'This isn’t available here.', code: 'NOT_HERE' });
+    return next();
+  }
+  if (req.path.startsWith('/v1')) return res.status(404).json({ error: 'Not found.' });
+  if (req.site.missing) return res.status(404).set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).send(storeMissingHtml);
+  next();
+});
+const storeMissingHtml = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Store not found</title>'
+  + '<style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#F6F7FB;color:#111}main{text-align:center;padding:2rem;max-width:26rem}h1{font-size:1.4rem}p{color:#555}</style></head>'
+  + '<body><main><h1>This store doesn’t exist</h1><p>Check the address for typos. If you own this store, its address may have changed.</p></main></body></html>';
 
 app.use(securityHeaders);
 app.use(express.json({ limit: '100kb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
@@ -90,12 +114,14 @@ api.use('/webhooks/telegram', tgHook); // customer bot (secret header checked)
 api.use('/webhooks', webhookRoutes);
 api.use('/admin-auth', adminAuthRoutes); // unlock / lock the admin panel
 api.use('/', adminSmsRoutes); // /admin/sms (sender name approvals)
+api.use('/admin', adminStoreRoutes); // /admin/stores (agents' stores)
 api.use('/admin', adminRoutes);
 api.use('/', assistantRoutes); // /assistant/chat              (visitors and customers)
 api.use('/', sellRoutes);      // /sell-airtime                  (auth required)
 api.use('/', businessRoutes);  // /business (agents: My Business)
 api.use('/', extrasRoutes);    // /loan, /savings (Save & Earn)  (auth required)
 api.use('/', keyRoutes);       // /developer (reseller API keys)  (auth required)
+api.use('/', storeRoutes);     // /store (an agent's own store: My Store)
 api.use('/', withdrawRoutes);  // /withdraw (to bank)           (auth required)
 api.use('/', tgBotRoutes);     // /me/telegram (Settings › Telegram), /tg/order + /tg/pay (PIN page in Telegram)
 api.use('/', transferRoutes);  // /transfer (send money)       (auth required)
@@ -160,6 +186,34 @@ function renderPage() {
     .replace('</head>', `${tags}\n</head>`);
   return pageCache;
 }
+// A store's page: the same app in the store's name and colour, without your price pages or search-engine tags.
+let rawIndex = null;
+function renderStorePage(s) {
+  if (!rawIndex || !config.isProd) rawIndex = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+  const name = escAttr(s.name), desc = escAttr(s.tagline || `Buy cheap data and airtime, pay electricity and cable TV bills on ${s.name}.`);
+  return rawIndex
+    .replace(/<title>[^<]*<\/title>/, () => `<title>${name}${s.tagline ? ' — ' + escAttr(s.tagline) : ''}</title>`)
+    .replace(/<meta name="description" content="[^"]*">/, () => `<meta name="description" content="${desc}">`)
+    .replace(/<meta name="theme-color" content="[^"]*">/, () => `<meta name="theme-color" content="${escAttr(s.color)}">`)
+    .replace(/Master VTU/g, () => name)
+    .replace('</head>', () => `<style id="storeTheme">${themeCss(s.color)}</style>\n<meta property="og:type" content="website">\n<meta property="og:title" content="${name}">\n<meta property="og:description" content="${desc}">\n</head>`);
+}
+app.use((req, res, next) => {
+  const s = req.site;
+  if (!s || s.missing || (req.method !== 'GET' && req.method !== 'HEAD')) return next();
+  const p = req.path;
+  if (p === '/manifest.webmanifest') return res.type('application/manifest+json').set('Cache-Control', 'no-cache').send(JSON.stringify(storeManifest(s)));
+  if (p === '/store-logo' || p === '/store-icon.svg' || p === '/favicon.ico' || /^\/icons\/icon-\d+\.png$/.test(p)) {
+    const img = p !== '/store-icon.svg' && s.logo_at ? siteLogo(s.id) : null;
+    if (img) return res.set({ 'Content-Type': img.logo_mime, 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff' }).send(Buffer.from(img.logo));
+    return res.set({ 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff' }).send(storeIconSvg(s));
+  }
+  if (p === '/robots.txt') return res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /api/\n');
+  if (p === '/unsubscribe' || p === '/terms' || p === '/privacy' || (/\.[a-z0-9]+$/i.test(p) && p !== '/index.html' && p !== '/sitemap.xml')) return next();
+  // Everything else (the home page, your gift/request links, help and price pages, unknown addresses): the store's app.
+  const home = p === '/' || p === '/index.html';
+  res.status(home ? 200 : 404).set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }).send(renderStorePage(s));
+});
 const sendPage = (_req, res) => res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }).send(renderPage());
 app.get('/', sendPage);
 app.get('/index.html', sendPage);
@@ -311,6 +365,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(config.roo
   startPaymentReconciler(); // confirms Paystack payments whose customer never came back to the site
   startDva(); // own bank account for every verified customer; credits transfers missed by the webhook
   startAlerts(); // low provider balance alert + daily summary email to the owner
+  startSites(); // agents' stores: pay out earnings, take monthly fees
   if (tgReady()) setupTgBot().then(() => console.log('[tgbot] webhook set')).catch(err => console.error('[tgbot] setup', err.message)); // customer bot
   startOtpChecker(); // virtual numbers: follow waiting numbers, refund those with no code in time
   setTimeout(async () => console.log('[indexnow] startup', JSON.stringify(await submitIndexNow()), `key file /${indexNowKey()}.txt`), 60_000).unref(); // tell Bing about the pages (at most once a day)

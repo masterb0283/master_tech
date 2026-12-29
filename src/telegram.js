@@ -57,7 +57,7 @@ export function tgAlert(kind, title, lines = [], link = '') {
   try {
     const s = telegramSettings();
     if (!telegramConfigured() || !s.chatId || s.events[kind] === false) return;
-    const text = `<b>${escHtml(title)}</b>\n${lines.filter(Boolean).map(escHtml).join('\n')}${link ? `\n\n<a href="${escHtml(config.publicUrl + '/#' + link)}">Open in admin</a>` : ''}`;
+    const text = `<b>${escHtml(title)}</b>\n${lines.filter(Boolean).map(escHtml).join('\n')}${link ? `\n\n<a href="${escHtml(config.mainUrl + '/#' + link)}">Open in admin</a>` : ''}`;
     api('sendMessage', { chat_id: s.chatId, text: text.slice(0, 4000), parse_mode: 'HTML', disable_web_page_preview: true })
       .catch(err => console.error('[telegram]', err.message));
   } catch (err) { console.error('[telegram]', err.message); }

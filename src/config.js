@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 try { process.loadEnvFile(path.join(root, '.env')); } catch { /* no .env file — use defaults */ }
@@ -173,6 +174,12 @@ const config = {
   // daily limits; money added in the last holdHours can't be withdrawn yet. autoPay: pay safe ones at once through
   // Paystack Transfers (src/withdrawPay.js) up to instantMax each and autoDaily for the whole app a day; alert when the
   // Paystack balance drops below lowBalance.
+  // Agents' own stores (src/sites.js): fees (₦), the most an agent may add to your normal price (%), how long their
+  // earnings are held before reaching their wallet (hours), and limits for their customers.
+  sites: { enabled: bool(env.STORES_ENABLED, false), setupFee: num(env.STORE_SETUP_FEE, 10_000), monthlyFee: num(env.STORE_MONTHLY_FEE, 3_000), maxMarkup: num(env.STORE_MAX_MARKUP, 30),
+    holdHours: num(env.STORE_EARNINGS_HOLD_HOURS, 24), autoApprove: bool(env.STORE_AUTO_APPROVE, false), graceDays: num(env.STORE_GRACE_DAYS, 3),
+    customerDailyFunding: num(env.STORE_CUSTOMER_DAILY_FUNDING, 200_000), storeDailyFunding: num(env.STORE_DAILY_FUNDING, 2_000_000),
+    baseDomain: str(env.STORE_BASE_DOMAIN, '') },
   withdraw: { enabled: bool(env.WITHDRAW_ENABLED, true), fee: num(env.WITHDRAW_FEE, 50), feePercent: num(env.WITHDRAW_FEE_PERCENT, 0.5), feeCap: num(env.WITHDRAW_FEE_CAP, 300),
     min: num(env.WITHDRAW_MIN, 1000), max: num(env.WITHDRAW_MAX, 200_000), daily: num(env.WITHDRAW_DAILY, 300_000), holdHours: num(env.WITHDRAW_HOLD_HOURS, 24),
     autoPay: bool(env.WITHDRAW_AUTO_PAY, false), instantMax: num(env.WITHDRAW_INSTANT_MAX, 20_000), autoDaily: num(env.WITHDRAW_AUTO_DAILY, 300_000), lowBalance: num(env.WITHDRAW_LOW_BALANCE, 20_000) },
@@ -230,5 +237,19 @@ const AI_DEFAULT_MODELS = { gemini: 'gemini-3.5-flash-lite', groq: 'openai/gpt-o
 config.ai.model = str(env.AI_MODEL, AI_DEFAULT_MODELS[config.ai.provider] || '');
 config.ai.defaultModels = AI_DEFAULT_MODELS; // a backup service (used when the main one is busy) runs on its default model
 config.ai.keyName = { gemini: 'GEMINI_API_KEY', groq: 'GROQ_API_KEY', anthropic: 'ANTHROPIC_API_KEY' }[config.ai.provider] || 'AI_PROVIDER';
+
+// Agents' stores: while a request on a store (or an email to a store's customer) is handled, config.brand, publicUrl
+// and support are the store's own, so every email, SMS and page says the store's name and links back to the store.
+// config.mainBrand / config.mainUrl are always yours (admin links, Telegram alerts, store addresses).
+export const brandScope = new AsyncLocalStorage();
+for (const k of ['brand', 'publicUrl', 'support']) {
+  let base = config[k];
+  Object.defineProperty(config, k, {
+    enumerable: true, configurable: true,
+    get: () => { const o = brandScope.getStore(); return o && o[k] !== undefined ? o[k] : base; },
+    set: v => { base = v; },
+  });
+  Object.defineProperty(config, { brand: 'mainBrand', publicUrl: 'mainUrl', support: 'mainSupport' }[k], { enumerable: false, get: () => base });
+}
 
 export default config;

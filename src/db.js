@@ -652,13 +652,63 @@ addColumn('users', 'biz_prices', 'TEXT'); // My Business: the agent's selling-pr
 // Daily check-in points (see src/checkin.js)
 addColumn('users', 'points', 'INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0)');
 addColumn('users', 'streak', 'INTEGER NOT NULL DEFAULT 0');
-addColumn('users', 'last_checkin', 'TEXT');
+addColumn('users', 'last_checkin', 'TEXT'); // Nigeria date (YYYY-MM-DD) of the last check-in
 // Withdrawals paid through Paystack Transfers (src/withdrawPay.js): sending | sent | otp | done, when, by whom, the last problem.
 addColumn('withdrawals', 'payout_state', 'TEXT');
 addColumn('withdrawals', 'payout_at', 'TEXT');
 addColumn('withdrawals', 'payout_by', 'TEXT');
 addColumn('withdrawals', 'payout_error', 'TEXT');
-addColumn('withdrawals', 'transfer_code', 'TEXT'); // Nigeria date (YYYY-MM-DD) of the last check-in
+addColumn('withdrawals', 'transfer_code', 'TEXT');
+// Agents' own stores (src/sites.js): an agent's branded site at <slug>.<your domain> (or their own domain), with
+// their own prices. Customers who sign up there belong to that store (users.site_id); the store owner earns the
+// difference between what the customer paid and the owner's own agent price (site_earnings, paid after a hold).
+db.exec(`CREATE TABLE IF NOT EXISTS sites (
+  id               TEXT PRIMARY KEY,
+  owner_id         TEXT NOT NULL UNIQUE REFERENCES users(id),
+  slug             TEXT NOT NULL UNIQUE,
+  domain           TEXT UNIQUE,
+  domain_status    TEXT NOT NULL DEFAULT 'none' CHECK (domain_status IN ('none','requested','waiting','active')),
+  domain_target    TEXT,
+  name             TEXT NOT NULL,
+  tagline          TEXT,
+  color            TEXT NOT NULL DEFAULT '#4F2BD9',
+  logo_mime        TEXT,
+  logo             BLOB,
+  logo_at          TEXT,
+  whatsapp         TEXT,
+  email            TEXT,
+  markups          TEXT NOT NULL DEFAULT '{}',
+  status           TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','suspended','closed')),
+  status_note      TEXT,
+  setup_fee_kobo   INTEGER,
+  monthly_fee_kobo INTEGER,
+  paid_until       TEXT,
+  limits           TEXT NOT NULL DEFAULT '{}',
+  created_at       TEXT NOT NULL,
+  approved_at      TEXT,
+  updated_at       TEXT
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS site_earnings (
+  id          TEXT PRIMARY KEY,
+  site_id     TEXT NOT NULL REFERENCES sites(id),
+  owner_id    TEXT NOT NULL REFERENCES users(id),
+  txn_id      TEXT,
+  kind        TEXT NOT NULL CHECK (kind IN ('sale','clawback')),
+  amount_kobo INTEGER NOT NULL,
+  status      TEXT NOT NULL CHECK (status IN ('held','paid','reversed')),
+  release_at  TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  paid_at     TEXT,
+  UNIQUE (txn_id, kind)
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_site_earnings_due ON site_earnings(status, release_at)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_site_earnings_site ON site_earnings(site_id, created_at)');
+addColumn('users', 'site_id', 'TEXT');
+addColumn('pending_signups', 'site_id', 'TEXT');
+addColumn('transactions', 'site_id', 'TEXT');
+addColumn('transactions', 'site_cost_kobo', 'INTEGER');
+db.exec('CREATE INDEX IF NOT EXISTS idx_users_site ON users(site_id)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_txn_site ON transactions(site_id, created_at)');
 db.exec(`CREATE TABLE IF NOT EXISTS points_ledger (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL,

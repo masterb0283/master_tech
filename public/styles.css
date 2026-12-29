@@ -1906,3 +1906,28 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .promo-how li::marker{ color:var(--brand); font-weight:700; }
 .promo-preview{ margin:.2rem 0 1rem; padding:.7rem .85rem; border-radius:12px; background:color-mix(in srgb, var(--brand) 8%, transparent); font-size:.85rem; line-height:1.5; }
 .promo-preview i{ color:var(--brand); margin-right:.3rem; }
+
+/* ---------- Agents' stores ---------- */
+.store-hero{ padding:3.2rem 0 2rem; text-align:center; background:linear-gradient(180deg,var(--brand-50),transparent); }
+.store-hero h1{ font-size:clamp(1.6rem,5vw,2.4rem); margin:.8rem 0 .3rem; overflow-wrap:anywhere; }
+.store-tag{ color:var(--text-2); max-width:34rem; margin:0 auto 1.3rem; }
+.store-logo{ width:84px; height:84px; border-radius:24px; background:var(--brand); color:#fff; display:inline-flex; align-items:center; justify-content:center; font-size:2.2rem; font-weight:800; overflow:hidden; box-shadow:0 10px 24px -12px var(--brand); flex:none; }
+.store-logo img{ width:100%; height:100%; object-fit:cover; }
+.store-logo.sm{ width:52px; height:52px; border-radius:15px; font-size:1.3rem; }
+.store-cta{ display:flex; gap:.6rem; justify-content:center; flex-wrap:wrap; }
+.store-sec{ padding:1.4rem 1rem; } .store-sec h2{ font-size:1.15rem; margin:0 0 .9rem; }
+.store-prices{ display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:.7rem; }
+.store-price{ display:flex; align-items:center; gap:.7rem; text-align:left; border:1px solid var(--border); cursor:pointer; min-width:0; }
+.store-price span{ flex:1; min-width:0; display:flex; flex-direction:column; } .store-price small{ color:var(--text-3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.store-top{ display:flex; align-items:center; gap:.9rem; flex-wrap:wrap; margin-bottom:1rem; }
+.store-top-txt{ flex:1; min-width:0; } .store-top-txt h3{ margin:0 0 .2rem; display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; overflow-wrap:anywhere; }
+.store-url{ font-size:.85rem; color:var(--brand); overflow-wrap:anywhere; }
+.store-top-act{ display:flex; gap:.5rem; flex-wrap:wrap; }
+.store-tabs{ margin:1rem 0; overflow-x:auto; max-width:100%; flex-wrap:nowrap; }
+.store-tabs button{ white-space:nowrap; }
+.store-stats{ display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:.7rem; }
+.stat-tile{ display:flex; flex-direction:column; gap:.2rem; min-width:0; } .stat-tile strong{ font-size:1.2rem; overflow-wrap:anywhere; }
+.is-store .site-nav .brand{ min-width:0; flex-shrink:1; }
+.is-store .site-nav .brand-name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+@media(max-width:380px){ .is-store .site-actions .site-install{ display:none; } }
+.is-store .wcard{ background:linear-gradient(135deg,var(--brand),var(--brand-700)) !important; }

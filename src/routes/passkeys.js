@@ -16,6 +16,8 @@ import { HttpError, bad, newId, now } from '../util.js';
 import { afterLogin } from '../devices.js';
 
 const router = Router();
+// Passkeys are tied to your main address, so they aren't offered on agents' stores.
+router.use(['/passkeys', '/auth/passkey'], (req, _res, next) => next(req.site ? new HttpError(404, 'Not available here.') : undefined));
 const limit = rateLimit({ name: 'passkey', windowMs: 15 * 60_000, max: 40 });
 const approveLimit = rateLimit({ name: 'passkey-approve', windowMs: 15 * 60_000, max: 150 }); // agents approve many orders
 const origin = () => new URL(config.publicUrl).origin;

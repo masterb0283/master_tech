@@ -27,11 +27,16 @@ import { signupSmsOn } from './auth.js';
 import { tgReady, knownBotName } from '../tgbot.js';
 import { whatsappReady } from '../whatsapp.js';
 import { networkStatus } from '../engage.js';
+import { SITE_SERVICES, publicSite } from '../sites.js';
+import { smilePlan } from '../internet.js';
+import { toKobo } from '../util.js';
 
 const router = Router();
 
 /** Prices as this user pays them (agents see agent prices; everyone else the normal ones). */
 export function publicCatalog(user = null) {
+  const priced = isAgent(user) || !!user?.site_id; // agents and a store's customers have their own prices
+  const store = !!user?.site_id;
   return {
     networks: NETWORKS,
     planTypes: PLAN_TYPES,
@@ -42,14 +47,21 @@ export function publicCatalog(user = null) {
       ...(isAgent(user) ? { normalPrice: toNaira(p.price_kobo) } : {}),
     })),
     discos: DISCOS,
-    cable: isAgent(user) ? Object.fromEntries(Object.entries(CABLE).map(([prov, pkgs]) => [prov, pkgs.map(([n, price, code]) => [n, toNaira(agentPrice(user, 'cable', price * 100, cableCostKobo(prov, code))), code])])) : CABLE,
-    exams: (isAgent(user) ? EXAMS.map(e => ({ ...e, price: toNaira(agentPrice(user, 'exam', e.price * 100, (config.examCosts?.[e.id] || 0) * 100 || null)), normalPrice: e.price })) : EXAMS)
+    cable: priced ? Object.fromEntries(Object.entries(CABLE).map(([prov, pkgs]) => [prov, pkgs.map(([n, price, code]) => [n, toNaira(agentPrice(user, 'cable', price * 100, cableCostKobo(prov, code))), code])])) : CABLE,
+    exams: (priced ? EXAMS.map(e => ({ ...e, price: toNaira(agentPrice(user, 'exam', e.price * 100, (config.examCosts?.[e.id] || 0) * 100 || null)), ...(store ? {} : { normalPrice: e.price }) })) : EXAMS)
       .filter(e => !provider.supportsExam || provider.supportsExam(e.id)),
-    recharge: typeof provider.buyRechargePins === 'function' ? publicRecharge() : null,
-    betting: typeof provider.fundBetting === 'function' ? publicBetting() : null,
-    internet: typeof provider.buySmile === 'function' ? publicInternet() : null, // Smile internet renewals
-    reviews: all('SELECT name, location, text, rating FROM reviews WHERE active = 1 ORDER BY created_at DESC LIMIT 9'),
+    recharge: !store && typeof provider.buyRechargePins === 'function' ? publicRecharge() : null,
+    betting: !store && typeof provider.fundBetting === 'function' ? publicBetting() : null,
+    internet: typeof provider.buySmile === 'function' ? internetFor(user, priced) : null, // Smile internet renewals
+    reviews: store ? [] : all('SELECT name, location, text, rating FROM reviews WHERE active = 1 ORDER BY created_at DESC LIMIT 9'),
   };
+}
+
+/** Smile plans at the price this customer pays (the same rule as at checkout). */
+function internetFor(user, priced) {
+  const i = publicInternet();
+  if (!i || !priced) return i;
+  return { ...i, providers: i.providers.map(pr => ({ ...pr, plans: pr.plans.map(p => { const sp = smilePlan(p.code); return sp ? { ...p, price: toNaira(agentPrice(user, 'internet', toKobo(sp.price), toKobo(sp.cost))) } : p; }) })) };
 }
 
 /** Real totals for the home page. Hidden (null) until they pass a minimum, so we never show tiny numbers. Cached 10 min. */
@@ -65,7 +77,8 @@ export function publicStats(now = Date.now()) {
 }
 export function resetStatsCache() { statsCache = { at: 0, value: null }; }
 
-export function publicConfig(user = null) {
+export function publicConfig(user = null, site = null) {
+  if (site && !site.missing) return storeConfig(user, site);
   return {
     pricing: isAgent(user) ? 'agent' : 'customer',
     brand: config.brand, demoMode: config.demoMode, demoTopup: config.demoMode && config.provider === 'mock', provider: config.provider, support: config.support,
@@ -93,16 +106,31 @@ export function publicConfig(user = null) {
   };
 }
 
+/** A store's settings for the app: its name, contacts and colour, only the store's services, none of your extras. */
+function storeConfig(user, site) {
+  const base = publicConfig(user);
+  const services = Object.fromEntries(Object.keys(config.services).map(k => [k, SITE_SERVICES.includes(k) && config.services[k] !== false]));
+  for (const k of SITE_SERVICES) if (!(k in services)) services[k] = true;
+  return {
+    ...base, pricing: 'customer', services, fees: { ...base.fees, welcomeBonus: 0, firstBuyBonus: 0, referralBonus: 0 }, announcement: null, whatsapp: null, telegramBot: null, assistant: false, google: false,
+    rewards: { ...base.rewards, enabled: false, agent: { ...base.rewards.agent, enabled: false } },
+    stats: { orders: null, customers: null }, smsReady: false, boostReady: false, accountsReady: false, otpReady: false,
+    withdraw: { ...base.withdraw, enabled: false }, savings: { enabled: false, bestRate: 0 }, sellAirtime: { enabled: false, bestRate: 0 },
+    site: publicSite(site),
+  };
+}
+
 router.get('/legal/:type', (req, res) => {
   const html = legalHTML(req.params.type);
   if (!html) throw new HttpError(404, 'Not found.');
   res.json({ html });
 });
 router.get('/bootstrap', optionalAuth, (req, res) => {
-  res.json({ config: publicConfig(req.user), catalog: publicCatalog(req.user), user: publicUser(req.user) });
+  const who = req.user || (req.site && !req.site.missing ? { site_id: req.site.id } : null); // a store's visitor sees the store's prices
+  res.json({ config: publicConfig(req.user, req.site), catalog: publicCatalog(who), user: publicUser(req.user) });
 });
 
-router.get('/catalog', optionalAuth, (req, res) => res.json(publicCatalog(req.user)));
+router.get('/catalog', optionalAuth, (req, res) => res.json(publicCatalog(req.user || (req.site && !req.site.missing ? { site_id: req.site.id } : null))));
 router.get('/deals', optionalAuth, (req, res) => res.json({ deals: publicDeals(req.user) }));
 // Networks that are slow right now (data/airtime pages show a notice).
 router.get('/net-status', (_req, res) => { let list = []; try { list = networkStatus(); } catch { /* never break the page */ } res.set('Cache-Control', 'no-store').json({ status: list }); });
