@@ -33,6 +33,7 @@ import { getCheckinSettings } from './checkin.js';
 import { accountsReady } from './accounts.js';
 import { signupSmsOn } from './routes/auth.js';
 import { REQUEST_DAYS, REQUESTS_PER_DAY, OPEN_PER_PERSON } from './routes/transfer.js';
+import { siteOfOwner, siteUrl, baseDomain } from './sites.js';
 
 let client = null;
 /** The Anthropic client (created on first use). Tests replace it with setAssistantClient(). */
@@ -169,6 +170,14 @@ How to help:
 - For refunds, failed or stuck orders, missing payments or account problems you can't solve from the information here, give the support contacts and mention the transaction reference if you can see it.
 - Stay on Master VTU topics. Politely decline unrelated requests in one sentence and offer to help with the app instead.`;
 
+/** Agents' own stores (My Store), in plain words for the assistant. */
+function agentStoresKnowledge() {
+  const c = config.sites;
+  if (!c.enabled) return '- My Store (agents\' own data websites): coming soon. If asked, say it is not open yet and they will be told when it is.';
+  const n = v => '₦' + Number(v || 0).toLocaleString('en-NG');
+  return `- [My Store](#app/store) (agents only; others become an agent on [Earn & rewards](#app/earn) first): an agent's own data and airtime website at theirname.${baseDomain()}, with their own store name, logo, colour, WhatsApp number and prices. Customers who sign up there see only the agent's store, fund their wallet there and buy data, airtime, electricity, cable TV, exam PINs and Smile internet. The agent sets a % on top of our normal price for each service (up to ${c.maxMarkup}%; the price never goes below the agent's own cost), and the difference is their profit: it goes into their wallet automatically ${c.holdHours} hours after each order and can be withdrawn. Costs: ${n(c.setupFee)} setup and ${n(c.monthlyFee)} a month, taken from the wallet. ${c.autoApprove ? 'A new store opens at once.' : 'A new store opens after our team approves it.'} If the monthly fee isn't paid, the store pauses after ${c.graceDays} days (customers can still spend their balance) until the agent taps Pay now. Agents can also ask for their own domain (like adadata.com) on My Store's Domain tab; we set it up and tell them which DNS record to add. Store customers are separate accounts: they log in only on that store's website, and get help from the store owner.`;
+}
+
 /** Cashback, referral commission and agent accounts, in plain words for the assistant. */
 function rewardsKnowledge() {
   const r = publicRewardsConfig();
@@ -304,7 +313,8 @@ function moreFeatures() {
 - [Social Boost](#app/boost): buy followers, likes, views and more for Instagram, TikTok, Facebook, YouTube, X and others. Pick the platform and service, paste the public link to the profile or post (never a password), choose the quantity and pay from the wallet; the price shows before paying (at least ${naira(config.boost.minCharge)} an order). Delivery starts within minutes to hours depending on the service and shows in the order's status; an order the supplier can't complete is refunded for the part not delivered.` : ''}${otpOn() ? `
 - [Virtual numbers](#app/numbers): rent a number to receive a verification code (OTP) for WhatsApp, Telegram, Facebook and other apps. Pick the app and country, pay from the wallet, use the number in that app, and the code shows on the page. If no code arrives in time, cancel it and the money goes back to the wallet. Each number is for one code, for a short time.` : ''}${accountsOn() ? `
 - [Buy accounts](#app/accounts): ready-made Instagram, Facebook, TikTok, X, email (Outlook, Hotmail), VPN and gaming accounts. Pick one, choose how many and the email address the login details go to, and pay from the wallet. "Instant" accounts arrive by email within minutes (check spam); "Sourced" ones are found by hand and can take a day or more. Cancelled or undelivered orders are refunded automatically; delivered accounts can't be refunded. Advise changing the password and adding their own email and phone after logging in, and using the accounts within each platform's rules.` : ''}
-- [My Business](#app/business): for agents who resell. Set your selling prices, share your price list, see sales, estimated profit and customers to follow up.${smsReady() && config.services.sms !== false ? `
+- [My Business](#app/business): for agents who resell. Set your selling prices, share your price list, see sales, estimated profit and customers to follow up.
+${agentStoresKnowledge()}${smsReady() && config.services.sms !== false ? `
 - [Bulk SMS](#app/sms): send a text to up to ${SMS_MAX_NUMBERS} numbers at once, ${naira(f.smsPrice)} per page per number (160 characters is one page). Sender name: customers type their own (3 to 11 letters or numbers, e.g. their business or church name); left empty it sends as MasterVTU. Names of banks, networks or government offices are refused. Messages asking for PINs, OTPs, BVN or passwords, or pretending to be a bank or network, are blocked.` : ''}`;
 }
 
@@ -364,7 +374,8 @@ ${(b => (b ? (b.status === 'active' ? `Own bank account for funding: ${b.bank} $
 ${(g => (g ? `Welcome bonus: ${naira(g.amount)}, LOCKED (not in the wallet balance yet). ${g.friends} of ${g.needed} referred friends have bought at least ${naira(g.minSpend)} so far.
 ` : ''))(giftStatus(u))}Referral code: ${u.referral_code}
 Account type: ${u.tier === 'agent' ? 'agent (buys at agent prices, no cashback)' : 'customer'}
-Rewards balance (cashback + referral commission): ${naira(toNaira(u.rewards_kobo || 0))}
+${(s => (s ? `Own store: ${s.name} at ${siteUrl(s)}, ${{ pending: 'waiting for our approval', active: 'open', suspended: s.status_note === 'fee' ? 'paused because the monthly fee was not paid (they can tap Pay now on My Store)' : 'paused by our team (they should contact support)', closed: 'closed' }[s.status] || s.status}${s.paid_until ? `, monthly fee paid until ${when(s.paid_until)}` : ''}
+` : ''))(siteOfOwner(u.id))}Rewards balance (cashback + referral commission): ${naira(toNaira(u.rewards_kobo || 0))}
 Recent transactions (newest first):
 ${txns.length ? txns.map(t => `- ${when(t.created_at)} · ${t.title} · ${t.direction === 'credit' ? '+' : '-'}${naira(toNaira(t.total_kobo))} · ${t.status}${note(t) ? ` (${note(t)})` : ''} · ref ${t.ref}`).join('\n') : '- none yet'}
 Airtime sales:

@@ -88,9 +88,12 @@ function topics() {
     ['alerts', () => on('data') && { title: '🔔 Wait for a cheaper price', body: 'Pick a data plan, tap “Tell me when it’s cheaper” and set your price. We’ll notify you the moment it drops.', link: 'app/data' }],
     ['sms-birthday', () => on('sms') && smsReady() && { title: '🎂 Birthday SMS that send themselves', body: 'Add your customers’ or members’ birthdays once, and each one gets a personal message at 8am on their day. You can also schedule any SMS for later.', link: 'app/sms' }],
     ['paylinks', () => (on('data') || on('airtime')) && { title: '🔗 Sell data with payment links', body: 'Agents can send customers a payment link at their own price. The customer pays by card or transfer, it’s delivered at once, and the profit stays in your wallet. Not an agent yet? Upgrade on the Earn page.', link: 'app/paylinks' }],
+    ['store', () => config.sites?.enabled && agent && storeMessage()],
     ['refer', () => config.fees.referralBonus > 0 && { title: `🎁 Invite friends, earn ${naira(config.fees.referralBonus * 100)}`, body: 'Share your link. When a friend you invited starts buying, the bonus lands in your wallet.', link: 'app/referrals' }],
   ];
 }
+
+const storeMessage = () => ({ title: '🏪 Open your own data website', body: `Agents can now run their own store at yourname.${(() => { try { return new URL(config.mainUrl || config.publicUrl).hostname.replace(/^www\./, ''); } catch { return 'mastervtu.com'; } })()} with their own name, logo and prices. Your customers buy there and your profit lands in your wallet automatically.`, link: 'app/store' });
 
 /** The topics on today's rotation (switched-off ones left out), each { key, title, body, link }. */
 export function dailyTopics() {
@@ -120,7 +123,10 @@ export function sendDailyNotice({ force = false, at = new Date() } = {}) {
   if (lastDailyNotice()?.day === t.day) return { skipped: 'sent' };
   try { if (!force && wishesToday(at.getTime()).length) return { skipped: 'celebration' }; } catch { /* never block the notice */ }
   saveDay(t.day); // first, so a restart mid-way never sends twice
-  const { notLinked, ...msg } = dailyMessage(dayNumber(t.day));
+  // Stores just switched on: announce them first, once. Otherwise today's topic in the rotation.
+  const launch = config.sites?.enabled && config.rewards?.agent?.enabled && !get(`SELECT 1 AS x FROM settings WHERE key = 'storeLaunchNotice'`);
+  if (launch) run(`INSERT OR IGNORE INTO settings (key, value, updated_at, updated_by) VALUES ('storeLaunchNotice', ?, ?, 'daily-notice')`, JSON.stringify({ day: t.day }), now());
+  const { notLinked, ...msg } = launch ? storeMessage() : dailyMessage(dayNumber(t.day));
   const users = all(`SELECT id FROM users WHERE status = 'active' AND site_id IS NULL AND (email_verified_at IS NOT NULL OR phone_verified_at IS NOT NULL) AND daily_notice <> 0${notLinked ? ' AND id NOT IN (SELECT user_id FROM tg_links)' : ''}`); // the Telegram reminder skips those already connected
   for (const u of users) inbox(u.id, { ...msg, kind: 'deal' });
   console.log(`[daily-notice] “${msg.title}” sent to ${users.length} customer(s)`);

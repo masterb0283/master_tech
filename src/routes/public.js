@@ -98,6 +98,7 @@ export function publicConfig(user = null, site = null) {
     internetReady: typeof provider.buySmile === 'function' && internetReady(), // Smile internet (plans loaded)
     otpReady: otpReady() && config.services.otp !== false, // Virtual numbers (Peyflex) // Bulk SMS has an API token (hidden from menus until it does)
     paystack: paystackEnabled(),
+    stores: !!config.sites.enabled, // agents' own websites (My Store)
     dva: dvaOn() ? { percent: config.dva.feePercent, cap: config.dva.feeCap, min: config.dva.feeMin } : null, // own bank account for transfers
     airtimeMin: provider.minAirtime || 50,
     airtimeSmall: provider.airtimeSmallRule?.() || null,
@@ -115,7 +116,7 @@ function storeConfig(user, site) {
     ...base, pricing: 'customer', season: null, services, fees: { ...base.fees, welcomeBonus: 0, firstBuyBonus: 0, referralBonus: 0 }, announcement: null, whatsapp: null, telegramBot: null, assistant: false, google: false,
     rewards: { ...base.rewards, enabled: false, agent: { ...base.rewards.agent, enabled: false } },
     stats: { orders: null, customers: null }, smsReady: false, boostReady: false, accountsReady: false, otpReady: false,
-    withdraw: { ...base.withdraw, enabled: false }, savings: { enabled: false, bestRate: 0 }, sellAirtime: { enabled: false, bestRate: 0 },
+    withdraw: { ...base.withdraw, enabled: false }, stores: false, savings: { enabled: false, bestRate: 0 }, sellAirtime: { enabled: false, bestRate: 0 },
     site: publicSite(site),
   };
 }

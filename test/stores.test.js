@@ -284,3 +284,22 @@ test('your marketing never goes to a store\'s customers', async () => {
   run(`UPDATE users SET created_at = ? WHERE email = 'bola@st.test'`, new Date(Date.now() - 40 * 86_400_000).toISOString());
   assert.ok(!dueForReminder(1, 500).some(u => u.email === 'bola@st.test'));
 });
+
+test('stores switched on: the daily update announces them once (to your customers only), then they join the rotation; the AI knows', async () => {
+  const { sendDailyNotice, dailyTopics } = await import('../src/dailyNotice.js');
+  const { storeKnowledge } = await import('../src/assistant.js');
+  config.alerts.dailyNotice = true; config.rewards.enabled = true; config.rewards.agent.enabled = true;
+  run(`DELETE FROM settings WHERE key IN ('dailyNotice','storeLaunchNotice')`);
+  const d1 = sendDailyNotice({ force: true, at: new Date('2027-01-05T10:00:00Z') });
+  assert.equal(d1.title, '🏪 Open your own data website');
+  assert.equal(d1.link, 'app/store');
+  assert.ok(!get(`SELECT 1 AS x FROM notifications WHERE user_id = ? AND title = ?`, userId('bola@st.test'), d1.title), 'not to store customers');
+  assert.ok(get(`SELECT 1 AS x FROM notifications WHERE user_id = ? AND title = ?`, userId('ada@st.test'), d1.title));
+  const d2 = sendDailyNotice({ force: true, at: new Date('2027-01-06T10:00:00Z') });
+  assert.notEqual(d2.title, d1.title, 'announced only once');
+  assert.ok(dailyTopics().some(t => t.key === 'store'), 'in the rotation');
+  assert.match(storeKnowledge(), /\[My Store\]\(#app\/store\)/);
+  const main = await ada('/bootstrap');
+  assert.equal(main.data.config.stores, true, 'My Store tile shows on your site');
+  assert.equal((await client(store)('/bootstrap')).data.config.stores, false, 'never on a store');
+});
