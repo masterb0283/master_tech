@@ -283,7 +283,7 @@ export function chargeMonthlyFees() {
     if (r.paid) continue;
     if (s.status === 'active' && Date.parse(s.paid_until) + grace <= Date.now()) {
       run(`UPDATE sites SET status = 'suspended', status_note = 'fee', updated_at = ? WHERE id = ?`, now(), s.id); forgetSites();
-      inbox(s.owner_id, { title: 'Your store is paused', body: `The monthly fee of ${naira(s.monthly_fee_kobo)} couldn’t be taken from your wallet. Fund your wallet and tap “Pay now” on My Store to open it again.`, link: 'app/store', kind: 'orderRefunded' });
+      inbox(s.owner_id, { title: 'Your store is paused', body: `The monthly fee of ${naira(s.monthly_fee_kobo)} couldn’t be taken from your wallet. Fund your wallet and tap “Pay now” on Own a VTU website to open it again.`, link: 'app/store', kind: 'orderRefunded' });
       tgAlert('deposits', `⏸️ Store paused (monthly fee not paid): ${s.name}`, [`${s.slug}.${baseDomain()}`], 'admin/stores');
     } else if (s.status === 'active' && !feeWarned.has(s.id + s.paid_until)) {
       feeWarned.add(s.id + s.paid_until);

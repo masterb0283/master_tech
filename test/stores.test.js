@@ -298,7 +298,7 @@ test('stores switched on: the daily update announces them once (to your customer
   const d2 = sendDailyNotice({ force: true, at: new Date('2027-01-06T10:00:00Z') });
   assert.notEqual(d2.title, d1.title, 'announced only once');
   assert.ok(dailyTopics().some(t => t.key === 'store'), 'in the rotation');
-  assert.match(storeKnowledge(), /\[My Store\]\(#app\/store\)/);
+  assert.match(storeKnowledge(), /\[Own a VTU website\]\(#app\/store\)/);
   const main = await ada('/bootstrap');
   assert.equal(main.data.config.stores, true, 'My Store tile shows on your site');
   assert.equal((await client(store)('/bootstrap')).data.config.stores, false, 'never on a store');

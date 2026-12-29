@@ -1611,7 +1611,7 @@ function renderShell(parts) {
     <div class="side-label">Account</div>
     ${CFG.rewards?.enabled ? link('app/earn', 'fa-coins', 'Earn & rewards') : ''}
     ${link('app/business', 'fa-store', 'My Business')}
-    ${CFG.stores || me.tier === 'agent' ? link('app/store', 'fa-shop', 'My Store') : ''}
+    ${CFG.stores || me.tier === 'agent' ? link('app/store', 'fa-shop', 'Own a VTU website') : ''}
     ${link('app/paylinks', 'fa-link', 'Payment links')}
     ${link('app/referrals', 'fa-gift', 'Refer & earn')}
     ${link('app/profile', 'fa-gear', 'Settings')}
@@ -2541,7 +2541,7 @@ async function pageDashboard(_params, isStale) {
     + (CFG.sellAirtime?.enabled ? `<button class="q-tile" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><i class="fa-solid fa-money-bill-transfer"></i>Sell airtime</button>` : '')
     + (showSavings() ? `<button class="q-tile" data-go="app/savings" style="--c:${SVC.savings.color}"><i class="fa-solid fa-chart-line"></i>Invest</button>` : '')
     + '<button class="q-tile" data-go="app/business" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i>My Business</button>'
-    + (CFG.stores ? '<button class="q-tile" data-go="app/store" style="--c:#0E9F6E"><i class="fa-solid fa-shop"></i>My Store</button>' : '')
+    + (CFG.stores ? '<button class="q-tile" data-go="app/store" style="--c:#0E9F6E"><i class="fa-solid fa-shop"></i>Own a VTU website</button>' : '')
     + '<button class="q-tile" data-go="app/paylinks" style="--c:#4F2BD9"><i class="fa-solid fa-link"></i>Pay links</button>'
     + '<button class="q-tile" data-go="app/referrals" style="--c:#FF6A3D"><i class="fa-solid fa-user-group"></i>Refer</button>'
     + '<button class="q-tile" data-go="app/send?tab=request" style="--c:#4F2BD9"><i class="fa-solid fa-file-invoice-dollar"></i>Request</button>'
@@ -2658,7 +2658,7 @@ function pageServices() {
   $('#appMain').innerHTML = `<div class="page-head"><div><h1>Pay bills</h1><p>Choose a service to get started.</p></div></div>
     <div class="svc-grid">${shownServices().map(k => `<button class="svc-card" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><span class="s-ic"><i class="fa-solid ${SVC[k].icon}"></i></span><h3>${esc(SVC[k].label)}</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button>`).join('')}
     <button class="svc-card" data-go="app/gift" style="--c:#E11D48"><span class="s-ic"><i class="fa-solid fa-gift"></i></span><h3>Gift by link</h3><span class="go">Send a gift <i class="fa-solid fa-arrow-right"></i></span></button>
-    ${CFG.stores ? '<button class="svc-card" data-go="app/store" style="--c:#0E9F6E"><span class="s-ic"><i class="fa-solid fa-shop"></i></span><h3>My Store</h3><span class="go">Your own website <i class="fa-solid fa-arrow-right"></i></span></button>' : ''}
+    ${CFG.stores ? '<button class="svc-card" data-go="app/store" style="--c:#0E9F6E"><span class="s-ic"><i class="fa-solid fa-shop"></i></span><h3>Own a VTU website</h3><span class="go">Your own website <i class="fa-solid fa-arrow-right"></i></span></button>' : ''}
     <button class="svc-card" data-go="app/paylinks" style="--c:#4F2BD9"><span class="s-ic"><i class="fa-solid fa-link"></i></span><h3>Payment links</h3><span class="go">Get paid <i class="fa-solid fa-arrow-right"></i></span></button>
     ${CFG.sellAirtime?.enabled ? `<button class="svc-card" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><span class="s-ic"><i class="fa-solid fa-money-bill-transfer"></i></span><h3>Sell airtime</h3><span class="go">Get cash <i class="fa-solid fa-arrow-right"></i></span></button>` : ''}
     ${showSavings() ? `<button class="svc-card" data-go="app/savings" style="--c:${SVC.savings.color}"><span class="s-ic"><i class="fa-solid fa-piggy-bank"></i></span><h3>Invest & Earn</h3><span class="go">Grow your money <i class="fa-solid fa-arrow-right"></i></span></button>` : ''}
@@ -6700,7 +6700,7 @@ async function pageMyStore(params, isStale) {
   $('#appMain').innerHTML = loadingView();
   const r = await api('/store');
   if (isStale()) return;
-  const head = `<div class="page-head"><div><h1>My Store</h1><p>Your own data and airtime website, with your name, logo and prices.</p></div></div>`;
+  const head = `<div class="page-head"><div><h1>Own a VTU website</h1><p>Your own data and airtime website, with your name, logo and prices.</p></div></div>`;
   if (!r.enabled) { $('#appMain').innerHTML = head + emptyState('fa-store', 'Stores are not available right now', 'Please check again later.'); return; }
   if (!r.site) return storeSetup(r, head);
   const s = r.site, st = r.stats;

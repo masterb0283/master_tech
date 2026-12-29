@@ -629,7 +629,7 @@ async function adminStores(isStale) {
         <div><span>Card funding limits</span><span class="mono">${fmt(c.customerDailyFunding)}/customer · ${fmt(c.storeDailyFunding)}/store a day</span></div></div>
       <p class="faint" style="font-size:.8rem;margin:.7rem 0 0">Stores live at <b class="mono">name.${esc(r.baseDomain)}</b>. Needs a wildcard DNS record (*.${esc(r.baseDomain)}) and the wildcard domain added in Railway.</p>
     </div>
-    ${r.stores.length ? r.stores.map(card).join('') : emptyState('fa-store', 'No stores yet', 'Agents open their own store from My Store.')}`;
+    ${r.stores.length ? r.stores.map(card).join('') : emptyState('fa-store', 'No stores yet', 'Agents open their own store from Own a VTU website.')}`;
   $('#stSet').addEventListener('click', () => {
     const num = (k, l, hint = '') => `<div class="field"><label>${l}</label><input class="input mono" name="${k}" inputmode="numeric" value="${esc(c[k])}">${hint ? `<div class="hint">${hint}</div>` : ''}<div class="err"></div></div>`;
     openModal(`<h3 style="margin-top:0">Store settings</h3><form id="stForm" novalidate>

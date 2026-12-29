@@ -247,7 +247,7 @@ adminStoreRoutes.post('/stores/:id/domain', (req, res) => {
   if (!DOMAIN.test(target)) throw bad('Paste the CNAME target Railway shows, e.g. abc123.up.railway.app.', 'target');
   run(`UPDATE sites SET domain_status = 'waiting', domain_target = ?, updated_at = ? WHERE id = ?`, target, now(), s.id);
   forgetSites();
-  inbox(s.owner_id, { title: 'Point your domain to us', body: `At your domain seller, add a CNAME record for ${s.domain} pointing to ${target}. Then tap “Check domain” on My Store.`, link: 'app/store', kind: 'deposit' });
+  inbox(s.owner_id, { title: 'Point your domain to us', body: `At your domain seller, add a CNAME record for ${s.domain} pointing to ${target}. Then tap “Check domain” on Own a VTU website.`, link: 'app/store', kind: 'deposit' });
   res.json({ store: adminRow(siteById(s.id)) });
 });
 adminStoreRoutes.post('/stores/:id/domain/check', async (req, res) => {
