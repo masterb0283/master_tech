@@ -1931,3 +1931,41 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .is-store .site-nav .brand-name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 @media(max-width:380px){ .is-store .site-actions .site-install{ display:none; } }
 .is-store .wcard{ background:linear-gradient(135deg,var(--brand),var(--brand-700)) !important; }
+
+/* Own a VTU website: introduction and preview */
+.sv-intro{ display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:1.5rem; align-items:center; }
+@media(max-width:760px){ .sv-intro{ grid-template-columns:minmax(0,1fr); } }
+.sv-intro h2{ font-size:clamp(1.25rem,4.5vw,1.7rem); margin:.6rem 0 .4rem; }
+.sv-intro .biz-feats{ margin:1rem 0; }
+.sv-agent{ margin:0; }
+.sv-phone{ --sv:#4F2BD9; max-width:280px; width:100%; margin:0 auto; border:8px solid #111827; border-radius:28px; overflow:hidden; background:#fff; color:#111827; box-shadow:0 18px 40px -20px rgba(0,0,0,.45); font-size:.82rem; }
+.sv-bar{ background:#F3F4F6; padding:.35rem .6rem; font-size:.7rem; color:#4B5563; display:flex; gap:.35rem; align-items:center; overflow:hidden; white-space:nowrap; }
+.sv-bar span{ overflow:hidden; text-overflow:ellipsis; }
+.sv-head{ display:flex; align-items:center; gap:.5rem; padding:.6rem .7rem; border-bottom:1px solid #E5E7EB; min-width:0; }
+.sv-head b{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sv-logo{ width:28px; height:28px; border-radius:9px; background:var(--sv); color:#fff; display:inline-flex; align-items:center; justify-content:center; font-weight:800; flex:none; }
+.sv-hero{ padding:.9rem .7rem; text-align:center; background:linear-gradient(180deg,color-mix(in srgb,var(--sv) 14%,#fff),#fff); }
+.sv-hero h4{ margin:0 0 .15rem; font-size:.95rem; } .sv-hero p{ margin:0 0 .6rem; color:#6B7280; font-size:.75rem; }
+.sv-btn{ display:inline-block; background:var(--sv); color:#fff; border-radius:999px; padding:.35rem .8rem; font-weight:700; font-size:.75rem; }
+.sv-list{ padding:.2rem .6rem .5rem; display:grid; gap:.4rem; }
+.sv-row{ display:flex; align-items:center; gap:.5rem; border:1px solid #E5E7EB; border-radius:10px; padding:.4rem .5rem; min-width:0; }
+.sv-row img, .sv-row .net-logo{ width:22px; height:22px; }
+.sv-p{ flex:1; min-width:0; display:flex; flex-direction:column; } .sv-p small{ color:#6B7280; font-size:.68rem; }
+.sv-amt{ color:var(--sv); white-space:nowrap; }
+.sv-wa{ margin:.2rem .6rem .7rem; text-align:center; background:#25D366; color:#fff; border-radius:10px; padding:.35rem; font-weight:700; font-size:.75rem; }
+.sv-h{ margin:1.4rem 0 .7rem; font-size:1.1rem; }
+.sv-steps{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.8rem; }
+@media(max-width:860px){ .sv-steps{ grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:420px){ .sv-steps{ grid-template-columns:minmax(0,1fr); } }
+.sv-steps b{ display:block; margin:.45rem 0 .2rem; } .sv-steps p{ margin:0; font-size:.88rem; }
+.sv-n{ width:28px; height:28px; border-radius:50%; background:var(--brand-50); color:var(--brand); font-weight:800; display:inline-flex; align-items:center; justify-content:center; }
+.sv-money{ margin-top:1.2rem; display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); gap:1.2rem; align-items:center; }
+@media(max-width:760px){ .sv-money{ grid-template-columns:minmax(0,1fr); } }
+.sv-money h3{ margin:0 0 .4rem; } .sv-money p{ margin:.3rem 0; }
+.sv-fees{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.5rem; }
+.sv-fees div{ background:var(--surface-2,var(--brand-50)); border-radius:12px; padding:.6rem .5rem; text-align:center; display:flex; flex-direction:column; gap:.15rem; min-width:0; }
+.sv-fees small{ color:var(--text-3); font-size:.72rem; } .sv-fees b{ font-size:1rem; white-space:nowrap; }
+@media(max-width:480px){ .sv-fees{ grid-template-columns:minmax(0,1fr); } .sv-fees div{ flex-direction:row; justify-content:space-between; align-items:center; padding:.55rem .8rem; } .sv-fees small{ font-size:.8rem; } }
+.sv-faq{ max-width:none; margin:0; }
+#newStore{ scroll-margin-top:80px; }
+.sv-intro .biz-feats span{ min-width:0; overflow-wrap:anywhere; }

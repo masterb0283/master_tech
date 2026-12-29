@@ -6701,7 +6701,10 @@ async function pageMyStore(params, isStale) {
   const r = await api('/store');
   if (isStale()) return;
   const head = `<div class="page-head"><div><h1>Own a VTU website</h1><p>Your own data and airtime website, with your name, logo and prices.</p></div></div>`;
-  if (!r.enabled) { $('#appMain').innerHTML = head + emptyState('fa-store', 'Stores are not available right now', 'Please check again later.'); return; }
+  if (!r.enabled) {
+    $('#appMain').innerHTML = head + `<div class="banner"><span class="b-ic"><i class="fa-solid fa-hourglass-half"></i></span><div class="b-txt"><strong>Coming soon</strong>Opening your own VTU website isn’t available yet. Here’s how it will work: we’ll tell you as soon as it opens.</div></div>` + storeIntro(r);
+    storePreviewLive(null); return;
+  }
   if (!r.site) return storeSetup(r, head);
   const s = r.site, st = r.stats;
   const tab = ['overview', 'look', 'prices', 'customers', 'sales', 'domain'].includes(params.get('tab')) ? params.get('tab') : 'overview';
@@ -6820,27 +6823,103 @@ async function pageMyStore(params, isStale) {
     });
   }
 }
+/** Sample plans for the website preview and the profit example (from the price list when it's loaded). */
+function storeSamples() {
+  const pick = (net, size) => { const all = CAT?.plans?.filter(p => p.network === net && p.size === size) || [], month = all.filter(p => /30 ?days?|month/i.test(p.validity || '')); return (month.length ? month : all).sort((a, b) => a.price - b.price)[0]; };
+  const out = [['MTN', '1GB'], ['Airtel', '2GB'], ['Glo', '1GB']].map(([n, s]) => pick(n, s)).filter(Boolean);
+  return out.length ? out : [{ network: 'MTN', size: '1GB', price: 500, validity: '30 days' }, { network: 'Airtel', size: '2GB', price: 750, validity: '30 days' }, { network: 'Glo', size: '1GB', price: 420, validity: '30 days' }];
+}
+/** The introduction: what an own VTU website is, a preview of one, how it works, the money and common questions. */
+function storeIntro(r, { cta = '' } = {}) {
+  const m = 10, plans = storeSamples(), ex = plans[0];
+  const sell = Math.round(ex.price * (1 + m / 100)), earn = sell - ex.price, monthEarn = earn * 20 * 30;
+  const dom = esc(r.baseDomain || 'mastervtu.com');
+  const q = (t, a) => `<details class="faq"><summary>${t}<i class="fa-solid fa-chevron-down"></i></summary><p>${a}</p></details>`;
+  return `
+    <div class="card pad sv-intro">
+      <div class="sv-intro-txt">
+        <span class="pill success"><i class="fa-solid fa-store"></i> Your own business</span>
+        <h2>Start your own data &amp; airtime website</h2>
+        <p class="muted">Get a ready-made VTU website with <b>your</b> name, logo and prices. Your customers sign up, fund their wallet and buy data, airtime, electricity, cable TV and exam PINs from you, any time of day. We deliver every order; you keep the profit.</p>
+        <ul class="biz-feats">
+          <li><i class="fa-solid fa-circle-check"></i><span>Your own web address: <b class="mono">yourname.${dom}</b>, or your own .com later</span></li>
+          <li><i class="fa-solid fa-circle-check"></i><span>Your name, logo, colour and WhatsApp. Customers never see ours.</span></li>
+          <li><i class="fa-solid fa-circle-check"></i><span>No coding, no supplier accounts, no API: it works from day one.</span></li>
+          <li><i class="fa-solid fa-circle-check"></i><span>You choose your profit. It lands in your wallet automatically and you can withdraw it.</span></li>
+        </ul>
+        ${cta}
+      </div>
+      <div class="sv-phone" id="svPreview" aria-label="Preview of your website">
+        <div class="sv-bar"><i class="fa-solid fa-lock"></i> <span class="mono" id="svUrl">yourname.${dom}</span></div>
+        <div class="sv-screen">
+          <div class="sv-head"><span class="sv-logo" id="svLogo">Y</span><b id="svName">Your Data Hub</b></div>
+          <div class="sv-hero"><h4>Cheap data, airtime &amp; bills</h4><p>Instant delivery, 24/7</p><span class="sv-btn">Create free account</span></div>
+          <div class="sv-list">${plans.map(p => `<div class="sv-row"><span>${netLogo(p.network)}</span><span class="sv-p"><b>${esc(p.network)} ${esc(p.size)}</b><small>${esc(p.validity || '')}</small></span><b class="sv-amt">${fmt(Math.round(p.price * (1 + m / 100)))}</b></div>`).join('')}</div>
+          <div class="sv-wa"><i class="fa-brands fa-whatsapp"></i> Chat with us</div>
+        </div>
+      </div>
+    </div>
+
+    <h3 class="sv-h">How it works</h3>
+    <div class="sv-steps">
+      <div class="card pad"><span class="sv-n">1</span><b>Open your website</b><p class="muted">Pick a name and web address below. It takes a minute.</p></div>
+      <div class="card pad"><span class="sv-n">2</span><b>Make it yours</b><p class="muted">Add your logo and colour, and set how much you add on each service.</p></div>
+      <div class="card pad"><span class="sv-n">3</span><b>Share your link</b><p class="muted">Post it on WhatsApp status, groups and social media.</p></div>
+      <div class="card pad"><span class="sv-n">4</span><b>Earn on every order</b><p class="muted">Customers buy; we deliver; your profit goes to your wallet.</p></div>
+    </div>
+
+    <div class="card pad sv-money">
+      <div><h3>What you can earn</h3>
+        <p class="muted">Example: add ${m}% on data. ${esc(ex.network)} ${esc(ex.size)} that costs ${fmt(ex.price)} sells for ${fmt(sell)} on your website, so you earn <b>at least ${fmt(earn)}</b> on each one (more, because you buy at agent prices).</p>
+        <p class="muted">Just 20 of those a day is about <b>${fmt(monthEarn)} a month</b>.</p></div>
+      <div class="sv-fees">
+        <div><small>Setup (once)</small><b>${fmt(r.fees?.setup || 0)}</b></div>
+        <div><small>Monthly</small><b>${fmt(r.fees?.monthly || 0)}</b></div>
+        <div><small>Your profit, up to</small><b>${r.maxMarkup || 30}%</b></div>
+      </div>
+    </div>
+
+    <h3 class="sv-h">Questions</h3>
+    <div class="faq-list sv-faq">
+      ${q('Do I need to know coding or have my own supplier?', 'No. We build and run the website, and every order is delivered through our suppliers. You only set it up and share your link.')}
+      ${q('Who can open one?', 'Agents. If you are not an agent yet, become one on Earn &amp; rewards first: agents buy at lower prices, which is where your profit comes from.')}
+      ${q('How do my customers pay?', 'They fund their wallet on your website by card or bank transfer, the same way you fund yours here, then buy.')}
+      ${q('When do I get my profit?', `Your profit on each order goes into your wallet ${r.holdHours || 24} hours after the order (in case it fails and is refunded). You can withdraw it to your bank.`)}
+      ${q('Will my customers see Master VTU?', 'No. They see only your name, logo, colour and WhatsApp number, and they contact you for help.')}
+      ${q('What if I don’t pay the monthly fee?', `It is taken from your wallet. If your wallet is short, your website pauses after a few days: customers can still spend their balance but can’t add money, until you tap Pay now.`)}
+      ${q('Can I use my own domain like mydata.com?', 'Yes. Buy the domain, then ask for it on the Domain tab. We set it up and tell you the one record to add at your domain seller.')}
+    </div>`;
+}
+/** Keeps the preview in step with the store name, web address and colour typed in the form. */
+function storePreviewLive(f) {
+  const p = $('#svPreview'); if (!p) return;
+  const set = () => {
+    const name = f?.elements.name.value.trim() || 'Your Data Hub', slug = f?.elements.slug.value.trim().toLowerCase() || 'yourname';
+    $('#svName').textContent = name; $('#svLogo').textContent = ((name.match(/\p{L}|\d/u) || ['Y'])[0]).toUpperCase();
+    $('#svUrl').textContent = `${slug}.${$('#svUrl').textContent.split('.').slice(1).join('.')}`;
+    if (f) p.style.setProperty('--sv', f.elements.color.value);
+  };
+  if (f) ['input', 'change'].forEach(ev => f.addEventListener(ev, set));
+  set();
+}
 function storeSetup(r, head) {
   if (!r.isAgent) {
-    $('#appMain').innerHTML = head + `<div class="card pad biz-upsell"><span class="txn-ic" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i></span>
-      <h3>Become an agent to open your own store</h3><p class="muted">Agents buy at agent prices, so they can sell on their own website and keep the difference.</p>
-      <button class="btn btn-primary" data-go="app/earn">Become an agent</button></div>`;
+    $('#appMain').innerHTML = head + storeIntro(r, { cta: '<div class="banner sv-agent"><span class="b-ic"><i class="fa-solid fa-user-tie"></i></span><div class="b-txt"><strong>For agents</strong>Become an agent first: you buy cheaper, so you can sell on your own website and keep the difference.</div><button class="btn btn-sm btn-primary" data-go="app/earn">Become an agent</button></div>' });
+    storePreviewLive(null);
     return;
   }
-  $('#appMain').innerHTML = head + `
-    <div class="card pad"><ul class="biz-feats">
-      <li><i class="fa-solid fa-circle-check"></i>Your own website at <b class="mono">yourname.${esc(r.baseDomain)}</b> (your own domain later if you like)</li>
-      <li><i class="fa-solid fa-circle-check"></i>Your name, logo, colour and WhatsApp. Customers never see ours.</li>
-      <li><i class="fa-solid fa-circle-check"></i>You set the prices. Your profit goes into your wallet automatically.</li>
-      <li><i class="fa-solid fa-circle-check"></i>Setup ${fmt(r.fees.setup)}, then ${fmt(r.fees.monthly)} a month, from your wallet.</li></ul></div>
-    <form class="card pad" id="newStore" novalidate style="margin-top:1rem">
+  $('#appMain').innerHTML = head + storeIntro(r, { cta: '<button type="button" class="btn btn-primary" id="svGo"><i class="fa-solid fa-arrow-down"></i> Open my website</button>' }) + `
+    <h3 class="sv-h">Open your website</h3>
+    <form class="card pad" id="newStore" novalidate>
       <div class="field"><label>Store name</label><input class="input" name="name" maxlength="40" placeholder="Ada Data Hub"><div class="err"></div></div>
       <div class="field"><label>Web address</label><div class="input-wrap"><input class="input mono" name="slug" maxlength="30" placeholder="adadata" autocapitalize="none"><span class="trail mono" style="padding-right:.8rem;font-size:.85rem">.${esc(r.baseDomain)}</span></div><div class="hint" id="slugHint"></div><div class="err"></div></div>
       <div class="row2"><div class="field"><label>WhatsApp number</label><input class="input mono" name="whatsapp" inputmode="numeric" maxlength="14" value="${esc(me.phone || '')}"><div class="err"></div></div>
       <div class="field"><label>Colour</label><input type="color" name="color" value="#4F2BD9" style="width:64px;height:40px;border:0;background:none"><div class="err"></div></div></div>
-      <button class="btn btn-primary btn-lg btn-block" type="submit"><i class="fa-solid fa-store"></i> Open my store · ${fmt(r.fees.setup)}</button>
+      <button class="btn btn-primary btn-lg btn-block" type="submit"><i class="fa-solid fa-store"></i> Open my website · ${fmt(r.fees.setup)}</button>
     </form>`;
   const f = $('#newStore');
+  storePreviewLive(f);
+  $('#svGo')?.addEventListener('click', () => { f.scrollIntoView({ behavior: 'smooth' }); setTimeout(() => f.elements.name.focus({ preventScroll: true }), 400); });
   let t = null;
   f.elements.name.addEventListener('input', () => { if (!f.elements.slug.dataset.touched) { f.elements.slug.value = f.elements.name.value.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 30); f.elements.slug.dispatchEvent(new Event('input')); } });
   f.elements.slug.addEventListener('keydown', () => { f.elements.slug.dataset.touched = '1'; });
