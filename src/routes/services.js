@@ -105,7 +105,7 @@ const builders = {
       costKobo: plan.cost_kobo ?? null, // what the plan costs you at the provider
       ownerTotal: o => agentPrice(o, 'data', plan.price_kobo, plan.cost_kobo), // a store order: what the store owner pays
       dealKey: { target: plan.network, planId: plan.id },
-      fulfil: async ref => { const r = await provider.buyData({ network: plan.network, phone, plan: { id: plan.id, size: plan.size, type: plan.type, code: plan.provider_code, pgPlanId: plan.pg_plan_id, pgCostKobo: plan.pg_cost_kobo ?? null, hmPlanId: plan.hm_plan_id, hmNetwork: plan.hm_network, hmCostKobo: plan.hm_cost_kobo ?? null, anCode: plan.an_code, anCostKobo: plan.an_cost_kobo ?? null, ckCostKobo: plan.ck_cost_kobo ?? null, paidKobo }, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
+      fulfil: async ref => { const r = await provider.buyData({ network: plan.network, phone, plan: { id: plan.id, size: plan.size, type: plan.type, code: plan.provider_code, pgPlanId: plan.pg_plan_id, pgCostKobo: plan.pg_cost_kobo ?? null, hmPlanId: plan.hm_plan_id, hmNetwork: plan.hm_network, hmCostKobo: plan.hm_cost_kobo ?? null, anCode: plan.an_code, anCostKobo: plan.an_cost_kobo ?? null, gsService: plan.gs_service, gsPlan: plan.gs_plan, gsCostKobo: plan.gs_cost_kobo ?? null, dgPlanId: plan.dg_plan_id, dgNetwork: plan.dg_network, dgCostKobo: plan.dg_cost_kobo ?? null, ckCostKobo: plan.ck_cost_kobo ?? null, paidKobo }, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
     };
   },
 

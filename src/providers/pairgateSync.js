@@ -85,6 +85,9 @@ export const syncPairgate = () => (running ||= syncNow().then(async summary => {
     const { syncAirtimeNigeria } = await import('./airtimenigeriaSync.js');
     summary.airtimenigeria = await syncAirtimeNigeria().catch(err => ({ error: err.message }));
   }
+  // Gsubz and Datagift: linked to the fresh catalog too (or their links undone when switched off).
+  const { syncLinked, linkSyncWanted } = await import('./linkSync.js');
+  for (const who of ['gsubz', 'datagift']) if (linkSyncWanted(who)) summary[who] = await syncLinked(who).catch(err => ({ error: err.message }));
   return summary;
 }).finally(() => { running = null; }));
 async function syncNow() {
@@ -172,5 +175,5 @@ async function syncNow() {
 }
 
 /** Pairgate plans for the admin panel. */
-export const pairgatePlans = () => all(`SELECT id, network, size, type, validity, price_kobo, cost_kobo, ck_cost_kobo, provider_code, pg_plan_id, pg_cost_kobo, pg_name, hm_plan_id, hm_cost_kobo
+export const pairgatePlans = () => all(`SELECT id, network, size, type, validity, price_kobo, cost_kobo, ck_cost_kobo, provider_code, pg_plan_id, pg_cost_kobo, pg_name, hm_plan_id, hm_cost_kobo, gs_plan, gs_cost_kobo, dg_plan_id, dg_cost_kobo
   FROM plans WHERE active = 1 AND (pg_plan_id IS NOT NULL OR hm_plan_id IS NOT NULL) ORDER BY network, cost_kobo`);

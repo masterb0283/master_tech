@@ -18,6 +18,7 @@ import { syncPairgate, lastPairgateSync, pricing } from './providers/pairgateSyn
 import { husmodataOn } from './providers/husmodata.js';
 import { syncHusmodata, lastHusmodataSync, HM_SYNC_VERSION } from './providers/husmodataSync.js';
 let hmTriedAt = 0, pgTriedAt = 0, anTriedAt = 0;
+const linkTriedAt = { gsubz: 0, datagift: 0 };
 import { emailBackup } from './backupMail.js';
 import { tgAlert } from './telegram.js';
 import { inbox } from './inbox.js';
@@ -29,6 +30,10 @@ import { checkSmsMessages } from './sms.js';
 import { refreshTermiiSenders } from './providers/termii.js';
 import { anOn } from './providers/airtimenigeria.js';
 import { syncAirtimeNigeria, lastAnSync, AN_SYNC_VERSION } from './providers/airtimenigeriaSync.js';
+import { syncLinked, lastLinkSync } from './providers/linkSync.js';
+import { gsubzOn, gsubzBalance } from './providers/gsubz.js';
+import { datagiftOn, datagiftBalance } from './providers/datagift.js';
+import { husmodataBalance } from './providers/husmodata.js';
 import { checkAccountOrders } from './accounts.js';
 import { refreshCkExtras } from './internet.js';
 import { checkPriceAlerts } from './priceAlerts.js';
@@ -74,6 +79,30 @@ export async function checkPairgateBalance() {
   tgAlert('lowBalance', `⚠️ Low Pairgate balance: ₦${Number(balance).toLocaleString('en-NG')}`, ['Top up Pairgate. Until then, data orders go to ClubKonnect (they still work, but cost you more).'], 'admin/money');
   setState({ pgLowAlertAt: now() });
   return { checked: true, balance, low: true, alerted: true };
+}
+
+/**
+ * The other data suppliers (Husmodata, Gsubz, Datagift): alerts the owner when a switched-on supplier's balance is low,
+ * at most every 6 hours each. With an empty wallet its orders go to the next supplier, or fail.
+ */
+export async function checkDataSupplierBalances() {
+  const limit = Math.min(Number(config.alerts.lowBalance) || 0, 2000) || 1000;
+  const list = [['husmodata', 'Husmodata', husmodataOn, husmodataBalance], ['gsubz', 'Gsubz', gsubzOn, gsubzBalance], ['datagift', 'Datagift', datagiftOn, datagiftBalance]];
+  const out = {};
+  for (const [who, name, on, balanceOf] of list) {
+    if (!on()) continue;
+    let balance;
+    try { balance = await balanceOf(); } catch (err) { out[who] = { checked: false, error: err.message }; continue; }
+    if (balance == null) continue;
+    const key = `${who}LowAlertAt`, state = getState();
+    if (balance >= limit) { if (state[key]) setState({ [key]: null }); out[who] = { checked: true, balance, low: false }; continue; }
+    if (state[key] && Date.now() - Date.parse(state[key]) < 6 * 3600_000) { out[who] = { checked: true, balance, low: true, alerted: false }; continue; }
+    if (config.adminEmail) await mailLowBalance(config.adminEmail, { balance, limit, provider: name }).catch(() => {});
+    tgAlert('lowBalance', `⚠️ Low ${name} balance: ₦${Number(balance).toLocaleString('en-NG')}`, [`Top up ${name}. Until then, data orders it can't pay for go to your next supplier, or fail and are refunded.`], 'admin/money');
+    setState({ [key]: now() });
+    out[who] = { checked: true, balance, low: true, alerted: true };
+  }
+  return out;
 }
 
 /** Yesterday's summary for the owner (once a day, from 7am; or straight away with force). */
@@ -139,6 +168,14 @@ export async function dailyJobs() {
     anTriedAt = Date.now();
     await syncAirtimeNigeria().catch(err => console.error('[airtimenigeria]', err.message));
   }
+  // Gsubz or Datagift just switched on (or off): link (or unlink) their plans now, at most once an hour.
+  for (const [who, on] of [['gsubz', gsubzOn], ['datagift', datagiftOn]]) {
+    const ls = lastLinkSync(who);
+    if (pairgateReady() && (on() ? !ls?.offers : ls && !ls.off) && Date.now() - linkTriedAt[who] > 3600_000) {
+      linkTriedAt[who] = Date.now();
+      await syncLinked(who).catch(err => console.error(`[${who}]`, err.message));
+    }
+  }
   // Smile internet plans and JAMB e-PIN types: once a day (and soon after start-up the first time).
   if (config.provider === 'clubkonnect' && state.ckExtrasDate !== today && (hour >= 5 || !state.ckExtrasDate)) {
     setState({ ckExtrasDate: today });
@@ -165,6 +202,7 @@ export function startAlerts() {
   const tick = () => {
     checkProviderBalance().catch(() => {});
     checkPairgateBalance().catch(() => {});
+    checkDataSupplierBalances().catch(() => {});
     sendDailyReport().catch(err => console.error('[alerts]', err.message));
     dailyJobs().catch(err => console.error('[daily]', err.message));
     sendWinbacks().catch(err => console.error('[winback]', err.message));

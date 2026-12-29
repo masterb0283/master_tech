@@ -9,6 +9,8 @@ import { tgAlert } from '../telegram.js';
 import { ProviderError } from '../util.js';
 import { husmodataOn, husmodataBuyData, husmodataStatus, husmodataFind } from './husmodata.js';
 import { anOn, anBuyData, anStatus } from './airtimenigeria.js';
+import { gsubzOn, gsubzBuyData, gsubzStatus } from './gsubz.js';
+import { datagiftOn, datagiftBuyData, datagiftStatus, datagiftFind } from './datagift.js';
 
 const providers = { mock, template, clubkonnect };
 
@@ -40,6 +42,30 @@ const slowNoticed = new Map(); // network:supplier → when the owner was last t
 // The main provider, with data orders sent to the cheapest linked supplier first (Husmodata or Pairgate), the other one
 // and then ClubKonnect as backups — a backup only when it costs no more than the customer paid.
 // Object.create keeps the main provider's methods and `this` (e.g. ClubKonnect's airtimeCashback) unchanged.
+/**
+ * An order at a supplier on Husmodata's website script (Datagift): by its id, or, when it never gave us one, found in
+ * its order history by phone number and time. Not in the history 30 minutes later: it never took the order (refund).
+ */
+async function scriptOrder(row, ref, { name, status, find }) {
+  if (row.provider_ref) return status(row.provider_ref);
+  const t = get('SELECT created_at, fields FROM transactions WHERE ref = ?', ref);
+  const phoneOf = fields => { try { return (JSON.parse(fields || '[]').find(x => x[0] === 'Phone number') || [])[1]; } catch { return null; } };
+  const phone = phoneOf(t?.fields);
+  if (!t || !phone) return { state: 'waiting', reason: `${name} order without a reference: check it on ${name}` };
+  const taken = new Set(all('SELECT provider_ref FROM provider_orders WHERE provider = ? AND provider_ref IS NOT NULL', row.provider).map(r => r.provider_ref));
+  const rivals = all(`SELECT t.created_at, t.fields FROM provider_orders p JOIN transactions t ON t.ref = p.ref
+      WHERE p.provider = ? AND p.provider_ref IS NULL AND t.status = 'pending' AND p.ref <> ?`, row.provider, ref)
+    .filter(x => phoneOf(x.fields) === phone).map(x => Date.parse(x.created_at));
+  const f = await find(phone, t.created_at, taken, rivals);
+  if (f.providerRef) run('UPDATE provider_orders SET provider_ref = ? WHERE ref = ?', f.providerRef, ref);
+  if (f.state === 'missing') {
+    return Date.now() - Date.parse(t.created_at) > 30 * 60_000
+      ? { state: 'failed', reason: `${name} never received this order (not in its history)` }
+      : { state: 'waiting', reason: `${name}: not in its history yet` };
+  }
+  return f;
+}
+
 const routes = {
   buyData: { enumerable: true, writable: true, configurable: true, value: async function buyData(args) {
     const { network, plan, ref } = args;
@@ -49,9 +75,12 @@ const routes = {
     const chain = [];
     if (husmodataOn() && plan.hmPlanId && plan.hmNetwork) chain.push({ who: 'husmodata', name: 'Husmodata', cost: plan.hmCostKobo ?? null, buy: () => husmodataBuyData(args) });
     if (pairgateFor(network) && plan.pgPlanId) chain.push({ who: 'pairgate', name: 'Pairgate', cost: plan.pgCostKobo ?? null, buy: () => pairgate.buyData(args) });
+    if (gsubzOn() && plan.gsService && plan.gsPlan) chain.push({ who: 'gsubz', name: 'Gsubz', cost: plan.gsCostKobo ?? null, buy: () => gsubzBuyData(args) });
+    if (datagiftOn() && plan.dgPlanId && plan.dgNetwork) chain.push({ who: 'datagift', name: 'Datagift', cost: plan.dgCostKobo ?? null, buy: () => datagiftBuyData(args) });
     if (anOn() && plan.anCode) chain.push({ who: 'airtimenigeria', name: 'AirtimeNigeria', cost: plan.anCostKobo ?? null, buy: () => anBuyData(args) });
-    // On a tie: Husmodata, then Pairgate, then AirtimeNigeria (it has no status lookup, so it's only first when cheaper).
-    const rank = { husmodata: 0, pairgate: 1, airtimenigeria: 2 };
+    // On a tie: Gsubz (orders can be looked up by our own reference), Husmodata, Pairgate, Datagift, then AirtimeNigeria
+    // (it has no status lookup, so it's only first when cheaper).
+    const rank = { gsubz: 0, husmodata: 1, pairgate: 2, datagift: 3, airtimenigeria: 4 };
     chain.sort((a, b) => (a.cost ?? 1e12) - (b.cost ?? 1e12) || rank[a.who] - rank[b.who]);
     const cheapest = chain[0];
     // A supplier with orders hanging on this network goes last (it is still used if no one else can take the order).
@@ -131,6 +160,8 @@ const routes = {
     if (row?.provider === 'airtimenigeria') {
       return anStatus(ref, get('SELECT created_at FROM transactions WHERE ref = ?', ref)?.created_at);
     }
+    if (row?.provider === 'gsubz') return gsubzStatus(ref); // looked up by our own reference
+    if (row?.provider === 'datagift') return scriptOrder(row, ref, { name: 'Datagift', status: datagiftStatus, find: datagiftFind });
     if (row?.provider === 'husmodata') {
       if (!row.provider_ref) {
         // No reference (Husmodata didn't answer): look for the order in Husmodata's history by phone number and time.

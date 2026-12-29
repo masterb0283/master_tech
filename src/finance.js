@@ -15,6 +15,8 @@ import { fiveSimReady, fiveSimBalance } from './providers/fivesim.js';
 import { sizzleReady, sizzleBalance } from './providers/sizzle.js';
 import { husmodataReady, husmodataOn, husmodataBalance } from './providers/husmodata.js';
 import { anReady, anOn, anBalance } from './providers/airtimenigeria.js';
+import { gsubzReady, gsubzOn, gsubzBalance } from './providers/gsubz.js';
+import { datagiftReady, datagiftOn, datagiftBalance } from './providers/datagift.js';
 import { smsVia, smsBalance } from './sms.js';
 import { termiiReady, termiiBalance, termiiSenderCount } from './providers/termii.js';
 
@@ -29,6 +31,8 @@ async function otherSuppliers() {
     termiiReady() && ['Termii', termiiSenderCount() ? 'Bulk SMS (approved sender names)' : 'Bulk SMS — waiting for a sender name to be approved on Termii', termiiBalance],
     anReady() && ['AirtimeNigeria', anOn() ? 'Data (where it is the cheapest, and as a backup)' : 'Data — switched off (AIRTIMENIGERIA_ENABLED)', anBalance],
     husmodataReady() && ['Husmodata', husmodataOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (HUSMODATA_ENABLED)', husmodataBalance],
+    gsubzReady() && ['Gsubz', gsubzOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (GSUBZ_ENABLED)', gsubzBalance],
+    datagiftReady() && ['Datagift', datagiftOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (DATAGIFT_ENABLED)', datagiftBalance],
   ].filter(Boolean);
   return Promise.all(list.map(async ([name, use, fn]) => {
     try { return { name, use, balance: await fn(), error: null }; } catch (err) { return { name, use, balance: null, error: String(err.message || err).slice(0, 160) }; }

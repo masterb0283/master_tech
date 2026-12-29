@@ -4,8 +4,8 @@
 // special plans (TikTok, social, night, broadband…) are never added. Runs after every Pairgate + Husmodata sync.
 import { all, get, run, tx } from '../db.js';
 import { now } from '../util.js';
-import { husmodataOn } from './husmodata.js';
 import { anOn, anPlans, NET } from './airtimenigeria.js';
+import { cheapestCost } from './linkSync.js';
 import { sizeOf, daysOf, sameType, priceFor, pricing } from './pairgateSync.js';
 import { sensibleSize } from './husmodataSync.js';
 
@@ -43,8 +43,8 @@ export function anOffersFrom(list) {
 }
 
 /** The plan's cost from every supplier linked to it right now: the cheapest wins. */
-const cheapest = p => Math.min(...[p.pg_plan_id ? p.pg_cost_kobo : null, husmodataOn() && p.hm_plan_id ? p.hm_cost_kobo : null,
-  p.an_code ? p.an_cost_kobo : null].filter(c => c > 0));
+// (AirtimeNigeria's own link counts here even while it is being linked, so anOn() isn't required for it.)
+const cheapest = p => Math.min(cheapestCost({ ...p, an_code: null }), p.an_code && p.an_cost_kobo > 0 ? p.an_cost_kobo : Infinity);
 
 let running = null;
 export const syncAirtimeNigeria = () => (running ||= syncNow().finally(() => { running = null; }));

@@ -229,6 +229,15 @@ addColumn('plans', 'hm_name', 'TEXT');
 addColumn('plans', 'an_code', 'TEXT');         // AirtimeNigeria package_code linked to this plan
 addColumn('plans', 'an_cost_kobo', 'INTEGER');
 addColumn('plans', 'an_name', 'TEXT');
+// Gsubz (serviceID + plan value) and Datagift (dataplan_id + network id) linked to this plan, with their costs.
+addColumn('plans', 'gs_service', 'TEXT');
+addColumn('plans', 'gs_plan', 'TEXT');
+addColumn('plans', 'gs_cost_kobo', 'INTEGER');
+addColumn('plans', 'gs_name', 'TEXT');
+addColumn('plans', 'dg_plan_id', 'TEXT');
+addColumn('plans', 'dg_network', 'INTEGER');
+addColumn('plans', 'dg_cost_kobo', 'INTEGER');
+addColumn('plans', 'dg_name', 'TEXT');
 // AirtimeNigeria delivery reports (its API has no status lookup), by our order reference.
 db.exec(`CREATE TABLE IF NOT EXISTS an_reports (ref TEXT PRIMARY KEY, state TEXT NOT NULL, message TEXT, an_ref TEXT, created_at TEXT NOT NULL)`);
 // Which supplier handled each order (so a pending order is checked with the right one).

@@ -19,6 +19,9 @@ import { syncPairgate, lastPairgateSync, pairgatePlans, pricing as pairgatePrici
 import { husmodataReady, husmodataOn } from '../providers/husmodata.js';
 import { closeDva } from '../dva.js';
 import { lastHusmodataSync } from '../providers/husmodataSync.js';
+import { lastLinkSync } from '../providers/linkSync.js';
+import { gsubzReady, gsubzOn } from '../providers/gsubz.js';
+import { datagiftReady, datagiftOn } from '../providers/datagift.js';
 import { syncFromClubKonnect, lastSync } from '../providers/clubkonnectSync.js';
 import { refreshCkExtras } from '../internet.js';
 import { checkPendingOrders } from '../pending.js';
@@ -392,8 +395,10 @@ router.get('/pairgate', async (req, res) => {
     balance, balanceError, lastSync: lastPairgateSync(), minProfit: pairgatePricing().minProfit,
     plans: pairgatePlans().map(p => ({ id: p.id, network: p.network, size: p.size, type: p.type, validity: p.validity, price: toNaira(p.price_kobo),
       ckCost: p.provider_code && p.ck_cost_kobo != null ? toNaira(p.ck_cost_kobo) : null, pgCost: p.pg_cost_kobo != null ? toNaira(p.pg_cost_kobo) : null, pgName: p.pg_name,
-      hmCost: p.hm_plan_id && p.hm_cost_kobo != null ? toNaira(p.hm_cost_kobo) : null, cost: toNaira(p.cost_kobo) })),
+      hmCost: p.hm_plan_id && p.hm_cost_kobo != null ? toNaira(p.hm_cost_kobo) : null,
+      gsCost: p.gs_plan && p.gs_cost_kobo != null ? toNaira(p.gs_cost_kobo) : null, dgCost: p.dg_plan_id && p.dg_cost_kobo != null ? toNaira(p.dg_cost_kobo) : null, cost: toNaira(p.cost_kobo) })),
     husmodata: husmodataReady() ? { enabled: husmodataOn(), lastSync: lastHusmodataSync() } : null,
+    extra: [gsubzReady() && { who: 'gsubz', name: 'Gsubz', enabled: gsubzOn(), lastSync: lastLinkSync('gsubz') }, datagiftReady() && { who: 'datagift', name: 'Datagift', enabled: datagiftOn(), lastSync: lastLinkSync('datagift') }].filter(Boolean),
   });
 });
 router.post('/pairgate/sync', async (req, res) => {
