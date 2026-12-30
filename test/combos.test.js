@@ -72,6 +72,24 @@ test('planExtras: combos only for sizes on sale and when ₦100+ cheaper; twins 
   assert.equal(by('g').cheaper, undefined);
 });
 
+test('planExtras: Gifting is never hidden, an Awoof promo never hides a plan and is never doubled', () => {
+  const plans = [
+    { id: 'gift1', network: 'MTN', type: 'Gifting', size: '1GB', price: 1030, validity: '30 days' },
+    { id: 'cg1', network: 'MTN', type: 'CG', size: '1GB', price: 490, validity: '30 days' },
+    { id: 'sme2', network: '9mobile', type: 'SME', size: '2GB', price: 620, validity: '30 days' },
+    { id: 'aw2', network: '9mobile', type: 'Awoof', size: '2GB', price: 415, validity: '30 days' },
+    { id: 'aw5', network: '9mobile', type: 'Awoof', size: '5GB', price: 1025, validity: '30 days' },
+    { id: 'g10', network: '9mobile', type: 'Gifting', size: '10GB', price: 3000, validity: '30 days' },
+  ];
+  const combos = planExtras(plans);
+  const by = id => plans.find(p => p.id === id);
+  assert.equal(by('gift1').cheaper.id, 'cg1', 'the cheaper CG is still offered…');
+  assert.equal(by('gift1').dear, undefined, '…but Gifting stays in the list');
+  assert.equal(by('sme2').cheaper.id, 'aw2');
+  assert.equal(by('sme2').dear, undefined, 'only an Awoof promo is cheaper: SME 2GB stays');
+  assert.deepEqual(combos, [], 'no "10GB (5GB × 2)" from Awoof');
+});
+
 test('the catalog lists the combo, marks the dearer plans, and the price pages leave hidden plans out', async () => {
   const cat = (await ada('/catalog')).data;
   const combo = cat.combos.find(c => c.network === 'MTN');

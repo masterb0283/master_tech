@@ -1,10 +1,13 @@
 // Cheaper ways to get the same data, worked out from the plans on sale (prices as this customer pays them):
 //   - "cheaper": for a plan, the cheapest other plan (or 2-bundle combo) on the same network with the same data and the
 //     same validity, when it saves at least ₦100. The app offers to switch before payment.
-//   - "dear": that cheaper plan is a single plan at least 25% cheaper, so this one is hidden from the plan lists
-//     (e.g. MTN SME 10GB at ₦7,420 when Gifting 10GB is ₦4,500). Nothing is switched off: it still sells by direct link.
+//   - "dear": an SME / CG / Corporate plan with a single plan at least 25% cheaper (not an Awoof promo), so it is hidden
+//     from the plan lists (e.g. MTN SME 10GB at ₦7,420 when Gifting 10GB is ₦4,500). Gifting and Awoof are never hidden:
+//     Gifting works on every line (SME doesn't), and some customers need it. Nothing is switched off: it still sells by
+//     direct link.
 //   - combos: "10GB (5GB × 2)", two bundles of a plan bought together, shown when that is at least ₦100 cheaper than
-//     every single plan with the same data and validity. They are two normal orders (own receipts, own refunds).
+//     every single plan with the same data and validity. They are two normal orders (own receipts, own refunds). Awoof
+//     promos are never doubled (networks often allow one per number).
 import config from './config.js';
 
 const SAVE_MIN = 100; // ₦
@@ -23,6 +26,8 @@ export const planDays = p => {
 // Night, social-app and bonus bundles aren't the same thing as plain data, so they are never compared or combined.
 const special = p => /night|nite|weekend|social|youtube|tiktok|whatsapp|instagram|facebook|opera|airtime|min|\+/i.test(`${p.size} ${p.providerName || ''} ${p.validity || ''}`);
 const key = (p, gb = sizeGB(p.size)) => `${p.network}|${Math.round(gb * 1000)}|${planDays(p)}`;
+const isAwoof = p => /awoof/i.test(p.type);
+const hideable = p => !/gift|awoof/i.test(p.type); // SME, CG, Corporate…
 const label = gb => (gb >= 1 ? `${+gb.toFixed(2)}GB` : `${Math.round(gb * 1000)}MB`);
 
 /** Adds `cheaper` / `dear` to the plans (in place) and returns the combos to offer. plans: public plans, price in ₦. */
@@ -37,7 +42,7 @@ export function planExtras(plans) {
     const best = new Map(); // key of the doubled size -> cheapest combo
     for (const b of plain) {
       const days = planDays(b);
-      if (days < 7) continue; // daily bundles don't stack usefully
+      if (days < 7 || isAwoof(b)) continue; // daily bundles don't stack usefully; Awoof is often one per number
       const gb = sizeGB(b.size) * 2, k = key(b, gb), single = singles.get(k)?.[0];
       if (!single) continue; // only sizes that are on sale anyway ("10GB"), so the list doesn't fill with odd sizes
       const price = Math.round(b.price * 2 * 100) / 100;
@@ -58,7 +63,8 @@ export function planExtras(plans) {
     const alt = [single, combo].filter(x => x && x.price <= p.price - SAVE_MIN).sort((a, b) => a.price - b.price)[0];
     if (!alt) continue;
     p.cheaper = { id: alt.id, price: alt.price, type: alt.type, size: alt.size, ...(alt.combo ? { combo: true, each: alt.combo.each } : {}) };
-    if (config.hideDearPlans !== false && single && single.price <= p.price * 0.75) p.dear = true;
+    const firm = singles.get(k).find(x => x.id !== p.id && !isAwoof(x)); // the cheapest non-promo twin
+    if (config.hideDearPlans !== false && hideable(p) && firm && firm.price <= p.price * 0.75) p.dear = true;
   }
   return combos;
 }
