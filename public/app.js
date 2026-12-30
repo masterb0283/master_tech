@@ -6089,6 +6089,7 @@ async function pageSupport(_params, isStale) {
 
 
 
+const DELETE_REASONS = ['Prices are too high', 'Orders failed or were slow', 'Problems funding my wallet', 'I don’t use it any more', 'I have another account', 'Privacy concerns', 'Poor customer support', 'Other'];
 function pageProfile(params) {
   const benefs = me.beneficiaries || [];
   const tier = me.role === 'admin' ? 'Admin' : me.tier === 'agent' ? 'Agent' : 'Personal';
@@ -6123,6 +6124,7 @@ function pageProfile(params) {
           ${STORE() ? '' : row('fa-solid fa-fingerprint', 'Fingerprint / Face ID', '<span id="pkSummary">Log in without typing your password</span>', null, 'id="pkManage"')}
           ${row('fa-solid fa-users', 'Switch account', savedAccounts().length > 1 ? `${savedAccounts().length} accounts on this phone` : 'Use another account on this phone', null, 'id="pfSwitch"')}
           ${row('fa-regular fa-address-book', 'Saved beneficiaries', benefs.length ? `${benefs.length} saved number${benefs.length === 1 ? '' : 's'}` : 'Numbers you save at checkout', null, 'id="pfBenef"')}
+          ${STORE() ? '' : row('fa-solid fa-user-xmark', 'Delete account', 'Erase your details and close this account', null, 'id="pfDelete" data-danger')}
         </div>
 
         <h2 class="pf-label">Preferences</h2>
@@ -6159,9 +6161,7 @@ function pageProfile(params) {
         <div class="field"><label>Phone number</label><input class="input mono" name="phone" data-digits maxlength="11" inputmode="numeric" value="${esc(me.phone)}"><div class="err"></div></div>
         <button class="btn btn-primary btn-block" type="submit">Save changes</button>
         ${me.avatar ? '<button class="btn btn-ghost btn-block" type="button" id="photoRemove" style="margin-top:.5rem">Remove profile photo</button>' : ''}
-      </form>
-      ${STORE() ? '' : '<div class="pf-danger"><div><strong>Delete account</strong><small>Erase your details and close this account for good.</small></div><button type="button" class="btn btn-danger-soft btn-sm" id="pfDelete">Delete</button></div>'}`);
-    $('#pfDelete')?.addEventListener('click', () => { closeModal(); openDelete(); });
+      </form>`);
     const info = $('#infoForm');
     info.addEventListener('submit', async e => {
       e.preventDefault(); clearErrors(info);
@@ -6187,19 +6187,26 @@ function pageProfile(params) {
       ${left > 0 ? `<div class="notice" style="margin:.6rem 0;background:var(--warn-50);border-color:var(--warn)">Your wallet has <strong>${fmt2(left)}</strong>. Withdraw it to your bank or spend it first: an account with money in it can’t be deleted.</div>` : ''}
       ${(me.rewards || 0) > 0 || (me.points || 0) > 0 ? '<p class="faint" style="font-size:.82rem">Unused rewards and check-in points are given up.</p>' : ''}
       <form id="delForm" novalidate>
+        <div class="field"><label>Reason for deleting your account</label><select class="input" name="reason">
+          <option value="">Choose a reason</option>${DELETE_REASONS.map(r => `<option>${esc(r)}</option>`).join('')}</select><div class="err"></div></div>
+        <div class="field"><label>Tell us more <span class="faint" id="delMoreHint">(optional)</span></label><textarea class="input" name="detail" rows="3" maxlength="500" style="height:auto;padding:.7rem .95rem;resize:vertical" placeholder="What could we have done better?"></textarea><div class="err"></div></div>
         <div class="field"><label>Your password</label><input class="input" type="password" name="password" autocomplete="current-password"><small class="faint">Signed up with Google? Enter your 4-digit PIN instead.</small><div class="err"></div></div>
         <div class="field"><label>Type DELETE to confirm</label><input class="input mono" name="confirm" autocomplete="off" autocapitalize="characters"><div class="err"></div></div>
         <button class="btn btn-danger btn-block" type="submit">Delete my account</button>
       </form>`);
     const f = $('#delForm');
+    f.elements.reason.addEventListener('change', () => { $('#delMoreHint').textContent = f.elements.reason.value === 'Other' ? '(required)' : '(optional)'; });
     f.addEventListener('submit', async e => {
       e.preventDefault(); clearErrors(f);
       const secret = f.elements.password.value, confirm = f.elements.confirm.value.trim().toUpperCase();
+      const reason = f.elements.reason.value, detail = f.elements.detail.value.trim();
+      if (!reason) return fieldError(f, 'reason', 'Choose a reason. It helps us improve.');
+      if (reason === 'Other' && detail.length < 3) return fieldError(f, 'detail', 'Tell us the reason in a few words.');
       if (!secret) return fieldError(f, 'password', 'Enter your password (or your 4-digit PIN).');
       if (confirm !== 'DELETE') return fieldError(f, 'confirm', 'Type DELETE to confirm.');
       const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Deleting…');
       try {
-        await api('/me/delete', { method: 'POST', body: { ...(/^\d{4}$/.test(secret) ? { pin: secret } : {}), password: secret, confirm } });
+        await api('/me/delete', { method: 'POST', body: { ...(/^\d{4}$/.test(secret) ? { pin: secret } : {}), password: secret, confirm, reason, detail } });
         forgetAccount(me.email);
         try { sessionStorage.removeItem(aiStoreKey()); } catch { /* private mode */ }
         me = null; TXN_CACHE.clear(); closeModal();
@@ -6207,6 +6214,7 @@ function pageProfile(params) {
       } catch (err) { setBusy(btn, false); showFormError(f, err); }
     });
   }
+  $('#pfDelete')?.addEventListener('click', openDelete);
   $('#editInfo').addEventListener('click', openInfo);
   $('#pfInfo').addEventListener('click', openInfo);
 

@@ -43,11 +43,14 @@ before(async () => {
   assert.equal(r.status, 200, JSON.stringify(r.data));
 });
 
-test('it needs DELETE typed, the right password or PIN, and an empty wallet', async () => {
-  assert.equal((await ada('/me/delete', { method: 'POST', body: { password: 'Secret123!' } })).data.field, 'confirm');
-  assert.equal((await ada('/me/delete', { method: 'POST', body: { password: 'wrong-one', confirm: 'DELETE' } })).data.field, 'password');
-  assert.equal((await ada('/me/delete', { method: 'POST', body: { pin: '1111', confirm: 'DELETE' } })).data.field, 'password');
-  const r = await ada('/me/delete', { method: 'POST', body: { password: 'Secret123!', confirm: 'delete' } });
+const why = { reason: 'Prices are too high' };
+test('it needs a reason, DELETE typed, the right password or PIN, and an empty wallet', async () => {
+  assert.equal((await ada('/me/delete', { method: 'POST', body: { password: 'Secret123!', confirm: 'DELETE' } })).data.field, 'reason');
+  assert.equal((await ada('/me/delete', { method: 'POST', body: { reason: 'Other', password: 'Secret123!', confirm: 'DELETE' } })).data.field, 'detail');
+  assert.equal((await ada('/me/delete', { method: 'POST', body: { ...why, password: 'Secret123!' } })).data.field, 'confirm');
+  assert.equal((await ada('/me/delete', { method: 'POST', body: { ...why, password: 'wrong-one', confirm: 'DELETE' } })).data.field, 'password');
+  assert.equal((await ada('/me/delete', { method: 'POST', body: { ...why, pin: '1111', confirm: 'DELETE' } })).data.field, 'password');
+  const r = await ada('/me/delete', { method: 'POST', body: { ...why, password: 'Secret123!', confirm: 'delete' } });
   assert.equal(r.status, 409);
   assert.equal(r.data.code, 'HAS_BALANCE');
   assert.match(r.data.error, /Withdraw it to your bank or spend it first/);
@@ -56,9 +59,11 @@ test('it needs DELETE typed, the right password or PIN, and an empty wallet', as
 
 test('with an empty wallet it deletes: details wiped, can’t log in, past orders kept', async () => {
   run("UPDATE users SET wallet_kobo = 0 WHERE email = 'ada@del.test'");
-  const r = await ada('/me/delete', { method: 'POST', body: { pin: '2580', password: '2580', confirm: 'DELETE' } });
+  const r = await ada('/me/delete', { method: 'POST', body: { reason: 'Other', detail: 'Moving abroad', pin: '2580', password: '2580', confirm: 'DELETE' } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   const u = row();
+  const why = get('SELECT reason, detail FROM account_deletions WHERE user_id = ?', u.id);
+  assert.deepEqual({ ...why }, { reason: 'Other', detail: 'Moving abroad' }, 'the reason is kept for the owner');
   assert.equal(u.status, 'deleted');
   assert.equal(u.name, 'Deleted customer');
   assert.match(u.email, /@deleted\.invalid$/);

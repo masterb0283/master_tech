@@ -809,6 +809,10 @@ run(`CREATE TABLE IF NOT EXISTS gift_links (
 run('CREATE INDEX IF NOT EXISTS gift_links_user ON gift_links (user_id, created_at)');
 run('CREATE INDEX IF NOT EXISTS gift_links_status ON gift_links (status, expires_at)');
 
+// Why customers deleted their accounts (no personal details; user_id points at the wiped row).
+run(`CREATE TABLE IF NOT EXISTS account_deletions (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, reason TEXT NOT NULL, detail TEXT, tier TEXT, created_at TEXT NOT NULL)`);
+
 // Housekeeping: drop expired sessions and reset tokens on start-up.
 run('DELETE FROM sessions WHERE expires_at < ?', new Date().toISOString());
 run('DELETE FROM password_resets WHERE expires_at < ? OR used = 1', new Date().toISOString());

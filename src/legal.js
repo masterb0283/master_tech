@@ -28,12 +28,12 @@ export function legalHTML(type) {
 <p><strong>Payments.</strong> Card and bank payments are handled by Paystack. We never see or store your card details.</p>
       <p><strong>Chat assistant.</strong> Messages you send to the chat assistant, with your balance and recent orders so it can help you, are processed by our AI service provider. Don’t share passwords or PINs in the chat.</p>
       <p><strong>Security.</strong> Passwords and transaction PINs are stored as salted one-way hashes, never in plain text.</p>
-      <p><strong>Deleting your account.</strong> You can delete your account yourself in the app (Profile › Personal information › Delete account), or ask us to: see <a href="/delete-account">how to delete your account</a>.</p>
+      <p><strong>Deleting your account.</strong> You can delete your account yourself in the app (Profile › Delete account), or ask us to: see <a href="/delete-account">how to delete your account</a>.</p>
       <p><strong>Contact.</strong> Questions about your data: ${esc(config.support.email)}.</p>`;
   // Google Play asks for a web page where people can ask for their account and data to be deleted.
   if (type === 'delete-account') return `
       <p>You can delete your ${esc(config.brand)} account and the personal data in it at any time.</p>
-      <p><strong>In the app (fastest).</strong> Log in, open <strong>Profile</strong> (the person icon), tap <strong>Personal information</strong>, then tap <strong>Delete</strong> next to “Delete account”. Enter your password (or your 4-digit PIN if you signed up with Google) and type DELETE. It happens at once.</p>
+      <p><strong>In the app (fastest).</strong> Log in, open <strong>Profile</strong> (the person icon) and tap <strong>Delete account</strong> (under Saved beneficiaries). Choose a reason, enter your password (or your 4-digit PIN if you signed up with Google) and type DELETE. It happens at once.</p>
       <p><strong>Can’t log in?</strong> Email <a href="mailto:${esc(config.support.email)}?subject=Delete%20my%20account">${esc(config.support.email)}</a> from the email address on your account, with the subject “Delete my account” and the phone number you signed up with. We confirm it is you and delete the account within 7 days.</p>
       <p><strong>Before you delete.</strong> Withdraw or spend any money left in your wallet: an account with money in it can’t be deleted. Orders still processing, savings that haven’t matured and withdrawals on the way must finish first. Unused rewards and check-in points are given up.</p>
       <p><strong>What is deleted.</strong> Your name, email address, phone number, password and PIN, saved beneficiaries, profile photo, linked Telegram and WhatsApp, fingerprint/Face ID logins, notification settings and your dedicated bank account number. You can’t sign in to the account again.</p>

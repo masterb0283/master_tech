@@ -16,6 +16,7 @@ export const TELEGRAM_EVENTS = {
   prices: 'Price changes from the daily check',
   system: 'Problems (backup, Paystack webhook)',
   newCustomers: 'New customers',
+  accountDeletions: 'Customers who delete their account (with the reason)',
   dailySummary: 'Daily summary (morning)',
 };
 const DEFAULTS = { events: Object.fromEntries(Object.keys(TELEGRAM_EVENTS).map(k => [k, k !== 'newCustomers'])), depositMin: 5000 };

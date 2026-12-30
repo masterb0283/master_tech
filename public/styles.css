@@ -1583,10 +1583,8 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .plan2 .p-size{ font-size:1.35rem; }
 .plan2 .p-type{ color:var(--text-2, var(--text-3)); }
 .plan2 .p-price{ font-size:1.05rem; }
-.pf-danger{ display:flex; align-items:center; gap:.8rem; margin-top:1.2rem; padding-top:1rem; border-top:1px solid var(--border); }
-.pf-danger > div{ flex:1; min-width:0; display:flex; flex-direction:column; }
-.pf-danger strong{ font-size:.9rem; color:var(--danger); }
-.pf-danger small{ font-size:.78rem; color:var(--text-3); }
+.pf-row[data-danger] .pf-ic{ background:var(--danger-50); color:var(--danger); }
+.pf-row[data-danger] .pf-txt strong{ color:var(--danger); }
 .p-combo{ display:inline-block; margin:.1rem 0 .15rem; padding:.05rem .45rem; border-radius:999px; font-size:.72rem; font-weight:700; color:var(--brand); background:color-mix(in srgb, var(--brand) 10%, transparent); }
 /* Social Boost */
 .bst-tabs button{ display:flex; align-items:center; gap:.4rem; }

@@ -12,6 +12,7 @@ import { shouldAskReview, snoozeReview, submitReview, onboarding, networkStatus 
 const PURCHASES = SERVICES.map(s => "'" + s + "'").join(','); // real purchases (not top-ups, reserves or adjustments)
 import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, newId, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
+import { tgAlert } from '../telegram.js';
 import { closeAccount, closeBlocker } from '../closeAccount.js';
 import { checkinStatus, doCheckin, pointsSavedKobo, pointsHistory } from '../checkin.js';
 import { inbox, unreadCount, pushConfigured, publicVapidKey, sendPush } from '../inbox.js';
@@ -133,6 +134,9 @@ router.post('/me/password', secretLimit, async (req, res) => {
  */
 router.post('/me/delete', secretLimit, async (req, res) => {
   let u = getUser(req.user.id);
+  const reason = String(req.body?.reason || '').trim().slice(0, 60), detail = String(req.body?.detail || '').trim().slice(0, 500);
+  if (!reason) throw bad('Choose a reason. It helps us improve.', 'reason');
+  if (reason === 'Other' && detail.length < 3) throw bad('Tell us the reason in a few words.', 'detail');
   if (String(req.body?.confirm || '').trim().toUpperCase() !== 'DELETE') throw bad('Type DELETE to confirm.', 'confirm');
   const password = String(req.body?.password || ''), pin = String(req.body?.pin || '');
   const ok = (password && await verifySecret(password, u.pass_hash)) || (/^\d{4}$/.test(pin) && u.pin_hash && await verifySecret(pin, u.pin_hash));
@@ -145,6 +149,9 @@ router.post('/me/delete', secretLimit, async (req, res) => {
   const money = u.wallet_kobo + (u.reserve_kobo || 0);
   if (money > 0) throw new HttpError(409, `Your wallet still has ₦${toNaira(money).toLocaleString('en-NG')}. Withdraw it to your bank or spend it first, then delete your account.`, { code: 'HAS_BALANCE', extra: { balance: toNaira(money) } });
   closeAccount(u, { by: 'Customer', note: 'Deleted by the customer' });
+  // Why customers leave: kept without their details, so the owner can improve the service.
+  run('INSERT INTO account_deletions (id, user_id, reason, detail, tier, created_at) VALUES (?, ?, ?, ?, ?, ?)', newId('del'), u.id, reason, detail, u.tier || 'personal', now());
+  tgAlert('accountDeletions', '🗑 A customer deleted their account', [`Reason: ${reason}`, ...(detail ? [`“${detail.slice(0, 200)}”`] : [])], 'admin/users');
   res.clearCookie?.('mt_session');
   res.json({ ok: true });
 });
