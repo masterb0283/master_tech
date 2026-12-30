@@ -580,7 +580,7 @@ function parseHash() {
   return { parts: decodeURIComponent(path).split('/').filter(Boolean), params: new URLSearchParams(q || '') };
 }
 function go(h) { if (location.hash.slice(1) === h) render(); else location.hash = h; }
-const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'Pay bills', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', internet: 'Internet', gift: 'Gift by link', paylinks: 'Payment links', recharge: 'Print recharge card', sms: 'Bulk SMS', boost: 'Social Boost', accounts: 'Buy accounts', games: 'Game top-up', giftcards: 'Gift cards', numbers: 'Virtual numbers', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
+const TITLES = { app: 'Dashboard', deals: 'Today’s deals', business: 'My Business', services: 'All services', data: 'Buy data', airtime: 'Buy airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PINs', betting: 'Fund betting', internet: 'Internet', gift: 'Gift by link', paylinks: 'Payment links', recharge: 'Print recharge card', sms: 'Bulk SMS', boost: 'Social Boost', accounts: 'Buy accounts', games: 'Game top-up', giftcards: 'Gift cards', numbers: 'Virtual numbers', about: 'About us', send: 'Send money', withdraw: 'Withdraw', developer: 'Developer API', auto: 'Auto top-ups', bulk: 'Bulk buy', support: 'Help & support', sell: 'Sell airtime', savings: 'Invest & Earn', earn: 'Earn', fund: 'Wallet', history: 'Transactions', referrals: 'Refer & earn', profile: 'Profile & settings' };
 
 // Page views for the owner's Analytics tab: our own server only, no cookies, no third parties.
 let trackedOnce = false, lastTracked = null;
@@ -2661,21 +2661,71 @@ async function loanModal() {
       <button class="btn btn-primary btn-lg btn-block" data-close style="margin-top:1rem">Got it, I’ll check back later</button>
     </div>`);
 }
+/** All services: search, category chips and compact animated icon tiles, so nothing needs long scrolling. */
 function pageServices() {
-  if (STORE()) {
-    $('#appMain').innerHTML = `<div class="page-head"><div><h1>Pay bills</h1><p>Choose a service to get started.</p></div></div><div class="svc-grid">${shownServices().map(k => `<button class="svc-card" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><span class="s-ic"><i class="fa-solid ${SVC[k].icon}"></i></span><h3>${esc(SVC[k].label)}</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button>`).join('')}</div>`;
-    return;
-  }
-  $('#appMain').innerHTML = `<div class="page-head"><div><h1>Pay bills</h1><p>Choose a service to get started.</p></div></div>
-    <div class="svc-grid">${shownServices().map(k => `<button class="svc-card" data-go="${SVC[k].route}" style="--c:${SVC[k].color}"><span class="s-ic"><i class="fa-solid ${SVC[k].icon}"></i></span><h3>${esc(SVC[k].label)}</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button>`).join('')}
-    <button class="svc-card" data-go="app/gift" style="--c:#E11D48"><span class="s-ic"><i class="fa-solid fa-gift"></i></span><h3>Gift by link</h3><span class="go">Send a gift <i class="fa-solid fa-arrow-right"></i></span></button>
-    ${CFG.stores ? '<button class="svc-card" data-go="app/store" style="--c:#0E9F6E"><span class="s-ic"><i class="fa-solid fa-shop"></i></span><h3>Own a VTU website</h3><span class="go">Your own website <i class="fa-solid fa-arrow-right"></i></span></button>' : ''}
-    <button class="svc-card" data-go="app/paylinks" style="--c:#4F2BD9"><span class="s-ic"><i class="fa-solid fa-link"></i></span><h3>Payment links</h3><span class="go">Get paid <i class="fa-solid fa-arrow-right"></i></span></button>
-    ${CFG.sellAirtime?.enabled ? `<button class="svc-card" data-go="app/sell" style="--c:${SVC.sellairtime.color}"><span class="s-ic"><i class="fa-solid fa-money-bill-transfer"></i></span><h3>Sell airtime</h3><span class="go">Get cash <i class="fa-solid fa-arrow-right"></i></span></button>` : ''}
-    ${showSavings() ? `<button class="svc-card" data-go="app/savings" style="--c:${SVC.savings.color}"><span class="s-ic"><i class="fa-solid fa-piggy-bank"></i></span><h3>Invest & Earn</h3><span class="go">Grow your money <i class="fa-solid fa-arrow-right"></i></span></button>` : ''}
-    <button class="svc-card" data-go="app/referrals" style="--c:#FF6A3D"><span class="s-ic"><i class="fa-solid fa-gift"></i></span><h3>Refer & earn</h3><span class="go">Continue <i class="fa-solid fa-arrow-right"></i></span></button>
-    <button class="svc-card" data-loan style="--c:#0E9F6E"><span class="s-ic"><i class="fa-solid fa-hand-holding-dollar"></i></span><h3>Borrow</h3><span class="go">Data & airtime loans <i class="fa-solid fa-arrow-right"></i></span></button></div>`;
+  const on = k => shownServices().includes(k);
+  const svc = k => on(k) && { go: SVC[k].route, icon: SVC[k].icon, color: SVC[k].color, label: SVC[k].label };
+  const groups = STORE()
+    ? [['all', 'Services', 'fa-border-all', shownServices().map(svc)]]
+    : [
+      ['phone', 'Phone & internet', 'fa-mobile-screen-button', ['data', 'airtime', 'internet', 'recharge', 'otp', 'sms'].map(svc)],
+      ['bills', 'Bills', 'fa-file-invoice', ['electricity', 'cable', 'exam', 'betting'].map(svc)],
+      ['fun', 'Games & digital', 'fa-gamepad', ['games', 'giftcards', 'accounts', 'boost'].map(svc)],
+      ['money', 'Money', 'fa-wallet', [
+        { go: 'app/send', icon: 'fa-paper-plane', color: SVC.transfer.color, label: 'Send money' },
+        { go: 'app/withdraw', icon: 'fa-building-columns', color: SVC.withdrawal.color, label: 'Withdraw' },
+        { go: 'app/paylinks', icon: 'fa-link', color: '#4F2BD9', label: 'Payment links' },
+        { go: 'app/gift', icon: 'fa-gift', color: '#E11D48', label: 'Gift by link' },
+        CFG.sellAirtime?.enabled && { go: 'app/sell', icon: 'fa-money-bill-transfer', color: SVC.sellairtime.color, label: 'Airtime to cash' },
+        showSavings() && { go: 'app/savings', icon: 'fa-piggy-bank', color: SVC.savings.color, label: 'Invest & Earn' }]],
+      ['earn', 'Earn', 'fa-coins', [
+        { go: 'app/referrals', icon: 'fa-user-group', color: '#FF6A3D', label: 'Refer & earn' },
+        CFG.stores && { go: 'app/store', icon: 'fa-shop', color: '#0E9F6E', label: 'Own a VTU website' },
+        { loan: true, icon: 'fa-hand-holding-dollar', color: '#0E9F6E', label: 'Borrow' }]],
+    ];
+  const shown = groups.map(([id, title, icon, items]) => [id, title, icon, items.filter(Boolean)]).filter(g => g[3].length);
+  let n = 0;
+  const tile = t => `<button type="button" class="sv-tile" ${t.loan ? 'data-loan' : `data-go="${t.go}"`} data-name="${esc(t.label.toLowerCase())}" style="--c:${t.color};--d:${Math.min(n++, 24) * 28}ms">
+      <span class="sv-ic"><i class="fa-solid ${t.icon}"></i></span><span class="sv-lbl">${esc(t.label)}</span></button>`;
+  $('#appMain').innerHTML = `
+    <div class="sv-page">
+      <div class="page-head"><div><h1>All services</h1><p>Everything you can do, in one place.</p></div></div>
+      <div class="sv-top">
+        <label class="sv-search"><i class="fa-solid fa-magnifying-glass"></i><input type="search" id="svSearch" placeholder="Search, e.g. DStv, JAMB, gift card" autocomplete="off" enterkeyhint="search"></label>
+        ${shown.length > 1 ? `<div class="sv-chips" role="tablist">${shown.map(([id, title, icon]) => `<button type="button" class="sv-chip" data-jump="${id}"><i class="fa-solid ${icon}"></i>${esc(title)}</button>`).join('')}</div>` : ''}
+      </div>
+      ${shown.map(([id, title, , items]) => `<section class="sv-sec" id="sv-${id}"><h2 class="sv-h">${esc(title)}<small>${items.length}</small></h2><div class="sv-grid">${items.map(tile).join('')}</div></section>`).join('')}
+      <div class="sv-none" id="svNone" hidden><i class="fa-regular fa-face-frown"></i><p>No service matches that. Try another word.</p></div>
+    </div>`;
   $$('[data-loan]').forEach(b => b.addEventListener('click', loanModal));
+  // Extra words people search for, so "DStv" finds Cable TV and "JAMB" finds Exam PINs.
+  const alias = { 'cable tv': 'dstv gotv startimes tv', 'exam pins': 'waec neco jamb nabteb result', electricity: 'nepa light token ikedc ekedc meter', internet: 'smile spectranet wifi', 'fund betting': 'bet9ja sportybet 1xbet bet', 'game top-up': 'pubg free fire cod uc diamonds', 'gift cards': 'itunes amazon steam google play', 'virtual numbers': 'otp whatsapp verification sms', 'social boost': 'instagram tiktok followers likes', 'airtime to cash': 'sell airtime convert', 'print recharge card': 'pin epin voucher', data: 'mtn airtel glo 9mobile bundle sme' };
+  const q = $('#svSearch');
+  q.addEventListener('input', () => {
+    const v = q.value.trim().toLowerCase(); let any = false;
+    $$('.sv-sec').forEach(sec => {
+      let hits = 0;
+      sec.querySelectorAll('.sv-tile').forEach(t => { const nm = t.dataset.name; const ok = !v || nm.includes(v) || (alias[nm] || '').includes(v); t.hidden = !ok; if (ok) hits++; });
+      sec.hidden = !hits; any ||= hits > 0;
+    });
+    $('#svNone').hidden = any;
+    $('.sv-chips')?.toggleAttribute('hidden', !!v);
+    $('.sv-page').classList.toggle('searching', !!v);
+  });
+  const mark = id => { const box = $('.sv-chips'); if (!box) return; $$('.sv-chip').forEach(x => x.classList.toggle('on', x.dataset.jump === id)); const c = box.querySelector(`[data-jump="${id}"]`); if (c) box.scrollTo({ left: c.offsetLeft - (box.clientWidth - c.offsetWidth) / 2, behavior: 'smooth' }); };
+  // Light up the chip of the section on screen as the customer scrolls.
+  if ('IntersectionObserver' in window && $('.sv-chips')) {
+    const io = new IntersectionObserver(es => { if (Date.now() < (io.hold || 0)) return; const e = es.filter(x => x.isIntersecting).sort((x, y) => x.boundingClientRect.top - y.boundingClientRect.top)[0]; if (e) mark(e.target.id.slice(3)); }, { rootMargin: '-45% 0px -50% 0px' });
+    $$('.sv-sec').forEach(s => io.observe(s));
+    window.addEventListener('hashchange', () => io.disconnect(), { once: true });
+    $$('[data-jump]').forEach(c => c.addEventListener('click', () => { io.hold = Date.now() + 900; }));
+  }
+  $$('[data-jump]').forEach(c => c.addEventListener('click', () => {
+    mark(c.dataset.jump);
+    const sec = $('#sv-' + c.dataset.jump); const top = $('.sv-top');
+    window.scrollTo({ top: sec.getBoundingClientRect().top + scrollY - (top?.offsetHeight || 0) - 70, behavior: 'smooth' });
+    sec.classList.remove('flash'); void sec.offsetWidth; sec.classList.add('flash');
+  }));
 }
 
 /* =====================================================================
@@ -6097,7 +6147,6 @@ function pageProfile(params) {
         </div>
 
         <button class="btn btn-danger-soft btn-block pf-logout" data-logout><i class="fa-solid fa-right-from-bracket"></i> Log out</button>
-        ${STORE() ? '' : '<button type="button" class="link-btn pf-delete" id="pfDelete">Delete my account</button>'}
       </section>
     </div>`;
 
@@ -6110,7 +6159,9 @@ function pageProfile(params) {
         <div class="field"><label>Phone number</label><input class="input mono" name="phone" data-digits maxlength="11" inputmode="numeric" value="${esc(me.phone)}"><div class="err"></div></div>
         <button class="btn btn-primary btn-block" type="submit">Save changes</button>
         ${me.avatar ? '<button class="btn btn-ghost btn-block" type="button" id="photoRemove" style="margin-top:.5rem">Remove profile photo</button>' : ''}
-      </form>`);
+      </form>
+      ${STORE() ? '' : '<div class="pf-danger"><div><strong>Delete account</strong><small>Erase your details and close this account for good.</small></div><button type="button" class="btn btn-danger-soft btn-sm" id="pfDelete">Delete</button></div>'}`);
+    $('#pfDelete')?.addEventListener('click', () => { closeModal(); openDelete(); });
     const info = $('#infoForm');
     info.addEventListener('submit', async e => {
       e.preventDefault(); clearErrors(info);
@@ -6129,7 +6180,7 @@ function pageProfile(params) {
     });
   };
   // Delete my account (Google Play requires it). Only with an empty wallet; the server checks everything again.
-  $('#pfDelete')?.addEventListener('click', () => {
+  function openDelete() {
     const left = (me.wallet || 0);
     openModal(`<h3 style="margin-top:0">Delete your account?</h3>
       <p class="m-sub">This can’t be undone. Your name, email, phone number, saved numbers and login are erased, and you can’t sign in again. Records of past orders and payments are kept, without your details, because the law requires them.</p>
@@ -6155,7 +6206,7 @@ function pageProfile(params) {
         toast('Your account has been deleted. Thank you for using us.', 'info'); go('');
       } catch (err) { setBusy(btn, false); showFormError(f, err); }
     });
-  });
+  }
   $('#editInfo').addEventListener('click', openInfo);
   $('#pfInfo').addEventListener('click', openInfo);
 
