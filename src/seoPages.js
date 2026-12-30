@@ -153,7 +153,7 @@ const cards = list => `<div class="cards">${list.map(([big, small, price]) => `<
 /* ---------------- data ---------------- */
 function dataPage(net) {
   if (!on('data')) return null;
-  const plans = publicCatalog(null).plans.filter(p => p.network === net).sort((a, b) => mb(a.size) - mb(b.size) || days(a.validity) - days(b.validity) || a.price - b.price);
+  const plans = publicCatalog(null).plans.filter(p => p.network === net && !p.dear).sort((a, b) => mb(a.size) - mb(b.size) || days(a.validity) - days(b.validity) || a.price - b.price);
   if (!plans.length) return null;
   const types = [...new Set(plans.map(p => p.type))];
   const cheapest = size => plans.filter(p => p.size === size).sort((a, b) => a.price - b.price)[0];

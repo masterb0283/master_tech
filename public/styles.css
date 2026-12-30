@@ -1583,6 +1583,7 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .plan2 .p-size{ font-size:1.35rem; }
 .plan2 .p-type{ color:var(--text-2, var(--text-3)); }
 .plan2 .p-price{ font-size:1.05rem; }
+.p-combo{ display:inline-block; margin:.1rem 0 .15rem; padding:.05rem .45rem; border-radius:999px; font-size:.72rem; font-weight:700; color:var(--brand); background:color-mix(in srgb, var(--brand) 10%, transparent); }
 /* Social Boost */
 .bst-tabs button{ display:flex; align-items:center; gap:.4rem; }
 .bst-list{ display:flex; flex-direction:column; gap:.55rem; max-height:420px; overflow:auto; margin:.2rem 0 1rem; padding:.1rem; }

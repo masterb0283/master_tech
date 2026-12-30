@@ -58,6 +58,10 @@ const config = {
   peyflex: { key: str(env.PEYFLEX_API_KEY, '') },
   // Game top-ups and gift cards (from Gsubz): our price = Gsubz's price + markupPercent, at least + minProfit (₦).
   shop: { markupPercent: num(env.SHOP_MARKUP, 5), minProfit: num(env.SHOP_MIN_PROFIT, 50) },
+  // Data plan list: offer "10GB (5GB × 2)" when two bundles are cheaper than any single plan of that size, and hide a
+  // plan when the same data for the same days is at least 25% cheaper in another type (src/planCombos.js).
+  dataCombos: bool(env.DATA_COMBOS, true),
+  hideDearPlans: bool(env.HIDE_DEAR_PLANS, true),
   sizzle: { key: str(env.SIZZLE_API_KEY, '') }, // Sizzle Social: more Social Boost services (alongside Bigisub) and Buy accounts
   // Buy accounts: our price per account = Sizzle's cost + markup, at least + minProfit (₦), rounded up to ₦10.
   accounts: { markupPercent: num(env.ACCOUNTS_MARKUP, 20), minProfit: num(env.ACCOUNTS_MIN_PROFIT, 100) },

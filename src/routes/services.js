@@ -714,6 +714,25 @@ router.post('/promo/check', verifyLimit, async (req, res) => {
 router.post('/purchase', buyLimit, requireVerified, async (req, res) => {
   const repeat = req.body?.repeat;
   if (repeat && (!['weekly', 'monthly'].includes(repeat) || !REPEATABLE.includes(req.body?.service))) throw bad('Only data, airtime, cable TV and electricity can repeat automatically.', 'repeat');
+  // "10GB (5GB × 2)": two bundles of the same data plan, one PIN confirmation. They are two normal orders, each with
+  // its own receipt, checks and refund. No deal, promo code, points or repeat (those are for single orders).
+  const times = req.body?.times == null ? 1 : Number(req.body.times);
+  if (times !== 1) {
+    if (times !== 2 || req.body?.service !== 'data') throw bad('Only a data plan can be bought as two bundles.', 'times');
+    if (repeat) throw bad('Two-bundle orders can’t repeat automatically.', 'repeat');
+    const b = { ...req.body, times: undefined, promo: null, dealId: null, usePoints: false };
+    const first = await performPurchase(req.user, b);
+    if (first.status !== 200 && first.status !== 202) return res.status(first.status).json(first.body);
+    let second;
+    try { second = await performPurchase(getUser(req.user.id), b, { pinChecked: true }); } catch (err) { second = { status: err.status || 500, body: { error: err.message } }; }
+    const ok = second.status === 200 || second.status === 202;
+    return res.status(first.status).json({
+      ...first.body, user: second.body?.user || first.body.user,
+      more: second.body?.transaction ? [second.body.transaction] : [],
+      // A failed second order was refunded already (its message says so); one that never started cost nothing.
+      ...(ok ? {} : { moreError: `Only one bundle was bought. The second: ${second.body?.error || 'please try again'}${second.body?.transaction ? '' : ' You weren’t charged for it.'}` }),
+    });
+  }
   const r = await performPurchase(req.user, req.body, { deals: true });
   if (repeat && (r.status === 200 || r.status === 202) && r.body.transaction) {
     try {

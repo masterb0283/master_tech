@@ -193,7 +193,9 @@ function svcIcon(key, cls = 'txn-ic') { const s = SVC[key] || SVC.admin; return 
 // "an MTN line", "a Glo line"
 const anNet = n => `${/^(MTN|Airtel)/.test(n) ? 'an' : 'a'} ${esc(n)}`;
 function statusLabel(s) { return { success: 'Successful', refunded: 'Refunded', failed: 'Failed', pending: 'Pending', held: 'Not claimed yet' }[s] || s; }
-function activePlans(net) { return CAT.plans.filter(p => p.network === net).sort((a, b) => CAT.planTypes.indexOf(a.type) - CAT.planTypes.indexOf(b.type) || a.price - b.price); }
+// Plans with the same data for the same days at least 25% cheaper elsewhere ("dear") are left out of the lists; they
+// still open from a direct link. A plan with today's deal always shows.
+function activePlans(net) { return CAT.plans.filter(p => p.network === net && (!p.dear || liveDeals('data').some(d => d.planId === p.id))).sort((a, b) => CAT.planTypes.indexOf(a.type) - CAT.planTypes.indexOf(b.type) || a.price - b.price); }
 function copyText(text, msg = 'Copied to clipboard') {
   const done = () => toast(msg, 'success');
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
@@ -1921,14 +1923,15 @@ function insufficientModal(total, order = null, ptsCut = 0) {
 async function checkout(order) {
   // Today's deal: ask the server for the exact discount (it re-checks everything when you pay).
   let deal = null;
-  if (DEAL_SVCS.includes(order.service)) {
+  const multi = order.payload?.times === 2; // two bundles: no deal, points, promo code or repeat
+  if (DEAL_SVCS.includes(order.service) && !multi) {
     await loadDeals();
     if (liveDeals(order.service).length) { try { deal = (await api('/deal/check', { method: 'POST', body: { service: order.service, ...order.payload } })).deal; } catch { deal = null; } }
   }
   const total = round2(order.amount + (order.fee || 0) - (deal?.discount || 0));
   // Check-in points the customer can use on this order (the server works out the cap).
   let ptsOffer = null;
-  if (DEAL_SVCS.includes(order.service) && (me.points || 0) > 0) {
+  if (DEAL_SVCS.includes(order.service) && !multi && (me.points || 0) > 0) {
     try { ptsOffer = (await api('/points/check', { method: 'POST', body: { service: order.service, ...order.payload } })).points; } catch { ptsOffer = null; }
   }
   // Points can make up a small shortfall: only "insufficient" when the wallet plus usable points isn't enough.
@@ -1945,8 +1948,8 @@ async function checkout(order) {
       ${order.saved ? `<div><span>You save</span><strong class="mono" style="color:var(--success)">${fmt2(order.saved)}</strong></div>` : ''}
       ${deal ? `<div><span><i class="fa-solid fa-fire" style="color:#F97316"></i> ${esc(deal.title)}</span><strong class="mono" style="color:var(--success)">−${fmt2(deal.discount)}</strong></div>` : ''}
     </div>
-    ${['data', 'airtime', 'cable', 'electricity'].includes(order.service) ? `<div class="repeat-row"><i class="fa-solid fa-rotate"></i><span>Repeat automatically</span><select class="select input" id="coRepeat"><option value="">No</option><option value="weekly">Every week</option><option value="monthly">Every month</option></select></div>` : ''}
-    ${deal || STORE() || !PROMO_SVCS.includes(order.service) ? '' : '<div class="promo-box" id="promoBox"><button type="button" class="promo-link" id="promoOpen"><i class="fa-solid fa-tag"></i> Have a promo code?</button></div>'}
+    ${['data', 'airtime', 'cable', 'electricity'].includes(order.service) && !multi ? `<div class="repeat-row"><i class="fa-solid fa-rotate"></i><span>Repeat automatically</span><select class="select input" id="coRepeat"><option value="">No</option><option value="weekly">Every week</option><option value="monthly">Every month</option></select></div>` : ''}
+    ${deal || multi || STORE() || !PROMO_SVCS.includes(order.service) ? '' : '<div class="promo-box" id="promoBox"><button type="button" class="promo-link" id="promoOpen"><i class="fa-solid fa-tag"></i> Have a promo code?</button></div>'}
     ${ptsOffer ? `<label class="pts-row"><input type="checkbox" id="coPts" ${needPts ? 'checked' : ''}><span><i class="fa-solid fa-fire" style="color:#F97316"></i> Use ${ptsOffer.points} point${ptsOffer.points === 1 ? '' : 's'}</span><b class="mono">−${fmt2(ptsOffer.discount)}</b></label>` : ''}
     <div class="total-row"><span>Total</span><strong id="coTotal">${fmt2(total)}</strong></div>
     <div class="after-note">Balance after: <span class="mono" id="coAfter">${fmt2(me.wallet - total)}</span></div>
@@ -2019,7 +2022,9 @@ async function checkout(order) {
       me = r.user; refreshChrome();
       if (r.schedule) setTimeout(() => toast(`Auto top-up set: this will repeat ${r.schedule.every === 'weekly' ? 'every week' : 'every month'}. Manage it in Auto top-ups.`), 600);
       if (r.scheduleError) setTimeout(() => toast(r.scheduleError, 'error'), 600);
-      cacheTxns([r.transaction]);
+      cacheTxns([r.transaction, ...(r.more || [])]);
+      if (r.moreError) setTimeout(() => toast(r.moreError, 'error'), 700);
+      else if (r.more?.length) setTimeout(() => toast('Both bundles are on their way. Each has its own receipt in History.'), 700);
       // A virtual number: back to its page, where the number and (soon) the code show.
       if (order.service === 'otp' && r.transaction?.status === 'success') { closeModal(); toast('Your number is ready. Request the code in the app now.'); if (location.hash.startsWith('#app/numbers')) render(); else go('app/numbers'); return; }
       showReceipt(r.transaction, true);
@@ -2720,9 +2725,30 @@ function hotPlans(plans) {
 }
 /** "Instant discount" cards above the tabs: today's data deals for this network, and the customer's points. */
 
+/** A plan or a two-bundle combo ("combo:<plan id>") by id. */
+const findPlan = id => CAT.plans.find(p => p.id === id) || (CAT.combos || []).find(c => c.id === id) || null;
+/** This network's plans for the Buy data page, with the "10GB (5GB × 2)" combos among them. */
+function withCombos(net) {
+  const combos = (CAT.combos || []).filter(c => c.network === net);
+  return [...activePlans(net), ...combos].sort((a, b) => CAT.planTypes.indexOf(a.type) - CAT.planTypes.indexOf(b.type) || a.price - b.price);
+}
+/** "Same 10GB for 30 days: ₦4,500" before paying for a dearer plan. Resolves with the plan to buy, or null (closed). */
+function cheaperOffer(p, alt) {
+  return new Promise(res => {
+    let done = false;
+    const what = alt.combo ? `${alt.size} (${alt.combo.each} × 2) · ${alt.type}` : `${planName(alt)} · ${alt.type}`;
+    const box = openModal(`<h3>Cheaper option</h3>
+      <p class="m-sub">The same ${esc(p.size)} for ${esc(p.validity)} costs <strong>${fmt2(alt.price)}</strong> as <strong>${esc(what)}</strong>, instead of ${fmt2(p.price)}. You save ${fmt2(p.price - alt.price)}.${alt.combo ? ' It is sent as two bundles that both last the same time.' : ''}</p>
+      <div class="row2"><button class="btn btn-outline" id="chKeep">Keep ${fmt2(p.price)}</button><button class="btn btn-primary" id="chSwitch">Switch to ${fmt2(alt.price)}</button></div>`,
+      { onClose: () => { if (!done) res(null); } });
+    $('#chKeep', box).addEventListener('click', () => { done = true; closeModal(); res(p); });
+    $('#chSwitch', box).addEventListener('click', () => { done = true; closeModal(); res(alt); });
+  });
+}
+
 function pageData(params) {
   const pNet = params.get('net');
-  const pPlan = CAT.plans.find(p => p.id === params.get('plan')) || null;
+  const pPlan = findPlan(params.get('plan'));
   const st = pPlan
     ? { net: pPlan.network, netManual: true, type: pPlan.type, plan: pPlan }
     : { net: NET_STYLE[pNet] ? pNet : 'MTN', netManual: !!NET_STYLE[pNet], type: null, plan: null };
@@ -2766,7 +2792,7 @@ function pageData(params) {
   const drawPlans = () => {
     $('#netRow').innerHTML = netOptions(st);
     drawNetWarn('data', st.net);
-    const plans = activePlans(st.net);
+    const plans = withCombos(st.net);
     // Tabs that have plans on this network (HOT always first).
     const tabs = DATA_TABS.filter(([k, , fn]) => k === 'hot' ? plans.length : plans.some(fn));
     if (!tabs.some(([k]) => k === st.tab)) st.tab = tabs[0]?.[0] || 'hot';
@@ -2780,7 +2806,7 @@ function pageData(params) {
     if (st.plan && st.plan.network !== st.net) st.plan = null;
     $('#planGrid').innerHTML = list.length
       ? list.map(p => { const dl = liveDeals('data').find(x => x.planId === p.id); const g = perGB(p);
-          return `<button type="button" class="plan plan2 ${st.plan?.id === p.id ? 'active' : ''}" data-plan="${esc(p.id)}">${dl ? '<span class="p-badge deal-badge"><i class="fa-solid fa-fire"></i> Deal</span>' : best.has(p.id) ? '<span class="p-badge">Best value</span>' : ''}<div class="p-size">${esc(planName(p))}</div><div class="p-val">${esc(p.validity)} · <span class="p-type">${esc(p.type)}</span></div><div class="p-price">${dl && dl.price === p.price ? `<s class="faint" style="font-weight:600">${fmt(p.price)}</s> ${fmt(dl.dealPrice)}` : fmt(p.price)}</div>${Number.isFinite(g) ? `<div class="p-gb mono">${fmt(Math.round(g))}/GB</div>` : ''}</button>`; }).join('')
+          return `<button type="button" class="plan plan2 ${st.plan?.id === p.id ? 'active' : ''}" data-plan="${esc(p.id)}">${dl ? '<span class="p-badge deal-badge"><i class="fa-solid fa-fire"></i> Deal</span>' : best.has(p.id) ? '<span class="p-badge">Best value</span>' : ''}<div class="p-size">${esc(planName(p))}</div>${p.combo ? `<div class="p-combo">${esc(p.combo.each)} × 2</div>` : ''}<div class="p-val">${esc(p.validity)} · <span class="p-type">${esc(p.type)}</span></div><div class="p-price">${dl && dl.price === p.price ? `<s class="faint" style="font-weight:600">${fmt(p.price)}</s> ${fmt(dl.dealPrice)}` : fmt(p.price)}</div>${Number.isFinite(g) ? `<div class="p-gb mono">${fmt(Math.round(g))}/GB</div>` : ''}</button>`; }).join('')
       : `<div style="grid-column:1/-1">${emptyState('fa-wifi', 'No plans here', `There are no ${esc(st.net)} plans in this group right now.`)}</div>`;
     drawSummary();
   };
@@ -2791,7 +2817,7 @@ function pageData(params) {
   // the phone box is shown with a message instead, and the chosen plan stays selected.
   $('#planGrid').addEventListener('click', e => {
     const b = e.target.closest('[data-plan]'); if (!b) return;
-    st.plan = CAT.plans.find(p => p.id === b.dataset.plan); drawPlans();
+    st.plan = findPlan(b.dataset.plan); drawPlans();
     form.requestSubmit();
   });
   const updatePhone = bindPhone(form, st, drawPlans);
@@ -2818,8 +2844,17 @@ function pageData(params) {
       form.elements.phone.scrollIntoView({ behavior: 'smooth', block: 'center' }); form.elements.phone.focus({ preventScroll: true }); return;
     }
     if (!st.plan) { pointTo($('#planGrid'), 'Choose a data plan.'); return; }
+    const alt = st.plan.cheaper && !st.kept?.has(st.plan.id) ? findPlan(st.plan.cheaper.id) : null;
+    if (alt) { // the same data for the same days costs less another way: offer it once before payment
+      cheaperOffer(st.plan, alt).then(pick => { if (pick == null) return; if (pick === alt) st.plan = alt; else (st.kept ||= new Set()).add(st.plan.id); drawPlans(); form.requestSubmit(); });
+      return;
+    }
     const p = st.plan;
-    checkout({
+    checkout(p.combo ? {
+      service: 'data', title: `${p.network} ${p.size} (${p.combo.each} × 2) ${p.type}`, amount: p.price, fee: 0,
+      fields: [['Network', p.network], ['Plan', `${p.size} · ${p.type}`], ['Delivered as', `2 bundles of ${p.combo.each}`], ['Validity', p.validity], ['Phone number', phone]],
+      payload: { planId: p.combo.planId, phone, price: p.combo.eachPrice, times: 2, saveBeneficiary: form.elements.save.checked },
+    } : {
       service: 'data', title: `${p.network} ${planName(p)} ${p.type}`, amount: p.price, fee: 0,
       fields: [['Network', p.network], ['Plan', `${planName(p)} · ${p.type}`], ['Validity', p.validity], ['Phone number', phone]],
       payload: { planId: p.id, phone, price: p.price, saveBeneficiary: form.elements.save.checked },
