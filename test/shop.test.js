@@ -169,13 +169,20 @@ test('out of stock at Gsubz: refunded at once with a plain reason', async () => 
   buyMode = 'ok';
 });
 
-test('switched off (Gsubz off, or the service off in Admin): hidden and not sold', async () => {
+test('switched off (shop off, or the service off in Admin): hidden and not sold', async () => {
   config.services.games = false;
   assert.equal((await me('/bootstrap')).data.config.gamesReady, false);
   assert.equal((await me('/shop/games')).status, 503);
   assert.equal((await buy('games', { itemId: 12, productID: 'ff100', fields: { player_id: '123456' } })).status, 503);
   config.services.games = true;
-  config.gsubz.enabled = false; forgetShop();
+  config.gsubz.shop = false; forgetShop(); // GSUBZ_SHOP=false (GSUBZ_ENABLED only decides data)
   assert.equal((await me('/shop/giftcards')).status, 503);
+  config.gsubz.shop = true;
+});
+
+test('games and gift cards don’t need Gsubz switched on for data (GSUBZ_ENABLED)', async () => {
+  config.gsubz.enabled = false; forgetShop();
+  const cfg = (await me('/bootstrap')).data.config;
+  assert.deepEqual([cfg.gamesReady, cfg.giftcardsReady], [true, true]);
   config.gsubz.enabled = true;
 });

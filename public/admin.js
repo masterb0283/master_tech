@@ -768,17 +768,22 @@ function adminUnlock(st) {
 /** Customers whose order failed on our side, waiting to hear it works again. */
 function retryModal(list, done) {
   const name = s => SVC[s]?.label || s;
+  const when = t => new Date(t).toLocaleString('en-NG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   const draw = rows => openModal(`<h3 style="margin-top:0">Waiting to try again</h3>
-    <p class="m-sub">These customers’ orders failed on our side (low supplier wallet, network down, service paused). They are told automatically when the same service works again. After you top up or fix something, tell them now.</p>
-    ${rows.length ? `<div class="lv-list">${rows.map(r => `<div class="lv-item" style="display:flex;align-items:center;gap:.6rem"><div style="flex:1"><strong>${esc(name(r.service))}</strong><small class="muted"> · ${r.customers} customer${r.customers === 1 ? '' : 's'} · since ${esc(new Date(r.since).toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' }))}</small></div><button class="btn btn-soft btn-sm" data-tell="${esc(r.service)}">Tell them now</button></div>`).join('')}</div>
-      <button class="btn btn-primary btn-block" data-tell="" style="margin-top:1rem"><i class="fa-solid fa-bell"></i> Tell everyone now</button>` : '<p class="muted">Nobody is waiting.</p>'}`);
+    <p class="m-sub">These customers’ orders failed on our side (low supplier wallet, network down, service paused). <b>Ready</b> means the service has worked again since. Nothing is sent until you approve it. After a top-up or a fix you can also send to those still waiting.</p>
+    ${rows.length ? `<div class="lv-list">${rows.map(r => `<div class="lv-item" style="display:flex;align-items:center;gap:.6rem"><div style="flex:1;min-width:0"><strong>${esc(name(r.service))}</strong>
+        <small class="muted" style="display:block">${r.ready ? `<span style="color:var(--success);font-weight:700">${r.ready} ready</span> · ` : ''}${r.customers - r.ready ? `${r.customers - r.ready} still waiting · ` : ''}since ${esc(when(r.since))}</small></div>
+        <button class="btn ${r.ready ? 'btn-primary' : 'btn-soft'} btn-sm" data-tell="${esc(r.service)}">Approve &amp; send</button></div>`).join('')}</div>
+      <div class="lv-item" style="margin-top:1rem;background:var(--surface-2)"><small class="muted">The customer will get (in the app, on their phone, by email and on Telegram):</small>
+        <p style="margin:.35rem 0 0"><b>You can try again now</b><br>It’s working again. Your earlier order “MTN ₦500 airtime” didn’t go through (your money was returned to your wallet). Tap below to try again. <b style="color:var(--brand)">[Try again now]</b></p></div>
+      <button class="btn btn-primary btn-block" data-tell="" style="margin-top:1rem"><i class="fa-solid fa-paper-plane"></i> Approve &amp; send to all</button>` : '<p class="muted">Nobody is waiting.</p>'}`);
   draw(list);
   document.querySelector('.modal')?.addEventListener('click', async e => {
     const b = e.target.closest('[data-tell]'); if (!b) return;
     setBusy(b, true, 'Sending…');
     try {
       const r = await api('/admin/retry-alerts/tell', { method: 'POST', body: b.dataset.tell ? { service: b.dataset.tell } : {} });
-      toast(`Told ${r.sent} customer${r.sent === 1 ? '' : 's'} they can try again.`);
+      toast(`Sent to ${r.sent} customer${r.sent === 1 ? '' : 's'}: they can try again now.`);
       closeModal(); done?.();
     } catch (err) { setBusy(b, false); toast(err.message, 'error'); }
   });
@@ -808,7 +813,7 @@ async function adminOverview(isStale) {
         <span class="muted">You owe <b>${fmt(d.savings.profitOwed)}</b> in profit when they end · ${fmt(d.savings.profitPaid)} profit paid so far. Keep this money available.</span></div>
       <button class="btn btn-ghost btn-sm" data-go="admin/services">Rates <i class="fa-solid fa-chevron-right"></i></button></div>` : ''}
     <div class="admin-alerts">
-      ${(d.retryWaiting || []).length ? `<button class="alert-chip warn" id="retryChip"><i class="fa-solid fa-bell"></i>${d.retryWaiting.reduce((s, x) => s + x.customers, 0)} waiting to try again</button>` : ''}
+      ${(d.retryWaiting || []).length ? (() => { const ready = d.retryWaiting.reduce((s, x) => s + x.ready, 0), all = d.retryWaiting.reduce((s, x) => s + x.customers, 0); return `<button class="alert-chip ${ready ? 'bad' : 'warn'}" id="retryChip"><i class="fa-solid fa-bell"></i>${ready ? `${ready} ready to be told to try again: approve` : `${all} waiting to try again`}</button>`; })() : ''}
       ${d.pendingOrders ? `<button class="alert-chip warn" data-go="admin/transactions"><i class="fa-solid fa-hourglass-half"></i>${d.pendingOrders} pending order${d.pendingOrders === 1 ? '' : 's'}</button>` : ''}
       ${d.openTickets ? `<button class="alert-chip warn" data-go="admin/support"><i class="fa-solid fa-headset"></i>${d.openTickets} support request${d.openTickets === 1 ? '' : 's'} waiting</button>` : ''}
       ${d.remindersWaiting ? `<button class="alert-chip" data-go="admin/reminders"><i class="fa-solid fa-envelope-open-text"></i>${d.remindersWaiting} reminder email${d.remindersWaiting === 1 ? '' : 's'} to approve</button>` : ''}

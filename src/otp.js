@@ -119,6 +119,12 @@ export async function refreshOtp(row) {
   let o = null;
   const sup = SUP[row.supplier] || SUP.peyflex;
   try { o = await sup.status(row.px_ref); } catch (err) { console.error('[otp] status', row.ref, err.message); }
+  // Bought while Gsubz didn't answer: the order is "pending" (money held). Settle it now that we know.
+  if (o?.missing) {
+    if (Date.now() - Date.parse(row.created_at) > 5 * 60_000) failUnsold(row);
+    return get('SELECT * FROM otp_orders WHERE ref = ?', row.ref);
+  }
+  if (o?.number) confirmPending(row, o);
   if (o) {
     const st = stateOf(o);
     run('UPDATE otp_orders SET status = ?, code = COALESCE(?, code), sms = COALESCE(?, sms), number = COALESCE(number, ?), checked_at = ?, raw = ? WHERE ref = ?',
@@ -130,6 +136,32 @@ export async function refreshOtp(row) {
   const cur = get('SELECT * FROM otp_orders WHERE ref = ?', row.ref);
   if (cur.status === 'waiting' && Date.parse(cur.expires_at) < Date.now()) await cancelOtp(cur, 'No code arrived in time');
   return get('SELECT * FROM otp_orders WHERE ref = ?', row.ref);
+}
+
+/** A pending number purchase turned out to be sold: the order becomes a normal successful one. */
+function confirmPending(row, o) {
+  tx(() => {
+    const t = get('SELECT id, status, fields FROM transactions WHERE ref = ?', row.ref);
+    if (t?.status !== 'pending') return;
+    const fields = JSON.parse(t.fields || '[]').filter(([k]) => k !== 'Note');
+    run(`UPDATE transactions SET status = 'success', fields = ? WHERE id = ?`, JSON.stringify([...fields, ['Number', o.number]]), t.id);
+    if (o.charged > 0) run('UPDATE transactions SET cost_kobo = ? WHERE id = ?', Math.round(o.charged * 100), t.id);
+  });
+}
+/** A pending number purchase that the supplier never sold: the held money goes back, the order fails. */
+function failUnsold(row) {
+  let amt = 0;
+  tx(() => {
+    const t = get('SELECT id, status, total_kobo, fields FROM transactions WHERE ref = ?', row.ref);
+    run(`UPDATE otp_orders SET status = 'failed', checked_at = ? WHERE ref = ? AND status = 'waiting'`, now(), row.ref);
+    if (t?.status !== 'pending') return;
+    amt = t.total_kobo;
+    const u = get('SELECT wallet_kobo FROM users WHERE id = ?', row.user_id);
+    run('UPDATE users SET wallet_kobo = ? WHERE id = ?', u.wallet_kobo + amt, row.user_id);
+    const fields = [...JSON.parse(t.fields || '[]').filter(([k]) => k !== 'Note'), ['Reason', 'The number wasn’t sold. Please try again.'], ['Note', 'Amount refunded to your wallet']];
+    run(`UPDATE transactions SET status = 'failed', fields = ?, balance_after_kobo = balance_before_kobo, fail_error = ? WHERE id = ?`, JSON.stringify(fields), 'Supplier has no order for this reference', t.id);
+  });
+  if (amt > 0) notify(row.user_id, 'orderRefunded', { title: `${row.service_name} number`, amount: amt / 100, ref: row.ref, balance: get('SELECT wallet_kobo FROM users WHERE id = ?', row.user_id).wallet_kobo / 100 });
 }
 
 /** Cancels a waiting number (customer's choice, or time up) and refunds the wallet. */

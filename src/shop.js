@@ -6,7 +6,7 @@
 // pending and is checked every 2 minutes (src/pending.js → providers checkOrder → shopOrderStatus).
 import config from './config.js';
 import { HttpError, ProviderError } from './util.js';
-import { gsubzReady, gsubzOn } from './providers/gsubz.js';
+import { gsubzReady } from './providers/gsubz.js';
 
 const BASE = 'https://api.gsubz.com/api';
 let fetchImpl = null;
@@ -17,8 +17,9 @@ export const KINDS = {
   games: { path: 'games', idKey: 'gameID', listKey: 'games', one: 'game', label: 'Game top-up' },
   giftcards: { path: 'giftcards', idKey: 'brandID', listKey: 'brands', one: 'brand', label: 'Gift card' },
 };
-/** The shop sells (Gsubz switched on with a key, and the service not switched off in Admin › Services). */
-export const shopOn = kind => gsubzOn() && config.services?.[kind] !== false;
+/** The shop sells when the Gsubz key is set (GSUBZ_SHOP=false stops it) and the service isn't switched off in Admin › Services.
+ *  Separate from GSUBZ_ENABLED, which only decides whether data orders may go to Gsubz. */
+export const shopOn = kind => gsubzReady() && config.gsubz.shop !== false && config.services?.[kind] !== false;
 
 async function call(method, path, fields = null, { auth = true, timeoutMs = 30_000 } = {}) {
   if (auth && !gsubzReady()) throw new ProviderError('Gsubz is not configured (GSUBZ_API_KEY).', { definite: true });

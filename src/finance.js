@@ -32,7 +32,7 @@ async function otherSuppliers() {
     termiiReady() && ['Termii', termiiSenderCount() ? 'Bulk SMS (approved sender names)' : 'Bulk SMS — waiting for a sender name to be approved on Termii', termiiBalance],
     anReady() && ['AirtimeNigeria', anOn() ? 'Data (where it is the cheapest, and as a backup)' : 'Data — switched off (AIRTIMENIGERIA_ENABLED)', anBalance],
     husmodataReady() && ['Husmodata', husmodataOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (HUSMODATA_ENABLED)', husmodataBalance],
-    gsubzReady() && ['Gsubz', (gsubzOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (GSUBZ_ENABLED)') + (gsubzNumbersOn() ? ' · Virtual numbers' : ''), gsubzBalance],
+    gsubzReady() && ['Gsubz', [gsubzNumbersOn() && 'Virtual numbers', config.gsubz.shop !== false && 'Game top-up · Gift cards', gsubzOn() ? 'Data (cheapest supplier first)' : 'Data: off (GSUBZ_ENABLED)'].filter(Boolean).join(' · '), gsubzBalance],
     datagiftReady() && ['Datagift', datagiftOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (DATAGIFT_ENABLED)', datagiftBalance],
   ].filter(Boolean);
   return Promise.all(list.map(async ([name, use, fn]) => {

@@ -19,7 +19,7 @@ const realLog = console.log, realErr = console.error;
 console.log = (...a) => { if (!String(a[0]).includes('[mail]')) realLog(...a); };
 console.error = (...a) => { if (!/^\[(purchase|otp)\]/.test(String(a[0]))) realErr(...a); };
 const { app } = await import('../server.js');
-const { get } = await import('../src/db.js');
+const { get, run } = await import('../src/db.js');
 const { setGsubzFetch } = await import('../src/providers/gsubz.js');
 const { setFiveSimFetch } = await import('../src/providers/fivesim.js');
 const { otpPriceKobo, otpVia, checkOtpOrders, _resetOtpCache } = await import('../src/otp.js');
@@ -33,7 +33,7 @@ let server, base;
 const calls = [];
 const order = (extra = {}) => ({ orderID: 81, transactionID: 'VN1', requestID: lastRef, type: 'otp', country: 'Nigeria', service: 'WhatsApp', phone: '+2348100000009',
   orderStatus: 'waiting', refundReason: null, messages: [], expiresAt: new Date(Date.now() + 20 * 60_000).toISOString(), canCancel: true, amountPaid: 1500, ...extra });
-let lastRef = null, buyReply = null, current = {}, cancelReply = null;
+let lastRef = null, buyReply = null, current = {}, cancelReply = null, ordersMode = 'ok';
 const reply = (status, body) => new Response(JSON.stringify(body), { status });
 before(async () => {
   setFiveSimFetch(async () => { throw new Error('5SIM must not be used when Gsubz sells the numbers'); });
@@ -53,7 +53,11 @@ before(async () => {
       current = {};
       return reply(200, { code: 200, status: 'successful', ...order() });
     }
-    if (p === '/virtual-numbers/orders/') return reply(200, { code: 200, status: 'successful', orders: [order(current)] });
+    if (p === '/virtual-numbers/orders/') {
+      if (ordersMode === 'down') throw new Error('connect ETIMEDOUT');
+      if (ordersMode === 'missing') return reply(404, { code: 404, status: 'failed', description: 'CONTENT_NOT_FOUND', api_response: 'No virtual number order found for that reference.' });
+      return reply(200, { code: 200, status: 'successful', orders: [order(current)] });
+    }
     if (p === '/virtual-numbers/manage/') {
       if (body.action === 'cancel') return cancelReply ? cancelReply() : reply(200, { code: 200, status: 'successful', action: 'cancel', order: order({ orderStatus: 'refunded', refundReason: 'CANCELLED', amountPaid: 0 }) });
       return reply(200, { code: 200, status: 'successful', action: body.action });
@@ -173,4 +177,45 @@ test('no answer from Gsubz: we look the order up by our reference before decidin
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(latest().number, '+2348100000009', 'found by requestID');
   assert.equal(wallet(), w0 - ngPrice);
+});
+
+test('Gsubz silent while buying and looking up: pending, then settled once Gsubz shows the number', async () => {
+  const w0 = wallet();
+  buyReply = () => { throw new Error('socket hang up'); }; ordersMode = 'down';
+  const r = await buy();
+  buyReply = null; ordersMode = 'ok';
+  assert.equal(r.status, 202, JSON.stringify(r.data));
+  assert.equal(wallet(), w0 - ngPrice, 'money held while we find out');
+  const ref = r.data.transaction.ref;
+  assert.equal(latest().px_ref, ref, 'followed by our reference');
+  current = {};
+  await checkOtpOrders();
+  assert.equal(get('SELECT status FROM transactions WHERE ref = ?', ref).status, 'success');
+  assert.equal(latest().number, '+2348100000009');
+  await ada(`/otp/orders/${ref}/cancel`, { method: 'POST' }); // tidy up
+});
+
+test('Gsubz never sold it: after a few minutes the held money comes back and the order fails', async () => {
+  const w0 = wallet();
+  buyReply = () => { throw new Error('socket hang up'); }; ordersMode = 'down';
+  const r = await buy();
+  buyReply = null; ordersMode = 'missing';
+  const ref = r.data.transaction.ref;
+  await checkOtpOrders();
+  assert.equal(get('SELECT status FROM transactions WHERE ref = ?', ref).status, 'pending', 'too soon to decide');
+  run('UPDATE otp_orders SET created_at = ? WHERE ref = ?', new Date(Date.now() - 6 * 60_000).toISOString(), ref);
+  await checkOtpOrders();
+  ordersMode = 'ok';
+  assert.equal(get('SELECT status FROM transactions WHERE ref = ?', ref).status, 'failed');
+  assert.equal(get('SELECT status FROM otp_orders WHERE ref = ?', ref).status, 'failed');
+  assert.equal(wallet(), w0);
+  await checkOtpOrders();
+  assert.equal(wallet(), w0, 'refunded once');
+});
+
+test('a clear refusal closes the number order at once', async () => {
+  buyReply = () => reply(406, { code: 406, status: 'failed', description: 'OUT_OF_STOCK', api_response: 'OUT_OF_STOCK' });
+  await buy();
+  buyReply = null;
+  assert.equal(latest().status, 'failed');
 });

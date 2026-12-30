@@ -1,5 +1,6 @@
 // "Try again now": an order that fails on our side puts the customer on a waiting list; when the same service works
-// again they get one notification with a button back to the order. Customer mistakes are never watched.
+// again they are marked ready; the owner approves, then each gets one notification with a button back to the order.
+// Customer mistakes are never watched.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -75,12 +76,16 @@ test('a failed order on our side: refunded, told we’ll notify them, and put on
   config.mockFailureRate = 0;
 });
 
-test('another customer’s MTN airtime goes through: Ada is told once, with a button back to the order', async () => {
+test('another customer’s MTN airtime goes through: Ada is ready; nothing is sent until the owner approves', async () => {
   age(ids.ada);
   const r = await airtime(ben);
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  const w = rows(ids.ada)[0];
-  assert.equal(w.status, 'sent');
+  assert.equal(rows(ids.ada)[0].status, 'ready');
+  assert.equal(bell(ids.ada).length, 0, 'not sent without approval');
+  const list = (await owner('/admin/retry-alerts')).data.waiting;
+  assert.deepEqual(list.map(x => [x.service, x.customers, x.ready]), [['airtime', 1, 1]]);
+  assert.equal((await owner('/admin/retry-alerts/tell', { method: 'POST', body: { service: 'airtime' } })).data.sent, 1);
+  assert.equal(rows(ids.ada)[0].status, 'sent');
   const n = bell(ids.ada);
   assert.equal(n.length, 1);
   assert.equal(n[0].title, 'You can try again now');
@@ -101,6 +106,8 @@ test('a success on another network doesn’t count; too recent a failure waits a
   assert.equal(rows(ids.ben).at(-1).status, 'waiting');
   age(ids.ben);
   await airtime(ada, 'Glo', '08051234567');
+  assert.equal(rows(ids.ben).at(-1).status, 'ready');
+  await owner('/admin/retry-alerts/tell', { method: 'POST', body: {} });
   assert.equal(rows(ids.ben).at(-1).status, 'sent');
 });
 

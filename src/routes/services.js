@@ -350,7 +350,10 @@ const builders = {
           run('UPDATE otp_orders SET px_ref = ?, number = ? WHERE ref = ?', 'DEMO-' + ref, '+2348012345678', ref);
           return { providerRef: 'DEMO-' + ref, cost: p.costKobo / 100, fields: [['Number', '+2348012345678']] };
         }
-        const o = p.via === 'gsubz' ? await gsBuy(p.svc.id, p.cty.id, ref) : p.via === 'fivesim' ? await fsBuy(p.svc.id, p.cty.id, p.operator) : await pxOtpPurchase(Number(p.svc.id), Number(p.cty.id)); // Peyflex ids are numbers
+        if (p.via === 'gsubz') run('UPDATE otp_orders SET px_ref = ? WHERE ref = ?', ref, ref); // Gsubz knows it by our reference: followed even if it doesn't answer now
+        let o;
+        try { o = p.via === 'gsubz' ? await gsBuy(p.svc.id, p.cty.id, ref) : p.via === 'fivesim' ? await fsBuy(p.svc.id, p.cty.id, p.operator) : await pxOtpPurchase(Number(p.svc.id), Number(p.cty.id)); } // Peyflex ids are numbers
+        catch (err) { if (err?.definite === true) run(`UPDATE otp_orders SET status = 'failed', checked_at = ? WHERE ref = ?`, now(), ref); throw err; }
         const exp = o.expiresAt && !Number.isNaN(Date.parse(o.expiresAt)) ? new Date(o.expiresAt).toISOString() : expires;
         run('UPDATE otp_orders SET px_ref = ?, number = ?, expires_at = ?, raw = ? WHERE ref = ?', o.ref, o.number, exp, JSON.stringify(o.raw).slice(0, 2000), ref);
         return { providerRef: o.ref, cost: o.charged, fields: o.number ? [['Number', o.number]] : [] };

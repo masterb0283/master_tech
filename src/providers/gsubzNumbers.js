@@ -150,10 +150,10 @@ export async function gsBuy(code, countryID, ref) {
   if (o === null && r && r.http < 500) throw new ProviderError('Gsubz didn’t sell a number.', { definite: true });
   throw new ProviderError('Gsubz didn’t confirm the number yet.', { definite: false });
 }
+/** One order by our reference; { missing: true } when Gsubz never sold it (e.g. it didn't answer while buying). */
 export async function gsStatus(ref) {
   const o = await lookup(ref);
-  if (!o) throw new ProviderError('Gsubz has no order with this reference.', { definite: false });
-  return o;
+  return o || { missing: true, state: 'missing' };
 }
 export async function gsCancel(ref) {
   const r = await req('POST', '/virtual-numbers/manage/', { action: 'cancel', requestID: ref }, { timeoutMs: 20_000 });
