@@ -199,6 +199,7 @@ test('…and to Datagift for the CG 2GB, where it is the cheapest', async () => 
 });
 
 test('Gsubz refuses (empty wallet): the next cheapest supplier delivers, without a loss', async () => {
+  (await import('../src/providers/wallets.js')).forgetWallet(); // this fake Datagift wallet never goes down after a purchase
   gsMode = 'refuse';
   const r = await buy(byPg('15').id);
   assert.equal(r.status, 200, JSON.stringify(r.data));

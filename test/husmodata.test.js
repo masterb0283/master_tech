@@ -41,6 +41,7 @@ const HM_PLANS = {
   MTN_PLAN: { SME: MTN.filter(p => /SME/.test(p.plan_type)), GIFTING: MTN.filter(p => /GIFTING/.test(p.plan_type)), ALL: MTN },
   GLO_PLAN: { ALL: [{ ...hmPlan(301, 'GIFTING', '1.0GB', '30 days', '200.0'), network: 2 }] }, // Glo isn't on Pairgate here → ignored
 };
+let hmWallet = 4321; // Husmodata wallet (₦)
 let hmMode = 'ok'; // ok | refuse | down | down-but-placed | processing
 const hmHistory = []; // newest first, like Husmodata's GET /api/data/
 const hmStatus = new Map();
@@ -51,7 +52,7 @@ async function hmFetch(url, opts = {}) {
   assert.equal(opts.headers.Authorization, 'Token HMTEST-key');
   const body = opts.body ? JSON.parse(opts.body) : null;
   hmCalls.push({ method: opts.method, path: u.pathname, body });
-  if (u.pathname === '/api/user/') return json({ user: { wallet_balance: 4321, user_type: 'API' }, Dataplans: HM_PLANS });
+  if (u.pathname === '/api/user/') return json({ user: { wallet_balance: hmWallet, user_type: 'API' }, Dataplans: HM_PLANS });
   if (opts.method === 'POST' && u.pathname === '/api/data/') {
     if (hmMode === 'down') throw new TypeError('fetch failed');
     if (hmMode === 'down-but-placed') { // Husmodata took the order but its answer never arrived
@@ -229,6 +230,18 @@ test('Husmodata refuses and Pairgate costs no more than the customer paid: Pairg
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(pgBuys(), pg0 + 1);
   assert.equal(via(r.data.transaction.ref).provider, 'pairgate');
+});
+
+test('Husmodata wallet too low for the order: not sent to it at all, Pairgate delivers straight away', async () => {
+  const { forgetWallet } = await import('../src/providers/wallets.js');
+  forgetWallet(); hmWallet = 200; hmMode = 'down'; // if it were sent to Husmodata the order would hang (pending)
+  const hm0 = hmBuys(), pg0 = pgBuys();
+  const r = await buy(monthly); // Husmodata ₦380 > its ₦200 wallet
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(hmBuys(), hm0, 'nothing sent to Husmodata');
+  assert.equal(pgBuys(), pg0 + 1);
+  assert.equal(via(r.data.transaction.ref).provider, 'pairgate');
+  forgetWallet(); hmWallet = 4321;
 });
 
 test('Husmodata unreachable: pending, and NOT sent to Pairgate or ClubKonnect too', async () => {
