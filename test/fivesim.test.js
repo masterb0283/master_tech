@@ -12,7 +12,7 @@ Object.assign(process.env, {
   DB_FILE: path.join(tmp, 'f.db'), DEMO_MODE: 'true', ADMIN_EMAIL: 'owner@5sim.test', BACKUP_KEEP: '0',
   REQUIRE_EMAIL_VERIFICATION: 'false', MAIL_PROVIDER: 'console', BREVO_API_KEY: '', RESEND_API_KEY: '', TELEGRAM_BOT_TOKEN: '',
   WELCOME_BONUS: '0', REFERRAL_BONUS: '0', GEMINI_API_KEY: '', GROQ_API_KEY: '', ANTHROPIC_API_KEY: '',
-  FIVESIM_API_KEY: 'test-5sim-key', FIVESIM_NGN_RATE: '1600', PEYFLEX_API_KEY: '', BIGISUB_API_KEY: '', HUSMODATA_API_KEY: '', BULKSMS_API_TOKEN: '',
+  FIVESIM_API_KEY: 'test-5sim-key', FIVESIM_NGN_RATE: '1600', GSUBZ_API_KEY: '', PEYFLEX_API_KEY: '', BIGISUB_API_KEY: '', HUSMODATA_API_KEY: '', BULKSMS_API_TOKEN: '',
   OTP_MARKUP: '20', OTP_MIN_PROFIT: '150',
 });
 const realLog = console.log, realErr = console.error;

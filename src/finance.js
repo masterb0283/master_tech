@@ -16,6 +16,7 @@ import { sizzleReady, sizzleBalance } from './providers/sizzle.js';
 import { husmodataReady, husmodataOn, husmodataBalance } from './providers/husmodata.js';
 import { anReady, anOn, anBalance } from './providers/airtimenigeria.js';
 import { gsubzReady, gsubzOn, gsubzBalance } from './providers/gsubz.js';
+import { gsubzNumbersOn } from './providers/gsubzNumbers.js';
 import { datagiftReady, datagiftOn, datagiftBalance } from './providers/datagift.js';
 import { smsVia, smsBalance } from './sms.js';
 import { termiiReady, termiiBalance, termiiSenderCount } from './providers/termii.js';
@@ -25,13 +26,13 @@ async function otherSuppliers() {
   const list = [
     bigisubReady() && ['Bigisub', 'Social Boost' + (smsVia() === 'bigisub' ? ' · Bulk SMS' : ''), bigisubBalance],
     sizzleReady() && ['Sizzle Social', 'Social Boost', sizzleBalance],
-    fiveSimReady() && ['5SIM', 'Virtual numbers (₦ at your FIVESIM_NGN_RATE)', fiveSimBalance],
-    peyflexReady() && ['Peyflex', fiveSimReady() ? 'Virtual numbers (backup)' : 'Virtual numbers', peyflexBalance],
+    fiveSimReady() && ['5SIM', gsubzNumbersOn() ? 'Virtual numbers (backup; Gsubz sells them now)' : 'Virtual numbers (₦ at your FIVESIM_NGN_RATE)', fiveSimBalance],
+    peyflexReady() && ['Peyflex', fiveSimReady() || gsubzNumbersOn() ? 'Virtual numbers (backup)' : 'Virtual numbers', peyflexBalance],
     smsVia() === 'bulksmsnigeria' && ['BulkSMSNigeria', 'Bulk SMS', smsBalance],
     termiiReady() && ['Termii', termiiSenderCount() ? 'Bulk SMS (approved sender names)' : 'Bulk SMS — waiting for a sender name to be approved on Termii', termiiBalance],
     anReady() && ['AirtimeNigeria', anOn() ? 'Data (where it is the cheapest, and as a backup)' : 'Data — switched off (AIRTIMENIGERIA_ENABLED)', anBalance],
     husmodataReady() && ['Husmodata', husmodataOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (HUSMODATA_ENABLED)', husmodataBalance],
-    gsubzReady() && ['Gsubz', gsubzOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (GSUBZ_ENABLED)', gsubzBalance],
+    gsubzReady() && ['Gsubz', (gsubzOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (GSUBZ_ENABLED)') + (gsubzNumbersOn() ? ' · Virtual numbers' : ''), gsubzBalance],
     datagiftReady() && ['Datagift', datagiftOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (DATAGIFT_ENABLED)', datagiftBalance],
   ].filter(Boolean);
   return Promise.all(list.map(async ([name, use, fn]) => {

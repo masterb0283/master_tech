@@ -24,6 +24,7 @@ import { planBoost } from '../boost.js';
 import { planOtp } from '../otp.js';
 import { pxOtpPurchase } from '../providers/peyflex.js';
 import { fsBuy } from '../providers/fivesim.js';
+import { gsBuy } from '../providers/gsubzNumbers.js';
 import { szBoostOrder, szAccountOrder, sizzleReady as sizzleReadyNow } from '../providers/sizzle.js';
 import { planAccount } from '../accounts.js';
 import { bgBoostOrder, bigisubReady } from '../providers/bigisub.js';
@@ -330,7 +331,7 @@ const builders = {
     };
   },
 
-  // Virtual number for one verification code (5SIM, or Peyflex). Waiting numbers are followed by src/otp.js, which
+  // Virtual number for one verification code (Gsubz, 5SIM or Peyflex). Waiting numbers are followed by src/otp.js, which
   // cancels and refunds them if no code arrives in time.
   async otp(b, user) {
     const p = await planOtp(b);
@@ -343,12 +344,12 @@ const builders = {
       fulfil: async ref => {
         const expires = new Date(Date.now() + p.minutes * 60_000).toISOString();
         run(`INSERT INTO otp_orders (ref, user_id, service_id, service_name, country_id, country_name, flag, status, expires_at, created_at, supplier) VALUES (?,?,?,?,?,?,?,'waiting',?,?,?)`,
-          ref, user.id, p.svc.id, p.svc.name, p.cty.id, p.cty.name, p.cty.flag, expires, now(), p.via === 'fivesim' ? 'fivesim' : 'peyflex');
+          ref, user.id, p.svc.id, p.svc.name, p.cty.id, p.cty.name, p.cty.flag, expires, now(), ['fivesim', 'gsubz'].includes(p.via) ? p.via : 'peyflex');
         if (p.via === 'demo') { // demo / mock setup
           run('UPDATE otp_orders SET px_ref = ?, number = ? WHERE ref = ?', 'DEMO-' + ref, '+2348012345678', ref);
           return { providerRef: 'DEMO-' + ref, cost: p.costKobo / 100, fields: [['Number', '+2348012345678']] };
         }
-        const o = p.via === 'fivesim' ? await fsBuy(p.svc.id, p.cty.id, p.operator) : await pxOtpPurchase(Number(p.svc.id), Number(p.cty.id)); // Peyflex ids are numbers
+        const o = p.via === 'gsubz' ? await gsBuy(p.svc.id, p.cty.id, ref) : p.via === 'fivesim' ? await fsBuy(p.svc.id, p.cty.id, p.operator) : await pxOtpPurchase(Number(p.svc.id), Number(p.cty.id)); // Peyflex ids are numbers
         const exp = o.expiresAt && !Number.isNaN(Date.parse(o.expiresAt)) ? new Date(o.expiresAt).toISOString() : expires;
         run('UPDATE otp_orders SET px_ref = ?, number = ?, expires_at = ?, raw = ? WHERE ref = ?', o.ref, o.number, exp, JSON.stringify(o.raw).slice(0, 2000), ref);
         return { providerRef: o.ref, cost: o.charged, fields: o.number ? [['Number', o.number]] : [] };

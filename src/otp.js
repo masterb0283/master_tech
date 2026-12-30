@@ -1,5 +1,5 @@
 // Virtual numbers: a temporary foreign or Nigerian number that receives one verification code (WhatsApp, Telegram,
-// Amazon…), through 5SIM (or Peyflex when 5SIM isn't set up). The customer pays from their wallet (POST /purchase { service: 'otp' }: PIN, wallet
+// Amazon…), through Gsubz (paid in naira from the Gsubz wallet), else 5SIM, else Peyflex. The customer pays from their wallet (POST /purchase { service: 'otp' }: PIN, wallet
 // hold, refunds). The number lives for a few minutes; if no code arrives, it is cancelled and the wallet refunded.
 import config from './config.js';
 import { all, get, run, tx } from './db.js';
@@ -10,12 +10,13 @@ import { notify } from './notify.js';
 import { tgAlert } from './telegram.js';
 import { peyflexReady, pxOtpServices, pxOtpCountries, pxOtpPrice, pxOtpStatus, pxOtpCancel } from './providers/peyflex.js';
 import { fiveSimReady, fsServices, fsCountries, fsPrice, fsStatus, fsCancel, fsFinish } from './providers/fivesim.js';
+import { gsubzNumbersOn, gsServices, gsCountriesFor, gsPrice, gsStatus, gsCancel, gsFinish, _resetGsIndex } from './providers/gsubzNumbers.js';
 
-/** Who sells new numbers: 5SIM when its key is set, else Peyflex (null = none). Old orders keep their own supplier. */
-export const otpVia = () => (fiveSimReady() ? 'fivesim' : peyflexReady() ? 'peyflex' : null);
+/** Who sells new numbers: Gsubz, else 5SIM, else Peyflex (null = none). Old orders keep their own supplier. */
+export const otpVia = () => (gsubzNumbersOn() ? 'gsubz' : fiveSimReady() ? 'fivesim' : peyflexReady() ? 'peyflex' : null);
 const isMock = () => !otpVia() && config.provider === 'mock';
 export const otpReady = () => !!otpVia() || isMock();
-const SUP = { fivesim: { status: fsStatus, cancel: fsCancel, name: '5SIM' }, peyflex: { status: pxOtpStatus, cancel: pxOtpCancel, name: 'Peyflex' } };
+const SUP = { gsubz: { status: gsStatus, cancel: gsCancel, name: 'Gsubz' }, fivesim: { status: fsStatus, cancel: fsCancel, name: '5SIM' }, peyflex: { status: pxOtpStatus, cancel: pxOtpCancel, name: 'Peyflex' } };
 
 /** Our price for a number that costs Peyflex `ngn`: + markup, at least + minProfit, rounded up to ₦10. */
 export function otpPriceKobo(ngn) {
@@ -34,18 +35,20 @@ let svcCache = { at: 0, list: [] };
 const ctyCache = new Map(); // serviceId -> { at, list }
 export async function otpServices() {
   if (svcCache.list.length && Date.now() - svcCache.at < 3600_000) return svcCache.list;
-  const list = (isMock() ? DEMO_SERVICES : otpVia() === 'fivesim' ? await fsServices() : await pxOtpServices()).map(s => ({ ...s, id: String(s.id) }));
+  const via = otpVia();
+  const list = (isMock() ? DEMO_SERVICES : via === 'gsubz' ? await gsServices() : via === 'fivesim' ? await fsServices() : await pxOtpServices()).map(s => ({ ...s, id: String(s.id) }));
   if (list.length) svcCache = { at: Date.now(), list };
   return list;
 }
 export async function otpCountries(serviceId) {
   const c = ctyCache.get(serviceId);
   if (c && Date.now() - c.at < 10 * 60_000) return c.list;
-  const list = (isMock() ? DEMO_COUNTRIES : otpVia() === 'fivesim' ? await fsCountries(serviceId) : await pxOtpCountries(serviceId)).map(c => ({ ...c, id: String(c.id) }));
+  const via = otpVia();
+  const list = (isMock() ? DEMO_COUNTRIES : via === 'gsubz' ? await gsCountriesFor(serviceId) : via === 'fivesim' ? await fsCountries(serviceId) : await pxOtpCountries(serviceId)).map(c => ({ ...c, id: String(c.id) }));
   ctyCache.set(serviceId, { at: Date.now(), list });
   return list;
 }
-export const _resetOtpCache = () => { svcCache = { at: 0, list: [] }; ctyCache.clear(); }; // tests
+export const _resetOtpCache = () => { svcCache = { at: 0, list: [] }; ctyCache.clear(); _resetGsIndex(); }; // tests
 
 export async function publicOtpServices() {
   const list = await otpServices();
@@ -67,7 +70,7 @@ export async function planOtp(b) {
   const cty = (await otpCountries(serviceId)).find(c => c.id === countryId);
   if (!cty) throw bad('Choose a country.', 'country');
   const via = isMock() ? 'demo' : otpVia();
-  const live = via === 'demo' ? { ngn: cty.ngn, minutes: svc.minutes || 18 } : via === 'fivesim' ? await fsPrice(serviceId, countryId) : await pxOtpPrice(Number(serviceId), Number(countryId));
+  const live = via === 'demo' ? { ngn: cty.ngn, minutes: svc.minutes || 18 } : via === 'gsubz' ? await gsPrice(serviceId, countryId) : via === 'fivesim' ? await fsPrice(serviceId, countryId) : await pxOtpPrice(Number(serviceId), Number(countryId));
   if (!(live.ngn > 0)) throw new HttpError(503, 'This number is not available right now. Try another country.', { code: 'SERVICE_OFF' });
   const priceKobo = otpPriceKobo(live.ngn);
   // The customer saw a price; if Peyflex has just raised it, say so instead of charging more.
@@ -122,6 +125,7 @@ export async function refreshOtp(row) {
       st, o.code, o.sms, o.number, now(), JSON.stringify(o.raw).slice(0, 2000), row.ref);
     if (['cancelled', 'expired', 'failed'].includes(st)) refundOtp(row, st === 'expired' ? 'No code arrived in time' : `Number ${st}`);
     if (st === 'received' && row.supplier === 'fivesim') fsFinish(row.px_ref);
+    if (st === 'received' && row.supplier === 'gsubz') gsFinish(row.px_ref);
   }
   const cur = get('SELECT * FROM otp_orders WHERE ref = ?', row.ref);
   if (cur.status === 'waiting' && Date.parse(cur.expires_at) < Date.now()) await cancelOtp(cur, 'No code arrived in time');
@@ -141,7 +145,7 @@ export async function cancelOtp(row, why = 'Cancelled by you') {
     } catch (err) {
       if (err instanceof HttpError) throw err;
       // Peyflex said no (e.g. "too early to cancel" or the code already arrived): keep it waiting, let them try later.
-      if (err.definite) throw new HttpError(409, `This number can’t be cancelled yet: ${String(err.message).replace(/^(Peyflex|5SIM):\s*/, '')}`);
+      if (err.definite) throw new HttpError(409, `This number can’t be cancelled yet: ${String(err.message).replace(/^(Peyflex|5SIM|Gsubz):\s*/, '')}`);
       throw new HttpError(503, 'We couldn’t reach the number provider. Please try again in a minute.');
     }
   }
@@ -164,4 +168,7 @@ export async function checkOtpOrders() {
   return rows.length;
 }
 let timer = null;
-export function startOtpChecker() { if (timer || process.env.NODE_TEST_CONTEXT) return; timer = setInterval(() => checkOtpOrders().catch(() => {}), 60_000); timer.unref(); }
+export function startOtpChecker() { if (timer || process.env.NODE_TEST_CONTEXT) return; timer = setInterval(() => checkOtpOrders().catch(() => {}), 60_000); timer.unref();
+  // Gsubz: build the app/country list soon after start, so the first customer doesn't wait for it.
+  if (otpVia() === 'gsubz') setTimeout(() => otpServices().catch(err => console.error('[otp] gsubz index', err.message)), 5_000).unref();
+}

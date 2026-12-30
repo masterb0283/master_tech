@@ -19,7 +19,7 @@ export const gsubzReady = () => !!config.gsubz.key;
 export const gsubzOn = () => !!config.gsubz.enabled && gsubzReady();
 
 /** One call. POSTs are form fields with the key both in the header and as "api", as Gsubz's examples show. */
-async function call(method, path, fields = null, { timeoutMs = 30_000, auth = true } = {}) {
+export async function gsubzCall(method, path, fields = null, { timeoutMs = 30_000, auth = true } = {}) {
   if (auth && !gsubzReady()) throw new ProviderError('Gsubz is not configured (GSUBZ_API_KEY).', { definite: true });
   if (process.env.NODE_TEST_CONTEXT && !fetchImpl) throw new ProviderError('Blocked: tests must never call the real Gsubz account.', { definite: true });
   const body = fields ? new URLSearchParams({ ...(auth ? { api: config.gsubz.key } : {}), ...fields }) : undefined;
@@ -45,7 +45,7 @@ const costOf = b => (Number(b?.amountPaid) > 0 ? Number(b.amountPaid) : undefine
 const idOf = b => (b?.transactionID ?? b?.transaction_id ?? b?.transactionId) != null ? String(b.transactionID ?? b.transaction_id ?? b.transactionId) : undefined;
 
 export async function gsubzBalance() {
-  const r = await call('POST', '/balance/', {}, { timeoutMs: 15_000 });
+  const r = await gsubzCall('POST', '/balance/', {}, { timeoutMs: 15_000 });
   const v = Number(r.body?.balance);
   if (r.http !== 200 || !Number.isFinite(v)) throw new Error(`Gsubz balance: ${msgOf(r)}`);
   return v;
@@ -53,14 +53,14 @@ export async function gsubzBalance() {
 
 /** One service's plans (public, no key): [{ displayName, value, price, api_price }]. */
 export async function gsubzPlans(service) {
-  const r = await call('GET', `/plans/?service=${encodeURIComponent(service)}`, null, { auth: false, timeoutMs: 20_000 });
+  const r = await gsubzCall('GET', `/plans/?service=${encodeURIComponent(service)}`, null, { auth: false, timeoutMs: 20_000 });
   if (r.http !== 200 || !Array.isArray(r.body?.plans)) throw new Error(`Gsubz plans (${service}): ${msgOf(r)}`);
   return r.body.plans;
 }
 
 /** An order by our own reference: { state: 'done' | 'failed' | 'notfound' | 'waiting', ... }. */
 export async function gsubzStatus(ref) {
-  const r = await call('POST', '/verify/', { requestID: ref }, { timeoutMs: 15_000 });
+  const r = await gsubzCall('POST', '/verify/', { requestID: ref }, { timeoutMs: 15_000 });
   const w = word(r), code = Number(r.body?.code);
   if (/NOT_FOUND/.test(w) || code === 404) return { state: 'notfound', reason: 'Gsubz has no order with this reference' };
   if (!r.body) throw new Error(`Gsubz status: ${msgOf(r)}`);
@@ -75,7 +75,7 @@ export async function gsubzBuyData({ phone, plan, ref }) {
   if (!plan.gsService || !plan.gsPlan) throw new ProviderError(`No Gsubz plan for ${plan.size}.`, { definite: true });
   let r;
   try {
-    r = await call('POST', '/pay/', { serviceID: plan.gsService, plan: plan.gsPlan, amount: '', phone, requestID: ref }, { timeoutMs: 90_000 });
+    r = await gsubzCall('POST', '/pay/', { serviceID: plan.gsService, plan: plan.gsPlan, amount: '', phone, requestID: ref }, { timeoutMs: 90_000 });
   } catch (err) {
     if (err instanceof ProviderError) throw err;
     throw new ProviderError(`Gsubz didn’t answer (${err.message}).`, { definite: false }); // may have been placed

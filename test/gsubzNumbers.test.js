@@ -1,0 +1,176 @@
+// Virtual numbers through Gsubz (a fake Gsubz: tests never call the real account). Naira prices + our markup; the
+// country-first Gsubz list is turned into our app-first page; our order reference is Gsubz's requestID.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-gsnum-'));
+Object.assign(process.env, {
+  VTU_PROVIDER: 'mock', CLUBKONNECT_USER_ID: '', CLUBKONNECT_API_KEY: '', PAYSTACK_SECRET_KEY: '',
+  DB_FILE: path.join(tmp, 'g.db'), DEMO_MODE: 'true', ADMIN_EMAIL: 'owner@gsnum.test', BACKUP_KEEP: '0',
+  REQUIRE_EMAIL_VERIFICATION: 'false', MAIL_PROVIDER: 'console', BREVO_API_KEY: '', RESEND_API_KEY: '', TELEGRAM_BOT_TOKEN: '',
+  WELCOME_BONUS: '0', REFERRAL_BONUS: '0', GEMINI_API_KEY: '', GROQ_API_KEY: '', ANTHROPIC_API_KEY: '',
+  GSUBZ_API_KEY: 'test-gsubz-key', GSUBZ_ENABLED: 'false', FIVESIM_API_KEY: 'test-5sim-key', PEYFLEX_API_KEY: '',
+  BIGISUB_API_KEY: '', HUSMODATA_API_KEY: '', DATAGIFT_API_KEY: '', BULKSMS_API_TOKEN: '', OTP_MARKUP: '20', OTP_MIN_PROFIT: '150',
+});
+const realLog = console.log, realErr = console.error;
+console.log = (...a) => { if (!String(a[0]).includes('[mail]')) realLog(...a); };
+console.error = (...a) => { if (!/^\[(purchase|otp)\]/.test(String(a[0]))) realErr(...a); };
+const { app } = await import('../server.js');
+const { get } = await import('../src/db.js');
+const { setGsubzFetch } = await import('../src/providers/gsubz.js');
+const { setFiveSimFetch } = await import('../src/providers/fivesim.js');
+const { otpPriceKobo, otpVia, checkOtpOrders, _resetOtpCache } = await import('../src/otp.js');
+
+const COUNTRIES = [{ countryID: '16', name: 'United Kingdom', iso: 'gb', fromPrice: 300 }, { countryID: '19', name: 'Nigeria', iso: 'ng', fromPrice: 500 }, { countryID: '7', name: 'Empty Land', iso: 'el', fromPrice: 0 }];
+const APPS = {
+  16: [{ serviceCode: 'wa', name: 'WhatsApp', price: 2280, stock: 320, popular: true }, { serviceCode: 'tg', name: 'Telegram', price: 900, stock: 0, popular: true }],
+  19: [{ serviceCode: 'wa', name: 'WhatsApp', price: 1500, stock: 50, popular: true }, { serviceCode: 'zz', name: 'Some Shop', price: 400, stock: null, popular: false }],
+};
+let server, base;
+const calls = [];
+const order = (extra = {}) => ({ orderID: 81, transactionID: 'VN1', requestID: lastRef, type: 'otp', country: 'Nigeria', service: 'WhatsApp', phone: '+2348100000009',
+  orderStatus: 'waiting', refundReason: null, messages: [], expiresAt: new Date(Date.now() + 20 * 60_000).toISOString(), canCancel: true, amountPaid: 1500, ...extra });
+let lastRef = null, buyReply = null, current = {}, cancelReply = null;
+const reply = (status, body) => new Response(JSON.stringify(body), { status });
+before(async () => {
+  setFiveSimFetch(async () => { throw new Error('5SIM must not be used when Gsubz sells the numbers'); });
+  setGsubzFetch(async (url, opts) => {
+    const u = new URL(url), body = Object.fromEntries(new URLSearchParams(opts.body || ''));
+    calls.push({ path: u.pathname, q: u.search, body, auth: opts.headers.Authorization });
+    const p = u.pathname.replace('/api', '');
+    if (p === '/virtual-numbers/countries/') return reply(200, { code: 200, status: 'successful', type: 'otp', countries: COUNTRIES });
+    if (p === '/virtual-numbers/services/') {
+      const c = u.searchParams.get('countryID'), q = (u.searchParams.get('q') || '').toLowerCase();
+      if (!APPS[c]) return reply(404, { code: 404, status: 'failed', description: 'CONTENT_NOT_FOUND', api_response: 'No numbers are available for that country right now.' });
+      return reply(200, { code: 200, status: 'successful', type: 'otp', countryID: c, services: APPS[c].filter(s => !q || s.name.toLowerCase().includes(q)) });
+    }
+    if (p === '/virtual-numbers/buy/') {
+      lastRef = body.requestID;
+      if (buyReply) return buyReply();
+      current = {};
+      return reply(200, { code: 200, status: 'successful', ...order() });
+    }
+    if (p === '/virtual-numbers/orders/') return reply(200, { code: 200, status: 'successful', orders: [order(current)] });
+    if (p === '/virtual-numbers/manage/') {
+      if (body.action === 'cancel') return cancelReply ? cancelReply() : reply(200, { code: 200, status: 'successful', action: 'cancel', order: order({ orderStatus: 'refunded', refundReason: 'CANCELLED', amountPaid: 0 }) });
+      return reply(200, { code: 200, status: 'successful', action: body.action });
+    }
+    if (p === '/balance/') return reply(200, { balance: 5000 });
+    return reply(404, { status: 'failed', description: 'CONTENT_NOT_FOUND' });
+  });
+  _resetOtpCache();
+  await new Promise(r => { server = app.listen(0, () => { base = `http://127.0.0.1:${server.address().port}/api`; r(); }); });
+});
+after(() => { setGsubzFetch(null); setFiveSimFetch(null); server.close(); console.log = realLog; console.error = realErr; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows */ } });
+
+function client() {
+  let cookie = '';
+  return async (p, { method = 'GET', body } = {}) => {
+    const res = await fetch(base + p, { method, headers: { 'X-MT-Client': 'web', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const set = res.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    let data = null; try { data = await res.json(); } catch { /* empty */ }
+    return { status: res.status, data };
+  };
+}
+const ada = client();
+let adaId;
+const wallet = () => get('SELECT wallet_kobo FROM users WHERE id = ?', adaId).wallet_kobo;
+const ngPrice = otpPriceKobo(1500); // ₦1,500 + 20% = ₦1,800
+const buy = body => ada('/purchase', { method: 'POST', body: { service: 'otp', pin: '2580', serviceId: 'wa', countryId: '19', price: ngPrice / 100, ...body } });
+const latest = () => get('SELECT * FROM otp_orders WHERE user_id = ? ORDER BY created_at DESC, rowid DESC', adaId);
+
+test('setup: Gsubz sells the numbers when its key is set (even with 5SIM set up)', async () => {
+  await ada('/auth/signup', { method: 'POST', body: { name: 'Ada Obi', email: 'ada@gsnum.test', phone: '08031110009', password: 'Secret123!', agree: true } });
+  await ada('/me/pin', { method: 'POST', body: { pin: '2580' } });
+  await ada('/wallet/fund', { method: 'POST', body: { amount: '20000' } });
+  adaId = (await ada('/me')).data.user.id;
+  assert.equal(otpVia(), 'gsubz');
+});
+
+test('apps and countries: Gsubz’s country-first list becomes app-first, out of stock left out, Nigeria first', async () => {
+  const r = await ada('/otp');
+  assert.equal(r.data.ready, true);
+  const ids = r.data.services.map(s => s.id);
+  assert.deepEqual(ids, ['wa', 'zz'], 'WhatsApp (well known) first; Telegram has no stock anywhere');
+  assert.equal(r.data.services[0].icon, 'fa-brands fa-whatsapp');
+  assert.equal(r.data.services[0].from, ngPrice / 100, 'cheapest country price with our markup');
+  const c = (await ada('/otp/countries?service=wa')).data.countries;
+  assert.deepEqual(c.map(x => x.id), ['19', '16']);
+  assert.equal(c[0].flag, '🇳🇬');
+  assert.equal(c[0].price, ngPrice / 100);
+  assert.equal(c[1].price, otpPriceKobo(2280) / 100);
+});
+
+test('buying: our reference goes to Gsubz, the code arrives, the number is closed', async () => {
+  const w0 = wallet();
+  const r = await buy();
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(wallet(), w0 - ngPrice);
+  const b = calls.find(c => c.path === '/api/virtual-numbers/buy/');
+  assert.deepEqual([b.body.countryID, b.body.serviceCode, b.body.type, b.body.requestID], ['19', 'wa', 'otp', r.data.transaction.ref]);
+  assert.equal(b.auth, 'Bearer test-gsubz-key');
+  const row = latest();
+  assert.equal(row.supplier, 'gsubz'); assert.equal(row.px_ref, r.data.transaction.ref); assert.equal(row.number, '+2348100000009');
+  current = { orderStatus: 'received', messages: [{ code: '123456', text: '', from: '', receivedAt: new Date().toISOString() }] };
+  const o = (await ada(`/otp/orders/${row.ref}`)).data.order;
+  assert.equal(o.status, 'received'); assert.equal(o.code, '123456');
+  assert.ok(calls.some(c => c.path === '/api/virtual-numbers/manage/' && c.body.action === 'finish' && c.body.requestID === row.ref));
+});
+
+test('the customer cancels a waiting number: Gsubz is told and the wallet refunded', async () => {
+  const w0 = wallet();
+  const r = await buy();
+  const c = await ada(`/otp/orders/${r.data.transaction.ref}/cancel`, { method: 'POST' });
+  assert.equal(c.data.order.status, 'cancelled');
+  assert.equal(wallet(), w0);
+  assert.ok(calls.some(x => x.body.action === 'cancel' && x.body.requestID === r.data.transaction.ref));
+});
+
+test('too early to cancel: the number keeps waiting and the customer is told', async () => {
+  const w0 = wallet();
+  const r = await buy();
+  cancelReply = () => reply(406, { code: 406, status: 'failed', description: 'ACTION_NOT_ALLOWED', api_response: 'You can cancel 2 minutes after buying.' });
+  const c = await ada(`/otp/orders/${r.data.transaction.ref}/cancel`, { method: 'POST' });
+  cancelReply = null;
+  assert.equal(c.status, 409);
+  assert.match(c.data.error, /2 minutes/);
+  assert.equal(latest().status, 'waiting');
+  assert.equal(wallet(), w0 - ngPrice);
+  await ada(`/otp/orders/${r.data.transaction.ref}/cancel`, { method: 'POST' }); // tidy up
+});
+
+test('Gsubz refunds a number with no code (expired): the checker refunds the customer', async () => {
+  const w0 = wallet();
+  await buy();
+  current = { orderStatus: 'refunded', refundReason: 'EXPIRED', amountPaid: 0 };
+  await checkOtpOrders();
+  assert.equal(latest().status, 'expired');
+  assert.equal(wallet(), w0);
+  current = {};
+});
+
+test('out of stock or low Gsubz wallet: nothing sold, money back at once', async () => {
+  for (const [code, d] of [[406, 'OUT_OF_STOCK'], [402, 'INSUFFICIENT_BALANCE']]) {
+    buyReply = () => reply(code, { code, status: 'failed', description: d, api_response: d });
+    const w0 = wallet();
+    const r = await buy();
+    assert.equal(r.status, 502, JSON.stringify(r.data));
+    assert.equal(r.data.transaction.status, 'failed');
+    assert.equal(wallet(), w0);
+  }
+  buyReply = null;
+});
+
+test('no answer from Gsubz: we look the order up by our reference before deciding', async () => {
+  buyReply = () => { throw new Error('socket hang up'); };
+  current = {};
+  const w0 = wallet();
+  const r = await buy();
+  buyReply = null;
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(latest().number, '+2348100000009', 'found by requestID');
+  assert.equal(wallet(), w0 - ngPrice);
+});

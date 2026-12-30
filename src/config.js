@@ -72,7 +72,7 @@ const config = {
   husmodata: { key: str(env.HUSMODATA_API_KEY, ''), enabled: bool(env.HUSMODATA_ENABLED, false) },
   airtimenigeria: { key: str(env.AIRTIMENIGERIA_API_KEY, ''), enabled: bool(env.AIRTIMENIGERIA_ENABLED, true) },
   // More data suppliers (cheapest first, like Husmodata). Each sells only when switched on with ..._ENABLED=true.
-  gsubz: { key: str(env.GSUBZ_API_KEY, ''), enabled: bool(env.GSUBZ_ENABLED, false) },
+  gsubz: { key: str(env.GSUBZ_API_KEY, ''), enabled: bool(env.GSUBZ_ENABLED, false), numbers: bool(env.GSUBZ_NUMBERS, true) }, // numbers: Gsubz sells the virtual numbers
   datagift: { key: str(env.DATAGIFT_API_KEY, ''), enabled: bool(env.DATAGIFT_ENABLED, false) },
   // Virtual numbers: price = Peyflex's price + markup, at least + minProfit (₦).
   otp: { markupPercent: num(env.OTP_MARKUP, 20), minProfit: num(env.OTP_MIN_PROFIT, 150) },
