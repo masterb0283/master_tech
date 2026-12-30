@@ -84,3 +84,18 @@ test('the public page explains how to delete an account, and the privacy policy 
   assert.ok((await (await fetch(site + '/privacy')).text()).includes('/delete-account'));
   assert.ok((await (await fetch(site + '/sitemap.xml')).text()).includes('/delete-account'));
 });
+
+test('the owner sees why customers left, without their details', async () => {
+  const owner = client();
+  const s = await owner('/auth/signup', { method: 'POST', body: { name: 'Shop Owner', email: 'owner@del.test', phone: '08039990000', password: 'Secret123!', agree: true } });
+  if (s.data?.verification?.devCode) await owner('/auth/verify', { method: 'POST', body: { code: s.data.verification.devCode } });
+  const a = await owner('/admin-auth/start', { method: 'POST', body: { password: 'Secret123!' } });
+  await owner('/admin-auth/confirm', { method: 'POST', body: { code: a.data.devCode } });
+  const r = await owner('/admin/deletions');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.total, 1);
+  assert.deepEqual(r.data.counts.map(c => [c.reason, c.n]), [['Other', 1]]);
+  assert.equal(r.data.list[0].detail, 'Moving abroad');
+  assert.ok(!JSON.stringify(r.data).includes('ada@del.test'), 'no email in the list');
+  assert.equal((await ada('/admin/deletions')).status, 401);
+});

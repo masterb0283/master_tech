@@ -2027,3 +2027,13 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 @keyframes svWiggle{ 0%,100%{ transform:rotate(0); } 25%{ transform:rotate(-12deg) scale(1.1); } 60%{ transform:rotate(9deg) scale(1.1); } }
 @keyframes svShine{ from{ background-position:120% 0; } to{ background-position:-120% 0; } }
 @media (prefers-reduced-motion:reduce){ .sv-tile{ animation:none; opacity:1; transform:none; } .sv-ic i, .sv-tile:hover .sv-ic i{ animation:none; } .sv-ic{ transition:none; } }
+
+/* Admin: why customers leave */
+.leave-bars{ display:flex; flex-direction:column; gap:.55rem; margin-top:.8rem; }
+.lv-row{ display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto; align-items:center; gap:.6rem; font-size:.86rem; }
+.lv-name{ overflow-wrap:anywhere; }
+.lv-bar{ height:8px; border-radius:99px; background:var(--surface-2); overflow:hidden; }
+.lv-bar i{ display:block; height:100%; border-radius:99px; background:var(--danger); }
+.lv-list{ display:flex; flex-direction:column; gap:.5rem; max-height:300px; overflow:auto; }
+.lv-item{ padding:.6rem .75rem; border:1px solid var(--border); border-radius:12px; font-size:.86rem; }
+.lv-item p{ margin:.3rem 0 0; color:var(--text-2); overflow-wrap:anywhere; }

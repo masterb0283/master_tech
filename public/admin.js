@@ -977,7 +977,8 @@ async function adminUsers(isStale) {
   let users = [];
   $('#adminBody').innerHTML = `<div class="filters"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="auQ" placeholder="Search name, email, phone or account no."></div>
       <select class="select" id="auF"><option value="">All customers</option><option value="admins">Admins</option><option value="agents">Agents</option><option value="unverified">Unverified</option><option value="deleted">Deleted</option><option value="suspended">Suspended</option></select>
-      <button class="btn btn-outline btn-sm" id="auCsv" style="height:44px"><i class="fa-solid fa-download"></i> Export</button></div>
+      <button class="btn btn-outline btn-sm" id="auCsv" style="height:44px"><i class="fa-solid fa-download"></i> Export</button>
+      <button class="btn btn-outline btn-sm" id="auLeave" style="height:44px"><i class="fa-solid fa-user-xmark"></i> Why customers leave</button></div>
     <div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Customer</th><th>Phone</th><th>Wallet</th><th>Orders</th><th>Status</th><th>Joined</th><th></th></tr></thead><tbody id="auBody"><tr><td colspan="7">${loadingView()}</td></tr></tbody></table></div>`;
   const draw = () => {
     $('#auBody').innerHTML = users.length ? users.map(u => `<tr data-id="${esc(u.id)}" style="cursor:pointer">
@@ -997,9 +998,21 @@ async function adminUsers(isStale) {
   $('#auQ').addEventListener('input', debounce(e => { st.q = e.target.value.trim(); load(); }, 250));
   $('#auF').addEventListener('change', e => { st.filter = e.target.value; load(); });
   $('#auCsv').addEventListener('click', () => downloadFile('/api/admin/users.csv?' + qs()));
+  $('#auLeave').addEventListener('click', leaveReasons);
   $('#auBody').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) userDetail(tr.dataset.id, load); });
   await load();
 }
+/** Reasons customers gave when they deleted their own account. */
+async function leaveReasons() {
+  let d;
+  try { d = await api('/admin/deletions'); } catch (err) { return toast(err.message, 'error'); }
+  const top = d.counts[0]?.n || 1;
+  openModal(`<h3 style="margin-top:0">Why customers leave</h3>
+    <p class="m-sub">${d.total ? `${d.total} customer${d.total === 1 ? '' : 's'} deleted their account (${d.recent} in the last 90 days). Fix the top reasons first.` : 'No customer has deleted their account yet.'}</p>
+    ${d.counts.length ? `<div class="leave-bars">${d.counts.map(c => `<div class="lv-row"><span class="lv-name">${esc(c.reason)}</span><span class="lv-bar"><i style="width:${Math.max(4, c.n / top * 100)}%"></i></span><b class="mono">${c.n}</b></div>`).join('')}</div>` : ''}
+    ${d.list.length ? `<h4 style="margin:1.2rem 0 .5rem">Latest</h4><div class="lv-list">${d.list.map(x => `<div class="lv-item"><div><strong>${esc(x.reason)}</strong><small class="muted"> · ${esc(x.tier === 'agent' ? 'Agent' : 'Customer')} · ${esc(new Date(x.at).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }))}</small></div>${x.detail ? `<p>“${esc(x.detail)}”</p>` : ''}</div>`).join('')}</div>` : ''}`);
+}
+
 async function userDetail(id, onChange) {
   let d;
   try { d = await api('/admin/users/' + encodeURIComponent(id)); } catch (err) { return toast(err.message, 'error'); }

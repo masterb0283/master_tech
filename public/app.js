@@ -49,6 +49,9 @@ const SVC = {
   storefee:    { label: 'Store fee',      icon: 'fa-store',                color: '#0EA5E9', route: 'app/store' },
   siteprofit:  { label: 'Store earnings', icon: 'fa-store',                color: '#059669', route: 'app/store' },
 };
+// Opened from the Google Play app (a Trusted Web Activity): Android sets this referrer on the first page.
+// Kept for the tab's session only, so the same phone's normal browser still shows everything.
+const PLAY_APP = (() => { try { if (/^android-app:\/\//.test(document.referrer)) sessionStorage.setItem('mt-play', '1'); return sessionStorage.getItem('mt-play') === '1'; } catch { return false; } })();
 const STORE = () => CFG?.site || null; // on an agent's store (its own name, colour and services)
 const STORE_SVCS = ['data', 'airtime', 'electricity', 'cable', 'internet', 'exam'];
 const BUY_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'internet', 'exam', 'betting', 'recharge', 'games', 'giftcards', 'sms', 'boost', 'otp', 'accounts'];
@@ -2681,7 +2684,7 @@ function pageServices() {
       ['earn', 'Earn', 'fa-coins', [
         { go: 'app/referrals', icon: 'fa-user-group', color: '#FF6A3D', label: 'Refer & earn' },
         CFG.stores && { go: 'app/store', icon: 'fa-shop', color: '#0E9F6E', label: 'Own a VTU website' },
-        { loan: true, icon: 'fa-hand-holding-dollar', color: '#0E9F6E', label: 'Borrow' }]],
+        !PLAY_APP && { loan: true, icon: 'fa-hand-holding-dollar', color: '#0E9F6E', label: 'Borrow' }]],
     ];
   const shown = groups.map(([id, title, icon, items]) => [id, title, icon, items.filter(Boolean)]).filter(g => g[3].length);
   let n = 0;

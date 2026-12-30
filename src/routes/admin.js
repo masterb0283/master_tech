@@ -52,6 +52,15 @@ router.use(requireAdmin);
 router.use(rateLimit({ name: 'admin', windowMs: 60_000, max: 240 }));
 
 /* ---------------- Overview ---------------- */
+// Why customers deleted their own accounts (no personal details are kept with the reason).
+router.get('/deletions', (_req, res) => {
+  const since = new Date(Date.now() - 90 * 864e5).toISOString();
+  const counts = all(`SELECT reason, COUNT(*) AS n, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS recent
+    FROM account_deletions GROUP BY reason ORDER BY n DESC`, since);
+  const list = all('SELECT reason, detail, tier, created_at AS at FROM account_deletions ORDER BY created_at DESC LIMIT 100');
+  res.json({ total: counts.reduce((s, c) => s + c.n, 0), recent: counts.reduce((s, c) => s + (c.recent || 0), 0), counts, list });
+});
+
 router.get('/overview', (_req, res) => {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const svcList = SERVICES.map(s => `'${s}'`).join(',');
