@@ -3,6 +3,7 @@
 import express, { Router } from 'express';
 import config from '../config.js';
 import { get, all, run, tx, seedPlans } from '../db.js';
+import { waitingRetries, tellWaiting } from '../retryAlerts.js';
 import { requireAdmin, requireOwner, isOwner, destroyAllSessions, rateLimit } from '../security.js';
 import { creditWallet, debitWallet, getTxn, getUser, publicTxn } from '../ledger.js';
 import { NETWORKS, PLAN_TYPES, SERVICES, DISCOS, CABLE, EXAMS } from '../catalog.js';
@@ -52,6 +53,15 @@ router.use(requireAdmin);
 router.use(rateLimit({ name: 'admin', windowMs: 60_000, max: 240 }));
 
 /* ---------------- Overview ---------------- */
+// Customers waiting to be told a service works again; "Tell them now" after a top-up or a fix.
+router.get('/retry-alerts', (_req, res) => res.json({ waiting: waitingRetries() }));
+router.post('/retry-alerts/tell', (req, res) => {
+  const service = req.body?.service ? String(req.body.service).slice(0, 30) : null;
+  const sent = tellWaiting(service);
+  audit(req, 'retry.tell', service || 'all', { sent });
+  res.json({ sent, waiting: waitingRetries() });
+});
+
 // Why customers deleted their own accounts (no personal details are kept with the reason).
 router.get('/deletions', (_req, res) => {
   const since = new Date(Date.now() - 90 * 864e5).toISOString();
@@ -78,6 +88,7 @@ router.get('/overview', (_req, res) => {
     walletTotal: toNaira(get('SELECT COALESCE(SUM(wallet_kobo),0) AS s FROM users').s),
     failedOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status='failed'`).n,
     pendingOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status='pending' AND service <> 'withdrawal'`).n,
+    retryWaiting: waitingRetries(),
     pendingSales: get(`SELECT COUNT(*) AS n FROM airtime_sales WHERE status IN ('pending','approved')`).n,
     openTickets: get(`SELECT COUNT(*) AS n FROM tickets WHERE status = 'open'`).n,
     pendingWithdrawals: get(`SELECT COUNT(*) AS n FROM withdrawals WHERE status = 'pending'`).n,

@@ -765,6 +765,25 @@ function adminUnlock(st) {
   };
   step1();
 }
+/** Customers whose order failed on our side, waiting to hear it works again. */
+function retryModal(list, done) {
+  const name = s => SVC[s]?.label || s;
+  const draw = rows => openModal(`<h3 style="margin-top:0">Waiting to try again</h3>
+    <p class="m-sub">These customers’ orders failed on our side (low supplier wallet, network down, service paused). They are told automatically when the same service works again. After you top up or fix something, tell them now.</p>
+    ${rows.length ? `<div class="lv-list">${rows.map(r => `<div class="lv-item" style="display:flex;align-items:center;gap:.6rem"><div style="flex:1"><strong>${esc(name(r.service))}</strong><small class="muted"> · ${r.customers} customer${r.customers === 1 ? '' : 's'} · since ${esc(new Date(r.since).toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' }))}</small></div><button class="btn btn-soft btn-sm" data-tell="${esc(r.service)}">Tell them now</button></div>`).join('')}</div>
+      <button class="btn btn-primary btn-block" data-tell="" style="margin-top:1rem"><i class="fa-solid fa-bell"></i> Tell everyone now</button>` : '<p class="muted">Nobody is waiting.</p>'}`);
+  draw(list);
+  document.querySelector('.modal')?.addEventListener('click', async e => {
+    const b = e.target.closest('[data-tell]'); if (!b) return;
+    setBusy(b, true, 'Sending…');
+    try {
+      const r = await api('/admin/retry-alerts/tell', { method: 'POST', body: b.dataset.tell ? { service: b.dataset.tell } : {} });
+      toast(`Told ${r.sent} customer${r.sent === 1 ? '' : 's'} they can try again.`);
+      closeModal(); done?.();
+    } catch (err) { setBusy(b, false); toast(err.message, 'error'); }
+  });
+}
+
 async function adminOverview(isStale) {
   const d = await api('/admin/overview');
   if (isStale()) return;
@@ -789,6 +808,7 @@ async function adminOverview(isStale) {
         <span class="muted">You owe <b>${fmt(d.savings.profitOwed)}</b> in profit when they end · ${fmt(d.savings.profitPaid)} profit paid so far. Keep this money available.</span></div>
       <button class="btn btn-ghost btn-sm" data-go="admin/services">Rates <i class="fa-solid fa-chevron-right"></i></button></div>` : ''}
     <div class="admin-alerts">
+      ${(d.retryWaiting || []).length ? `<button class="alert-chip warn" id="retryChip"><i class="fa-solid fa-bell"></i>${d.retryWaiting.reduce((s, x) => s + x.customers, 0)} waiting to try again</button>` : ''}
       ${d.pendingOrders ? `<button class="alert-chip warn" data-go="admin/transactions"><i class="fa-solid fa-hourglass-half"></i>${d.pendingOrders} pending order${d.pendingOrders === 1 ? '' : 's'}</button>` : ''}
       ${d.openTickets ? `<button class="alert-chip warn" data-go="admin/support"><i class="fa-solid fa-headset"></i>${d.openTickets} support request${d.openTickets === 1 ? '' : 's'} waiting</button>` : ''}
       ${d.remindersWaiting ? `<button class="alert-chip" data-go="admin/reminders"><i class="fa-solid fa-envelope-open-text"></i>${d.remindersWaiting} reminder email${d.remindersWaiting === 1 ? '' : 's'} to approve</button>` : ''}
@@ -813,6 +833,7 @@ async function adminOverview(isStale) {
       <div class="card pad"><div class="card-head"><h3>Sales by service</h3></div>
         <div class="hbar">${BUY_SERVICES.map(k => `<div class="hb-row"><span>${esc(SVC[k].label)}</span><div class="hb-track"><div class="hb-fill" style="width:${(d.bySvc[k] || 0) / max * 100}%; --c:${SVC[k].color}"></div></div><span class="mono">${fmt(d.bySvc[k] || 0)}</span></div>`).join('')}</div></div>
     </div>`;
+  $('#retryChip')?.addEventListener('click', () => retryModal(d.retryWaiting, () => render()));
 }
 /* ---------- Money summary ---------- */
 /** Admin › Money: money Paystack still owes you, and its payouts to your bank (straight from Paystack). Kept short. */

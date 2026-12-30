@@ -50,7 +50,7 @@ export async function runDueSchedules(performPurchase) {
     if (!user || user.status !== 'active') { run(`UPDATE schedules SET status = 'paused', last_result = 'Account not active' WHERE id = ?`, s.id); continue; }
     let result, ok = false;
     try {
-      const r = await performPurchase(user, JSON.parse(s.payload), { pinChecked: true });
+      const r = await performPurchase(user, JSON.parse(s.payload), { pinChecked: true, noRetry: true }); // retries by itself
       ok = r.status === 200 || r.status === 202;
       result = r.status === 200 ? 'Delivered' : r.status === 202 ? 'Processing' : (r.body?.error || 'Failed, refunded');
     } catch (err) {

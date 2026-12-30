@@ -25,6 +25,7 @@ import { planOtp } from '../otp.js';
 import { pxOtpPurchase } from '../providers/peyflex.js';
 import { fsBuy } from '../providers/fivesim.js';
 import { gsBuy } from '../providers/gsubzNumbers.js';
+import { watchRetry, serviceWorks, linkFor } from '../retryAlerts.js';
 import { szBoostOrder, szAccountOrder, sizzleReady as sizzleReadyNow } from '../providers/sizzle.js';
 import { planAccount } from '../accounts.js';
 import { bgBoostOrder, bigisubReady } from '../providers/bigisub.js';
@@ -339,7 +340,7 @@ const builders = {
       dealKey: { target: null },
       title: `${p.svc.name} number · ${p.cty.name}`, amountKobo: p.priceKobo, feeKobo: 0,
       fields: [['App', p.svc.name], ['Country', `${p.cty.flag} ${p.cty.name}`.trim()], ['Valid for', `${p.minutes} minutes`]],
-      again: `app/numbers?service=${encodeURIComponent(p.svc.id)}`,
+      again: `app/numbers?service=${encodeURIComponent(p.svc.id)}`, watchKey: p.svc.id,
       costKobo: p.costKobo,
       fulfil: async ref => {
         const expires = new Date(Date.now() + p.minutes * 60_000).toISOString();
@@ -423,8 +424,20 @@ export async function checkPin(user, pin) {
  * Used by the app (POST /purchase) and by USSD emergency data. Returns { status, body } for the reply.
  * `pinChecked: true` when the caller has already verified the PIN.
  */
-export async function performPurchase(user, b, { pinChecked = false, quiet = false, deals = false } = {}) {
-  b = b || {};
+export async function performPurchase(user, b, opts = {}) {
+  try { return await purchaseOnce(user, b || {}, opts); }
+  catch (err) {
+    // Paused or unavailable on our side (no money was taken): offer to tell them when it works again.
+    if (!opts.quiet && !opts.noRetry && err?.status === 503 && ['SERVICE_OFF', 'MAINTENANCE'].includes(err.code) && b?.service) {
+      const watched = watchRetry({ userId: user.id, service: String(b.service), target: b.network || null, title: SVC_NAMES[b.service] || 'Your order', link: linkFor(String(b.service)), reason: err.message });
+      if (watched && !/notify you/.test(err.message)) err.message = `${err.message} We’ll notify you when it’s working again.`;
+    }
+    throw err;
+  }
+}
+const SVC_NAMES = { data: 'Data', airtime: 'Airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PIN', betting: 'Betting top-up', internet: 'Internet', recharge: 'Recharge card', sms: 'Bulk SMS', boost: 'Social Boost', otp: 'Virtual number', accounts: 'Account', games: 'Game top-up', giftcards: 'Gift card' };
+
+async function purchaseOnce(user, b, { pinChecked = false, quiet = false, deals = false, noRetry = false } = {}) {
   const build = Object.hasOwn(builders, String(b.service)) ? builders[b.service] : null;
   if (!build) throw bad('Unknown service.', 'service');
   if (config.maintenance && user.role !== 'admin') throw new HttpError(503, 'We’re doing quick maintenance. Purchases are paused for a few minutes.', { code: 'MAINTENANCE' });
@@ -529,8 +542,9 @@ export async function performPurchase(user, b, { pinChecked = false, quiet = fal
       returnPointsForTxn(txnId);
     });
     notify(userId, 'orderRefunded', { title: order.title, amount: toNaira(total), ref, reason, balance: toNaira(getUser(userId).wallet_kobo) });
+    const watched = !quiet && !noRetry && watchRetry({ userId, service: b.service, target: order.watchKey ?? order.dealKey?.target ?? null, title: order.title, link: order.again || linkFor(b.service), reason, refunded: true });
     return { status: 502, body: {
-      error: `${reason} Your money has been returned to your wallet.`, reason, code: 'PROVIDER_FAILED',
+      error: `${reason} Your money has been returned to your wallet.${watched ? ' We’ll notify you when it’s working again.' : ''}`, reason, code: 'PROVIDER_FAILED', ...(watched ? { watched: true } : {}),
       transaction: publicTxn(getTxn(txnId)), user: publicUser(getUser(userId)),
     } };
   }
@@ -552,6 +566,7 @@ export async function performPurchase(user, b, { pinChecked = false, quiet = fal
     }
   });
   if (!quiet) sendReceipt(txnId); // bulk orders send one summary instead of a receipt per number
+  serviceWorks(b.service, order.watchKey ?? order.dealKey?.target ?? null, userId); // tells customers waiting to try again
   return { status: 200, body: { transaction: publicTxn(getTxn(txnId)), user: publicUser(getUser(userId)) } };
 }
 

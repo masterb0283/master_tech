@@ -48,6 +48,7 @@ import { otpRoutes } from './src/routes/otp.js';
 import { buyAccountRoutes } from './src/routes/accounts.js';
 import { shopRoutes } from './src/routes/shop.js';
 import { startOtpChecker } from './src/otp.js';
+import { startRetryAlerts } from './src/retryAlerts.js';
 import { seoPage, seoSlugs, seoLinksHTML } from './src/seoPages.js';
 import { indexNowKey, submitIndexNow } from './src/indexNow.js';
 import { trackRoutes, recordView } from './src/analytics.js';
@@ -381,6 +382,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(config.roo
   startSites(); // agents' stores: pay out earnings, take monthly fees
   if (tgReady()) setupTgBot().then(() => console.log('[tgbot] webhook set')).catch(err => console.error('[tgbot] setup', err.message)); // customer bot
   startOtpChecker(); // virtual numbers: follow waiting numbers, refund those with no code in time
+  startRetryAlerts(); // "try again now" for customers whose order failed on our side
   setTimeout(async () => console.log('[indexnow] startup', JSON.stringify(await submitIndexNow()), `key file /${indexNowKey()}.txt`), 60_000).unref(); // tell Bing about the pages (at most once a day)
   setInterval(() => submitIndexNow(), 6 * 3600_000).unref();
   processJobs(performPurchase).catch(err => console.error('[bulk]', err.message)); // finish bulk orders interrupted by a restart
