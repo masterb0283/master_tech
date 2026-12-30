@@ -6097,6 +6097,7 @@ function pageProfile(params) {
         </div>
 
         <button class="btn btn-danger-soft btn-block pf-logout" data-logout><i class="fa-solid fa-right-from-bracket"></i> Log out</button>
+        ${STORE() ? '' : '<button type="button" class="link-btn pf-delete" id="pfDelete">Delete my account</button>'}
       </section>
     </div>`;
 
@@ -6127,6 +6128,34 @@ function pageProfile(params) {
       try { const r = await api('/me/avatar', { method: 'DELETE' }); me = r.user; refreshChrome(); toast('Photo removed.'); render(); } catch (err) { toast(err.message, 'error'); }
     });
   };
+  // Delete my account (Google Play requires it). Only with an empty wallet; the server checks everything again.
+  $('#pfDelete')?.addEventListener('click', () => {
+    const left = (me.wallet || 0);
+    openModal(`<h3 style="margin-top:0">Delete your account?</h3>
+      <p class="m-sub">This can’t be undone. Your name, email, phone number, saved numbers and login are erased, and you can’t sign in again. Records of past orders and payments are kept, without your details, because the law requires them.</p>
+      ${left > 0 ? `<div class="notice" style="margin:.6rem 0;background:var(--warn-50);border-color:var(--warn)">Your wallet has <strong>${fmt2(left)}</strong>. Withdraw it to your bank or spend it first: an account with money in it can’t be deleted.</div>` : ''}
+      ${(me.rewards || 0) > 0 || (me.points || 0) > 0 ? '<p class="faint" style="font-size:.82rem">Unused rewards and check-in points are given up.</p>' : ''}
+      <form id="delForm" novalidate>
+        <div class="field"><label>Your password</label><input class="input" type="password" name="password" autocomplete="current-password"><small class="faint">Signed up with Google? Enter your 4-digit PIN instead.</small><div class="err"></div></div>
+        <div class="field"><label>Type DELETE to confirm</label><input class="input mono" name="confirm" autocomplete="off" autocapitalize="characters"><div class="err"></div></div>
+        <button class="btn btn-danger btn-block" type="submit">Delete my account</button>
+      </form>`);
+    const f = $('#delForm');
+    f.addEventListener('submit', async e => {
+      e.preventDefault(); clearErrors(f);
+      const secret = f.elements.password.value, confirm = f.elements.confirm.value.trim().toUpperCase();
+      if (!secret) return fieldError(f, 'password', 'Enter your password (or your 4-digit PIN).');
+      if (confirm !== 'DELETE') return fieldError(f, 'confirm', 'Type DELETE to confirm.');
+      const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Deleting…');
+      try {
+        await api('/me/delete', { method: 'POST', body: { ...(/^\d{4}$/.test(secret) ? { pin: secret } : {}), password: secret, confirm } });
+        forgetAccount(me.email);
+        try { sessionStorage.removeItem(aiStoreKey()); } catch { /* private mode */ }
+        me = null; TXN_CACHE.clear(); closeModal();
+        toast('Your account has been deleted. Thank you for using us.', 'info'); go('');
+      } catch (err) { setBusy(btn, false); showFormError(f, err); }
+    });
+  });
   $('#editInfo').addEventListener('click', openInfo);
   $('#pfInfo').addEventListener('click', openInfo);
 

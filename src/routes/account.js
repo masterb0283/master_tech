@@ -12,6 +12,7 @@ import { shouldAskReview, snoozeReview, submitReview, onboarding, networkStatus 
 const PURCHASES = SERVICES.map(s => "'" + s + "'").join(','); // real purchases (not top-ups, reserves or adjustments)
 import { HttpError, bad, cleanName, isPhone, normalizePhone, likeEscape, newId, now, parseAmount, toCSV, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
+import { closeAccount, closeBlocker } from '../closeAccount.js';
 import { checkinStatus, doCheckin, pointsSavedKobo, pointsHistory } from '../checkin.js';
 import { inbox, unreadCount, pushConfigured, publicVapidKey, sendPush } from '../inbox.js';
 import { whatsappReady, createLinkCode, linkStatus, updateLink, unlink } from '../whatsapp.js';
@@ -123,6 +124,28 @@ router.post('/me/password', secretLimit, async (req, res) => {
   notify(req.user.id, 'passwordChanged', {});
   destroyAllSessions(req.user.id); // sign out other devices
   createSession(res, req.user.id, req);
+  res.json({ ok: true });
+});
+
+/**
+ * Delete my account (Settings): { password | pin, confirm: 'DELETE' }. Only with an empty wallet and nothing still in
+ * progress, so no money is ever lost by accident. Rewards and points not yet used are given up.
+ */
+router.post('/me/delete', secretLimit, async (req, res) => {
+  let u = getUser(req.user.id);
+  if (String(req.body?.confirm || '').trim().toUpperCase() !== 'DELETE') throw bad('Type DELETE to confirm.', 'confirm');
+  const password = String(req.body?.password || ''), pin = String(req.body?.pin || '');
+  const ok = (password && await verifySecret(password, u.pass_hash)) || (/^\d{4}$/.test(pin) && u.pin_hash && await verifySecret(pin, u.pin_hash));
+  if (!ok) throw new HttpError(400, password ? 'That password is incorrect.' : 'Enter your password (or your 4-digit PIN).', { field: 'password' });
+  if (u.role === 'admin') throw new HttpError(400, 'Admin accounts can’t be deleted here. Ask the owner to remove your admin access first.');
+  const { closeCashLinksFor } = await import('./transfer.js');
+  if (closeCashLinksFor(u.id)) u = getUser(u.id); // unclaimed money links come back to the wallet first
+  const blocker = closeBlocker(u);
+  if (blocker) throw new HttpError(409, blocker, { code: 'BUSY' });
+  const money = u.wallet_kobo + (u.reserve_kobo || 0);
+  if (money > 0) throw new HttpError(409, `Your wallet still has ₦${toNaira(money).toLocaleString('en-NG')}. Withdraw it to your bank or spend it first, then delete your account.`, { code: 'HAS_BALANCE', extra: { balance: toNaira(money) } });
+  closeAccount(u, { by: 'Customer', note: 'Deleted by the customer' });
+  res.clearCookie?.('mt_session');
   res.json({ ok: true });
 });
 

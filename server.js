@@ -222,7 +222,7 @@ app.use((req, res, next) => {
     return res.set({ 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff' }).send(storeIconSvg(s));
   }
   if (p === '/robots.txt') return res.type('text/plain').send('User-agent: *\nAllow: /\nDisallow: /api/\n');
-  if (p === '/unsubscribe' || p === '/terms' || p === '/privacy' || (/\.[a-z0-9]+$/i.test(p) && p !== '/index.html' && p !== '/sitemap.xml')) return next();
+  if (p === '/unsubscribe' || p === '/terms' || p === '/privacy' || p === '/delete-account' || (/\.[a-z0-9]+$/i.test(p) && p !== '/index.html' && p !== '/sitemap.xml')) return next();
   // Everything else (the home page, your gift/request links, help and price pages, unknown addresses): the store's app.
   const home = p === '/' || p === '/index.html';
   res.status(home ? 200 : 404).set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }).send(renderStorePage(s));
@@ -306,14 +306,14 @@ app.get('/.well-known/assetlinks.json', (_req, res) => {
 app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${config.publicUrl}/sitemap.xml\n`));
 app.get('/sitemap.xml', (_req, res) => res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${escAttr(config.publicUrl)}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`
   + seoSlugs().map(p => `<url><loc>${escAttr(config.publicUrl)}/${p}</loc><lastmod>${new Date().toISOString().slice(0, 10)}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`).join('')
-  + ['help', 'terms', 'privacy', ...helpSlugs().map(s => `help/${s}`)].map(p => `<url><loc>${escAttr(config.publicUrl)}/${p}</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`).join('') + '</urlset>\n'));
+  + ['help', 'terms', 'privacy', 'delete-account', ...helpSlugs().map(s => `help/${s}`)].map(p => `<url><loc>${escAttr(config.publicUrl)}/${p}</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>`).join('') + '</urlset>\n'));
 // Help centre: plain pages Google can read.
 const sendHelp = (res, html, status = 200) => res.status(status).set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=600' }).send(html);
 const helpView = (req, p) => { try { recordView(req, { path: p, ref: req.get('referer'), entry: true }); } catch { /* never break the page */ } };
 app.use(unsubscribeRoutes); // /unsubscribe?t=… from reminder emails
 app.get('/help', (req, res) => { helpView(req, 'help'); sendHelp(res, helpIndexPage()); });
 // Terms and Privacy policy as real pages (Google sign-in and app stores link to them).
-for (const t of ['terms', 'privacy']) app.get('/' + t, (req, res) => { helpView(req, t); sendHelp(res, legalPage(t)); });
+for (const t of ['terms', 'privacy', 'delete-account']) app.get('/' + t, (req, res) => { helpView(req, t); sendHelp(res, legalPage(t)); });
 app.get('/help/:slug', (req, res) => { const html = helpArticlePage(req.params.slug); if (html) helpView(req, `help/${req.params.slug}`); return html ? sendHelp(res, html) : sendHelp(res, helpIndexPage(), 404); });
 // Price pages (src/seoPages.js): /mtn-data-plans, /buy-airtime, … with today's live prices.
 // The poster picture: the owner's upload, or our family illustration.

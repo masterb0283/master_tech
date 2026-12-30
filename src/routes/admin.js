@@ -17,7 +17,7 @@ import { bettingCompanies } from '../betting.js';
 import pairgate, { pairgateReady } from '../providers/pairgate.js';
 import { syncPairgate, lastPairgateSync, pairgatePlans, pricing as pairgatePricing } from '../providers/pairgateSync.js';
 import { husmodataReady, husmodataOn } from '../providers/husmodata.js';
-import { closeDva } from '../dva.js';
+import { closeAccount } from '../closeAccount.js';
 import { lastHusmodataSync } from '../providers/husmodataSync.js';
 import { lastLinkSync } from '../providers/linkSync.js';
 import { gsubzReady, gsubzOn } from '../providers/gsubz.js';
@@ -672,23 +672,8 @@ router.post('/users/:id/delete', async (req, res) => {
   }
   const before = { name: u.name, email: u.email, phone: u.phone, wallet: toNaira(u.wallet_kobo), rewards: toNaira(u.rewards_kobo || 0) };
   const note = String(req.body?.note || '').trim().slice(0, 140);
-  notify(u.id, 'accountDeleted', { __user: { ...u, email_receipts: 1 }, balance: toNaira(money), note }); // sent before the details are wiped
-  tx(() => {
-    if (u.wallet_kobo > 0) debitWallet(u.id, { amountKobo: u.wallet_kobo, service: 'admin', title: 'Balance removed: account deleted', fields: [['Reason', note || 'Account deleted by admin'], ['By', req.user.name]] });
-    const short = u.id.replace(/[^a-z0-9]/gi, '').slice(-10);
-    run(`UPDATE users SET name = 'Deleted customer', email = ?, phone = ?, pass_hash = ?, pin_hash = NULL, status = 'deleted',
-           referral_code = ?, avatar_at = NULL, rewards_kobo = 0, gift_locked_kobo = 0, email_receipts = 0, email_reminders = 0, unsub_token = NULL, invest_terms_at = NULL, email_verified_at = NULL, phone_verified_at = NULL WHERE id = ?`,
-      `deleted-${u.id}@deleted.invalid`, `deleted-${short}`, 'deleted:' + newId('x'), `DEL${short.toUpperCase()}`, u.id);
-    run('DELETE FROM beneficiaries WHERE user_id = ?', u.id);
-    run('DELETE FROM avatars WHERE user_id = ?', u.id);
-    run('DELETE FROM codes WHERE user_id = ?', u.id);
-    for (const t of ['tg_links', 'tg_link_tokens', 'wa_links']) { try { run(`DELETE FROM ${t} WHERE user_id = ?`, u.id); } catch { /* table not there */ } }
-    run(`UPDATE tg_orders SET status = 'cancelled' WHERE user_id = ? AND status = 'open'`, u.id);
-    run(`UPDATE money_requests SET status = 'cancelled' WHERE (from_user = ? OR to_user = ?) AND status = 'open'`, u.id, u.id);
-    destroyAllSessions(u.id);
-  });
+  closeAccount(u, { by: req.user.name, note });
   audit(req, 'user.delete', `${before.name} <${before.email}>`, { ...before, note });
-  if (u.dva_customer) closeDva(u); // their bank account stops taking transfers (in the background)
   res.json({ ok: true });
 });
 
