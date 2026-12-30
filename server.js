@@ -1,5 +1,6 @@
 import path from 'node:path';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import express from 'express';
 import config from './src/config.js';
 import { db, get } from './src/db.js';
@@ -153,6 +154,10 @@ const escAttr = v => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').re
 // Cached, but rebuilt whenever something it shows changes in Admin (brand, contacts, price links), so saved
 // settings reach search engines without a restart.
 let pageCache = null, pageKey = '';
+// A fingerprint of the app's scripts and styles, added to their addresses (/app.js?v=…). A new release gets new
+// addresses, so no browser or proxy cache (Cloudflare keeps .js and .css files for hours) can serve old code with a
+// new page.
+const assetVersion = createHash('sha1').update(['app.js', 'admin.js', 'styles.css'].map(f => { try { return fs.readFileSync(path.join(publicDir, f)); } catch { return ''; } }).join('|')).digest('hex').slice(0, 10);
 function renderPage() {
   const key = JSON.stringify([config.brand, config.publicUrl, config.support, seoLinksHTML()]);
   if (pageCache && config.isProd && key === pageKey) return pageCache;
@@ -189,7 +194,9 @@ function renderPage() {
     .replace(/<title>[^<]*<\/title>/, `<title>${escAttr(title)}</title>`)
     .replace(/<meta name="description" content="[^"]*">/, `<meta name="description" content="${escAttr(desc)}">`)
     .replace('<main id="siteMain"></main>', `<main id="siteMain">${seoLinksHTML().replace(/<h2>([\s\S]*?)<\/h2>/, '<h1>$1</h1>')}</main>`)
-    .replace('</head>', `${tags}\n</head>`);
+    .replace('</head>', `${tags}\n</head>`)
+    .replace('href="/styles.css"', `href="/styles.css?v=${assetVersion}"`)
+    .replace('src="/app.js"', `src="/app.js?v=${assetVersion}"`);
   return pageCache;
 }
 // A store's page: the same app in the store's name and colour, without your price pages or search-engine tags.

@@ -8,7 +8,7 @@ import { now } from '../util.js';
 import { tgAlert } from '../telegram.js';
 import { ProviderError } from '../util.js';
 import { husmodataOn, husmodataBuyData, husmodataStatus, husmodataFind, husmodataBalance } from './husmodata.js';
-import { anOn, anBuyData, anStatus, anBalance } from './airtimenigeria.js';
+import { anOn, anBuyData, anStatus } from './airtimenigeria.js';
 import { gsubzOn, gsubzBuyData, gsubzStatus, gsubzBalance } from './gsubz.js';
 import { datagiftOn, datagiftBuyData, datagiftStatus, datagiftFind, datagiftBalance } from './datagift.js';
 import { walletNaira, walletSpent, forgetWallet } from './wallets.js';
@@ -80,7 +80,7 @@ const routes = {
     if (pairgateFor(network) && plan.pgPlanId) chain.push({ who: 'pairgate', name: 'Pairgate', cost: plan.pgCostKobo ?? null, buy: () => pairgate.buyData(args) });
     if (gsubzOn() && plan.gsService && plan.gsPlan) chain.push({ who: 'gsubz', name: 'Gsubz', cost: plan.gsCostKobo ?? null, wallet: gsubzBalance, buy: () => gsubzBuyData(args) });
     if (datagiftOn() && plan.dgPlanId && plan.dgNetwork) chain.push({ who: 'datagift', name: 'Datagift', cost: plan.dgCostKobo ?? null, wallet: datagiftBalance, buy: () => datagiftBuyData(args) });
-    if (anOn() && plan.anCode) chain.push({ who: 'airtimenigeria', name: 'AirtimeNigeria', cost: plan.anCostKobo ?? null, wallet: anBalance, buy: () => anBuyData(args) });
+    if (anOn() && plan.anCode) chain.push({ who: 'airtimenigeria', name: 'AirtimeNigeria', cost: plan.anCostKobo ?? null, buy: () => anBuyData(args) });
     // On a tie: Gsubz (orders can be looked up by our own reference), Husmodata, Pairgate, Datagift, then AirtimeNigeria
     // (it has no status lookup, so it's only first when cheaper).
     const rank = { gsubz: 0, husmodata: 1, pairgate: 2, datagift: 3, airtimenigeria: 4 };

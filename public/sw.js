@@ -1,11 +1,11 @@
 // Master VTU service worker: makes the app installable and lets the shell open offline.
 // Network-first for everything, so users always get the latest version when online.
 // API calls (/api/*) are never cached: balances and orders must always be live.
-const CACHE = 'mt-shell-v147';
+const CACHE = 'mt-shell-v148';
 const SHELL = ['/', '/styles.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png', '/vendor/fontawesome/css/all.min.css', '/vendor/fonts/fonts.css'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -27,7 +27,7 @@ self.addEventListener('fetch', e => {
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req.mode === 'navigate' ? '/' : req, copy)); }
         return res;
       })
-      .catch(() => caches.match(req.mode === 'navigate' ? '/' : req).then(r => r || caches.match('/'))),
+      .catch(() => caches.match(req.mode === 'navigate' ? '/' : req, { ignoreSearch: req.mode !== 'navigate' }).then(r => r || caches.match('/'))),
   );
 });
 

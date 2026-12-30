@@ -1,5 +1,6 @@
 // Supplier wallet balances, checked before an order is sent. A supplier whose wallet can't cover the order is skipped,
-// so the order goes straight to the next supplier that can. Sending it anyway is worse than skipping: with an empty
+// so the order goes straight to the next supplier that can (Husmodata, Gsubz, Datagift; Pairgate and AirtimeNigeria
+// clearly refuse a low-wallet order, which moves it on anyway). Sending it anyway is worse than skipping: with an empty
 // wallet some suppliers (Husmodata) answer with a server error, and then nobody can tell whether the order went
 // through, so it can't safely be sent anywhere else and the customer waits.
 // A balance is remembered for a minute (lowered after each order we send). If it can't be read quickly, nothing is

@@ -591,11 +591,13 @@ function trackView(parts) {
   try { fetch('/api/t', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'X-MT-Client': 'web', 'Content-Type': 'application/json' }, body: JSON.stringify({ path: p, entry, ref: entry ? document.referrer : '' }) }).catch(() => {}); } catch { /* ignore */ }
 }
 
+/** This release's fingerprint ("?v=…" on app.js's own address), reused for admin.js. */
+const ASSET_V = (() => { try { const v = new URL(document.currentScript?.src || '', location.href).searchParams.get('v'); return v ? `?v=${encodeURIComponent(v)}` : ''; } catch { return ''; } })();
 /** The admin panel lives in /admin.js, loaded the first time an admin opens it (customers never download it). */
 let adminJs = null;
 const loadAdminJs = () => adminJs ||= new Promise((resolve, reject) => {
   const s = document.createElement('script');
-  s.src = '/admin.js';
+  s.src = '/admin.js' + ASSET_V; // same release fingerprint as app.js, so a cached old admin.js is never used
   s.onload = resolve;
   s.onerror = () => { adminJs = null; s.remove(); reject(new Error('Couldn’t open the admin panel. Check your connection and try again.')); };
   document.head.append(s);
