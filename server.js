@@ -54,9 +54,13 @@ import { unsubscribeRoutes } from './src/winback.js';
 import { attachSite, siteLogo, storeIconSvg, storeManifest, themeCss, startSites } from './src/sites.js';
 import storeRoutes, { adminStoreRoutes } from './src/routes/stores.js';
 
+import { cloudflareClientIp } from './src/clientIp.js';
+
 export const app = express();
 app.disable('x-powered-by');
 if (config.trustProxy) app.set('trust proxy', config.proxyHops);
+// Behind Cloudflare's proxy: the visitor's real address (only believed for requests that came from Cloudflare).
+if (config.trustProxy) app.use(cloudflareClientIp);
 
 // Moved to your own domain (PUBLIC_URL)? Pages opened on the old Railway address are sent there. The API (/api, /v1)
 // is never redirected, so Paystack webhooks and reseller calls to the old address keep working.
