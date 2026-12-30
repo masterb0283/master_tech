@@ -90,6 +90,20 @@ test('planExtras: Gifting is never hidden, an Awoof promo never hides a plan and
   assert.deepEqual(combos, [], 'no "10GB (5GB × 2)" from Awoof');
 });
 
+test('planExtras: free minutes on top still count as the same data; a YouTube bonus doesn’t', () => {
+  const plans = [
+    { id: 'sme10', network: 'MTN', type: 'SME', size: '10GB', price: 7420, validity: '30 days' },
+    { id: 'g10', network: 'MTN', type: 'Gifting', size: '10GB', price: 4500, validity: '30 days', providerName: '10GB + 10mins' },
+    { id: 'cg1', network: 'MTN', type: 'CG', size: '1GB', price: 900, validity: '30 days' },
+    { id: 'yt1', network: 'MTN', type: 'Gifting', size: '1GB', price: 300, validity: '30 days', providerName: '1GB + 1GB YouTube' },
+  ];
+  planExtras(plans);
+  const by = id => plans.find(p => p.id === id);
+  assert.equal(by('sme10').cheaper.id, 'g10');
+  assert.equal(by('sme10').dear, true);
+  assert.equal(by('cg1').cheaper, undefined, 'a YouTube bundle is not the same as plain data');
+});
+
 test('the catalog lists the combo, marks the dearer plans, and the price pages leave hidden plans out', async () => {
   const cat = (await ada('/catalog')).data;
   const combo = cat.combos.find(c => c.network === 'MTN');

@@ -24,7 +24,9 @@ export const planDays = p => {
   return u === 'week' ? n * 7 : u === 'month' ? n * 30 : u === 'year' ? n * 365 : n;
 };
 // Night, social-app and bonus bundles aren't the same thing as plain data, so they are never compared or combined.
-const special = p => /night|nite|weekend|social|youtube|tiktok|whatsapp|instagram|facebook|opera|airtime|min|\+/i.test(`${p.size} ${p.providerName || ''} ${p.validity || ''}`);
+// Free call minutes on top ("10GB + 10mins") still make it the same data, so they don't count.
+const special = p => /night|nite|weekend|social|youtube|tiktok|whatsapp|instagram|facebook|opera|airtime|\+/i
+  .test(`${p.size} ${p.providerName || ''} ${p.validity || ''}`.replace(/\s*\+\s*[\d.]+\s*(mins?|minutes)\b/gi, ''));
 const key = (p, gb = sizeGB(p.size)) => `${p.network}|${Math.round(gb * 1000)}|${planDays(p)}`;
 const isAwoof = p => /awoof/i.test(p.type);
 const hideable = p => !/gift|awoof/i.test(p.type); // SME, CG, Corporate…
