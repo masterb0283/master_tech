@@ -85,7 +85,9 @@ async function dgFetch(url, opts = {}) {
   if (u.pathname === '/api/user/') return dgUserBlocked ? json({ detail: 'Authentication credentials were not provided.' }, 401) : json({ user: { wallet_balance: 800 }, Dataplans: DG_PLANS });
   if (u.pathname === '/api/network/') return json(DG_PLANS);
   if (dgUserBlocked && opts.method === 'GET' && u.pathname === '/api/data/' && u.searchParams.get('page') === '1')
-    return json({ count: 2, next: null, results: [{ id: 1, balance_after: '9000.0', create_date: new Date(Date.now() - 3 * 3600_000).toISOString() }, { id: 2, balance_after: '4350.5', create_date: new Date(Date.now() - 600_000).toISOString() }] });
+    return json({ count: 2, next: null, results: [{ id: 1, balance_after: '9000.0', create_date: new Date(Date.now() - 3 * 3600_000).toISOString() }, { id: 2, Status: 'failed', balance_before: '4415.5', balance_after: '4350.5', create_date: new Date(Date.now() - 900_000).toISOString() }] });
+  if (dgUserBlocked && opts.method === 'GET' && u.pathname === '/api/topup/') // the newest order is airtime
+    return json({ count: 1, next: null, results: [{ id: 7, Status: 'successful', balance_before: '4415.5', balance_after: '4265.5', create_date: new Date(Date.now() - 300_000).toISOString() }] });
   if (opts.method === 'POST' && u.pathname === '/api/data/') return json({ id: 900 + (++dgSeq), Status: 'successful', plan_amount: body.plan === 342 ? '760.0' : '410.0' });
   return json({ detail: 'Not found.' }, 404);
 }
@@ -270,10 +272,10 @@ test('Datagift as it really is (no /api/user/ for an API key): plans come from /
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal(via(r.data.transaction.ref).provider, 'datagift', 'an unknown balance doesn’t stop orders');
     const b = await checkDataSupplierBalances();
-    assert.deepEqual([b.datagift.balance, b.datagift.low], [4350.5, false], 'the balance its newest order left');
+    assert.deepEqual([b.datagift.balance, b.datagift.low], [4265.5, false], 'the newest order of any kind (here airtime); a failed one counts as refunded');
     const money = (await owner('/admin/money')).data;
     const dg = (money.suppliers || money.now?.suppliers || []).find(s => s.name === 'Datagift');
-    assert.ok(dg, 'Datagift is on the Money page'); assert.equal(dg.balance, 4350.5); assert.match(dg.note, /After its last order/);
+    assert.ok(dg, 'Datagift is on the Money page'); assert.equal(dg.balance, 4265.5); assert.match(dg.note, /After its last order/);
   } finally { dgUserBlocked = false; }
 });
 

@@ -55,14 +55,21 @@ export function makeScriptApi({ name, base, key, pollEnv }) {
     const v = Number(u.wallet_balance ?? u.Account_Balance);
     return Number.isFinite(v) ? v : null;
   }
-  /** The wallet as the newest order in the history left it: { balance, at } or null (no orders yet). Top-ups made
-   *  since that order aren't in it. For sites that don't show the balance to an API key (Datagift). */
+  /** The wallet as the newest order left it, across all order lists (data, airtime, cable, bills, exam PINs):
+   *  { balance, at } or null (no orders yet). Top-ups made since that order aren't in it. A failed order was refunded,
+   *  so its balance_before counts (its balance_after is from before the refund). For sites that don't show the balance
+   *  to an API key (Datagift). */
   async function historyBalance() {
-    const r = await call('GET', '/data/?page=1', null, 15_000);
-    if (r.http !== 200 || !Array.isArray(r.body?.results)) throw new Error(`${name} history: ${msgOf(r)}`);
+    const lists = await Promise.all(['/data/', '/topup/', '/cablesub/', '/billpayment/', '/epin/'].map(p =>
+      call('GET', `${p}?page=1`, null, 15_000).then(r => ({ p, r }), err => ({ p, err }))));
+    const main = lists[0];
+    if (main.err || main.r.http !== 200 || !Array.isArray(main.r.body?.results)) throw new Error(`${name} history: ${main.err?.message || msgOf(main.r)}`);
     const at = d => Date.parse(d.create_date || d.created_at || '') || 0;
-    const last = r.body.results.filter(d => Number.isFinite(Number(d.balance_after))).sort((a, b) => at(b) - at(a))[0];
-    return last ? { balance: Number(last.balance_after), at: new Date(at(last) || Date.now()).toISOString() } : null;
+    const rows = lists.flatMap(({ r }) => (r?.http === 200 && Array.isArray(r.body?.results) ? r.body.results : []));
+    const last = rows.filter(d => Number.isFinite(Number(d.balance_after)) && at(d)).sort((a, b) => at(b) - at(a))[0];
+    if (!last) return null;
+    const v = scriptStateOf(last) === 'failed' && Number.isFinite(Number(last.balance_before)) ? Number(last.balance_before) : Number(last.balance_after);
+    return { balance: Math.round(v * 100) / 100, at: new Date(at(last)).toISOString() };
   }
   /** All data plans: { MTN_PLAN: [...] or { SME: [...], ... }, GLO_PLAN: ..., AIRTEL_PLAN: ..., '9MOBILE_PLAN': ... }. */
   async function plans() {
