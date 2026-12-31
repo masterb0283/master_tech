@@ -61,13 +61,24 @@ export async function processJobs(performPurchase) {
       run(`UPDATE bulk_jobs SET status = 'running' WHERE id = ?`, job.id);
       const spec = JSON.parse(job.spec);
       const user = getUser(job.user_id);
+      // Interrupted by a restart while a number was being bought: never buy it again. Its order (if the money was
+      // taken) decides the result; if it never got that far, it is simply bought now.
+      for (const item of all(`SELECT * FROM bulk_items WHERE job_id = ? AND status = 'sending' ORDER BY idx`, job.id)) {
+        const t = item.ref ? get('SELECT status FROM transactions WHERE ref = ?', item.ref) : null;
+        if (!t) { run(`UPDATE bulk_items SET status = 'queued' WHERE job_id = ? AND idx = ?`, job.id, item.idx); continue; }
+        const status = t.status === 'success' ? 'delivered' : t.status === 'pending' ? 'processing' : 'failed';
+        run('UPDATE bulk_items SET status = ?, message = ? WHERE job_id = ? AND idx = ?', status, status === 'delivered' ? '' : status === 'processing' ? 'Waiting for the network' : 'Failed, refunded', job.id, item.idx);
+        run(`UPDATE bulk_jobs SET done_count = done_count + 1, ok_count = ok_count + ?, failed_count = failed_count + ? WHERE id = ?`, status === 'failed' ? 0 : 1, status === 'failed' ? 1 : 0, job.id);
+      }
       for (const item of all(`SELECT * FROM bulk_items WHERE job_id = ? AND status = 'queued' ORDER BY idx`, job.id)) {
         let status = 'failed', ref = null, message = '';
+        if (!run(`UPDATE bulk_items SET status = 'sending' WHERE job_id = ? AND idx = ? AND status = 'queued'`, job.id, item.idx).changes) continue;
         if (!user || user.status !== 'active') message = 'Account not active';
         else {
           try {
             const body = job.service === 'data' ? { service: 'data', planId: spec.planId, phone: item.phone } : { service: 'airtime', network: item.network || spec.network, phone: item.phone, amount: String(spec.amount) };
-            const r = await performPurchase(user, body, { pinChecked: true, quiet: true });
+            const r = await performPurchase(user, body, { pinChecked: true, quiet: true,
+              onDebit: t => run('UPDATE bulk_items SET ref = ? WHERE job_id = ? AND idx = ?', t.ref, job.id, item.idx) });
             ref = r.body.transaction?.ref || null;
             status = r.status === 200 ? 'delivered' : r.status === 202 ? 'processing' : 'failed';
             message = r.status === 200 ? '' : r.status === 202 ? 'Waiting for the network' : (r.body?.error || 'Failed, refunded');

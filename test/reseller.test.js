@@ -89,6 +89,20 @@ test('airtime at the discount; a rejected order frees its request_id; a refunded
   assert.equal((await v1('/airtime', { method: 'POST', body: { network: 'MTN', phone: '08031234567', amount: 99999, request_id: 'a-3' } })).data.field, 'amount');
 });
 
+test('an order in flight already holds its request_id; one left uncharged by a restart is freed after 5 minutes', async () => {
+  const { run } = await import('../src/db.js');
+  // While the supplier is still answering, the same request_id is already tied to the order: a retry sees it, never a 2nd charge.
+  const first = v1('/airtime', { method: 'POST', body: { network: 'MTN', phone: '08031234567', amount: 100, request_id: 'fl-1' } });
+  let seen = null;
+  for (let i = 0; i < 50 && !seen; i++) { seen = get('SELECT txn_id FROM api_orders WHERE request_id = ?', 'fl-1')?.txn_id; if (!seen) await new Promise(r => setTimeout(r, 5)); }
+  assert.ok(seen, 'tied to its order as soon as the money moved');
+  await first;
+  // Stuck from before any charge (created, never tied to an order, server stopped): usable again after 5 minutes.
+  run('INSERT INTO api_orders (user_id, request_id, created_at) SELECT id, ?, ? FROM users WHERE email = ?', 'stuck-1', new Date(Date.now() - 6 * 60_000).toISOString(), 'ada@api.test');
+  const r = await v1('/airtime', { method: 'POST', body: { network: 'MTN', phone: '08031234567', amount: 100, request_id: 'stuck-1' } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+});
+
 test('revoking the key stops it working', async () => {
   await ada('/developer/key', { method: 'DELETE' });
   assert.equal((await v1('/balance')).status, 401);

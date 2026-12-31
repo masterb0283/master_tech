@@ -84,6 +84,8 @@ const REQ_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 async function order(req, res, body) {
   const requestId = String(req.body?.request_id ?? '');
   if (!REQ_ID.test(requestId)) throw bad('request_id is required: your own unique ID for this order (letters, numbers, - _ . :, up to 64).', 'request_id');
+  // Left without an order by an interruption before any money moved (orders are tied at the charge): free it.
+  run('DELETE FROM api_orders WHERE user_id = ? AND request_id = ? AND txn_id IS NULL AND created_at < ?', req.user.id, requestId, new Date(Date.now() - 5 * 60_000).toISOString());
   const claimed = run('INSERT OR IGNORE INTO api_orders (user_id, request_id, created_at) VALUES (?,?,?)', req.user.id, requestId, now()).changes;
   if (!claimed) {
     const prev = get('SELECT txn_id FROM api_orders WHERE user_id = ? AND request_id = ?', req.user.id, requestId);
@@ -91,7 +93,10 @@ async function order(req, res, body) {
     return res.status(200).json({ ...orderOut(requestId, getTxn(prev.txn_id)), duplicate: true });
   }
   let r;
-  try { r = await performPurchase(req.user, body, { pinChecked: true, quiet: true }); }
+  // The request_id is tied to the order in the same step that takes the money, so a restart or an error after that
+  // can never free the ID for a second charge.
+  const link = t => run('UPDATE api_orders SET txn_id = ? WHERE user_id = ? AND request_id = ?', t.id, req.user.id, requestId);
+  try { r = await performPurchase(req.user, body, { pinChecked: true, quiet: true, onDebit: link }); }
   catch (err) { run('DELETE FROM api_orders WHERE user_id = ? AND request_id = ? AND txn_id IS NULL', req.user.id, requestId); throw err; } // nothing was charged: the ID can be reused
   const txnId = r.body.transaction.id;
   run('UPDATE api_orders SET txn_id = ? WHERE user_id = ? AND request_id = ?', txnId, req.user.id, requestId);

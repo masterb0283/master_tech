@@ -15,6 +15,7 @@ import { inbox } from './inbox.js';
 import { sendReceipt } from './alerts.js';
 import { HttpError, bad, isPhone, maskPhone, newId, normalizePhone, now, parseAmount, toKobo } from './util.js';
 import provider from './providers/index.js';
+import { tgAlert } from './telegram.js';
 
 export const GIFT_DAYS = 7;
 export const GIFT_TRIES = 3;
@@ -161,25 +162,37 @@ export async function claimGift(token, body) {
     // Refused (wrong number or network): let the friend try again, up to GIFT_TRIES times, then refund the sender.
     const tries = g.tries + 1;
     const gone = tx(() => {
+      // Settled while the network was answering (e.g. the owner refunded it): keep that, never put it back on hold.
+      const st = getTxn(t.id).status;
+      if (st !== 'pending') { run(`UPDATE gift_links SET status = ? WHERE id = ?`, st === 'success' ? 'claimed' : 'refunded', g.id); return 'settled'; }
       run(`UPDATE transactions SET status = 'held', fields = ? WHERE id = ?`, t.fields, t.id);
       run(`UPDATE gift_links SET status = 'open', tries = ?, claim_phone = NULL, claiming_at = NULL WHERE id = ?`, tries, g.id);
       return tries >= GIFT_TRIES ? refundGift({ ...g, status: 'open' }, `The network refused it ${GIFT_TRIES} times.`) : false;
     });
+    if (gone === 'settled') throw new HttpError(410, 'This gift is no longer available.', { code: 'GIFT_GONE' });
     if (gone) {
       inbox(g.user_id, { title: '🎁 Your gift was refunded', body: `${g.label} couldn’t be delivered after ${GIFT_TRIES} tries. The money is back in your wallet.`, link: 'app/history' });
       throw new HttpError(410, 'The network refused this number too many times, so the gift was returned to the sender.', { code: 'GIFT_GONE' });
     }
     throw new HttpError(502, `The network couldn’t deliver to ${maskPhone(phone)}. Check the number${g.service === 'data' ? ` (it must be ${/^(MTN|Airtel)/.test(g.network) ? "an" : "a"} ${g.network} line)` : ' and network'} and try again.`, { code: 'GIFT_RETRY', field: 'phone' });
   }
-  tx(() => {
+  const settledMeanwhile = tx(() => {
     const cur = getTxn(t.id);
+    // The owner refunded it while the network was answering: keep the refund (and tell them below).
+    if (cur.status !== 'pending') { run(`UPDATE gift_links SET status = 'claimed', claimed_at = ? WHERE id = ?`, now(), g.id); return cur.status; }
     const pref = result.providerRef && !get('SELECT 1 FROM transactions WHERE provider_ref = ?', String(result.providerRef)) ? String(result.providerRef) : null;
     run(`UPDATE transactions SET status = 'success', fields = ?, provider_ref = ? WHERE id = ?`,
       JSON.stringify([...JSON.parse(cur.fields), ...(result.fields || []), ...(result.providerRef ? [['Provider ref', String(result.providerRef)]] : [])]), pref, t.id);
     if (Number(result.cost) > 0) run('UPDATE transactions SET cost_kobo = ? WHERE id = ?', toKobo(Number(result.cost)), t.id);
     run(`UPDATE gift_links SET status = 'claimed', claimed_at = ? WHERE id = ?`, now(), g.id);
     awardForPurchase(t.id);
+    return null;
   });
+  if (settledMeanwhile) {
+    console.warn(`[gift] ${t.ref} delivered after it was marked ${settledMeanwhile}`);
+    tgAlert('failedOrders', `⚠️ Delivered after you refunded it: Gift ${g.label}`, [`${sender?.name || g.user_id} · Ref ${t.ref}`, 'The network delivered the gift, but the order was already refunded. The sender got it free: decide whether to ask them.'], 'admin/transactions');
+    return { status: 'delivered', label: g.label, phone: maskPhone(phone) };
+  }
   sendReceipt(t.id);
   inbox(g.user_id, { title: '🎁 Your gift was claimed', body: `${g.label} was delivered to ${maskPhone(phone)}.`, link: 'app/gift' });
   return { status: 'delivered', label: g.label, phone: maskPhone(phone) };

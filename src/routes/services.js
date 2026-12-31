@@ -440,7 +440,7 @@ export async function performPurchase(user, b, opts = {}) {
 }
 const SVC_NAMES = { data: 'Data', airtime: 'Airtime', electricity: 'Electricity', cable: 'Cable TV', exam: 'Exam PIN', betting: 'Betting top-up', internet: 'Internet', recharge: 'Recharge card', sms: 'Bulk SMS', boost: 'Social Boost', otp: 'Virtual number', accounts: 'Account', games: 'Game top-up', giftcards: 'Gift card' };
 
-async function purchaseOnce(user, b, { pinChecked = false, quiet = false, deals = false, noRetry = false } = {}) {
+async function purchaseOnce(user, b, { pinChecked = false, quiet = false, deals = false, noRetry = false, onDebit = null } = {}) {
   const build = Object.hasOwn(builders, String(b.service)) ? builders[b.service] : null;
   if (!build) throw bad('Unknown service.', 'service');
   if (config.maintenance && user.role !== 'admin') throw new HttpError(503, 'We’re doing quick maintenance. Purchases are paused for a few minutes.', { code: 'MAINTENANCE' });
@@ -503,6 +503,7 @@ async function purchaseOnce(user, b, { pinChecked = false, quiet = false, deals 
     if (id && promo) recordPromoUse(promo.code, userId, id, promo.discountKobo);
     if (id && deal) recordDealUse(deal.id, userId, id, deal.discountKobo);
     if (id && pts) spendPoints(userId, id, pts.points);
+    if (id && onDebit) onDebit(getTxn(id)); // e.g. a bulk order notes which order this number became, in the same step
     return id;
   });
   if (!txnId) {

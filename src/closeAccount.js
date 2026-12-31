@@ -12,6 +12,7 @@ import { HttpError, newId, toNaira } from './util.js';
 export function closeBlocker(u) {
   const n = sql => get(sql, u.id).n;
   if (n(`SELECT COUNT(*) AS n FROM transactions WHERE user_id = ? AND status = 'pending'`)) return 'You have an order still processing. Wait for it to finish (or be refunded), then try again.';
+  try { if (n(`SELECT COUNT(*) AS n FROM gift_links WHERE user_id = ? AND status IN ('open','claiming')`)) return 'You have a gift link waiting to be claimed. Cancel it in Gift by link (the money comes back to your wallet), then try again.'; } catch { /* no table */ }
   if (n(`SELECT COUNT(*) AS n FROM airtime_sales WHERE user_id = ? AND status IN ('pending','approved')`)) return 'You have an airtime-to-cash sale still in progress. Wait for it to be paid or declined first.';
   if (n(`SELECT COUNT(*) AS n FROM savings WHERE user_id = ? AND status = 'active'`)) return 'You have savings that haven’t matured yet. Close the account after they are paid into your wallet and withdrawn.';
   try { if (n(`SELECT COUNT(*) AS n FROM withdrawals WHERE user_id = ? AND status IN ('pending','approved')`)) return 'You have a withdrawal still being processed. Wait for it to reach your bank first.'; } catch { /* no table */ }

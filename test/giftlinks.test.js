@@ -145,3 +145,34 @@ test('gifts can’t be delivered while the owner has paused the service (they st
   assert.equal((await pub(`/gift/${tokenOf(r.data.gift.link)}`)).data.gift.status, 'open');
 });
 
+
+test('the owner refunds a gift while the network is still answering: the sender is never refunded twice', async () => {
+  const boss = client();
+  const s = await boss('/auth/signup', { method: 'POST', body: { name: 'Owner', email: 'owner@gift.test', phone: '08031234569', password: 'Secret123!', agree: true } });
+  await boss('/auth/verify', { method: 'POST', body: { code: s.data.verification.devCode } });
+  const start = await boss('/admin-auth/start', { method: 'POST', body: { password: 'Secret123!' } });
+  if (start.data?.devCode) await boss('/admin-auth/confirm', { method: 'POST', body: { code: start.data.devCode } });
+  for (const failRate of [1, 0]) { // the network then refuses / then delivers
+    const { createGift } = await import('../src/giftLinks.js'); // straight in: the create route allows 10 a minute
+    const r = { data: { gift: createGift(get('SELECT * FROM users WHERE email = ?', 'ada@gift.test'), { service: 'airtime', amount: '300' }) } };
+    const gid = r.data.gift.id, txnId = get('SELECT txn_id FROM gift_links WHERE id = ?', gid).txn_id;
+    const w = (await me(ada)).wallet;
+    config.mockFailureRate = failRate;
+    const { claimGift } = await import('../src/giftLinks.js'); // straight in: the claim route allows 10 per 10 minutes
+    const claiming = claimGift(tokenOf(r.data.gift.link), { phone: '08051234567', network: 'Glo' }).catch(e => e);
+    let refunded = false;
+    for (let i = 0; i < 40 && !refunded; i++) {
+      if (get('SELECT status FROM transactions WHERE id = ?', txnId).status === 'pending') {
+        assert.equal((await boss(`/admin/transactions/${txnId}/refund`, { method: 'POST', body: {} })).status, 200); refunded = true;
+      } else await new Promise(res => setTimeout(res, 10));
+    }
+    assert.ok(refunded, 'saw the claim in flight: ' + (await claiming)?.message);
+    await claiming;
+    config.mockFailureRate = 0;
+    assert.equal((await me(ada)).wallet, w + 300 * (1 - (config.fees.airtimeDiscount || 0)), `refunded exactly once (network ${failRate ? 'refused' : 'delivered'})`);
+    assert.equal(get('SELECT status FROM transactions WHERE id = ?', txnId).status, 'failed', 'the owner’s decision stands');
+    assert.notEqual(get('SELECT status FROM gift_links WHERE id = ?', gid).status, 'open', 'it can’t be claimed or refunded again');
+    expireGifts();
+    assert.equal((await me(ada)).wallet, w + 300 * (1 - (config.fees.airtimeDiscount || 0)));
+  }
+});

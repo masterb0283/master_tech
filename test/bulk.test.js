@@ -80,3 +80,26 @@ test('bulk airtime: networks detected per number; failures are refunded and repo
   assert.equal((await ada('/me')).data.user.wallet, w, 'all refunded');
   assert.equal((await ada('/bulk')).data.jobs.length, 2);
 });
+
+test('a restart mid-way never buys a number twice: the order it became decides its result', async () => {
+  const { get, run, all } = await import('../src/db.js');
+  const { createJob, processJobs } = await import('../src/bulk.js');
+  const { performPurchase } = await import('../src/routes/services.js');
+  await ada('/wallet/fund', { method: 'POST', body: { amount: '5000' } });
+  const u = get(`SELECT id FROM users WHERE email = 'ada@bk.test'`);
+  const id = createJob(u.id, { service: 'airtime', title: 'Airtime ₦100 × 3', spec: { amount: 100 }, numbers: [{ phone: '08031110001', network: 'MTN' }, { phone: '08031110002', network: 'MTN' }, { phone: '08031110003', network: 'MTN' }] });
+  // As if the server stopped while buying: #0 had already been bought (its order exists), #1 never reached the payment.
+  const bought = get(`SELECT ref FROM transactions WHERE user_id = ? AND direction = 'debit' AND status = 'success' ORDER BY created_at DESC LIMIT 1`, u.id).ref;
+  run(`UPDATE bulk_items SET status = 'sending', ref = ? WHERE job_id = ? AND idx = 0`, bought, id);
+  run(`UPDATE bulk_items SET status = 'sending' WHERE job_id = ? AND idx = 1`, id);
+  run(`UPDATE bulk_jobs SET status = 'running' WHERE id = ?`, id);
+  const n0 = get(`SELECT COUNT(*) AS n FROM transactions WHERE user_id = ? AND direction = 'debit'`, u.id).n;
+  await processJobs(performPurchase);
+  const items = all('SELECT idx, status, ref FROM bulk_items WHERE job_id = ? ORDER BY idx', id);
+  assert.deepEqual(items.map(i => i.status), ['delivered', 'delivered', 'delivered']);
+  assert.equal(items[0].ref, bought, 'kept the order it already became');
+  assert.ok(items[1].ref && items[2].ref && items[1].ref !== bought);
+  assert.equal(get(`SELECT COUNT(*) AS n FROM transactions WHERE user_id = ? AND direction = 'debit'`, u.id).n, n0 + 2, 'only the two numbers not yet bought were bought');
+  const j = get('SELECT * FROM bulk_jobs WHERE id = ?', id);
+  assert.equal(j.status, 'done'); assert.equal(j.done_count, 3); assert.equal(j.ok_count, 3);
+});

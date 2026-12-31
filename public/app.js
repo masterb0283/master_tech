@@ -4362,173 +4362,212 @@ const smsRow = m => { const [lbl, cls] = SMS_STATE[m.status] || [statusLabel(m.s
    ===================================================================== */
 const BOOST_STATUS = { pending: ['Waiting', 'warn'], processing: ['Processing', 'warn'], in_progress: ['In progress', 'warn'], completed: ['Completed', 'success'], partial: ['Part delivered', 'warn'], cancelled: ['Cancelled', 'danger'], failed: ['Failed', 'danger'], refunded: ['Refunded', 'danger'] };
 async function pageBoost(params, isStale) {
-  $('#appMain').innerHTML = `<div class="page-head"><div><h1>Social Boost</h1><p>Real likes, followers and views for Instagram, TikTok, YouTube, Facebook, X and more.</p></div></div><div class="card pad muted">Loading services…</div>`;
+  const head = (t, p) => `<div class="page-head"><div><h1>${t}</h1><p>${p}</p></div></div>`;
+  const intro = 'Real likes, followers and views for Instagram, TikTok, YouTube, Facebook, X and more.';
+  $('#appMain').innerHTML = `${head('Social Boost', intro)}<div class="card pad muted">Loading services…</div>`;
   const d = await api('/boost');
   if (isStale()) return;
-  if (!d.ready || !d.platforms.length) { $('#appMain').innerHTML = `<div class="page-head"><div><h1>Social Boost</h1></div></div>${emptyState('fa-heart', 'Social Boost is not available right now', 'Please check back soon.')}`; return; }
-  const st = { p: d.platforms.find(p => p.id === params.get('platform')) || d.platforms[0], cat: 'All', svc: null };
-  $('#appMain').innerHTML = `
-    <div class="page-head"><div><h1>Social Boost</h1><p>Real likes, followers and views for Instagram, TikTok, YouTube, Facebook, X and more.</p></div></div>
+  if (!d.ready || !d.platforms.length) { $('#appMain').innerHTML = `${head('Social Boost', '')}${emptyState('fa-heart', 'Social Boost is not available right now', 'Please check back soon.')}`; return; }
+  const want = params.get('platform');
+  const pf = want ? d.platforms.find(p => p.id === want) || null : null;
+  if (want && !pf) toast('That platform isn’t available right now. Choose another one.', 'info');
+  const steps = '<div class="otp-steps"><span><b>1</b>Platform</span><i class="fa-solid fa-chevron-right"></i><span><b>2</b>Service</span><i class="fa-solid fa-chevron-right"></i><span><b>3</b>Link</span></div>';
+  const ordersCard = `<div class="card pad" style="margin-top:1rem"><div class="card-head"><h3>Your boosts</h3></div>${d.orders.length ? d.orders.map(o => { const [t, c] = BOOST_STATUS[o.status] || [o.status, 'warn']; return `<div class="bst-order"><div><strong>${esc(o.platform)} · ${o.quantity.toLocaleString()}</strong><small>${esc(o.service.slice(0, 60))}</small><small class="faint">${fmtDate(o.createdAt)}${o.refunded ? ` · ${fmt2(o.refunded)} refunded` : ''}</small></div><span class="pill ${c}">${esc(t)}</span></div>`; }).join('') : '<p class="muted" style="margin:0">No boosts yet.</p>'}</div>`;
+  const tips = `<div class="card tip-card" style="margin-top:1rem"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>Good to know</h4><ul>
+    <li><i class="fa-solid fa-check"></i>Delivery starts within minutes. Big orders can take a few days.</li>
+    <li><i class="fa-solid fa-check"></i>If an order is cancelled or only partly delivered, the rest goes back to your wallet automatically.</li>
+    <li><i class="fa-solid fa-triangle-exclamation" style="color:var(--warn)"></i>Keep the account public and don’t change the link until it’s done.</li></ul></div>`;
+
+  if (!pf) {
+    // Page 1: just the platform.
+    $('#appMain').innerHTML = `${head('Social Boost', intro)}${needPinBanner()}${steps}
+      <div class="card pad">
+        <div class="step-label"><span>1</span>Which platform?</div>
+        <div class="otp-apps">${d.platforms.map(p => { const from = Math.min(...p.services.map(s => s.per1000)); return `<button type="button" class="otp-app" data-go="app/boost?platform=${encodeURIComponent(p.id)}"><i class="${esc(p.icon)}"></i><span>${esc(p.label)}</span><small>${p.services.length} service${p.services.length === 1 ? '' : 's'}${Number.isFinite(from) ? ` · from ${fmt2(from)}/1k` : ''}</small></button>`; }).join('')}</div>
+        <p class="faint otp-note"><i class="fa-solid fa-shield-halved"></i> Not delivered, or only part of it? The rest comes back to your wallet automatically.</p>
+      </div>${ordersCard}${tips}`;
+    return;
+  }
+
+  // Page 2: this platform's services. Tapping one opens a short form for the link and quantity.
+  const st = { cat: 'All', q: '' };
+  $('#appMain').innerHTML = `<button type="button" class="btn btn-ghost btn-sm otp-back" data-go="app/boost"><i class="fa-solid fa-arrow-left"></i> All platforms</button>
+    <div class="otp-head"><span class="otp-head-ic"><i class="${esc(pf.icon)}"></i></span><div><h1>${esc(pf.label)} boost</h1><p>Choose what you want, then paste your link.</p></div></div>
     ${needPinBanner()}
-    <div class="two-col">
-      <form class="card pad" id="svcForm" novalidate>
-        <div class="step-label"><span>1</span>Platform</div>
-        <div class="dtabs bst-tabs" id="pfRow" role="tablist"></div>
-        <div class="step-label"><span>2</span>What do you want?</div>
-        <div class="chips type-chips" id="catRow"></div>
-        <div class="bst-list" id="svcList"></div>
-        <div class="step-label"><span>3</span>Link and quantity</div>
-        <div class="field"><label>Link to your post, video or profile</label><div class="input-wrap"><i class="fa-solid fa-link lead"></i><input class="input" name="link" type="url" inputmode="url" placeholder="https://…" autocomplete="off"></div><div class="hint">Make sure the account is public.</div><div class="err"></div></div>
-        <div class="field"><label>Quantity</label><input class="input mono" name="quantity" data-digits maxlength="8" inputmode="numeric" placeholder="How many?"><div class="hint" id="qtyHint"></div><div class="err"></div><div class="chips" id="qtyChips"></div></div>
-        <button class="btn btn-primary btn-lg btn-block" type="submit" id="payBtn">Continue</button>
-      </form>
-      <aside class="sticky-side">
-        <div class="card pad summary"><div class="card-head"><h3>Order summary</h3></div><div id="sum"></div></div>
-        <div class="card pad"><div class="card-head"><h3>Your boosts</h3></div><div id="bstOrders">${d.orders.length ? d.orders.map(o => { const [t, c] = BOOST_STATUS[o.status] || [o.status, 'warn']; return `<div class="bst-order"><div><strong>${esc(o.platform)} · ${o.quantity.toLocaleString()}</strong><small>${esc(o.service.slice(0, 60))}</small><small class="faint">${fmtDate(o.createdAt)}${o.refunded ? ` · ${fmt2(o.refunded)} refunded` : ''}</small></div><span class="pill ${c}">${esc(t)}</span></div>`; }).join('') : '<p class="muted" style="margin:0">No boosts yet.</p>'}</div></div>
-        <div class="card tip-card"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>Good to know</h4><ul>
-          <li><i class="fa-solid fa-check"></i>Delivery starts within minutes. Big orders can take a few days.</li>
-          <li><i class="fa-solid fa-check"></i>If an order is cancelled or only partly delivered, the rest goes back to your wallet automatically.</li>
-          <li><i class="fa-solid fa-triangle-exclamation" style="color:var(--warn)"></i>Keep the account public and don’t change the link until it’s done.</li></ul></div>
-      </aside>
-    </div>`;
-  const form = $('#svcForm');
-  const qty = () => parseInt(form.elements.quantity.value || '0', 10);
-  // Same sum as the server (src/boost.js boostPrice): per-1,000 price × quantity, at least the minimum charge, rounded up to 10 kobo.
-  const price = () => st.svc && qty() ? Math.ceil(Math.max(Math.ceil(Math.round(st.svc.per1000 * 100) * qty() / 1000), Math.round((d.minCharge || 0) * 100)) / 10) * 10 / 100 : 0;
-  const drawSum = () => {
-    const q = qty(), s = st.svc;
-    $('#qtyHint').textContent = s ? `From ${s.min.toLocaleString()} to ${s.max.toLocaleString()}` : '';
-    $('#qtyChips').innerHTML = s ? [...new Set([s.min, 1000, 5000, 10000].filter(v => v >= s.min && v <= s.max))].map(v => `<button type="button" class="chip ${q === v ? 'active' : ''}" data-q="${v}">${v.toLocaleString()}</button>`).join('') : '';
-    $('#sum').innerHTML = `<div class="kv"><div><span>Platform</span><strong>${esc(st.p.label)}</strong></div><div><span>Service</span><strong>${s ? esc(s.name.slice(0, 70)) : '—'}</strong></div><div><span>Price</span><strong class="mono">${s ? fmt2(s.per1000) + ' / 1,000' : '—'}</strong></div><div><span>Quantity</span><strong class="mono">${q ? q.toLocaleString() : '—'}</strong></div></div><div class="total-row"><span>Total</span><strong>${fmt2(price())}</strong></div>`;
-    $('#payBtn').innerHTML = s && q ? `Continue · ${fmt2(price())}` : 'Continue';
-  };
+    <div class="card pad">
+      <div class="step-label"><span>2</span>What do you want?</div>
+      <div class="field"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="bstSearch" placeholder="Search, e.g. followers" autocomplete="off" enterkeyhint="search"></div></div>
+      <div class="chips type-chips" id="catRow"></div>
+      <div class="bst-list" id="svcList"></div>
+    </div>${ordersCard}${tips}`;
+  const label = c => c.replace(new RegExp('^' + pf.label.split(' ')[0] + '\\s*', 'i'), '') || c;
   const drawList = () => {
-    $('#pfRow').innerHTML = d.platforms.map(p => `<button type="button" role="tab" data-pf="${esc(p.id)}" class="${p.id === st.p.id ? 'active' : ''}"><i class="${esc(p.icon)}"></i> ${esc(p.label)}</button>`).join('');
-    const cats = [...new Set(st.p.services.map(s => s.category))];
-    if (st.cat !== 'All' && !cats.includes(st.cat)) st.cat = 'All';
-    $('#catRow').innerHTML = cats.length > 1 ? ['All', ...cats].map(c => `<button type="button" class="chip ${c === st.cat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c.replace(new RegExp('^' + st.p.label.split(' ')[0] + '\\s*', 'i'), '') || c)}</button>`).join('') : '';
-    const list = st.p.services.filter(s => st.cat === 'All' || s.category === st.cat);
-    if (st.svc && !list.includes(st.svc)) st.svc = null;
-    $('#svcList').innerHTML = list.map(s => `<button type="button" class="bst-svc ${st.svc?.id === s.id ? 'active' : ''}" data-svc="${esc(String(s.id))}"><span class="vc-ring"></span><span class="bst-main"><strong>${esc(s.name)}</strong><small>${esc(s.category)} · min ${s.min.toLocaleString()}${s.refill ? ' · refill' : ''}</small></span><span class="bst-price"><b>${fmt2(s.per1000)}</b><small>per 1,000</small></span></button>`).join('');
-    drawSum();
+    const cats = [...new Set(pf.services.map(s => s.category))];
+    $('#catRow').innerHTML = cats.length > 1 ? ['All', ...cats].map(c => `<button type="button" class="chip ${c === st.cat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c === 'All' ? c : label(c))}</button>`).join('') : '';
+    const q = st.q.trim().toLowerCase();
+    const list = pf.services.filter(s => (st.cat === 'All' || s.category === st.cat) && (!q || `${s.name} ${s.category}`.toLowerCase().includes(q)));
+    $('#svcList').innerHTML = list.length ? list.map(s => `<button type="button" class="bst-svc" data-svc="${esc(String(s.id))}"><span class="bst-main"><strong>${esc(s.name)}</strong><small>${esc(s.category)} · min ${s.min.toLocaleString()}${s.refill ? ' · refill' : ''}</small></span><span class="bst-price"><b>${fmt2(s.per1000)}</b><small>per 1,000</small></span></button>`).join('') : '<p class="muted">Nothing matches. Try another word or choose “All”.</p>';
   };
-  $('#pfRow').addEventListener('click', e => { const b = e.target.closest('[data-pf]'); if (!b) return; st.p = d.platforms.find(p => p.id === b.dataset.pf); st.cat = 'All'; st.svc = null; drawList(); });
   $('#catRow').addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (!b) return; st.cat = b.dataset.cat; drawList(); });
-  $('#svcList').addEventListener('click', e => { const b = e.target.closest('[data-svc]'); if (!b) return; st.svc = st.p.services.find(s => String(s.id) === b.dataset.svc); if (!qty()) form.elements.quantity.value = st.svc.min; drawList(); form.elements.link.focus({ preventScroll: true }); });
-  $('#qtyChips').addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (!b) return; form.elements.quantity.value = b.dataset.q; drawSum(); });
-  form.elements.quantity.addEventListener('input', drawSum);
+  $('#bstSearch').addEventListener('input', e => { st.q = e.target.value; drawList(); });
+  $('#bstSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+  $('#svcList').addEventListener('click', e => { const b = e.target.closest('[data-svc]'); if (b) orderForm(pf.services.find(s => String(s.id) === b.dataset.svc)); });
   drawList();
-  form.addEventListener('submit', e => {
-    e.preventDefault(); clearErrors(form);
-    const s = st.svc, q = qty(), link = form.elements.link.value.trim();
-    if (!s) { pointTo($('#svcList'), 'Choose what you want.'); return; }
-    let ok = true;
-    if (!/^https?:\/\/\S+\.\S+/i.test(link)) { fieldError(form, 'link', 'Paste the full link, starting with https://'); ok = false; }
-    if (!(q >= s.min && q <= s.max)) { fieldError(form, 'quantity', `Enter a quantity from ${s.min.toLocaleString()} to ${s.max.toLocaleString()}.`); ok = false; }
-    if (!ok) return;
-    checkout({
-      service: 'boost', title: `${st.p.label} boost × ${q.toLocaleString()}`, amount: price(), fee: 0,
-      fields: [['Platform', st.p.label], ['Service', s.name.slice(0, 90)], ['Quantity', q.toLocaleString()], ['Link', link.slice(0, 60)]],
-      payload: { serviceId: s.id, link, quantity: String(q) },
+
+  // Step 3: link and quantity for the chosen service.
+  function orderForm(s) {
+    if (!s) return;
+    // Same sum as the server (src/boost.js boostPrice): per-1,000 price × quantity, at least the minimum charge, rounded up to 10 kobo.
+    const price = q => q ? Math.ceil(Math.max(Math.ceil(Math.round(s.per1000 * 100) * q / 1000), Math.round((d.minCharge || 0) * 100)) / 10) * 10 / 100 : 0;
+    openModal(`<h3 style="margin:0 0 .25rem">${esc(s.name.slice(0, 90))}</h3>
+      <p class="faint" style="margin:0 0 .9rem">${esc(pf.label)} · ${fmt2(s.per1000)} per 1,000${s.refill ? ' · refill' : ''}</p>
+      ${s.description ? `<p class="muted" style="margin:0 0 .9rem;font-size:.9rem">${esc(s.description)}</p>` : ''}
+      <form id="bstForm" novalidate>
+        <div class="field"><label>Link to your post, video or profile</label><div class="input-wrap"><i class="fa-solid fa-link lead"></i><input class="input" name="link" type="url" inputmode="url" placeholder="https://…" autocomplete="off"></div><div class="hint">Make sure the account is public.</div><div class="err"></div></div>
+        <div class="field"><label>Quantity</label><input class="input mono" name="quantity" data-digits maxlength="8" inputmode="numeric" value="${s.min}"><div class="hint">From ${s.min.toLocaleString()} to ${s.max.toLocaleString()}</div><div class="err"></div><div class="chips" id="qtyChips"></div></div>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="bstPay">Continue</button>
+      </form>`);
+    const form = $('#bstForm');
+    const qty = () => parseInt(form.elements.quantity.value || '0', 10);
+    const draw = () => {
+      const q = qty();
+      $('#qtyChips').innerHTML = [...new Set([s.min, 1000, 5000, 10000].filter(v => v >= s.min && v <= s.max))].map(v => `<button type="button" class="chip ${q === v ? 'active' : ''}" data-q="${v}">${v.toLocaleString()}</button>`).join('');
+      $('#bstPay').textContent = q >= s.min && q <= s.max ? `Continue · ${fmt2(price(q))}` : 'Continue';
+    };
+    $('#qtyChips').addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (!b) return; form.elements.quantity.value = b.dataset.q; draw(); });
+    form.elements.quantity.addEventListener('input', draw);
+    draw();
+    setTimeout(() => form.elements.link.focus({ preventScroll: true }), 50);
+    form.addEventListener('submit', e => {
+      e.preventDefault(); clearErrors(form);
+      const q = qty(), link = form.elements.link.value.trim();
+      let ok = true;
+      if (!/^https?:\/\/\S+\.\S+/i.test(link)) { fieldError(form, 'link', 'Paste the full link, starting with https://'); ok = false; }
+      if (!(q >= s.min && q <= s.max)) { fieldError(form, 'quantity', `Enter a quantity from ${s.min.toLocaleString()} to ${s.max.toLocaleString()}.`); ok = false; }
+      if (!ok) return;
+      closeModal();
+      checkout({
+        service: 'boost', title: `${pf.label} boost × ${q.toLocaleString()}`, amount: price(q), fee: 0,
+        fields: [['Platform', pf.label], ['Service', s.name.slice(0, 90)], ['Quantity', q.toLocaleString()], ['Link', link.slice(0, 60)]],
+        payload: { serviceId: s.id, link, quantity: String(q) },
+      });
     });
-  });
+  }
 }
 
 /* =====================================================================
    BUY ACCOUNTS (social media, email, VPN, gaming… through Sizzle Social)
    ===================================================================== */
 const ACC_STATUS = { pending: ['Waiting', 'warn'], processing: ['Processing', 'warn'], 'in progress': ['In progress', 'warn'], completed: ['Sent', 'success'], partial: ['Part sent', 'warn'], canceled: ['Cancelled', 'danger'], failed: ['Failed', 'danger'], refunded: ['Refunded', 'danger'] };
+const ACC_ICONS = [[/insta/i, 'fa-brands fa-instagram'], [/face/i, 'fa-brands fa-facebook'], [/tiktok/i, 'fa-brands fa-tiktok'], [/twitter|^x\b/i, 'fa-brands fa-x-twitter'],
+  [/gmail|google/i, 'fa-brands fa-google'], [/outlook|hotmail|microsoft/i, 'fa-brands fa-microsoft'], [/yahoo/i, 'fa-brands fa-yahoo'], [/vpn/i, 'fa-solid fa-shield-halved'],
+  [/telegram/i, 'fa-brands fa-telegram'], [/snap/i, 'fa-brands fa-snapchat'], [/linkedin/i, 'fa-brands fa-linkedin'], [/discord/i, 'fa-brands fa-discord'], [/reddit/i, 'fa-brands fa-reddit'],
+  [/youtube/i, 'fa-brands fa-youtube'], [/spotify/i, 'fa-brands fa-spotify'], [/netflix|stream/i, 'fa-solid fa-tv'], [/mail/i, 'fa-regular fa-envelope'], [/gam/i, 'fa-solid fa-gamepad']];
+const accIcon = label => (ACC_ICONS.find(([re]) => re.test(label)) || [0, 'fa-solid fa-user'])[1];
 async function pageAccounts(params, isStale) {
-  const head = `<div class="page-head"><div><h1>Buy accounts</h1><p>Ready-made Instagram, Facebook, TikTok, X, email, VPN and more. Login details are sent to your email.</p></div></div>`;
-  $('#appMain').innerHTML = head + '<div class="card pad muted">Loading accounts…</div>';
+  const head = (t, p) => `<div class="page-head"><div><h1>${t}</h1><p>${p}</p></div></div>`;
+  const intro = 'Ready-made Instagram, Facebook, TikTok, X, email, VPN and more. Login details are sent to your email.';
+  $('#appMain').innerHTML = head('Buy accounts', intro) + '<div class="card pad muted">Loading accounts…</div>';
   const d = await api('/accounts');
   if (isStale()) return;
-  if (!d.ready || !d.groups.length) { $('#appMain').innerHTML = head + emptyState('fa-user-plus', 'Buy accounts is not available right now', 'Please check back soon.'); return; }
-  const st = { g: d.groups.find(g => g.id === params.get('group')) || d.groups[0], cat: 'All', item: null, open: null, q: '' };
+  if (!d.ready || !d.groups.length) { $('#appMain').innerHTML = head('Buy accounts', intro) + emptyState('fa-user-plus', 'Buy accounts is not available right now', 'Please check back soon.'); return; }
+  const want = params.get('group');
+  const grp = want ? d.groups.find(g => g.id === want) || null : null;
+  if (want && !grp) toast('That kind of account isn’t available right now. Choose another one.', 'info');
   // Every listing knows its group, so search results (from all groups) can be bought straight away.
   const allItems = d.groups.flatMap(g => g.items.map(s => Object.assign(s, { group: g, hay: `${g.label} ${s.name} ${s.category}`.toLowerCase() })));
-  $('#appMain').innerHTML = `${head}
-    ${needPinBanner()}
-    <div class="two-col">
-      <form class="card pad" id="accForm" novalidate>
-        <div class="step-label"><span>1</span>Which account?</div>
-        <div class="field" style="margin-bottom:.6rem"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="accSearch" type="search" placeholder="Search: e.g. Instagram 2015, Facebook USA, Outlook" autocomplete="off" enterkeyhint="search"></div></div>
-        <p class="faint" id="accFound" style="font-size:.82rem;margin:-.2rem 0 .6rem" hidden></p>
-        <div class="dtabs bst-tabs" id="accGroups" role="tablist"></div>
+  const st = { cat: 'All', open: null, q: '' };
+  const steps = '<div class="otp-steps"><span><b>1</b>Platform</span><i class="fa-solid fa-chevron-right"></i><span><b>2</b>Account</span><i class="fa-solid fa-chevron-right"></i><span><b>3</b>Email</span></div>';
+  const ordersCard = `<div class="card pad" style="margin-top:1rem"><div class="card-head"><h3>Your accounts</h3></div><div>${d.orders.length ? d.orders.map(o => { const [t, c] = ACC_STATUS[o.status] || [o.status, 'warn']; return `<div class="bst-order"><div><strong>${esc(o.group || 'Account')} × ${o.quantity}</strong><small>${esc(o.name.slice(0, 60))}</small><small class="faint">To ${esc(o.email)} · ${fmtDate(o.createdAt)}${o.refunded ? ` · ${fmt2(o.refunded)} refunded` : ''}</small></div><span class="pill ${c}">${esc(t)}</span></div>`; }).join('') : '<p class="muted" style="margin:0">No accounts yet.</p>'}</div></div>`;
+  const tips = `<div class="card tip-card" style="margin-top:1rem"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>Good to know</h4><ul>
+    <li><i class="fa-solid fa-bolt"></i><b>Instant</b> accounts arrive by email within minutes.</li>
+    <li><i class="fa-solid fa-magnifying-glass"></i><b>Sourced</b> accounts are found by hand and can take a day or more.</li>
+    <li><i class="fa-solid fa-check"></i>If an order is cancelled or not delivered, your money comes back automatically.</li>
+    <li><i class="fa-solid fa-shield-halved" style="color:var(--warn)"></i>Change the password and add your own email and phone as soon as you log in.</li></ul></div>`;
+  const row = (s, showGroup) => `<div class="bst-svc-wrap"><button type="button" class="bst-svc" data-item="${esc(s.id)}"><span class="bst-main"><strong>${esc(s.name)}</strong><small>${showGroup ? esc(s.group.label) + ' · ' : ''}${s.instant ? '⚡ Instant' : '🔎 Sourced (slower)'} · ${s.max.toLocaleString()} in stock${s.description ? ` · <span class="promo-link" data-more="${esc(s.id)}">details</span>` : ''}</small></span><span class="bst-price"><b>${fmt2(s.price)}</b><small>each</small></span></button>${st.open === s.id ? `<div class="acc-desc">${esc(s.description)}</div>` : ''}</div>`;
+  const search = `<div class="field" style="margin-bottom:.6rem"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="accSearch" type="search" placeholder="Search: e.g. Instagram 2015, Facebook USA, Outlook" autocomplete="off" enterkeyhint="search"></div></div><p class="faint" id="accFound" style="font-size:.82rem;margin:-.2rem 0 .6rem" hidden></p>`;
+
+  if (!grp) {
+    // Page 1: the platform (or search everything at once).
+    $('#appMain').innerHTML = `${head('Buy accounts', intro)}${needPinBanner()}${steps}
+      <div class="card pad">
+        <div class="step-label"><span>1</span>Which platform?</div>
+        ${search}
+        <div class="bst-list" id="accList" hidden></div>
+        <div class="otp-apps" id="accGroups">${d.groups.map(g => { const from = Math.min(...g.items.map(s => s.price)); return `<button type="button" class="otp-app" data-go="app/accounts?group=${encodeURIComponent(g.id)}"><i class="${accIcon(g.label)}"></i><span>${esc(g.label)}</span><small>${g.items.length} option${g.items.length === 1 ? '' : 's'}${Number.isFinite(from) ? ` · from ${fmt(from)}` : ''}</small></button>`; }).join('')}</div>
+      </div>${ordersCard}${tips}`;
+  } else {
+    $('#appMain').innerHTML = `<button type="button" class="btn btn-ghost btn-sm otp-back" data-go="app/accounts"><i class="fa-solid fa-arrow-left"></i> All platforms</button>
+      <div class="otp-head"><span class="otp-head-ic"><i class="${accIcon(grp.label)}"></i></span><div><h1>${esc(grp.label)} accounts</h1><p>Choose one, then say where to send the login details.</p></div></div>
+      ${needPinBanner()}
+      <div class="card pad">
+        <div class="step-label"><span>2</span>Which account?</div>
         <div class="chips type-chips" id="accCats"></div>
         <div class="bst-list" id="accList"></div>
-        <div class="step-label"><span>2</span>How many, and where to send them</div>
-        <div class="field"><label>How many</label><input class="input mono" name="quantity" data-digits maxlength="4" inputmode="numeric" value="1"><div class="hint" id="accQtyHint"></div><div class="err"></div></div>
-        <div class="field"><label>Send the login details to</label><div class="input-wrap"><i class="fa-regular fa-envelope lead"></i><input class="input" name="email" type="email" inputmode="email" autocomplete="email" value="${esc(d.email)}"></div><div class="hint">Our supplier emails the details straight to this address. Check your spam folder too.</div><div class="err"></div></div>
-        <label class="check" style="margin:.2rem 0 1rem"><input type="checkbox" name="agree"> I’ll use these accounts within each platform’s rules. Platforms can limit or close accounts, and delivered accounts can’t be refunded.</label>
-        <button class="btn btn-primary btn-lg btn-block" type="submit" id="accPay">Continue</button>
-      </form>
-      <aside class="sticky-side">
-        <div class="card pad summary"><div class="card-head"><h3>Order summary</h3></div><div id="accSum"></div></div>
-        <div class="card pad"><div class="card-head"><h3>Your accounts</h3></div><div>${d.orders.length ? d.orders.map(o => { const [t, c] = ACC_STATUS[o.status] || [o.status, 'warn']; return `<div class="bst-order"><div><strong>${esc(o.group || 'Account')} × ${o.quantity}</strong><small>${esc(o.name.slice(0, 60))}</small><small class="faint">To ${esc(o.email)} · ${fmtDate(o.createdAt)}${o.refunded ? ` · ${fmt2(o.refunded)} refunded` : ''}</small></div><span class="pill ${c}">${esc(t)}</span></div>`; }).join('') : '<p class="muted" style="margin:0">No accounts yet.</p>'}</div></div>
-        <div class="card tip-card"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>Good to know</h4><ul>
-          <li><i class="fa-solid fa-bolt"></i><b>Instant</b> accounts arrive by email within minutes.</li>
-          <li><i class="fa-solid fa-magnifying-glass"></i><b>Sourced</b> accounts are found by hand and can take a day or more.</li>
-          <li><i class="fa-solid fa-check"></i>If an order is cancelled or not delivered, your money comes back automatically.</li>
-          <li><i class="fa-solid fa-shield-halved" style="color:var(--warn)"></i>Change the password and add your own email and phone as soon as you log in.</li></ul></div>
-      </aside>
-    </div>`;
-  const form = $('#accForm');
-  const qty = () => parseInt(form.elements.quantity.value || '0', 10);
-  const total = () => (st.item && qty() ? Math.round(st.item.price * 100) * qty() / 100 : 0);
-  const drawSum = () => {
-    const s = st.item, q = qty();
-    $('#accQtyHint').textContent = s ? (s.min === s.max ? `Sold ${s.min} at a time` : `From ${s.min} to ${s.max.toLocaleString()} (in stock)`) : '';
-    $('#accSum').innerHTML = `<div class="kv"><div><span>Account</span><strong>${s ? esc(s.name.slice(0, 70)) : '—'}</strong></div><div><span>Delivery</span><strong>${s ? (s.instant ? 'Instant, by email' : 'Sourced, by email') : '—'}</strong></div><div><span>Price each</span><strong class="mono">${s ? fmt2(s.price) : '—'}</strong></div><div><span>Quantity</span><strong class="mono">${q || '—'}</strong></div></div><div class="total-row"><span>Total</span><strong>${fmt2(total())}</strong></div>`;
-    $('#accPay').innerHTML = s && q ? `Continue · ${fmt2(total())}` : 'Continue';
-  };
+      </div>${ordersCard}${tips}`;
+  }
+  const tag = c => (c.match(/\[([^\]]+)\]/g) || []).map(x => x.slice(1, -1)).filter(x => !/instant|sourced/i.test(x)).join(' · ') || 'All';
   const drawList = () => {
-    $('#accGroups').innerHTML = d.groups.map(g => `<button type="button" role="tab" data-grp="${esc(g.id)}" class="${!st.q && g.id === st.g.id ? 'active' : ''}">${esc(g.label)}</button>`).join('');
-    const tag = c => (c.match(/\[([^\]]+)\]/g) || []).map(x => x.slice(1, -1)).filter(x => !/instant|sourced/i.test(x)).join(' · ') || 'All';
-    const cats = [...new Set(st.g.items.map(s => tag(s.category)))];
-    if (st.cat !== 'All' && !cats.includes(st.cat)) st.cat = 'All';
-    $('#accCats').innerHTML = !st.q && cats.length > 1 ? ['All', ...cats].map(c => `<button type="button" class="chip ${c === st.cat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('') : '';
-    // Searching: every word must match (platform, name, year, country…), across all platforms, cheapest first.
-    const words = st.q.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = words.length ? allItems.filter(s => words.every(w => s.hay.includes(w))).sort((a, b) => a.price - b.price) : null;
-    const list = found ? found.slice(0, 100) : st.g.items.filter(s => st.cat === 'All' || tag(s.category) === st.cat);
-    $('#accFound').hidden = !found;
-    if (found) $('#accFound').textContent = found.length ? `${found.length} found${found.length > 100 ? ', showing the 100 cheapest. Type more to narrow it down' : ''}.` : '';
-    if (st.item && !list.includes(st.item)) st.item = null;
-    $('#accList').innerHTML = found && !found.length ? '<p class="muted" style="margin:.4rem 0 1rem">Nothing matches. Try fewer words, e.g. just “Instagram”.</p>' : list.map(s => `<div class="bst-svc-wrap"><button type="button" class="bst-svc ${st.item?.id === s.id ? 'active' : ''}" data-item="${esc(s.id)}"><span class="vc-ring"></span><span class="bst-main"><strong>${esc(s.name)}</strong><small>${found ? esc(s.group.label) + ' · ' : ''}${s.instant ? '⚡ Instant' : '🔎 Sourced (slower)'} · ${s.max.toLocaleString()} in stock${s.description ? ` · <span class="promo-link" data-more="${esc(s.id)}">details</span>` : ''}</small></span><span class="bst-price"><b>${fmt2(s.price)}</b><small>each</small></span></button>${st.open === s.id ? `<div class="acc-desc">${esc(s.description)}</div>` : ''}</div>`).join('');
-    drawSum();
+    if (!grp) {
+      // Searching: every word must match (platform, name, year, country…), across all platforms, cheapest first.
+      const words = st.q.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = words.length ? allItems.filter(s => words.every(w => s.hay.includes(w))).sort((a, b) => a.price - b.price) : null;
+      $('#accGroups').hidden = !!found; $('#accList').hidden = !found; $('#accFound').hidden = !found;
+      if (!found) return;
+      $('#accFound').textContent = found.length ? `${found.length} found${found.length > 100 ? ', showing the 100 cheapest. Type more to narrow it down' : ''}.` : '';
+      $('#accList').innerHTML = found.length ? found.slice(0, 100).map(s => row(s, true)).join('') : '<p class="muted" style="margin:.4rem 0 1rem">Nothing matches. Try fewer words, e.g. just “Instagram”.</p>';
+      return;
+    }
+    const cats = [...new Set(grp.items.map(s => tag(s.category)))];
+    $('#accCats').innerHTML = cats.length > 1 ? ['All', ...cats].map(c => `<button type="button" class="chip ${c === st.cat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('') : '';
+    $('#accList').innerHTML = grp.items.filter(s => st.cat === 'All' || tag(s.category) === st.cat).map(s => row(s, false)).join('');
   };
-  $('#accGroups').addEventListener('click', e => { const b = e.target.closest('[data-grp]'); if (!b) return; st.g = d.groups.find(g => g.id === b.dataset.grp); st.cat = 'All'; st.item = null; st.q = ''; $('#accSearch').value = ''; drawList(); });
-  let searchT;
-  $('#accSearch').addEventListener('input', e => { clearTimeout(searchT); searchT = setTimeout(() => { st.q = e.target.value.trim(); drawList(); }, 150); });
-  $('#accSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }); // don't submit the form
-  $('#accCats').addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (!b) return; st.cat = b.dataset.cat; drawList(); });
+  if (!grp) {
+    let searchT;
+    $('#accSearch').addEventListener('input', e => { clearTimeout(searchT); searchT = setTimeout(() => { st.q = e.target.value.trim(); drawList(); }, 150); });
+    $('#accSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+  } else $('#accCats').addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (!b) return; st.cat = b.dataset.cat; drawList(); });
   $('#accList').addEventListener('click', e => {
     const more = e.target.closest('[data-more]');
     if (more) { e.stopPropagation(); st.open = st.open === more.dataset.more ? null : more.dataset.more; drawList(); return; }
-    const b = e.target.closest('[data-item]'); if (!b) return;
-    st.item = allItems.find(s => s.id === b.dataset.item);
-    st.g = st.item.group;
-    if (qty() < st.item.min || qty() > st.item.max) form.elements.quantity.value = st.item.min;
-    drawList();
+    const b = e.target.closest('[data-item]'); if (b) orderForm(allItems.find(s => s.id === b.dataset.item));
   });
-  form.elements.quantity.addEventListener('input', drawSum);
   drawList();
-  form.addEventListener('submit', e => {
-    e.preventDefault(); clearErrors(form);
-    const s = st.item, q = qty(), email = form.elements.email.value.trim();
-    if (!s) { pointTo($('#accList'), 'Choose an account.'); return; }
-    let ok = true;
-    if (!(q >= s.min && q <= s.max)) { fieldError(form, 'quantity', s.min === s.max ? `This one is sold ${s.min} at a time.` : `Enter from ${s.min} to ${s.max}.`); ok = false; }
-    if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) { fieldError(form, 'email', 'Enter the email address the details should go to.'); ok = false; }
-    if (!form.elements.agree.checked) { toast('Please tick the box to agree before you continue.', 'error'); ok = false; }
-    if (!ok) return;
-    checkout({
-      service: 'accounts', title: `${st.g.label} account${q > 1 ? ` × ${q}` : ''}`, amount: total(), fee: 0,
-      fields: [['Account', s.name.slice(0, 90)], ['Quantity', String(q)], ['Price each', fmt2(s.price)], ['Sent to', email]],
-      payload: { serviceId: s.id, quantity: String(q), email, price: total() },
+
+  // Step 3: how many, and where to send the login details.
+  function orderForm(s) {
+    if (!s) return;
+    const total = q => Math.round(s.price * 100) * q / 100;
+    openModal(`<h3 style="margin:0 0 .25rem">${esc(s.name.slice(0, 120))}</h3>
+      <p class="faint" style="margin:0 0 .9rem">${esc(s.group.label)} · ${s.instant ? '⚡ Instant, by email' : '🔎 Sourced, by email (can take a day or more)'} · ${fmt2(s.price)} each</p>
+      ${s.description ? `<div class="acc-desc" style="margin:0 0 .9rem">${esc(s.description)}</div>` : ''}
+      <form id="accForm" novalidate>
+        <div class="field"><label>How many</label><input class="input mono" name="quantity" data-digits maxlength="4" inputmode="numeric" value="${s.min}"${s.min === s.max ? ' readonly' : ''}><div class="hint">${s.min === s.max ? `Sold ${s.min} at a time` : `From ${s.min} to ${s.max.toLocaleString()} (in stock)`}</div><div class="err"></div></div>
+        <div class="field"><label>Send the login details to</label><div class="input-wrap"><i class="fa-regular fa-envelope lead"></i><input class="input" name="email" type="email" inputmode="email" autocomplete="email" value="${esc(d.email)}"></div><div class="err"></div></div>
+        <label class="check" style="margin:.2rem 0 1rem"><input type="checkbox" name="agree"> I’ll use these accounts within each platform’s rules. Platforms can limit or close accounts, and delivered accounts can’t be refunded.</label>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="accPay">Continue</button>
+      </form>`);
+    const form = $('#accForm');
+    const qty = () => parseInt(form.elements.quantity.value || '0', 10);
+    const draw = () => { const q = qty(); $('#accPay').textContent = q >= s.min && q <= s.max ? `Continue · ${fmt2(total(q))}` : 'Continue'; };
+    form.elements.quantity.addEventListener('input', draw);
+    draw();
+    form.addEventListener('submit', e => {
+      e.preventDefault(); clearErrors(form);
+      const q = qty(), email = form.elements.email.value.trim();
+      let ok = true;
+      if (!(q >= s.min && q <= s.max)) { fieldError(form, 'quantity', s.min === s.max ? `This one is sold ${s.min} at a time.` : `Enter from ${s.min} to ${s.max}.`); ok = false; }
+      if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) { fieldError(form, 'email', 'Enter the email address the details should go to.'); ok = false; }
+      if (!form.elements.agree.checked) { toast('Please tick the box to agree before you continue.', 'error'); ok = false; }
+      if (!ok) return;
+      closeModal();
+      checkout({
+        service: 'accounts', title: `${s.group.label} account${q > 1 ? ` × ${q}` : ''}`, amount: total(q), fee: 0,
+        fields: [['Account', s.name.slice(0, 90)], ['Quantity', String(q)], ['Price each', fmt2(s.price)], ['Sent to', email]],
+        payload: { serviceId: s.id, quantity: String(q), email, price: total(q) },
+      });
     });
-  });
+  }
 }
 
 /* =====================================================================
