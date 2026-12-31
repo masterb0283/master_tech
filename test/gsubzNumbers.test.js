@@ -128,6 +128,9 @@ test('buying: our reference goes to Gsubz, the code arrives, the number is close
   assert.equal(b.auth, 'Bearer test-gsubz-key');
   const row = latest();
   assert.equal(row.supplier, 'gsubz'); assert.equal(row.px_ref, r.data.transaction.ref); assert.equal(row.number, '+2348100000009');
+  // The admin receipt names Gsubz, not the main VTU supplier.
+  const { publicTxn } = await import('../src/ledger.js');
+  assert.equal(publicTxn(get('SELECT * FROM transactions WHERE ref = ?', row.ref), { withUser: true }).supplier, 'Gsubz');
   current = { orderStatus: 'received', messages: [{ code: '123456', text: '', from: '', receivedAt: new Date().toISOString() }] };
   const o = (await ada(`/otp/orders/${row.ref}`)).data.order;
   assert.equal(o.status, 'received'); assert.equal(o.code, '123456');

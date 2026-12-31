@@ -5,7 +5,23 @@ import { giftStatus } from './gift.js';
 import config from './config.js';
 import { publicDva } from './dva.js';
 
-const SUPPLIER_NAMES = { pairgate: 'Pairgate', husmodata: 'Husmodata', clubkonnect: 'ClubKonnect', mock: 'Demo (simulated)' };
+const SUPPLIER_NAMES = {
+  pairgate: 'Pairgate', husmodata: 'Husmodata', clubkonnect: 'ClubKonnect', mock: 'Demo (simulated)', demo: 'Demo (simulated)',
+  gsubz: 'Gsubz', datagift: 'Datagift', airtimenigeria: 'AirtimeNigeria', fivesim: '5SIM', peyflex: 'Peyflex', bigisub: 'BigiSub', sizzle: 'Sizzle',
+};
+const supplierLabel = via => SUPPLIER_NAMES[via] || (/^gsubz-/.test(via) ? 'Gsubz' : via);
+// Services your main VTU supplier delivers. Others (virtual numbers, boosts, accounts…) have their own supplier, so
+// an order of theirs with no record is never guessed to be the main supplier's.
+const MAIN_SERVICES = new Set(['data', 'airtime', 'cable', 'electricity', 'exam', 'recharge', 'betting']);
+/** Who delivered this order (admin only), or null when it isn't known. */
+function supplierOf(t, { guess = false } = {}) {
+  const via = get('SELECT provider FROM provider_orders WHERE ref = ?', t.ref)?.provider
+    || (t.service === 'otp' ? get('SELECT supplier FROM otp_orders WHERE ref = ?', t.ref)?.supplier : null)
+    || (t.service === 'boost' ? get('SELECT supplier FROM boost_orders WHERE ref = ?', t.ref)?.supplier : null)
+    || (t.service === 'accounts' ? 'sizzle' : null)
+    || (guess && MAIN_SERVICES.has(t.service) ? config.provider : null);
+  return via ? supplierLabel(via) : null;
+}
 
 export const getUser = id => get('SELECT * FROM users WHERE id = ?', id);
 export const getTxn = id => get('SELECT * FROM transactions WHERE id = ?', id);
@@ -40,15 +56,15 @@ export function publicTxn(t, { withUser = false } = {}) {
     out.userName = t.user_name ?? get('SELECT name FROM users WHERE id = ?', t.user_id)?.name ?? 'Deleted user';
     // Admin only: which supplier delivered a purchase, what it cost there and what you made (never shown to customers).
     if (t.direction === 'debit' && ((t.status === 'success' && t.cost_kobo != null) || t.status === 'pending')) {
-      const via = get('SELECT provider FROM provider_orders WHERE ref = ?', t.ref)?.provider || (t.status === 'success' ? config.provider : null);
-      if (via) out.supplier = SUPPLIER_NAMES[via] || via;
+      const sup = supplierOf(t, { guess: t.status === 'success' });
+      if (sup) out.supplier = sup;
       if (t.cost_kobo != null) { out.cost = toNaira(t.cost_kobo); out.profit = toNaira(t.total_kobo - t.cost_kobo); }
     }
     if (t.status === 'failed' && t.direction === 'debit') {
       out.failReason = (out.fields.find(([k]) => k === 'Reason') || [])[1] || null;
       out.failError = t.fail_error || null;
-      const via = get('SELECT provider FROM provider_orders WHERE ref = ?', t.ref)?.provider;
-      if (via) out.supplier = SUPPLIER_NAMES[via] || via;
+      const sup = supplierOf(t);
+      if (sup) out.supplier = sup;
     }
   }
   return out;
