@@ -317,7 +317,7 @@ test('Gsubz (₦5 a page) sends first; numbers it couldn’t send to are refunde
   let gs = null; const gsCalls = [], bsCalls = [];
   setGsubzFetch(async (url, opts) => { gsCalls.push({ url, body: String(opts.body) }); return reply(...gs); });
   sms.setSmsFetch(async url => { bsCalls.push(url); return reply(200, { status: 'success', code: 'BSNG-0000', data: { message_id: 'bsn-9', cost: 13.96 } }); });
-  config.gsubz.key = 'test-gsubz'; config.sms.token = 'test-token';
+  config.gsubz.key = 'test-gsubz'; config.gsubz.sms = true; config.sms.token = 'test-token';
   try {
     assert.equal(sms.smsVia(), 'gsubz');
     // 1) Sent by Gsubz; it couldn't send to 1 of the 2 numbers.
@@ -351,5 +351,5 @@ test('Gsubz (₦5 a page) sends first; numbers it couldn’t send to are refunde
     const r3 = await buy();
     assert.equal(bsCalls.length, b1, 'not sent twice');
     assert.notEqual(r3.data?.transaction?.status, 'success');
-  } finally { config.gsubz.key = ''; config.sms.token = ''; setGsubzFetch(null); sms.setSmsFetch(null); }
+  } finally { config.gsubz.key = ''; config.gsubz.sms = false; config.sms.token = ''; setGsubzFetch(null); sms.setSmsFetch(null); }
 });

@@ -1,5 +1,5 @@
 // Gsubz Bulk SMS (https://gsubz.com/api_doc/, POST /api/sms/): ₦5 per page per number, cheaper than BulkSMSNigeria.
-// Uses the same GSUBZ_API_KEY as data; switch it off with GSUBZ_SMS=false.
+// Uses the same GSUBZ_API_KEY as data. Off by default (its delivery was slow, 31 Dec 2026): GSUBZ_SMS=true turns it on.
 //   - Sender names: 3 to 11 letters only (no numbers or spaces). Other names go through the next SMS company.
 //   - Messages up to 905 characters. Gsubz refuses some wording (bank/brand names, long digit strings…): such a message
 //     goes through the next SMS company instead, so the customer isn't failed for it.
