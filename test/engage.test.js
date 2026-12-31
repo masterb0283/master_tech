@@ -94,6 +94,17 @@ test('data expiry reminder: about a day before a 7+ day plan ends, daytime only,
   assert.equal(get(`SELECT outcome FROM expiry_reminders er JOIN transactions t ON t.id = er.txn_id WHERE t.fields LIKE '%08031110004%' ORDER BY t.created_at LIMIT 1`).outcome, 'renewed');
 });
 
+test('admin report: reminders sent, renewed after the reminder, and not needed', () => {
+  let s = E.reminderStats(30);
+  assert.deepEqual([s.totals.sent, s.totals.renewed, s.totals.alreadyRenewed], [1, 0, 1]);
+  assert.equal(s.recent[0].renewed, false);
+  assert.match(s.recent[0].phone, /0803•••0001/);
+  buy('x1', 600, { fields: [['Network', 'MTN'], ['Plan', '2GB SME'], ['Validity', '30 days'], ['Phone number', '08031110001']] }); // renews now
+  s = E.reminderStats(30);
+  assert.deepEqual([s.totals.sent, s.totals.renewed, s.daily[0].renewed, s.recent[0].renewed], [1, 1, 1, true]);
+  assert.equal(typeof s.dueSoon, 'number');
+});
+
 test('network delay notice: shown when recent orders on a network fail or get stuck', () => {
   add('n1'); fund('n1', 20000);
   const old = new Date(Date.now() - 10 * 60_000).toISOString();

@@ -81,6 +81,42 @@ const lagosHour = t => new Date(t + 3600_000).getUTCHours();
 export const validityDays = v => { const s = String(v || ''); const m = /(\d+)\s*day/i.exec(s); return m ? +m[1] : /month/i.test(s) ? 30 : /week/i.test(s) ? 7 : 0; };
 const field = (fields, k) => { try { return (JSON.parse(fields || '[]').find(([a]) => a === k) || [])[1] || ''; } catch { return ''; } };
 
+/**
+ * Admin: how the reminders are doing over the last `days` days. A reminded plan counts as renewed when the customer
+ * bought data for the same number within 3 days of the reminder. Also how many reminders are due in the next 24 hours.
+ */
+export function reminderStats(days = 30, t = Date.now()) {
+  const since = new Date(t - days * 86400_000).toISOString();
+  const lagosDate = iso => new Date(Date.parse(iso) + 3600_000).toISOString().slice(0, 10);
+  const rows = all(`SELECT r.txn_id, r.user_id, r.sent_at, r.outcome, x.title, x.fields FROM expiry_reminders r LEFT JOIN transactions x ON x.id = r.txn_id
+    WHERE r.sent_at >= ? ORDER BY r.sent_at DESC`, since);
+  const byDay = new Map(), recent = [];
+  const totals = { sent: 0, renewed: 0, alreadyRenewed: 0, missed: 0 };
+  for (const r of rows) {
+    if (r.outcome === 'renewed') { totals.alreadyRenewed++; continue; }
+    if (r.outcome === 'missed') { totals.missed++; continue; }
+    if (r.outcome !== 'sent') continue;
+    const phone = field(r.fields, 'Phone number');
+    const until = new Date(Date.parse(r.sent_at) + 3 * 86400_000).toISOString();
+    const renewed = !!(phone && get(`SELECT 1 FROM transactions WHERE user_id = ? AND service = 'data' AND direction = 'debit' AND status = 'success'
+      AND created_at > ? AND created_at <= ? AND fields LIKE ? LIMIT 1`, r.user_id, r.sent_at, until, `%"Phone number","${phone}"%`));
+    totals.sent++; if (renewed) totals.renewed++;
+    const day = lagosDate(r.sent_at), d = byDay.get(day) || { date: day, sent: 0, renewed: 0 };
+    d.sent++; if (renewed) d.renewed++; byDay.set(day, d);
+    if (recent.length < 20) recent.push({ at: r.sent_at, plan: r.title || field(r.fields, 'Plan'), phone: maskPhone(phone), renewed });
+  }
+  // Due in the next 24 hours (the same rules as sendExpiryReminders, without sending anything).
+  let dueSoon = 0;
+  for (const x of all(`SELECT id, fields, created_at FROM transactions WHERE service = 'data' AND direction = 'debit' AND status = 'success' AND created_at >= ?
+      AND id NOT IN (SELECT txn_id FROM expiry_reminders) LIMIT 2000`, new Date(t - 32 * 86400_000).toISOString())) {
+    const d = validityDays(field(x.fields, 'Validity'));
+    if (d < 7) continue;
+    const left = Date.parse(x.created_at) + d * 86400_000 - t;
+    if (left > 3600_000 && left <= 48 * 3600_000) dueSoon++;
+  }
+  return { days, totals, daily: [...byDay.values()].sort((a, b) => b.date.localeCompare(a.date)), recent, dueSoon };
+}
+
 /** Sends the day's reminders. Returns how many customers were reminded. */
 export function sendExpiryReminders(t = Date.now()) {
   const h = lagosHour(t);

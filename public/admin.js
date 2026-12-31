@@ -828,6 +828,22 @@ function retryModal(list, done, message) {
   });
 }
 
+async function remindersModal() {
+  const r = await api('/admin/expiry-reminders?days=30');
+  const day = s => new Date(s + 'T12:00:00').toLocaleDateString('en-NG', { weekday: 'short', day: 'numeric', month: 'short' });
+  const when = t => new Date(t).toLocaleString('en-NG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  const pct = (a, b) => (b ? ` (${Math.round(a / b * 100)}%)` : '');
+  openModal(`<h3 style="margin-top:0">Data renewal reminders</h3>
+    <p class="m-sub">Last 30 days. A reminder goes to the customer’s bell (and phone notifications) about a day before a plan of 7 days or longer runs out, between 8am and 9pm. “Renewed” means they bought data for the same number within 3 days.</p>
+    <div class="metrics" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+      <div class="card stat" style="--c:var(--brand)"><div class="st-lbl">Sent</div><div class="st-val">${r.totals.sent}</div></div>
+      <div class="card stat" style="--c:var(--success)"><div class="st-lbl">Renewed after</div><div class="st-val">${r.totals.renewed}<small class="faint" style="font-size:.7rem">${pct(r.totals.renewed, r.totals.sent)}</small></div></div></div>
+    <p class="faint" style="font-size:.8rem">${r.totals.alreadyRenewed} not needed (they had already bought again) · ${r.dueSoon} due in the next 2 days.</p>
+    ${r.daily.length ? `<h4 style="margin:1rem 0 .4rem">By day</h4><div class="lv-list">${r.daily.map(d => `<div class="lv-item" style="display:flex;justify-content:space-between;gap:.5rem"><span>${esc(day(d.date))}</span><span class="mono">${d.sent} sent · ${d.renewed} renewed</span></div>`).join('')}</div>
+      <h4 style="margin:1rem 0 .4rem">Latest</h4><div class="lv-list">${r.recent.map(x => `<div class="lv-item" style="display:flex;justify-content:space-between;gap:.5rem;align-items:center"><div style="min-width:0"><strong style="font-size:.85rem">${esc(x.plan || 'Data')}</strong><small class="muted" style="display:block">${esc(x.phone || '')} · ${esc(when(x.at))}</small></div>${x.renewed ? '<span class="pill success">Renewed</span>' : '<span class="pill neutral">Not yet</span>'}</div>`).join('')}</div>`
+      : '<p class="muted">No reminders sent in the last 30 days yet.</p>'}`);
+}
+
 async function adminOverview(isStale) {
   const d = await api('/admin/overview');
   if (isStale()) return;
@@ -851,6 +867,11 @@ async function adminOverview(isStale) {
       <div><strong>Invest & Earn: ${fmt(d.savings.held)} held in ${d.savings.activePlans} plan${d.savings.activePlans === 1 ? '' : 's'}</strong>
         <span class="muted">You owe <b>${fmt(d.savings.profitOwed)}</b> in profit when they end · ${fmt(d.savings.profitPaid)} profit paid so far. Keep this money available.</span></div>
       <button class="btn btn-ghost btn-sm" data-go="admin/services">Rates <i class="fa-solid fa-chevron-right"></i></button></div>` : ''}
+    ${d.reminders ? `<div class="card pad savings-owed">
+      <span class="txn-ic" style="--c:${SVC.data?.color || 'var(--brand)'}"><i class="fa-solid fa-hourglass-half"></i></span>
+      <div><strong>Data renewal reminders: ${d.reminders.sent} sent in 7 days · ${d.reminders.renewed} renewed${d.reminders.sent ? ` (${Math.round(d.reminders.renewed / d.reminders.sent * 100)}%)` : ''}</strong>
+        <span class="muted">Sent a day before a 7-day-or-longer plan runs out (8am–9pm). ${d.reminders.dueSoon ? `${d.reminders.dueSoon} due in the next 2 days.` : 'None due in the next 2 days.'}</span></div>
+      <button class="btn btn-ghost btn-sm" id="remindBtn">Details <i class="fa-solid fa-chevron-right"></i></button></div>` : ''}
     <div class="admin-alerts">
       ${(d.retryWaiting || []).length ? (() => { const ready = d.retryWaiting.reduce((s, x) => s + x.ready, 0), all = d.retryWaiting.reduce((s, x) => s + x.customers, 0); return `<button class="alert-chip ${ready ? 'bad' : 'warn'}" id="retryChip"><i class="fa-solid fa-bell"></i>${ready ? `${ready} ready to be told to try again: approve` : `${all} waiting to try again`}</button>`; })() : ''}
       ${d.pendingOrders ? `<button class="alert-chip warn" data-go="admin/transactions"><i class="fa-solid fa-hourglass-half"></i>${d.pendingOrders} pending order${d.pendingOrders === 1 ? '' : 's'}</button>` : ''}
@@ -877,6 +898,7 @@ async function adminOverview(isStale) {
       <div class="card pad"><div class="card-head"><h3>Sales by service</h3></div>
         <div class="hbar">${BUY_SERVICES.map(k => `<div class="hb-row"><span>${esc(SVC[k].label)}</span><div class="hb-track"><div class="hb-fill" style="width:${(d.bySvc[k] || 0) / max * 100}%; --c:${SVC[k].color}"></div></div><span class="mono">${fmt(d.bySvc[k] || 0)}</span></div>`).join('')}</div></div>
     </div>`;
+  $('#remindBtn')?.addEventListener('click', () => remindersModal().catch(err => toast(err.message, 'error')));
   $('#retryChip')?.addEventListener('click', () => api('/admin/retry-alerts').then(r => retryModal(r.waiting, () => render(), r.message), err => toast(err.message, 'error')));
 }
 /* ---------- Money summary ---------- */
@@ -961,7 +983,7 @@ async function adminMoney(isStale) {
         <div class="card stat" style="--c:var(--warn)"><div class="st-lbl"><i class="fa-solid fa-wallet"></i>Customers’ wallets (you owe)</div><div class="st-val">${fmt2(now.owed.wallets)}</div></div>
         <div class="card stat" style="--c:var(--accent)"><div class="st-lbl"><i class="fa-solid fa-coins"></i>Rewards not yet claimed</div><div class="st-val">${fmt2(now.owed.rewards)}</div></div>
       </div>
-      ${now.suppliers?.length ? `<div class="metrics sup-metrics">${now.suppliers.map(s => `<div class="card stat" style="--c:#7C3AED"><div class="st-lbl"><i class="fa-solid fa-plug-circle-bolt"></i>${esc(s.name)} balance</div><div class="st-val">${s.balance != null ? fmt2(s.balance) : '—'}</div><small class="faint" style="font-size:.74rem">${esc(s.use)}</small>${s.error ? `<small style="color:var(--danger);font-size:.72rem;display:block">Couldn’t check: ${esc(s.error)}</small>` : s.balance != null && s.balance < 1000 ? '<small style="color:var(--danger);font-size:.74rem;display:block">Low: top it up so orders don’t fail</small>' : ''}</div>`).join('')}</div>` : ''}
+      ${now.suppliers?.length ? `<div class="metrics sup-metrics">${now.suppliers.map(s => `<div class="card stat" style="--c:#7C3AED"><div class="st-lbl"><i class="fa-solid fa-plug-circle-bolt"></i>${esc(s.name)} balance</div><div class="st-val">${s.balance != null ? fmt2(s.balance) : '—'}</div><small class="faint" style="font-size:.74rem">${esc(s.use)}</small>${s.note ? `<small class="faint" style="font-size:.72rem;display:block;font-style:italic">${esc(s.note)}</small>` : ''}${s.error ? `<small style="color:var(--danger);font-size:.72rem;display:block">Couldn’t check: ${esc(s.error)}</small>` : s.balance != null && s.balance < 1000 ? '<small style="color:var(--danger);font-size:.74rem;display:block">Low: top it up so orders don’t fail</small>' : ''}</div>`).join('')}</div>` : ''}
       ${short ? `<div class="notice" style="word-break:normal"><i class="fa-solid fa-triangle-exclamation"></i> Customers can spend <b>${fmt2(now.owed.wallets)}</b>, but your ClubKonnect balance is only <b>${fmt2(now.providerBalance)}</b>. Top up ClubKonnect from your bank so orders don’t fail.</div>` : ''}
       ${now.owed.pendingOrders || now.owed.bankPayouts ? `<p class="faint" style="font-size:.82rem;margin:-.4rem 0 1rem">Also waiting: ${now.owed.pendingOrders ? `${fmt2(now.owed.pendingOrders)} in pending orders` : ''}${now.owed.pendingOrders && now.owed.bankPayouts ? ' · ' : ''}${now.owed.bankPayouts ? `${fmt2(now.owed.bankPayouts)} airtime-to-cash bank transfers to send` : ''}.</p>` : ''}
       ${now.owed.heldLinks ? `<div class="card pad" id="mnHeld" style="margin-bottom:1rem"><div class="card-head"><h3><i class="fa-solid fa-link"></i> Held in links: ${fmt2(now.owed.heldLinks)}</h3></div><p class="faint" style="font-size:.82rem;margin:-.3rem 0 .6rem">${now.owed.heldLinksCount} money link${now.owed.heldLinksCount === 1 ? '' : 's'} or gift${now.owed.heldLinksCount === 1 ? '' : 's'} not claimed yet. This money is already out of the senders’ wallets; it goes to whoever claims it, or back to the sender after 7 days.</p><div id="mnHeldList">${loadingView()}</div></div>` : ''}

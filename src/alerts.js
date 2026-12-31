@@ -32,7 +32,7 @@ import { anOn } from './providers/airtimenigeria.js';
 import { syncAirtimeNigeria, lastAnSync, AN_SYNC_VERSION } from './providers/airtimenigeriaSync.js';
 import { syncLinked, lastLinkSync } from './providers/linkSync.js';
 import { gsubzOn, gsubzBalance } from './providers/gsubz.js';
-import { datagiftOn, datagiftBalance } from './providers/datagift.js';
+import { datagiftOn, datagiftAlertBalance } from './providers/datagift.js';
 import { husmodataBalance } from './providers/husmodata.js';
 import { checkAccountOrders } from './accounts.js';
 import { refreshCkExtras } from './internet.js';
@@ -87,7 +87,7 @@ export async function checkPairgateBalance() {
  */
 export async function checkDataSupplierBalances() {
   const limit = Math.min(Number(config.alerts.lowBalance) || 0, 2000) || 1000;
-  const list = [['husmodata', 'Husmodata', husmodataOn, husmodataBalance], ['gsubz', 'Gsubz', gsubzOn, gsubzBalance], ['datagift', 'Datagift', datagiftOn, datagiftBalance]];
+  const list = [['husmodata', 'Husmodata', husmodataOn, husmodataBalance], ['gsubz', 'Gsubz', gsubzOn, gsubzBalance], ['datagift', 'Datagift', datagiftOn, datagiftAlertBalance]];
   const out = {};
   for (const [who, name, on, balanceOf] of list) {
     if (!on()) continue;

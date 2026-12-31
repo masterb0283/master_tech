@@ -3,6 +3,7 @@
 import express, { Router } from 'express';
 import config from '../config.js';
 import { get, all, run, tx, seedPlans } from '../db.js';
+import { reminderStats } from '../engage.js';
 import { waitingRetries, tellWaiting, tellForTxn, toldTxnIds, retryMessage, retryMessageFrom, DEFAULT_RETRY_MSG } from '../retryAlerts.js';
 import { requireAdmin, requireOwner, isOwner, destroyAllSessions, rateLimit } from '../security.js';
 import { creditWallet, debitWallet, getTxn, getUser, publicTxn } from '../ledger.js';
@@ -73,6 +74,9 @@ router.get('/deletions', (_req, res) => {
   res.json({ total: counts.reduce((s, c) => s + c.n, 0), recent: counts.reduce((s, c) => s + (c.recent || 0), 0), counts, list });
 });
 
+// Data expiry reminders: sent, renewed after, due soon.
+router.get('/expiry-reminders', (req, res) => res.json(reminderStats(Math.min(90, Math.max(1, Number(req.query.days) || 30)))));
+
 router.get('/overview', (_req, res) => {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const svcList = SERVICES.map(s => `'${s}'`).join(',');
@@ -91,6 +95,7 @@ router.get('/overview', (_req, res) => {
     failedOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status='failed'`).n,
     pendingOrders: get(`SELECT COUNT(*) AS n FROM transactions WHERE status='pending' AND service <> 'withdrawal'`).n,
     retryWaiting: waitingRetries(),
+    reminders: (({ totals, dueSoon }) => ({ ...totals, dueSoon }))(reminderStats(7)),
     pendingSales: get(`SELECT COUNT(*) AS n FROM airtime_sales WHERE status IN ('pending','approved')`).n,
     openTickets: get(`SELECT COUNT(*) AS n FROM tickets WHERE status = 'open'`).n,
     pendingWithdrawals: get(`SELECT COUNT(*) AS n FROM withdrawals WHERE status = 'pending'`).n,

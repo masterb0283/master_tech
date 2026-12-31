@@ -84,6 +84,8 @@ async function dgFetch(url, opts = {}) {
   dgCalls.push({ method: opts.method, path: u.pathname, body });
   if (u.pathname === '/api/user/') return dgUserBlocked ? json({ detail: 'Authentication credentials were not provided.' }, 401) : json({ user: { wallet_balance: 800 }, Dataplans: DG_PLANS });
   if (u.pathname === '/api/network/') return json(DG_PLANS);
+  if (dgUserBlocked && opts.method === 'GET' && u.pathname === '/api/data/' && u.searchParams.get('page') === '1')
+    return json({ count: 2, next: null, results: [{ id: 1, balance_after: '9000.0', create_date: new Date(Date.now() - 3 * 3600_000).toISOString() }, { id: 2, balance_after: '4350.5', create_date: new Date(Date.now() - 600_000).toISOString() }] });
   if (opts.method === 'POST' && u.pathname === '/api/data/') return json({ id: 900 + (++dgSeq), Status: 'successful', plan_amount: body.plan === 342 ? '760.0' : '410.0' });
   return json({ detail: 'Not found.' }, 404);
 }
@@ -268,7 +270,10 @@ test('Datagift as it really is (no /api/user/ for an API key): plans come from /
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal(via(r.data.transaction.ref).provider, 'datagift', 'an unknown balance doesn’t stop orders');
     const b = await checkDataSupplierBalances();
-    assert.match(b.datagift.error, /doesn’t show its balance/);
+    assert.deepEqual([b.datagift.balance, b.datagift.low], [4350.5, false], 'the balance its newest order left');
+    const money = (await owner('/admin/money')).data;
+    const dg = (money.suppliers || money.now?.suppliers || []).find(s => s.name === 'Datagift');
+    assert.ok(dg, 'Datagift is on the Money page'); assert.equal(dg.balance, 4350.5); assert.match(dg.note, /After its last order/);
   } finally { dgUserBlocked = false; }
 });
 

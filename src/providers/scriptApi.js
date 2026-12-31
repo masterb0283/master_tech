@@ -55,6 +55,15 @@ export function makeScriptApi({ name, base, key, pollEnv }) {
     const v = Number(u.wallet_balance ?? u.Account_Balance);
     return Number.isFinite(v) ? v : null;
   }
+  /** The wallet as the newest order in the history left it: { balance, at } or null (no orders yet). Top-ups made
+   *  since that order aren't in it. For sites that don't show the balance to an API key (Datagift). */
+  async function historyBalance() {
+    const r = await call('GET', '/data/?page=1', null, 15_000);
+    if (r.http !== 200 || !Array.isArray(r.body?.results)) throw new Error(`${name} history: ${msgOf(r)}`);
+    const at = d => Date.parse(d.create_date || d.created_at || '') || 0;
+    const last = r.body.results.filter(d => Number.isFinite(Number(d.balance_after))).sort((a, b) => at(b) - at(a))[0];
+    return last ? { balance: Number(last.balance_after), at: new Date(at(last) || Date.now()).toISOString() } : null;
+  }
   /** All data plans: { MTN_PLAN: [...] or { SME: [...], ... }, GLO_PLAN: ..., AIRTEL_PLAN: ..., '9MOBILE_PLAN': ... }. */
   async function plans() {
     const r = await call('GET', '/user/', null, 20_000);
@@ -138,5 +147,5 @@ export function makeScriptApi({ name, base, key, pollEnv }) {
     }
     throw new ProviderError(`${name}: unexpected reply (${msgOf(r)}).`, { definite: false });
   }
-  return { name, host, call, balance, plans, status, find, buyData, setFetch: f => { fetchImpl = f; } };
+  return { name, host, call, balance, historyBalance, plans, status, find, buyData, setFetch: f => { fetchImpl = f; } };
 }
