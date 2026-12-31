@@ -5217,7 +5217,7 @@ async function smsReport(m) {
     const el = $('#smsRep', box); if (!el) return;
     if (r.refunded) { el.innerHTML = '<div class="smsr-note"><i class="fa-solid fa-rotate-left"></i> This message was not sent, and the money went back to your wallet.</div>'; return; }
     const sm = r.report.summary, items = r.report.items;
-    const lbl = { delivered: 'Delivered', pending: 'Waiting', failed: 'Not delivered' }, cls = { delivered: 'success', pending: 'pending', failed: 'failed' };
+    const lbl = { delivered: 'Delivered', sent: 'Sent', pending: 'Waiting', failed: 'Not delivered' }, cls = { delivered: 'success', sent: 'success', pending: 'pending', failed: 'failed' };
     const pct = k => (sm.total ? Math.round(sm[k] / sm.total * 100) : 0);
     el.innerHTML = `
       <div class="smsr-bar">${['delivered', 'pending', 'failed'].map(k => sm[k] ? `<i class="${k}" style="width:${pct(k)}%"></i>` : '').join('')}</div>
@@ -5229,12 +5229,12 @@ async function smsReport(m) {
       <div class="smsr-filter"><div class="seg" id="smsrSeg">${['all', 'delivered', 'pending', 'failed'].map(k => `<button type="button" data-f="${k}" class="${k === 'all' ? 'active' : ''}">${k === 'all' ? `All ${sm.total}` : `${lbl[k]} ${sm[k]}`}</button>`).join('')}</div>
         <input class="input" id="smsrQ" inputmode="numeric" placeholder="Find a number"></div>
       <div class="smsr-list" id="smsrList"></div>
-      ${sm.failed ? `<button class="btn btn-outline btn-block btn-sm" id="smsRetry" style="margin-top:.7rem"><i class="fa-solid fa-paper-plane"></i> Send again to the ${sm.failed} number${sm.failed === 1 ? '' : 's'} not delivered</button>` : ''}
+      ${sm.failed && items.some(i => i.state === 'failed') ? `<button class="btn btn-outline btn-block btn-sm" id="smsRetry" style="margin-top:.7rem"><i class="fa-solid fa-paper-plane"></i> Send again to the ${sm.failed} number${sm.failed === 1 ? '' : 's'} not delivered</button>` : ''}
       ${sm.pending ? '<p class="faint" style="font-size:.76rem;margin:.6rem 0 0">Reports can take a few minutes. Phones that are off get the message when they come back on.</p>' : ''}`;
     let f = 'all';
     const list = () => {
       const q = ($('#smsrQ', box)?.value || '').replace(/\D/g, '');
-      const rows = items.filter(i => (f === 'all' || i.state === f) && (!q || i.phone.includes(q)));
+      const rows = items.filter(i => (f === 'all' || i.state === f || (f === 'delivered' && i.state === 'sent')) && (!q || i.phone.includes(q)));
       $('#smsrList', box).innerHTML = rows.length ? rows.slice(0, 500).map(i => { const n = detectNet(i.phone);
         return `<div class="smsr-row">${n && NET_STYLE[n] ? netLogo(n, 'sm') : '<span class="smsr-dot"></span>'}<span class="mono">${esc(i.phone)}</span><span class="pill ${cls[i.state]}">${lbl[i.state]}</span></div>`; }).join('')
         : '<p class="faint" style="margin:.6rem 0">No numbers here.</p>';

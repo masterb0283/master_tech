@@ -161,7 +161,7 @@ test('BulkSMSNigeria client: sends in international format, and reads success, e
   sms.setSmsFetch(async (url, opts) => { calls.push({ url, opts }); return next(url); });
   try {
     const r = await sms.sendSms({ sender: 'MasterVTU', numbers: ['08031234567', '09012345678'], message: 'Hi', ref: 'MT1' });
-    assert.deepEqual(r, { messageId: 'abc123', cost: 13.96 });
+    assert.deepEqual(r, { messageId: 'abc123', cost: 13.96, via: 'bulksmsnigeria' });
     const body = JSON.parse(calls[0].opts.body);
     assert.equal(calls[0].url, 'https://www.bulksmsnigeria.com/api/v2/sms');
     assert.equal(calls[0].opts.headers.Authorization, 'Bearer test-token');
@@ -303,4 +303,53 @@ test('built-in object names sent as values are refused cleanly, never a server e
   }
   const r = await ada('/purchase', { method: 'POST', body: { service: 'cable', provider: 'constructor', package: 'x', pin: '2580' } });
   assert.equal(r.status, 400);
+});
+
+test('Gsubz (₦5 a page) sends first; numbers it couldn’t send to are refunded; a message it refuses goes through BulkSMSNigeria', async () => {
+  const { setGsubzFetch } = await import('../src/providers/gsubz.js');
+  const { get } = await import('../src/db.js');
+  const { performPurchase } = await import('../src/routes/services.js');
+  const { getUser } = await import('../src/ledger.js');
+  const u = get('SELECT id FROM users WHERE email = ?', 'ada@sms.test');
+  // Straight in (the purchase route allows 20 a minute, and this file buys a lot).
+  const buy = () => performPurchase(getUser(u.id), { service: 'sms', sender: 'MasterVTU', numbers: '08031234567, 08051234567', message: 'Church meeting holds on Sunday by 4pm. God bless.' }, { pinChecked: true }).then(x => ({ status: x.status, data: x.body }), e => ({ status: e.status, data: { error: e.message } }));
+  const reply = (status, body) => ({ status, text: async () => JSON.stringify(body) });
+  let gs = null; const gsCalls = [], bsCalls = [];
+  setGsubzFetch(async (url, opts) => { gsCalls.push({ url, body: String(opts.body) }); return reply(...gs); });
+  sms.setSmsFetch(async url => { bsCalls.push(url); return reply(200, { status: 'success', code: 'BSNG-0000', data: { message_id: 'bsn-9', cost: 13.96 } }); });
+  config.gsubz.key = 'test-gsubz'; config.sms.token = 'test-token';
+  try {
+    assert.equal(sms.smsVia(), 'gsubz');
+    // 1) Sent by Gsubz; it couldn't send to 1 of the 2 numbers.
+    gs = [200, { status: 'successful', transactionID: 'GS-1', amount: 10, amountPaid: 10, recipients: 2, sent: 1, failed: 1, skipped: 0, pages: 1 }];
+    const w0 = (await me(ada)).wallet;
+    const r = await buy();
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    const ref = r.data.transaction.ref;
+    const sent = new URLSearchParams(gsCalls.at(-1).body);
+    assert.match(gsCalls.at(-1).url, /\/api\/sms\/$/);
+    assert.deepEqual([sent.get('from'), sent.get('to'), sent.get('requestID')], ['MasterVTU', '08031234567,08051234567', ref.slice(0, 32)]);
+    const row = get('SELECT supplier, failed_count, message_id FROM sms_messages WHERE ref = ?', ref);
+    assert.deepEqual([row.supplier, row.failed_count, row.message_id], ['gsubz', 1, 'GS-1']);
+    assert.equal(get('SELECT cost_kobo FROM transactions WHERE ref = ?', ref).cost_kobo, 1000, 'Gsubz’s real charge recorded');
+    const rep = (await ada('/sms/report/' + ref)).data.report;
+    assert.deepEqual(rep.summary, { total: 2, delivered: 1, pending: 0, failed: 1 });
+    await sms.checkSmsMessages({ force: true });
+    assert.equal((await me(ada)).wallet, w0 - 15 + 7.5, 'the number Gsubz couldn’t send to is refunded');
+    await sms.checkSmsMessages({ force: true });
+    assert.equal((await me(ada)).wallet, w0 - 7.5, 'only once');
+    // 2) Gsubz refuses the wording: BulkSMSNigeria sends it, the customer just sees it sent.
+    gs = [206, { status: 'failed', description: 'MESSAGE_CONTENT_BLOCKED', api_response: 'This message can’t be sent.' }];
+    const b0 = bsCalls.length;
+    const r2 = await buy();
+    assert.equal(r2.status, 200, JSON.stringify(r2.data));
+    assert.equal(bsCalls.length, b0 + 1);
+    assert.equal(get('SELECT supplier FROM sms_messages WHERE ref = ?', r2.data.transaction.ref).supplier, 'bulksmsnigeria');
+    // 3) No clear answer from Gsubz: never sent a second time elsewhere (it may have gone out).
+    gs = [500, { message: 'Server error' }];
+    const b1 = bsCalls.length;
+    const r3 = await buy();
+    assert.equal(bsCalls.length, b1, 'not sent twice');
+    assert.notEqual(r3.data?.transaction?.status, 'success');
+  } finally { config.gsubz.key = ''; config.sms.token = ''; setGsubzFetch(null); sms.setSmsFetch(null); }
 });

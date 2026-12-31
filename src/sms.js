@@ -15,6 +15,8 @@ import { tgAlert } from './telegram.js';
 import { HttpError, ProviderError, bad, newId, now } from './util.js';
 import { parseNumbers } from './bulk.js';
 import { bigisubReady, bgSendSms, bgSmsJob, bigisubBalance } from './providers/bigisub.js';
+import { gsubzSmsOn, gsubzSenderOk, gsSendSms, GSUBZ_SMS_MAX_CHARS } from './providers/gsubzSms.js';
+import { gsubzBalance, gsubzReady } from './providers/gsubz.js';
 import { termiiReady, termiiSenderOk, termiiSenderCount, termiiPickSender, tmSendSms, tmSmsReport, termiiBalance } from './providers/termii.js';
 
 export const SMS_MAX_NUMBERS = 500;  // per message (one API call)
@@ -22,23 +24,28 @@ export const SMS_MAX_PAGES = 6;      // 918 characters
 export const SMS_DAILY_NEW = 100;    // numbers per day for new accounts
 export const SMS_DAILY = 3000;       // numbers per day for everyone else
 
-/** The supplier for sender names Termii hasn't approved: SMS_PROVIDER=bigisub|bulksmsnigeria, or whichever has a key. */
-const otherVia = () => {
+/** The supplier for sender names Termii hasn't approved: SMS_PROVIDER=bigisub|bulksmsnigeria|gsubz, else Gsubz (₦5 a page,
+ *  the cheapest) when it can take this sender name and message, then BulkSMSNigeria, then Bigisub. */
+const gsubzFits = (sender, message) => gsubzSmsOn() && (sender == null || gsubzSenderOk(sender)) && (message == null || smsLength(message) <= GSUBZ_SMS_MAX_CHARS);
+const backupVia = () => (config.sms.token ? 'bulksmsnigeria' : bigisubReady() ? 'bigisub' : null);
+const otherVia = (sender, message) => {
   const want = String(config.sms.provider || '').toLowerCase();
   if (want === 'bigisub' && bigisubReady()) return 'bigisub';
   if (want === 'bulksmsnigeria' && config.sms.token) return 'bulksmsnigeria';
-  return config.sms.token ? 'bulksmsnigeria' : bigisubReady() ? 'bigisub' : null;
+  return gsubzFits(sender, message) ? 'gsubz' : backupVia();
 };
 /** Termii is used first (unless SMS_PROVIDER names another company) once it has at least one approved sender name. */
 const termiiFirst = () => termiiSenderCount() > 0 && ['', 'termii'].includes(String(config.sms.provider || '').toLowerCase());
+/** What one page costs us through this company (kobo), for the profit shown before the supplier answers. */
+export const smsCostKoboVia = via => (via === 'gsubz' ? Math.round(Number(config.gsubz.smsCost ?? 5) * 100) : smsCostKobo());
 /** The main SMS company: termii | bulksmsnigeria | bigisub | null. */
 export const smsVia = () => (termiiFirst() ? 'termii' : otherVia());
 /** The company that sends a message from this sender name: Termii when it has approved the name, else the other one. */
-export const smsRouteFor = sender => (termiiFirst() && termiiSenderOk(sender) ? 'termii' : otherVia());
+export const smsRouteFor = (sender, message) => (termiiFirst() && termiiSenderOk(sender) ? 'termii' : otherVia(sender, message));
 const isMock = () => !smsVia() && config.provider === 'mock';
 /** On when there is an API key (or in the demo/mock setup) and the service isn't paused in Admin. */
 export const smsReady = () => !!smsVia() || isMock();
-export const smsMode = () => (['bigisub', 'termii'].includes(smsVia()) ? 'live' : config.sms.token ? (config.sms.sandbox ? 'sandbox' : 'live') : isMock() ? 'demo' : 'off');
+export const smsMode = () => (['bigisub', 'termii', 'gsubz'].includes(smsVia()) ? 'live' : config.sms.token ? (config.sms.sandbox ? 'sandbox' : 'live') : isMock() ? 'demo' : 'off');
 
 /* ---------------- Message text ---------------- */
 const GSM = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
@@ -131,7 +138,8 @@ export function planSms(user, b) {
   let sender = String(b.sender ?? '').trim().replace(/\s+/g, ' ');
   if (!sender && senders.length) sender = senders[0];
   if (!senders.includes(sender)) sender = checkSender(sender);
-  const via = isMock() ? 'demo' : smsRouteFor(sender);
+  const message = checkMessage(b.message);
+  const via = isMock() ? 'demo' : smsRouteFor(sender, message);
   if (!via) {
     const ok = senders.find(s => termiiSenderOk(s));
     throw bad(`The sender name “${sender}” isn’t approved for sending yet.${ok ? ` Leave the sender name empty to send as ${ok}.` : ''}`, 'sender');
@@ -140,12 +148,11 @@ export function planSms(user, b) {
   if (invalid.length) throw bad(`These don’t look like Nigerian phone numbers: ${invalid.slice(0, 5).join(', ')}${invalid.length > 5 ? '…' : ''}`, 'numbers');
   if (!numbers.length) throw bad('Add at least one phone number.', 'numbers');
   if (numbers.length > SMS_MAX_NUMBERS) throw bad(`Up to ${SMS_MAX_NUMBERS} numbers per message. Split the list and send again.`, 'numbers');
-  const message = checkMessage(b.message);
   const pages = smsPages(message);
   const left = Math.max(0, dailyLimit(user) - sentToday(user.id));
   if (numbers.length > left) throw bad(left ? `You can send to ${left} more number${left === 1 ? '' : 's'} today. New accounts have a daily limit that grows as you use Master VTU.` : 'You’ve reached today’s SMS limit. Please try again tomorrow.', 'numbers');
   const n = numbers.length;
-  return { via, sender, numbers: numbers.map(x => x.phone), message, pages, amountKobo: smsPriceKobo() * pages * n, costKobo: smsCostKobo() * pages * n };
+  return { via, sender, numbers: numbers.map(x => x.phone), message, pages, amountKobo: smsPriceKobo() * pages * n, costKobo: smsCostKoboVia(via) * pages * n };
 }
 
 /* ---------------- BulkSMSNigeria API ---------------- */
@@ -180,8 +187,22 @@ async function call(method, path, body, { timeoutMs = 60_000 } = {}) {
   return data;
 }
 
-/** Sends one message to the numbers. Returns { messageId, cost (₦) }. */
-export async function sendSms({ sender, numbers, message, ref, via = smsRouteFor(sender) }) {
+/** Sends one message to the numbers. Returns { messageId, cost (₦), via (the company that sent it), failedCount? }. */
+export async function sendSms({ sender, numbers, message, ref, via = smsRouteFor(sender, message) }) {
+  if (via === 'gsubz') {
+    try { return { ...(await gsSendSms({ sender, numbers, message, ref })), via: 'gsubz' }; }
+    catch (err) {
+      const next = backupVia();
+      // Gsubz surely didn't send it (its wallet, its wording rules…): the next company sends it, the customer never sees it.
+      if (err?.definite !== true || !next) throw err;
+      console.warn(`[sms] ${ref}: Gsubz refused (${err.message}); sending through ${next}.`);
+      if (err.lowBalance) smsCreditAlert(`Gsubz: ${err.message}`);
+      return { ...(await sendSms({ sender, numbers, message, ref, via: next })), via: next };
+    }
+  }
+  return { ...(await sendOne({ sender, numbers, message, ref, via })), via };
+}
+async function sendOne({ sender, numbers, message, ref, via }) {
   if (isMock() || via === 'demo') {
     if (/FAILTEST/.test(message)) throw new ProviderError('Simulated: message rejected.', { definite: true });
     if (/SLOWTEST/.test(message)) throw new ProviderError('Simulated: no answer.', { definite: false });
@@ -210,6 +231,10 @@ export async function deliveryReport(row) {
   } else if (via === 'termii') {
     reports = [...(await tmSmsReport(row.message_id)).map(r => ({ recipient: r.phone, delivery_status: r.status })),
       ...JSON.parse(row.unsent || '[]').map(p => ({ recipient: p, delivery_status: 'failed' }))];
+  } else if (via === 'gsubz') {
+    // Gsubz says how many numbers failed, not which: the rest count as sent.
+    const failed = Math.min(numbers.length, row.failed_count || 0);
+    return { summary: { total: numbers.length, delivered: numbers.length - failed, pending: 0, failed }, items: numbers.map(phone => ({ phone, state: 'sent' })), counted: true };
   } else if (via === 'bigisub') {
     reports = (await bgSmsJob(row.message_id)).map(r => ({ recipient: r.phone, delivery_status: r.status === 'sent' ? 'delivered' : r.status }));
   } else {
@@ -247,7 +272,7 @@ function refundSms(row, share, why) {
  *  the numbers that failed (Bigisub, Termii and BulkSMSNigeria). A supplier can accept a message and fail it afterwards
  *  (e.g. Bigisub when its own SMS credit runs out, or numbers on DND). */
 export async function checkSmsMessages({ limit = 30, force = false } = {}) {
-  const followed = ['bigisub', 'termii', 'bulksmsnigeria'].filter(v => v === 'bigisub' ? bigisubReady() : v === 'termii' ? termiiReady() : !!config.sms.token);
+  const followed = ['bigisub', 'termii', 'bulksmsnigeria', 'gsubz'].filter(v => v === 'bigisub' ? bigisubReady() : v === 'termii' ? termiiReady() : v === 'gsubz' ? gsubzReady() : !!config.sms.token);
   if (!followed.length) return 0;
   const since = new Date(Date.now() - 3 * 86_400_000).toISOString(), stale = new Date(Date.now() - (force ? 0 : 10 * 60_000)).toISOString();
   // Old rows (before the supplier was saved) were all sent through Bigisub when Bigisub was the SMS company.
@@ -257,7 +282,11 @@ export async function checkSmsMessages({ limit = 30, force = false } = {}) {
   for (const row of rows) {
     let states, why = '';
     try {
-      if ((row.supplier || 'bigisub') !== 'bigisub') { // Termii, BulkSMSNigeria: from their delivery reports
+      if (row.supplier === 'gsubz') { // Gsubz said at once how many failed
+        const f = Math.min(row.recipients, row.failed_count || 0);
+        states = [...Array(row.recipients - f).fill('delivered'), ...Array(f).fill('failed')];
+        if (f) why = 'Gsubz could not send to some numbers (e.g. numbers on DND)';
+      } else if ((row.supplier || 'bigisub') !== 'bigisub') { // Termii, BulkSMSNigeria: from their delivery reports
         const rep = await deliveryReport(row);
         states = rep.items.map(i => i.state);
         if (rep.summary.failed) why = 'The network did not deliver to some numbers (e.g. numbers on DND)';
@@ -284,7 +313,8 @@ let lastCreditAlert = 0;
 export function smsCreditAlert(why) {
   if (Date.now() - lastCreditAlert < 3 * 3600_000) return;
   lastCreditAlert = Date.now();
-  const termii = /termii/i.test(why || '');
+  const termii = /termii/i.test(why || ''), gsubz = /gsubz/i.test(why || '');
+  if (gsubz) return tgAlert('lowBalance', '💳 Gsubz wallet too low for Bulk SMS', [why, 'Messages go through BulkSMSNigeria (₦6.98 a page instead of ₦5) until you fund your Gsubz wallet.'], 'admin/money');
   tgAlert('failedOrders', '⚠️ Bulk SMS not sending', [termii ? why : `Bigisub: ${why || 'out of SMS credits'}`,
     termii ? 'Customers are refunded automatically. Fund your Termii wallet, or pause Bulk SMS in Admin › Settings.' : 'Customers are refunded automatically. Ask Bigisub support to top up their SMS route, or pause Bulk SMS in Admin › Settings.'], 'admin/settings');
 }
@@ -294,6 +324,7 @@ export async function smsBalance() {
   if (isMock()) return null;
   if (smsVia() === 'termii') return termiiBalance();
   if (smsVia() === 'bigisub') return bigisubBalance();
+  if (smsVia() === 'gsubz') return gsubzBalance();
   if (!config.sms.token) return null;
   const d = await call('GET', '/balance', null, { timeoutMs: 15_000 });
   const v = Number(d?.balance?.total_balance ?? d?.data?.balance);

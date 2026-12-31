@@ -269,7 +269,7 @@ const builders = {
         let r;
         try { r = await sendSms({ sender: p.sender, numbers: p.numbers, message: p.message, ref, via: p.via }); }
         catch (err) { if (err.smsCredits) smsCreditAlert(err.message); throw err; }
-        run('UPDATE sms_messages SET message_id = ?, unsent = ? WHERE ref = ?', r.messageId, r.unsent?.length ? JSON.stringify(r.unsent) : null, ref);
+        run('UPDATE sms_messages SET message_id = ?, unsent = ?, supplier = ?, failed_count = ? WHERE ref = ?', r.messageId, r.unsent?.length ? JSON.stringify(r.unsent) : null, r.via || p.via, r.failedCount ?? null, ref);
         return { providerRef: r.messageId, cost: r.cost };
       },
     };
