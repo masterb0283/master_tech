@@ -84,7 +84,12 @@ export async function planOtp(b) {
   const cty = (await otpCountries(serviceId)).find(c => c.id === countryId);
   if (!cty) throw bad('Choose a country.', 'country');
   const via = isMock() ? 'demo' : otpVia();
-  const live = via === 'demo' ? { ngn: cty.ngn, minutes: svc.minutes || 18 } : via === 'gsubz' ? await gsPrice(serviceId, countryId) : via === 'fivesim' ? await fsPrice(serviceId, countryId) : await pxOtpPrice(Number(serviceId), Number(countryId));
+  let live;
+  try { live = via === 'demo' ? { ngn: cty.ngn, minutes: svc.minutes || 18 } : via === 'gsubz' ? await gsPrice(serviceId, countryId) : via === 'fivesim' ? await fsPrice(serviceId, countryId) : await pxOtpPrice(Number(serviceId), Number(countryId)); }
+  catch (err) { // the supplier is busy or didn't answer: nothing was charged, so a plain "try again" (never the supplier's name)
+    console.error('[otp] price', via, serviceId, countryId, err.message);
+    throw new HttpError(503, 'Virtual numbers are busy right now. Nothing was charged. Please try again in a minute.', { code: 'BUSY' });
+  }
   if (!(live.ngn > 0)) throw new HttpError(503, 'This number is not available right now. Try another country.', { code: 'SERVICE_OFF' });
   const priceKobo = otpPriceKobo(live.ngn);
   // The customer saw a price; if Peyflex has just raised it, say so instead of charging more.

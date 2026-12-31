@@ -61,17 +61,19 @@ LOOK.set('x', LOOK.get('x') || { icon: 'fa-brands fa-x-twitter', color: '#111111
 LOOK.set('gmail', LOOK.get('google'));
 const MAX_APPS = 160; // the page lists apps; well-known and popular ones first, then those sold in most countries
 
-let index = { at: 0, apps: new Map() }; // code -> { name, popular, countries: Map(countryId -> { id, name, iso, flag, ngn }) }
+// code -> { name, popular, countries: Map(countryId -> { id, name, iso, flag, ngn }) }. `missing`: countries that didn't
+// answer last time (Gsubz busy); only those are asked again, every 10 minutes, up to FILL_TRIES times.
+let index = { at: 0, apps: new Map(), missing: [], retryAt: 0, tries: 0 };
 let building = null;
-async function build() {
-  const countries = await gsCountries();
-  const apps = new Map();
-  let ok = 0;
-  for (let i = 0; i < countries.length; i += 4) { // a few countries at a time, to be gentle with Gsubz
-    if (i && !process.env.NODE_TEST_CONTEXT) await sleep(250);
-    await Promise.all(countries.slice(i, i + 4).map(async c => {
+const FILL_EVERY = 10 * 60_000, FILL_TRIES = 6;
+/** Asks Gsubz for the apps of these countries (a few at a time) and adds them to `apps`. Returns those that didn't answer. */
+async function readCountries(countries, apps, { batch = 4, pause = 250 } = {}) {
+  const missing = [];
+  for (let i = 0; i < countries.length; i += batch) { // gently: Gsubz refuses callers that ask too fast
+    if (i && !process.env.NODE_TEST_CONTEXT) await sleep(pause);
+    await Promise.all(countries.slice(i, i + batch).map(async c => {
       let rows;
-      try { rows = await gsCountryApps(c.id); ok++; } catch { return; }
+      try { rows = await gsCountryApps(c.id); } catch { missing.push(c); return; }
       for (const s of rows || []) {
         const a = apps.get(s.code) || { code: s.code, name: s.name, popular: false, countries: new Map() };
         a.popular ||= s.popular;
@@ -80,22 +82,39 @@ async function build() {
       }
     }));
   }
-  if (!ok && countries.length) throw new ProviderError('Gsubz virtual numbers are not answering right now.', { definite: false });
-  // Some countries didn't answer (Gsubz busy): use what we have, and build again in 10 minutes, not 3 hours.
-  const missing = countries.length - ok;
-  if (missing) console.warn(`[otp] gsubz index: ${missing} of ${countries.length} countries didn’t answer; trying again in 10 minutes`);
-  index = { at: missing > countries.length * 0.05 ? Date.now() - 3 * 3600_000 + 10 * 60_000 : Date.now(), apps };
+  return missing;
+}
+async function build() {
+  const countries = await gsCountries();
+  const apps = new Map();
+  const missing = await readCountries(countries, apps);
+  if (missing.length === countries.length && countries.length) throw new ProviderError('Gsubz virtual numbers are not answering right now.', { definite: false });
+  if (missing.length) console.warn(`[otp] gsubz index: ${missing.length} of ${countries.length} countries didn’t answer; asking just those again in 10 minutes`);
+  index = { at: Date.now(), apps, missing, retryAt: Date.now() + FILL_EVERY, tries: 0 };
+  return index;
+}
+/** Asks again only for the countries that didn't answer, slowly, and adds them to the index. */
+async function fill() {
+  const before = index.missing.length;
+  const missing = await readCountries(index.missing, index.apps, { batch: 2, pause: 600 });
+  const tries = index.tries + 1;
+  index = { ...index, missing: tries >= FILL_TRIES ? [] : missing, retryAt: Date.now() + FILL_EVERY, tries };
+  if (missing.length) console.warn(`[otp] gsubz index: ${before - missing.length} more countries added; ${missing.length} still not answering${tries >= FILL_TRIES ? ' (left until the next full refresh)' : ''}`);
   return index;
 }
 /** The index, rebuilt every 3 hours (one build at a time; an old index is used while a new one is built). */
 export async function gsIndex() {
   const fresh = Date.now() - index.at < 3 * 3600_000;
-  if (fresh && index.apps.size) return index;
+  if (fresh && index.apps.size) {
+    if (index.missing.length && Date.now() >= index.retryAt && !building) building = fill().catch(() => index).finally(() => { building = null; });
+    return index;
+  }
   if (!building) building = build().finally(() => { building = null; });
   if (index.apps.size) { building.catch(() => {}); return index; } // serve the old one meanwhile
   return building;
 }
-export const _resetGsIndex = () => { index = { at: 0, apps: new Map() }; building = null; }; // tests
+export const _resetGsIndex = () => { index = { at: 0, apps: new Map(), missing: [], retryAt: 0, tries: 0 }; building = null; }; // tests
+export const _gsIndexState = () => ({ missing: index.missing.map(c => c.id), tries: index.tries, setRetryNow: () => { index.retryAt = 0; } }); // tests
 
 /** Apps for the page: [{ id, name, icon, color, featured, fromNgn, minutes }]. */
 export async function gsServices() {

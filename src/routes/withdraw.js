@@ -15,6 +15,7 @@ import { inbox } from '../inbox.js';
 import { FIRST_BUY_TITLE } from '../rewards.js';
 import { tgAlert } from '../telegram.js';
 import { withdrawLimits, raiseHint } from '../idLimits.js';
+import { lagosDayStart } from './transfer.js';
 import { mailNotice } from '../mailer.js';
 import { allowManualTransfers, approvalUrl, lastApproval, manualTransfersUntil, assertManualAllowed, autoPayReady, instantBlock, markWithdrawalPaid, payWithdrawal, paystackBalanceKobo, refundWithdrawal, withdrawFeeKobo } from '../withdrawPay.js';
 import { HttpError, bad, newId, newRef, now, parseAmount, toKobo, toNaira } from '../util.js';
@@ -100,7 +101,7 @@ router.post('/withdraw', limit, requireVerified, async (req, res) => {
     if (accountName.length < 3) throw bad('Enter the account name exactly as your bank shows it.', 'accountName');
   }
   const kobo = toKobo(amount), fee = withdrawFeeKobo(kobo);
-  const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+  const dayStart = new Date(lagosDayStart()); // midnight in Lagos, as for sending money
   const today = get(`SELECT COALESCE(SUM(amount_kobo),0) AS s FROM withdrawals WHERE user_id = ? AND status <> 'rejected' AND created_at >= ?`, req.user.id, dayStart.toISOString()).s;
   if (today + kobo > toKobo(c.daily)) throw new HttpError(400, `You can withdraw up to ₦${c.daily.toLocaleString()} a day.${c.checked ? '' : raiseHint({})}`, { field: 'amount', code: 'DAILY_LIMIT' });
   if (kobo + fee > withdrawable(req.user.id)) {

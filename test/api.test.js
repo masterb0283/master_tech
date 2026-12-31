@@ -186,3 +186,28 @@ test('password reset says plainly when no account matches, and where the link we
   const ok = await c('/auth/forgot', { method: 'POST', body: { id: 'BOLA@test.com' } });
   assert.equal(ok.status, 200); assert.equal(ok.data.sentTo, 'bo••@test.com'); assert.match(ok.data.message, /bo••@test\.com/);
 });
+
+test('the owner refunds a pending order while the supplier is still answering: never refunded twice', async () => {
+  const { get } = await import('../src/db.js');
+  const start = await ada('/admin-auth/start', { method: 'POST', body: { password: 'Secret123!' } });
+  if (start.data?.devCode) await ada('/admin-auth/confirm', { method: 'POST', body: { code: start.data.devCode } });
+  await ada('/wallet/fund', { method: 'POST', body: { amount: '5000' } });
+  const refundDuringFlight = async () => {
+    for (let i = 0; i < 40; i++) {
+      const t = get(`SELECT id FROM transactions WHERE status = 'pending' AND service = 'airtime' ORDER BY created_at DESC LIMIT 1`);
+      if (t) { assert.equal((await ada(`/admin/transactions/${t.id}/refund`, { method: 'POST', body: {} })).status, 200); return t.id; }
+      await new Promise(r => setTimeout(r, 20));
+    }
+    throw new Error('no pending order seen');
+  };
+  for (const failRate of [1, 0]) { // the supplier then refuses / then delivers
+    config.mockFailureRate = failRate;
+    const before = (await ada('/me')).data.user.wallet;
+    const buying = ada('/purchase', { method: 'POST', body: { service: 'airtime', network: 'MTN', phone: '08031234567', amount: '300', pin: '2580' } });
+    const id = await refundDuringFlight();
+    await buying;
+    config.mockFailureRate = 0;
+    assert.equal((await ada('/me')).data.user.wallet, before, `refunded exactly once (supplier ${failRate ? 'refused' : 'delivered'})`);
+    assert.equal(get('SELECT status FROM transactions WHERE id = ?', id).status, 'failed', 'the owner’s decision stands');
+  }
+});

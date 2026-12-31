@@ -33,7 +33,7 @@ let server, base;
 const calls = [];
 const order = (extra = {}) => ({ orderID: 81, transactionID: 'VN1', requestID: lastRef, type: 'otp', country: 'Nigeria', service: 'WhatsApp', phone: '+2348100000009',
   orderStatus: 'waiting', refundReason: null, messages: [], expiresAt: new Date(Date.now() + 20 * 60_000).toISOString(), canCancel: true, amountPaid: 1500, ...extra });
-let lastRef = null, buyReply = null, current = {}, cancelReply = null, ordersMode = 'ok', busyLeft = 0;
+let lastRef = null, buyReply = null, current = {}, cancelReply = null, ordersMode = 'ok', busyLeft = 0, downCountry = null;
 const reply = (status, body) => new Response(JSON.stringify(body), { status });
 before(async () => {
   setFiveSimFetch(async () => { throw new Error('5SIM must not be used when Gsubz sells the numbers'); });
@@ -45,6 +45,7 @@ before(async () => {
     if (p === '/virtual-numbers/countries/') return reply(200, { code: 200, status: 'successful', type: 'otp', countries: COUNTRIES });
     if (p === '/virtual-numbers/services/') {
       const c = u.searchParams.get('countryID'), q = (u.searchParams.get('q') || '').toLowerCase();
+      if (c === downCountry) return reply(502, { status: 'failed', api_response: 'Bad gateway' });
       if (!APPS[c]) return reply(404, { code: 404, status: 'failed', description: 'CONTENT_NOT_FOUND', api_response: 'No numbers are available for that country right now.' });
       return reply(200, { code: 200, status: 'successful', type: 'otp', countryID: c, services: APPS[c].filter(s => !q || s.name.toLowerCase().includes(q)) });
     }
@@ -249,4 +250,28 @@ test('countries are ranked by how often a code really arrived for our customers'
   run(`DELETE FROM otp_orders WHERE CAST(service_id AS TEXT) = 'wa' AND country_name = 'X'`);
   _resetOtpCache();
   assert.ok((await ada('/otp/countries?service=wa')).data.countries.every(c => c.tier === 'new' && c.got === undefined), 'no history: no rating');
+});
+
+test('a country that didn’t answer is asked again on its own later, not the whole list', async () => {
+  const { _gsIndexState } = await import('../src/providers/gsubzNumbers.js');
+  _resetOtpCache(); downCountry = '16';
+  await ada('/otp');
+  assert.deepEqual(_gsIndexState().missing, ['16']);
+  assert.deepEqual((await ada('/otp/countries?service=wa')).data.countries.map(c => c.id), ['19'], 'Ghana not listed yet');
+  downCountry = null; _gsIndexState().setRetryNow(); calls.length = 0;
+  await ada('/otp/countries?service=zz'); await new Promise(r => setTimeout(r, 50)); // a customer opens another app
+  const asked = calls.filter(c => /virtual-numbers\/(countries|services)/.test(c.path)).map(c => new URL('http://x' + c.q).searchParams.get('countryID'));
+  assert.deepEqual(asked, ['16'], 'only the missing country is asked again');
+  assert.deepEqual(_gsIndexState().missing, []);
+  _resetOtpCache(); // the countries list is cached in otp.js too
+  assert.deepEqual((await ada('/otp/countries?service=wa')).data.countries.map(c => c.id).sort(), ['16', '19']);
+});
+
+test('Gsubz busy while pricing a number: a clear “try again”, nothing charged, no supplier name', async () => {
+  const w0 = wallet();
+  busyLeft = 99;
+  const r = await buy();
+  busyLeft = 0;
+  assert.equal(r.status, 503); assert.match(r.data.error, /busy right now\. Nothing was charged/); assert.doesNotMatch(r.data.error, /gsubz/i);
+  assert.equal(wallet(), w0);
 });

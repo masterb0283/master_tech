@@ -536,14 +536,20 @@ async function purchaseOnce(user, b, { pinChecked = false, quiet = false, deals 
     console.error(`[purchase] ${ref} failed:`, err.message);
     const reason = failReason({ service: b.service, network: Object.fromEntries(order.fields || []).Network, message: err.message });
     tgAlert('failedOrders', `❌ Order failed (refunded): ${order.title}`, [`${user.name} · ₦${toNaira(total).toLocaleString('en-NG')} · Ref ${ref}`, String(err.message || '').slice(0, 200)], 'admin/transactions');
-    tx(() => {
+    const refunded = tx(() => {
+      const t = getTxn(txnId);
+      if (t.status !== 'pending') return false; // already settled (e.g. the owner tapped Fail & refund meanwhile): never refund twice
       const u = getUser(userId);
       run('UPDATE users SET wallet_kobo = ? WHERE id = ?', u.wallet_kobo + total, userId);
-      const t = getTxn(txnId);
       const fields = [...JSON.parse(t.fields), ['Reason', reason], ['Note', 'Amount refunded to your wallet']];
       run(`UPDATE transactions SET status = 'failed', fields = ?, balance_after_kobo = balance_before_kobo, fail_error = ? WHERE id = ?`, JSON.stringify(fields), String(err.message || 'failed').slice(0, 300), txnId);
       returnPointsForTxn(txnId);
+      return true;
     });
+    if (!refunded) {
+      run('UPDATE transactions SET fail_error = COALESCE(fail_error, ?) WHERE id = ?', String(err.message || 'failed').slice(0, 300), txnId);
+      return { status: 502, body: { error: `${reason} Your money has been returned to your wallet.`, reason, code: 'PROVIDER_FAILED', transaction: publicTxn(getTxn(txnId)), user: publicUser(getUser(userId)) } };
+    }
     notify(userId, 'orderRefunded', { title: order.title, amount: toNaira(total), ref, reason, balance: toNaira(getUser(userId).wallet_kobo) });
     const watched = !quiet && !noRetry && watchRetry({ userId, service: b.service, target: order.watchKey ?? order.dealKey?.target ?? null, title: order.title, link: order.again || linkFor(b.service), reason, refunded: true });
     return { status: 502, body: {
@@ -555,8 +561,9 @@ async function purchaseOnce(user, b, { pinChecked = false, quiet = false, deals 
   // 3c) Success → finalise the record. (A provider reference that was already used is stored without the
   //     reference rather than failing the delivered order.)
   const pref = result.providerRef && !get('SELECT 1 FROM transactions WHERE provider_ref = ?', String(result.providerRef)) ? String(result.providerRef) : null;
-  tx(() => {
+  const settledMeanwhile = tx(() => {
     const t = getTxn(txnId);
+    if (t.status !== 'pending') return t.status; // the owner already refunded it: keep that decision (and tell them below)
     run(`UPDATE transactions SET status = 'success', fields = ?, secret = ?, provider_ref = ? WHERE id = ?`,
       JSON.stringify([...JSON.parse(t.fields), ...(result.fields || []), ...(result.providerRef ? [['Provider ref', String(result.providerRef)]] : [])]),
       result.secret ? JSON.stringify(result.secret) : null, pref, txnId);
@@ -567,7 +574,13 @@ async function purchaseOnce(user, b, { pinChecked = false, quiet = false, deals 
       run(`INSERT OR IGNORE INTO beneficiaries (id, user_id, kind, number, network, provider, extra, label, created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
         newId('b'), userId, x.kind, x.number, x.network ?? null, x.provider ?? null, x.extra ?? null, x.label, now());
     }
+    return null;
   });
+  if (settledMeanwhile) {
+    console.warn(`[purchase] ${ref} delivered by the supplier after it was marked ${settledMeanwhile}`);
+    tgAlert('failedOrders', `⚠️ Delivered after you refunded it: ${order.title}`, [`${user.name} · ₦${toNaira(total).toLocaleString('en-NG')} · Ref ${ref}`, `The supplier delivered it${result.providerRef ? ` (their ref ${result.providerRef})` : ''}, but the order was already refunded. The customer got it free: decide whether to ask them.`], 'admin/transactions');
+    return { status: 200, body: { transaction: publicTxn(getTxn(txnId)), user: publicUser(getUser(userId)) } };
+  }
   if (!quiet) sendReceipt(txnId); // bulk orders send one summary instead of a receipt per number
   serviceWorks(b.service, order.watchKey ?? order.dealKey?.target ?? null, userId); // tells customers waiting to try again
   return { status: 200, body: { transaction: publicTxn(getTxn(txnId)), user: publicUser(getUser(userId)) } };

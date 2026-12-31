@@ -4546,7 +4546,7 @@ async function pageShop(kind, params, isStale = () => false) {
   if (!CFG[kind + 'Ready']) { $('#appMain').innerHTML = head + emptyState(T.icon, `${T.title} is not available right now`, 'Please check back soon.'); return; }
   $('#appMain').innerHTML = head + loadingView();
   let d;
-  try { d = await api('/shop/' + kind); } catch (err) { if (isStale()) return; $('#appMain').innerHTML = head + emptyState(T.icon, `${T.title} is not available right now`, esc(err.message || 'Please check back soon.')); return; }
+  try { d = await api('/shop/' + kind); } catch (err) { if (isStale()) return; $('#appMain').innerHTML = head + emptyState(T.icon, `${T.title} is not available right now`, (err.message || 'Please check back soon.')); return; }
   if (isStale()) return;
   const st = { q: '', item: null, line: null, product: null, player: null, checking: false };
   $('#appMain').innerHTML = `${head}
@@ -4571,7 +4571,7 @@ async function pageShop(kind, params, isStale = () => false) {
   const drawGrid = () => {
     const words = st.q.toLowerCase().split(/\s+/).filter(Boolean);
     const list = d.items.filter(g => words.every(w => g.name.toLowerCase().includes(w)));
-    $('#shopGrid').innerHTML = list.length ? list.slice(0, st.q ? 60 : 24).map(g => `<button type="button" class="shop-tile ${st.item?.id === g.id ? 'active' : ''}" data-id="${g.id}"><span class="shop-img">${img(g.image, g.name)}</span><strong>${esc(g.name)}</strong>${g.fromPrice ? `<small>from ${fmt(g.fromPrice)}</small>` : ''}</button>`).join('')
+    $('#shopGrid').innerHTML = list.length ? list.slice(0, st.q ? 60 : 24).map(g => `<button type="button" class="shop-tile ${st.item?.id === g.id ? 'active' : ''}" data-id="${esc(String(g.id))}"><span class="shop-img">${img(g.image, g.name)}</span><strong>${esc(g.name)}</strong>${g.fromPrice ? `<small>from ${fmt(g.fromPrice)}</small>` : ''}</button>`).join('')
       : '<p class="muted" style="margin:.4rem 0">Nothing matches. Try another name.</p>';
   };
   const drawSum = () => {
@@ -4657,34 +4657,84 @@ const otpRateLine = c => c.tier === 'good' || c.tier === 'ok' ? `<small class="o
   : c.tier === 'poor' ? `<small class="otp-rate poor">⚠ Codes often don’t arrive (${c.got} of ${c.tried})</small>` : '';
 const OTP_STATUS = { waiting: ['Waiting for code', 'warn'], received: ['Code received', 'success'], cancelled: ['Cancelled · refunded', 'danger'], expired: ['Expired · refunded', 'danger'], failed: ['Failed · refunded', 'danger'] };
 async function pageNumbers(params, isStale) {
-  $('#appMain').innerHTML = `<div class="page-head"><div><h1>Virtual numbers</h1><p>Get a number to receive a verification code for WhatsApp, Telegram, Amazon and more.</p></div></div><div class="card pad muted">Loading…</div>`;
+  const head = (t, p) => `<div class="page-head"><div><h1>${t}</h1><p>${p}</p></div></div>`;
+  $('#appMain').innerHTML = `${head('Virtual numbers', 'A number that receives your verification code for WhatsApp, Telegram and more.')}<div class="card pad muted">Loading…</div>`;
   const d = await api('/otp');
   if (isStale()) return;
-  if (!d.ready) { $('#appMain').innerHTML = `<div class="page-head"><div><h1>Virtual numbers</h1></div></div>${emptyState('fa-sim-card', 'Virtual numbers are not available right now', 'Please check back soon.')}`; return; }
-  const st = { svc: d.services.find(x => String(x.id) === params.get('service')) || null, q: '', countries: null, orders: d.orders };
-  $('#appMain').innerHTML = `
-    <div class="page-head"><div><h1>Virtual numbers</h1><p>Get a number to receive a verification code for WhatsApp, Telegram, Amazon and more.</p></div></div>
-    ${needPinBanner()}
-    <div id="otpActive"></div>
-    <div class="two-col">
+  if (!d.ready) { $('#appMain').innerHTML = `${head('Virtual numbers', '')}${emptyState('fa-sim-card', 'Virtual numbers are not available right now', 'Please check back soon.')}`; return; }
+  const want = params.get('service');
+  const svc = want ? d.services.find(x => String(x.id) === want) || null : null;
+  if (want && !svc) toast('That app isn’t available right now. Choose another one.', 'info');
+  const st = { q: '', countries: null, orders: d.orders };
+  const iconOf = x => `<i class="${esc(x.icon || 'fa-solid fa-message')}" style="color:${/^#[0-9a-f]{3,8}$/i.test(x.color) ? x.color : 'var(--brand)'}"></i>`;
+  const histCard = '<div class="card pad" style="margin-top:1rem"><div class="card-head"><h3>Your numbers</h3></div><div id="otpHist"></div></div>';
+
+  if (!svc) {
+    // Page 1: which app is the code for? (nothing else to think about here)
+    $('#appMain').innerHTML = `${head('Virtual numbers', 'A number that receives your verification code for WhatsApp, Telegram and more.')}
+      ${needPinBanner()}<div id="otpActive"></div>
+      <div class="otp-steps"><span><b>1</b>App</span><i class="fa-solid fa-chevron-right"></i><span><b>2</b>Country</span><i class="fa-solid fa-chevron-right"></i><span><b>3</b>Code</span></div>
       <div class="card pad">
-        <div class="step-label"><span>1</span>Which app is the code for?</div>
-        <div class="field"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="otpSearch" placeholder="Search apps" autocomplete="off"></div></div>
+        <div class="step-label"><span>1</span>Which app do you need a code for?</div>
+        <div class="field"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="otpSearch" placeholder="Search apps, e.g. WhatsApp" autocomplete="off" enterkeyhint="search"></div></div>
         <div class="otp-apps" id="otpApps"></div>
-        <div id="otpStep2"></div>
+        <p class="faint otp-note"><i class="fa-solid fa-shield-halved"></i> No code in time? The number is cancelled and your money comes back automatically.</p>
+      </div>${histCard}`;
+    const drawApps = () => {
+      const q = st.q.trim().toLowerCase();
+      const list = d.services.filter(x => !q || x.name.toLowerCase().includes(q));
+      $('#otpApps').innerHTML = list.length ? list.map(x => `<button type="button" class="otp-app" data-svc="${esc(String(x.id))}">${iconOf(x)}<span>${esc(x.name)}</span>${x.from ? `<small>from ${fmt(x.from)}</small>` : ''}</button>`).join('') : '<p class="muted">No app matches. Try another name.</p>';
+    };
+    $('#otpSearch').addEventListener('input', e => { st.q = e.target.value; drawApps(); });
+    $('#otpSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+    $('#otpApps').addEventListener('click', e => { const x = e.target.closest('[data-svc]'); if (x) go('app/numbers?service=' + encodeURIComponent(x.dataset.svc)); });
+    drawApps();
+  } else {
+    // Page 2: this app's own page: choose a country and buy.
+    $('#appMain').innerHTML = `<button type="button" class="btn btn-ghost btn-sm otp-back" data-go="app/numbers"><i class="fa-solid fa-arrow-left"></i> All apps</button>
+      <div class="otp-head"><span class="otp-head-ic">${iconOf(svc)}</span><div><h1>${esc(svc.name)} number</h1><p>Valid for ${svc.minutes || 20} minutes · No code? Full refund.</p></div></div>
+      ${needPinBanner()}<div id="otpActive"></div>
+      <div class="card pad">
+        <div class="step-label"><span>2</span>Choose a country</div>
+        <div class="field"><div class="input-wrap"><i class="fa-solid fa-magnifying-glass lead"></i><input class="input" id="otpCtySearch" placeholder="Search countries" autocomplete="off" enterkeyhint="search"></div></div>
+        <div id="otpCtys"><p class="muted">Loading countries…</p></div>
       </div>
-      <aside class="sticky-side">
-        <div class="card tip-card"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>How it works</h4><ul>
-          <li><i class="fa-solid fa-check"></i>Pick the app and a country, then pay from your wallet.</li>
-          <li><i class="fa-solid fa-check"></i>Enter the number in the app and ask it to send the code. The code shows here.</li>
-          <li><i class="fa-solid fa-check"></i>Countries marked <b style="color:var(--success)">✓</b> got codes most often for our customers. Pick one of those first.</li>
-          <li><i class="fa-solid fa-check"></i>Request the code <b>once</b>. Asking again and again can make the app block the number.</li>
-          <li><i class="fa-solid fa-check"></i>No code after 5 minutes? Cancel and try another country. Your money comes back at once.</li>
-          <li><i class="fa-solid fa-check"></i>No code in time? The number is cancelled and your money comes back automatically.</li>
-          <li><i class="fa-solid fa-triangle-exclamation" style="color:var(--warn)"></i>Each number receives one code only, and is not yours to keep.</li></ul></div>
-        <div class="card pad"><div class="card-head"><h3>Your numbers</h3></div><div id="otpHist"></div></div>
-      </aside>
-    </div>`;
+      <div class="card tip-card" style="margin-top:1rem"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>For the best chance of a code</h4><ul>
+        <li><i class="fa-solid fa-check"></i><span>Pick a country marked <b style="color:var(--success)">✓</b>: those got codes most often for our customers.</span></li>
+        <li><i class="fa-solid fa-check"></i><span>Enter the number in ${esc(svc.name)} and request the code <b>once</b>. Asking again and again can get the number blocked.</span></li>
+        <li><i class="fa-solid fa-check"></i>No code after 5 minutes? Cancel and try another country. Your money comes back at once.</li>
+        <li><i class="fa-solid fa-triangle-exclamation" style="color:var(--warn)"></i>Each number receives one code only, and is not yours to keep.</li></ul></div>${histCard}`;
+    const ctyBtn = c => `<button type="button" class="otp-cty ${c.tier === 'poor' ? 'poor' : ''}" data-cty="${esc(String(c.id))}"><span class="otp-flag">${esc(c.flag || '🌍')}</span><span>${esc(c.name)}${otpRateLine(c)}</span><b class="mono">${fmt(c.price)}</b><i class="fa-solid fa-chevron-right faint"></i></button>`;
+    const drawCountries = () => {
+      const box = $('#otpCtys'); if (!box) return;
+      if (!st.countries) return;
+      if (!st.countries.length) { box.innerHTML = `<p class="muted">No numbers for ${esc(svc.name)} right now. <a href="#app/numbers">Try another app</a>.</p>`; return; }
+      const q = st.q.trim().toLowerCase();
+      const list = st.countries.filter(c => !q || c.name.toLowerCase().includes(q) || (c.iso || '').toLowerCase() === q);
+      if (!list.length) { box.innerHTML = '<p class="muted">No country matches. Try another name.</p>'; return; }
+      const best = list.filter(c => c.tier === 'good' || c.tier === 'ok'), poor = list.filter(c => c.tier === 'poor'), rest = list.filter(c => !best.includes(c) && !poor.includes(c));
+      const group = (title, items) => items.length ? `${title ? `<div class="otp-group">${title}</div>` : ''}<div class="otp-ctys">${items.map(ctyBtn).join('')}</div>` : '';
+      box.innerHTML = best.length || poor.length
+        ? group('✓ Best for codes', best) + group(best.length ? 'Other countries' : '', rest) + group('⚠ Codes often don’t arrive', poor)
+        : group('', rest);
+    };
+    $('#otpCtySearch').addEventListener('input', e => { st.q = e.target.value; drawCountries(); });
+    $('#otpCtySearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+    $('#otpCtys').addEventListener('click', async e => {
+      const x = e.target.closest('[data-cty]'); if (!x) return;
+      const c = st.countries.find(y => String(y.id) === x.dataset.cty); if (!c) return;
+      if (c.tier === 'poor' && !(await confirmDialog({ title: 'Codes often don’t arrive here', message: `Only ${c.got} of the last ${c.tried} ${svc.name} numbers from ${c.name} got a code. If none comes, your money is refunded, but a country marked ✓ is a better choice.`, okText: 'Buy anyway' }))) return;
+      checkout({
+        service: 'otp', title: `${svc.name} number · ${c.name}`, amount: c.price, fee: 0,
+        fields: [['App', svc.name], ['Country', `${c.flag} ${c.name}`], ['Valid for', `${svc.minutes || 20} minutes`]],
+        payload: { serviceId: svc.id, countryId: c.id, price: c.price },
+      });
+    });
+    api('/otp/countries?service=' + encodeURIComponent(svc.id)).then(r => { if (isStale()) return; st.countries = r.countries; drawCountries(); })
+      .catch(err => { if (!isStale() && $('#otpCtys')) $('#otpCtys').innerHTML = errorView(err); });
+  }
+
+  // Both pages: numbers waiting for a code (with the code once it comes) and the history.
   const left = iso => { const ms = Date.parse(iso) - Date.now(); if (ms <= 0) return 'time up'; const m = Math.floor(ms / 60000), s2 = Math.floor(ms / 1000) % 60; return `${m}:${String(s2).padStart(2, '0')} left`; };
   const drawActive = () => {
     const live = st.orders.filter(o => o.status === 'waiting' || (o.status === 'received' && Date.now() - Date.parse(o.createdAt) < 60 * 60_000));
@@ -4696,33 +4746,6 @@ async function pageNumbers(params, isStale) {
     </div>`).join('');
     $('#otpHist').innerHTML = st.orders.length ? st.orders.map(o => `<div class="bst-order"><div><strong>${esc(o.flag || '')} ${esc(o.service)}</strong><small class="mono">${esc(o.number || '—')}${o.code ? ' · code ' + esc(o.code) : ''}</small><small class="faint">${fmtDate(o.createdAt)}</small></div><span class="pill ${OTP_STATUS[o.status]?.[1] || 'warn'}">${esc(OTP_STATUS[o.status]?.[0] || o.status)}</span></div>`).join('') : '<p class="muted" style="margin:0">No numbers yet.</p>';
   };
-  const drawApps = () => {
-    const q = st.q.toLowerCase();
-    const list = d.services.filter(x => !q || x.name.toLowerCase().includes(q));
-    $('#otpApps').innerHTML = list.length ? list.map(x => `<button type="button" class="otp-app ${st.svc?.id === x.id ? 'active' : ''}" data-svc="${esc(String(x.id))}"><i class="${esc(x.icon || 'fa-solid fa-message')}" style="color:${/^#[0-9a-f]{3,8}$/i.test(x.color) ? x.color : 'var(--brand)'}"></i><span>${esc(x.name)}</span></button>`).join('') : '<p class="muted">No app matches. Try another name.</p>';
-  };
-  const drawCountries = () => {
-    if (!st.svc) { $('#otpStep2').innerHTML = ''; return; }
-    $('#otpStep2').innerHTML = `<div class="step-label" style="margin-top:1rem"><span>2</span>Choose a country for ${esc(st.svc.name)}</div>${!st.countries ? '<p class="muted">Loading countries…</p>' : st.countries.length ? `<div class="otp-ctys">${st.countries.map(c => `<button type="button" class="otp-cty ${c.tier === 'poor' ? 'poor' : ''}" data-cty="${esc(String(c.id))}"><span class="otp-flag">${esc(c.flag || '🌍')}</span><span>${esc(c.name)}${otpRateLine(c)}</span><b class="mono">${fmt(c.price)}</b></button>`).join('')}</div>` : '<p class="muted">No numbers for this app right now. Try another app.</p>'}`;
-  };
-  const pickSvc = async id => {
-    st.svc = d.services.find(x => String(x.id) === String(id)); st.countries = null; drawApps(); drawCountries();
-    $('#otpStep2').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    try { const r = await api('/otp/countries?service=' + encodeURIComponent(id)); if (st.svc?.id === id) { st.countries = r.countries; drawCountries(); } }
-    catch (err) { if (st.svc?.id === id) $('#otpStep2').innerHTML = errorView(err); }
-  };
-  $('#otpSearch').addEventListener('input', e => { st.q = e.target.value; drawApps(); });
-  $('#otpApps').addEventListener('click', e => { const b = e.target.closest('[data-svc]'); if (b) pickSvc(b.dataset.svc); });
-  $('#otpStep2').addEventListener('click', async e => {
-    const b = e.target.closest('[data-cty]'); if (!b) return;
-    const c = st.countries.find(x => String(x.id) === b.dataset.cty), sv = st.svc;
-    if (c.tier === 'poor' && !(await confirmDialog({ title: 'Codes often don’t arrive here', message: `Only ${c.got} of the last ${c.tried} ${sv.name} numbers from ${c.name} got a code. If none comes, your money is refunded, but a country marked ✓ is a better choice.`, okText: 'Buy anyway' }))) return;
-    checkout({
-      service: 'otp', title: `${sv.name} number · ${c.name}`, amount: c.price, fee: 0,
-      fields: [['App', sv.name], ['Country', `${c.flag} ${c.name}`], ['Valid for', `${sv.minutes || 18} minutes`]],
-      payload: { serviceId: sv.id, countryId: c.id, price: c.price },
-    });
-  });
   $('#appMain').addEventListener('click', async e => {
     const cp = e.target.closest('[data-copy]');
     if (cp) { try { await navigator.clipboard.writeText(cp.dataset.copy); toast('Copied.'); } catch { toast(cp.dataset.copy, 'info'); } return; }
@@ -4733,8 +4756,7 @@ async function pageNumbers(params, isStale) {
       catch (err) { setBusy(cn, false); toast(err.message, 'error'); }
     }
   });
-  drawApps(); drawCountries(); drawActive();
-  if (st.svc) pickSvc(st.svc.id);
+  drawActive();
   // While a number waits: ask for the code every 5 seconds, and tick the countdown.
   let ticks = 0;
   const poll = setInterval(async () => {

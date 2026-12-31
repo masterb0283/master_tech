@@ -390,7 +390,8 @@ details.faq p{ padding:0 0 1.1rem; color:var(--text-2); font-size:.92rem; }
 .tip-card{ padding:1.2rem; }
 .tip-card h4{ font-size:.9rem; margin-bottom:.6rem; display:flex; gap:.5rem; align-items:center; }
 .tip-card ul{ list-style:none; display:flex; flex-direction:column; gap:.55rem; font-size:.84rem; color:var(--text-2); }
-.tip-card li{ display:flex; gap:.55rem; } .tip-card li i{ color:var(--success); margin-top:4px; font-size:.75rem; }
+/* Icon on the left, the sentence (with any bold words) flowing normally beside it. */
+.tip-card li{ display:block; position:relative; padding-left:1.3rem; } .tip-card li > i:first-child{ position:absolute; left:0; top:.3em; } .tip-card li i{ color:var(--success); font-size:.75rem; }
 .benef-chip .net-logo{ width:20px; height:20px; border-radius:6px; font-size:.5rem; }
 
 /* Modal */
@@ -1603,7 +1604,20 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .bst-order div{ display:flex; flex-direction:column; gap:.1rem; min-width:0; }
 .bst-order small{ font-size:.72rem; color:var(--text-3); overflow:hidden; text-overflow:ellipsis; }
 /* Virtual numbers */
-.otp-apps{ display:grid; grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); gap:.55rem; max-height:360px; overflow:auto; padding:.1rem; }
+.otp-apps{ display:grid; grid-template-columns:repeat(auto-fill, minmax(96px, 1fr)); gap:.55rem; padding:.1rem; }
+.otp-steps{ display:flex; align-items:center; gap:.35rem; margin:0 0 1rem; }
+.otp-steps > i{ font-size:.65rem; color:var(--text-3); }
+.otp-steps span{ flex:1; display:flex; align-items:center; justify-content:center; gap:.35rem; padding:.45rem .4rem; border-radius:12px; background:var(--surface); border:1px solid var(--border); font-size:.8rem; font-weight:600; white-space:nowrap; }
+.otp-steps b{ display:inline-grid; place-items:center; width:20px; height:20px; flex:none; border-radius:50%; background:var(--brand); color:#fff; font-size:.7rem; }
+.otp-note{ margin:.9rem 0 0; font-size:.8rem; }
+.otp-back{ margin-bottom:.6rem; }
+.otp-head{ display:flex; align-items:center; gap:.8rem; margin-bottom:1rem; }
+.otp-head h1{ margin:0; font-size:1.45rem; }
+.otp-head p{ margin:.15rem 0 0; color:var(--text-3); font-size:.88rem; }
+.otp-head-ic{ display:grid; place-items:center; width:52px; height:52px; flex:none; border-radius:16px; background:var(--surface); border:1.5px solid var(--border); font-size:1.7rem; }
+.otp-group{ font-size:.78rem; font-weight:700; color:var(--text-3); margin:.9rem 0 .45rem; text-transform:uppercase; letter-spacing:.03em; }
+.otp-group:first-child{ margin-top:0; }
+.otp-cty > i{ font-size:.75rem; }
 .otp-app{ display:flex; flex-direction:column; align-items:center; gap:.3rem; padding:.8rem .4rem; border-radius:14px; border:1.5px solid var(--border); background:var(--surface); cursor:pointer; text-align:center; }
 .otp-app i{ font-size:1.5rem; }
 .otp-app span{ font-size:.8rem; font-weight:700; line-height:1.2; }

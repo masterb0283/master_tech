@@ -86,6 +86,8 @@ export function creditWallet(userId, amountKobo, { service, title, fields = [], 
 /** Debit a wallet and record it. Must be called inside tx(). Returns null if balance is too low. */
 export function debitWallet(userId, { amountKobo, feeKobo = 0, service, title, fields = [], again = null, status = 'success' }) {
   const total = amountKobo + feeKobo;
+  // Last line of defence: a debit can never add money or move part of a kobo, whatever discount went before it.
+  if (!Number.isInteger(amountKobo) || !Number.isInteger(feeKobo) || amountKobo < 0 || feeKobo < 0) throw new Error(`Refused debit: bad amount ${amountKobo}+${feeKobo}`);
   const u = get('SELECT wallet_kobo FROM users WHERE id = ?', userId);
   if (u.wallet_kobo < total) return null;
   const after = u.wallet_kobo - total;
