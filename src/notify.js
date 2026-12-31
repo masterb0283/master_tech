@@ -32,10 +32,14 @@ const TEMPLATES = {
     intro: `Hi ${d.first}, your order “${d.title}” couldn’t be delivered, so ${N(d.amount)} has been returned to your ${config.brand} wallet.`,
     rows: [...(d.reason ? [['Why', d.reason]] : []), ['Reference', d.ref], ['Refunded', N(d.amount)], ['Wallet balance', N(d.balance)]],
     note: d.reason ? 'Your money is safe in your wallet.' : 'You can try again any time.', button: [app('app/history'), 'See my transactions'] }),
-  tryAgainNow: (d) => ({ security: false,
-    subject: `It’s available now: ${d.title}`, title: 'It’s available now: you can try again',
-    intro: `Hi ${d.first}, we’re sorry for the delay. “${d.title}” is available now, so you can try again now.${d.refunded ? ' The money from your earlier order was returned to your wallet.' : ''}`,
-    button: [app(d.link || 'app'), 'Try again now'] }),
+  tryAgainNow: (d) => {
+    // The owner's approved (possibly edited) message: {name} → first name, {order} → “the order”.
+    const m = d.msg?.title && d.msg?.text ? d.msg : { title: 'It’s available now: you can try again', text: 'We’re sorry for the delay. {order} is available now, so you can try again now.' };
+    const fill = s => String(s).replace(/\{name\}/gi, d.first).replace(/\{order\}/gi, `“${d.title}”`);
+    return { security: false, subject: `${fill(m.title)}: ${d.title}`.slice(0, 150), title: fill(m.title),
+      intro: `Hi ${d.first}, ${fill(m.text)}${d.refunded ? ' The money from your earlier order was returned to your wallet.' : ''}`,
+      button: [app(d.link || 'app'), 'Try again now'] };
+  },
   walletAdjusted: (d) => ({ security: false,
     subject: `Your wallet was ${d.credit ? 'credited' : 'debited'}: ${d.credit ? '+' : '−'}${N(d.amount)}`, title: d.credit ? 'Wallet credited' : 'Wallet debited',
     intro: `Hi ${d.first}, our team ${d.credit ? 'added' : 'removed'} ${N(d.amount)} ${d.credit ? 'to' : 'from'} your ${config.brand} wallet.`,

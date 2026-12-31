@@ -164,3 +164,20 @@ test('from a failed order, the owner tells the customer it’s available now (on
   assert.equal((await owner(`/admin/transactions/${ok.id}/tell-available`, { method: 'POST', body: {} })).status, 409, 'only failed orders');
   assert.equal((await ada(`/admin/transactions/${t.id}/tell-available`, { method: 'POST', body: {} })).status, 403);
 });
+
+test('the owner can edit the message before sending; HTML is removed and the edit becomes the next default', async () => {
+  config.mockFailureRate = 1;
+  const r = await airtime(ada, '9mobile', '08091234567');
+  config.mockFailureRate = 0;
+  const t = get('SELECT id FROM transactions WHERE ref = ?', r.data.transaction.ref);
+  const bad = await owner(`/admin/transactions/${t.id}/tell-available`, { method: 'POST', body: { title: 'Hi', text: '' } });
+  assert.equal(bad.status, 400, 'an empty message is refused');
+  const s = await owner(`/admin/transactions/${t.id}/tell-available`, { method: 'POST', body: { title: 'Good news, {name}', text: 'Sorry <b>for</b> the wait. {order} works again.' } });
+  assert.equal(s.status, 200, JSON.stringify(s.data));
+  const n = bell(ids.ada).at(-1);
+  assert.equal(n.title, 'Good news, Ada');
+  assert.match(n.body, /^Sorry bfor\/b the wait\. “.+” works again\. The money from your earlier order was returned to your wallet\.$/);
+  const saved = (await owner('/admin/retry-alerts')).data;
+  assert.deepEqual(saved.message, { title: 'Good news, {name}', text: 'Sorry bfor/b the wait. {order} works again.' });
+  assert.ok(saved.defaultMessage.text.includes('{order}'));
+});

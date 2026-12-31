@@ -766,7 +766,31 @@ function adminUnlock(st) {
   step1();
 }
 /** Customers whose order failed on our side, waiting to hear it works again. */
-function retryModal(list, done) {
+// The "try again" message: the owner can edit it before approving. {name} = the customer's first name, {order} = the order.
+const RETRY_DEFAULT = { title: 'It’s available now: you can try again', text: 'We’re sorry for the delay. {order} is available now, so you can try again now.' };
+function retryEditor(m, sample) {
+  m = m?.title && m?.text ? m : RETRY_DEFAULT;
+  return `<div class="lv-item rm-edit" style="margin-top:1rem;background:var(--surface-2)" data-sample-name="${esc(sample.name)}" data-sample-order="${esc(sample.order)}" data-sample-refunded="${sample.refunded ? 1 : ''}">
+    <div class="field" style="margin:0"><label for="rmTitle">Heading</label><input class="input" id="rmTitle" maxlength="80" value="${esc(m.title)}"></div>
+    <div class="field" style="margin:.6rem 0 0"><label for="rmText">Message</label><textarea class="input" id="rmText" rows="3" maxlength="500" style="resize:vertical;height:auto;min-height:5.5rem;padding-top:.7rem;line-height:1.45">${esc(m.text)}</textarea></div>
+    <small class="muted" style="display:block;margin-top:.3rem">{name} becomes the customer’s first name and {order} their order. “Hi name,” is added at the start and, if they were refunded, a line saying so at the end. <a href="#" id="rmReset">Use the standard message</a></small>
+    <small class="muted" style="display:block;margin-top:.7rem">The customer will get (in the app, on their phone, by email and on Telegram):</small>
+    <p style="margin:.35rem 0 0" id="rmPreview"></p></div>`;
+}
+function wireRetryEditor(root) {
+  const box = root.querySelector('.rm-edit'); if (!box) return;
+  const s = box.dataset, fill = v => v.replace(/\{name\}/gi, s.sampleName).replace(/\{order\}/gi, `“${s.sampleOrder}”`);
+  const draw = () => {
+    const t = $('#rmTitle').value.trim(), x = $('#rmText').value.trim();
+    $('#rmPreview').innerHTML = `<b>${esc(fill(t))}</b><br>Hi ${esc(s.sampleName)}, ${esc(fill(x)).replace(/\n/g, '<br>')}${s.sampleRefunded ? ' The money from your earlier order was returned to your wallet.' : ''} <b style="color:var(--brand)">[Try again now]</b>`;
+  };
+  $('#rmTitle').addEventListener('input', draw); $('#rmText').addEventListener('input', draw);
+  $('#rmReset').addEventListener('click', e => { e.preventDefault(); $('#rmTitle').value = RETRY_DEFAULT.title; $('#rmText').value = RETRY_DEFAULT.text; draw(); });
+  draw();
+}
+const readRetryEditor = () => ({ title: $('#rmTitle').value.trim(), text: $('#rmText').value.trim() });
+
+function retryModal(list, done, message) {
   const name = s => SVC[s]?.label || s;
   const when = t => new Date(t).toLocaleString('en-NG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   const draw = rows => openModal(`<h3 style="margin-top:0">Waiting to try again</h3>
@@ -774,15 +798,16 @@ function retryModal(list, done) {
     ${rows.length ? `<div class="lv-list">${rows.map(r => `<div class="lv-item" style="display:flex;align-items:center;gap:.6rem"><div style="flex:1;min-width:0"><strong>${esc(name(r.service))}</strong>
         <small class="muted" style="display:block">${r.ready ? `<span style="color:var(--success);font-weight:700">${r.ready} ready</span> · ` : ''}${r.customers - r.ready ? `${r.customers - r.ready} still waiting · ` : ''}since ${esc(when(r.since))}</small></div>
         <button class="btn ${r.ready ? 'btn-primary' : 'btn-soft'} btn-sm" data-tell="${esc(r.service)}">Approve &amp; send</button></div>`).join('')}</div>
-      <div class="lv-item" style="margin-top:1rem;background:var(--surface-2)"><small class="muted">The customer will get (in the app, on their phone, by email and on Telegram):</small>
-        <p style="margin:.35rem 0 0"><b>It’s available now: you can try again</b><br>Hi Chioma, we’re sorry for the delay. “MTN ₦500 airtime” is available now, so you can try again now. The money from your earlier order was returned to your wallet. <b style="color:var(--brand)">[Try again now]</b></p></div>
+      ${retryEditor(message, { name: 'Chioma', order: 'MTN ₦500 airtime', refunded: true })}
       <button class="btn btn-primary btn-block" data-tell="" style="margin-top:1rem"><i class="fa-solid fa-paper-plane"></i> Approve &amp; send to all</button>` : '<p class="muted">Nobody is waiting.</p>'}`);
   draw(list);
-  document.querySelector('.modal')?.addEventListener('click', async e => {
+  const modal = document.querySelector('.modal');
+  if (modal) wireRetryEditor(modal);
+  modal?.addEventListener('click', async e => {
     const b = e.target.closest('[data-tell]'); if (!b) return;
     setBusy(b, true, 'Sending…');
     try {
-      const r = await api('/admin/retry-alerts/tell', { method: 'POST', body: b.dataset.tell ? { service: b.dataset.tell } : {} });
+      const r = await api('/admin/retry-alerts/tell', { method: 'POST', body: { ...(b.dataset.tell ? { service: b.dataset.tell } : {}), ...readRetryEditor() } });
       toast(`Sent to ${r.sent} customer${r.sent === 1 ? '' : 's'}: they can try again now.`);
       closeModal(); done?.();
     } catch (err) { setBusy(b, false); toast(err.message, 'error'); }
@@ -838,7 +863,7 @@ async function adminOverview(isStale) {
       <div class="card pad"><div class="card-head"><h3>Sales by service</h3></div>
         <div class="hbar">${BUY_SERVICES.map(k => `<div class="hb-row"><span>${esc(SVC[k].label)}</span><div class="hb-track"><div class="hb-fill" style="width:${(d.bySvc[k] || 0) / max * 100}%; --c:${SVC[k].color}"></div></div><span class="mono">${fmt(d.bySvc[k] || 0)}</span></div>`).join('')}</div></div>
     </div>`;
-  $('#retryChip')?.addEventListener('click', () => retryModal(d.retryWaiting, () => render()));
+  $('#retryChip')?.addEventListener('click', () => api('/admin/retry-alerts').then(r => retryModal(r.waiting, () => render(), r.message), err => toast(err.message, 'error')));
 }
 /* ---------- Money summary ---------- */
 /** Admin › Money: money Paystack still owes you, and its payouts to your bank (straight from Paystack). Kept short. */
@@ -1437,10 +1462,19 @@ async function adminTxns(isStale) {
     box.addEventListener('click', async e => {
       const b = e.target.closest('[data-tellav]'); if (!b) return;
       const t = list.find(x => x.id === b.dataset.tellav); if (!t) return;
-      if (!(await confirmDialog({ title: `Tell ${t.userName || 'the customer'} it’s available now?`, message: `They get: “We’re sorry for the delay. ${t.title} is available now, so you can try again now.” In the app, on their phone, by email and on Telegram, with a button back to the order. Only send it once the service works again.`, okText: 'Send' }))) return;
-      setBusy(b, true, 'Sending…');
-      try { await api(`/admin/transactions/${encodeURIComponent(t.id)}/tell-available`, { method: 'POST', body: {} }); b.outerHTML = '<span class="pill success">Told ✓</span>'; toast('Sent. They can try again now.'); }
-      catch (err) { setBusy(b, false); toast(err.message, 'error'); }
+      let saved = null; try { saved = (await api('/admin/retry-alerts')).message; } catch { /* the standard message */ }
+      openModal(`<h3 style="margin-top:0">Tell ${esc(t.userName || 'the customer')} it’s available now</h3>
+        <p class="m-sub">Only send it once ${esc(t.title)} works again. You can change the message first.</p>
+        ${retryEditor(saved, { name: String(t.userName || 'there').split(' ')[0], order: t.title, refunded: true })}
+        <button class="btn btn-primary btn-block" id="rmSend" style="margin-top:1rem"><i class="fa-solid fa-paper-plane"></i> Approve &amp; send</button>`);
+      const modal = document.querySelector('.modal'); wireRetryEditor(modal);
+      $('#rmSend').addEventListener('click', async () => {
+        const s = $('#rmSend'); setBusy(s, true, 'Sending…');
+        try {
+          await api(`/admin/transactions/${encodeURIComponent(t.id)}/tell-available`, { method: 'POST', body: readRetryEditor() });
+          closeModal(); b.outerHTML = '<span class="pill success">Told ✓</span>'; toast('Sent. They can try again now.');
+        } catch (err) { setBusy(s, false); toast(err.message, 'error'); }
+      });
     });
   }).catch(() => {});
   $('#atQ').addEventListener('input', debounce(e => { st.q = e.target.value.trim(); load(); }, 250));

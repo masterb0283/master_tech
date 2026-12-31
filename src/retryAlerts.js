@@ -18,6 +18,28 @@ const KEEP_HOURS = 24;   // after this, the watch is dropped quietly
 const MIN_WAIT_MS = 3 * 60_000; // a failure this recent isn't marked ready yet
 const ONE_PER_HOURS = 6; // at most one "try again" per customer per service in this time
 
+// The message the owner approves. They can edit it before sending; {name} becomes the customer's first name and
+// {order} the order ("MTN ₦500 airtime"). The last one sent is remembered as the next default.
+export const DEFAULT_RETRY_MSG = { title: 'It’s available now: you can try again', text: 'We’re sorry for the delay. {order} is available now, so you can try again now.' };
+const plain = (s, max) => String(s ?? '').replace(/[<>]/g, '').replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
+/** The saved message (or the default). */
+export function retryMessage() {
+  try { const m = JSON.parse(get('SELECT value FROM settings WHERE key = ?', 'retryMessage')?.value || 'null'); if (m?.title && m?.text) return m; } catch { /* default */ }
+  return { ...DEFAULT_RETRY_MSG };
+}
+/** Checks an edited message: { msg } or { error }. Nothing given → the saved one. */
+export function retryMessageFrom(body) {
+  if (body?.title == null && body?.text == null) return { msg: retryMessage() };
+  const title = plain(body.title, 80), text = plain(body.text, 500);
+  if (title.length < 3) return { error: 'Write a short heading for the message.' };
+  if (text.length < 5) return { error: 'Write the message the customers will get.' };
+  return { msg: { title, text } };
+}
+function saveMessage(msg) {
+  run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('retryMessage', ?, ?, 'admin')
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, JSON.stringify(msg), now());
+}
+
 /** Reasons that mean "it's on our side, try again later" (from failReason or a paused service). */
 export function retryable(reason = '') {
   const r = String(reason);
@@ -56,11 +78,11 @@ export function serviceWorks(service, target, userId) {
   } catch (err) { console.error('[retry]', err.message); }
 }
 
-function tell(row) {
+function tell(row, msg) {
   run(`UPDATE retry_alerts SET status = 'sent', sent_at = ? WHERE id = ? AND status IN ('waiting', 'ready')`, now(), row.id);
   // Close their other waiting rows for the same service too, so one message covers them.
   run(`UPDATE retry_alerts SET status = 'closed' WHERE user_id = ? AND service = ? AND status IN ('waiting', 'ready')`, row.user_id, row.service);
-  notify(row.user_id, 'tryAgainNow', { title: row.title, link: row.link, refunded: !!row.refunded });
+  notify(row.user_id, 'tryAgainNow', { title: row.title, link: row.link, refunded: !!row.refunded, msg });
 }
 
 const told = new Map(); // service -> when the owner was last told on Telegram
@@ -89,22 +111,24 @@ export function waitingRetries() {
     GROUP BY service ORDER BY ready DESC, customers DESC`, new Date(Date.now() - KEEP_HOURS * 3600_000).toISOString());
 }
 /** Admin approves: tells everyone waiting for this service (or all), ready or not (e.g. right after a top-up). */
-export function tellWaiting(service = null) {
+export function tellWaiting(service = null, msg = retryMessage()) {
   const rows = all(`SELECT * FROM retry_alerts WHERE status IN ('waiting', 'ready') AND created_at > ? ${service ? 'AND service = ?' : ''} ORDER BY created_at`,
     new Date(Date.now() - KEEP_HOURS * 3600_000).toISOString(), ...(service ? [service] : []));
   let n = 0;
-  for (const r of rows) { if (['waiting', 'ready'].includes(get(`SELECT status FROM retry_alerts WHERE id = ?`, r.id)?.status)) { tell(r); n++; } }
+  for (const r of rows) { if (['waiting', 'ready'].includes(get(`SELECT status FROM retry_alerts WHERE id = ?`, r.id)?.status)) { tell(r, msg); n++; } }
+  if (n) saveMessage(msg);
   return n;
 }
 /** Owner, from a failed order: "it's available now". Once per order; closes that customer's watch for the service. */
-export function tellForTxn(t) {
+export function tellForTxn(t, msg = retryMessage()) {
   if (!t || t.status !== 'failed' || t.direction !== 'debit') return { ok: false, error: 'Only a failed order can be followed up.' };
   const key = `txn:${t.id}`;
   if (get('SELECT 1 FROM retry_alerts WHERE target = ? AND status = ?', key, 'sent')) return { ok: false, error: 'This customer was already told about this order.' };
   run(`UPDATE retry_alerts SET status = 'closed' WHERE user_id = ? AND service = ? AND status IN ('waiting', 'ready')`, t.user_id, t.service);
   run(`INSERT INTO retry_alerts (id, user_id, service, target, title, link, reason, refunded, status, created_at, sent_at) VALUES (?,?,?,?,?,?,?,?,'sent',?,?)`,
     newId('ra'), t.user_id, t.service, key, String(t.title).slice(0, 120), t.again || linkFor(t.service), 'Told by the owner', 1, now(), now());
-  notify(t.user_id, 'tryAgainNow', { title: t.title, link: t.again || linkFor(t.service), refunded: true });
+  notify(t.user_id, 'tryAgainNow', { title: t.title, link: t.again || linkFor(t.service), refunded: true, msg });
+  saveMessage(msg);
   return { ok: true };
 }
 /** Which of these failed orders the owner already followed up. */

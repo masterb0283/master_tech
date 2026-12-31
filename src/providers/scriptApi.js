@@ -1,5 +1,5 @@
 // Suppliers that run the same VTU website script as Husmodata (Datagift and others): the same /api/ addresses,
-// "Authorization: Token <key>", plans in GET /api/user/ (Dataplans), POST /api/data/ to buy, GET /api/data/<id> for
+// "Authorization: Token <key>", plans in GET /api/user/ (Dataplans) or GET /api/network/, POST /api/data/ to buy, GET /api/data/<id> for
 // one order and GET /api/data/?page=N for the history. makeScriptApi() gives one such supplier its own address and key.
 // Safety rules, the same as Husmodata's:
 //   - A clear refusal (HTTP 400/401/403, Status "failed") → ProviderError definite: true (refund / try a backup).
@@ -47,6 +47,9 @@ export function makeScriptApi({ name, base, key, pollEnv }) {
 
   async function balance() {
     const r = await call('GET', '/user/', null, 15_000);
+    // Some of these sites (Datagift) don't open /api/user/ to an API key: the balance is then unknown and orders are
+    // still sent (a low wallet is refused clearly, and the order moves on to the next supplier).
+    if (r.http === 401 && /not provided/i.test(msgOf(r))) throw new Error(`${name} doesn’t show its balance to the API: check it on ${host}.`);
     if (r.http !== 200) throw new Error(`${name} ${r.http}: ${msgOf(r)}`);
     const u = r.body?.user || {};
     const v = Number(u.wallet_balance ?? u.Account_Balance);
@@ -55,8 +58,12 @@ export function makeScriptApi({ name, base, key, pollEnv }) {
   /** All data plans: { MTN_PLAN: [...] or { SME: [...], ... }, GLO_PLAN: ..., AIRTEL_PLAN: ..., '9MOBILE_PLAN': ... }. */
   async function plans() {
     const r = await call('GET', '/user/', null, 20_000);
-    if (r.http !== 200 || !r.body?.Dataplans) throw new Error(`${name} plans: ${msgOf(r)}`);
-    return r.body.Dataplans;
+    if (r.http === 200 && r.body?.Dataplans) return r.body.Dataplans;
+    // Datagift refuses /api/user/ to an API key but lists the same plans at /api/network/ ({ MTN_PLAN: [...], ... }).
+    const n = await call('GET', '/network/', null, 20_000);
+    const plansIn = n.body && Object.keys(n.body).some(k => /_PLAN$/i.test(k));
+    if (n.http === 200 && plansIn) return n.body;
+    throw new Error(`${name} plans: ${msgOf(n.http === 200 ? r : n)}`);
   }
   /** One order by the supplier's id: { state: 'done' | 'failed' | 'waiting', ... }. */
   async function status(id) {

@@ -75,14 +75,15 @@ async function gsFetch(url, opts = {}) {
 // Datagift: Husmodata's website script.
 const dgPlan = (id, type, size, days, amount) => ({ id: id + 1000, dataplan_id: String(id), network: 1, plan_type: type, plan_network: 'MTN', month_validate: `--- ${days}`, plan: size, plan_amount: amount });
 const DG_PLANS = { MTN_PLAN: { ALL: [dgPlan(342, 'CORPORATE GIFTING', '2.0GB', '30 days', '760.0'), dgPlan(381, 'SME', '1.0GB', '30 days', '410.0')] } };
-let dgSeq = 0;
+let dgSeq = 0, dgUserBlocked = false; // the real Datagift refuses /api/user/ to an API key; plans are at /api/network/
 async function dgFetch(url, opts = {}) {
   const u = new URL(String(url));
   assert.equal(u.hostname, 'datagift.com.ng');
   assert.equal(opts.headers.Authorization, 'Token DGTEST-key');
   const body = opts.body ? JSON.parse(opts.body) : null;
   dgCalls.push({ method: opts.method, path: u.pathname, body });
-  if (u.pathname === '/api/user/') return json({ user: { wallet_balance: 800 }, Dataplans: DG_PLANS });
+  if (u.pathname === '/api/user/') return dgUserBlocked ? json({ detail: 'Authentication credentials were not provided.' }, 401) : json({ user: { wallet_balance: 800 }, Dataplans: DG_PLANS });
+  if (u.pathname === '/api/network/') return json(DG_PLANS);
   if (opts.method === 'POST' && u.pathname === '/api/data/') return json({ id: 900 + (++dgSeq), Status: 'successful', plan_amount: body.plan === 342 ? '760.0' : '410.0' });
   return json({ detail: 'Not found.' }, 404);
 }
@@ -253,6 +254,22 @@ test('the owner is warned when a supplier’s wallet runs low, once, and sees it
     assert.equal(money.suppliers.find(s => s.name === 'Gsubz').balance, 450);
   }
   gsBalance = 9000;
+});
+
+test('Datagift as it really is (no /api/user/ for an API key): plans come from /api/network/ and orders still go there', async () => {
+  dgUserBlocked = true;
+  (await import('../src/providers/wallets.js')).forgetWallet();
+  try {
+    const s = await syncLinked('datagift');
+    assert.equal(s.error, undefined, JSON.stringify(s));
+    assert.equal(byPg('99').dg_plan_id, '342', 'the CG 2GB stays linked');
+    assert.ok(dgCalls.some(c => c.path === '/api/network/'));
+    const r = await buy(byPg('99').id);
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(via(r.data.transaction.ref).provider, 'datagift', 'an unknown balance doesn’t stop orders');
+    const b = await checkDataSupplierBalances();
+    assert.match(b.datagift.error, /doesn’t show its balance/);
+  } finally { dgUserBlocked = false; }
 });
 
 test('switched off, a supplier’s links are undone and the cost goes back to the next cheapest', async () => {

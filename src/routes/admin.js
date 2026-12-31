@@ -3,7 +3,7 @@
 import express, { Router } from 'express';
 import config from '../config.js';
 import { get, all, run, tx, seedPlans } from '../db.js';
-import { waitingRetries, tellWaiting, tellForTxn, toldTxnIds } from '../retryAlerts.js';
+import { waitingRetries, tellWaiting, tellForTxn, toldTxnIds, retryMessage, retryMessageFrom, DEFAULT_RETRY_MSG } from '../retryAlerts.js';
 import { requireAdmin, requireOwner, isOwner, destroyAllSessions, rateLimit } from '../security.js';
 import { creditWallet, debitWallet, getTxn, getUser, publicTxn } from '../ledger.js';
 import { NETWORKS, PLAN_TYPES, SERVICES, DISCOS, CABLE, EXAMS } from '../catalog.js';
@@ -54,10 +54,12 @@ router.use(rateLimit({ name: 'admin', windowMs: 60_000, max: 240 }));
 
 /* ---------------- Overview ---------------- */
 // Customers waiting to be told a service works again; "Tell them now" after a top-up or a fix.
-router.get('/retry-alerts', (_req, res) => res.json({ waiting: waitingRetries() }));
+router.get('/retry-alerts', (_req, res) => res.json({ waiting: waitingRetries(), message: retryMessage(), defaultMessage: DEFAULT_RETRY_MSG }));
 router.post('/retry-alerts/tell', (req, res) => {
   const service = req.body?.service ? String(req.body.service).slice(0, 30) : null;
-  const sent = tellWaiting(service);
+  const m = retryMessageFrom(req.body);
+  if (m.error) throw new HttpError(400, m.error);
+  const sent = tellWaiting(service, m.msg);
   audit(req, 'retry.tell', service || 'all', { sent });
   res.json({ sent, waiting: waitingRetries() });
 });
@@ -777,7 +779,9 @@ router.post('/transactions/:id/tell-available', (req, res) => {
   if (!t) throw new HttpError(404, 'Order not found.');
   const u = get('SELECT status FROM users WHERE id = ?', t.user_id);
   if (!u || u.status !== 'active') throw new HttpError(409, 'This customer’s account isn’t active.');
-  const r = tellForTxn(t);
+  const m = retryMessageFrom(req.body);
+  if (m.error) throw new HttpError(400, m.error);
+  const r = tellForTxn(t, m.msg);
   if (!r.ok) throw new HttpError(409, r.error);
   audit(req, 'retry.tellTxn', t.ref);
   res.json({ ok: true });
