@@ -775,7 +775,7 @@ function retryModal(list, done) {
         <small class="muted" style="display:block">${r.ready ? `<span style="color:var(--success);font-weight:700">${r.ready} ready</span> · ` : ''}${r.customers - r.ready ? `${r.customers - r.ready} still waiting · ` : ''}since ${esc(when(r.since))}</small></div>
         <button class="btn ${r.ready ? 'btn-primary' : 'btn-soft'} btn-sm" data-tell="${esc(r.service)}">Approve &amp; send</button></div>`).join('')}</div>
       <div class="lv-item" style="margin-top:1rem;background:var(--surface-2)"><small class="muted">The customer will get (in the app, on their phone, by email and on Telegram):</small>
-        <p style="margin:.35rem 0 0"><b>You can try again now</b><br>It’s working again. Your earlier order “MTN ₦500 airtime” didn’t go through (your money was returned to your wallet). Tap below to try again. <b style="color:var(--brand)">[Try again now]</b></p></div>
+        <p style="margin:.35rem 0 0"><b>It’s available now: you can try again</b><br>Hi Chioma, we’re sorry for the delay. “MTN ₦500 airtime” is available now, so you can try again now. The money from your earlier order was returned to your wallet. <b style="color:var(--brand)">[Try again now]</b></p></div>
       <button class="btn btn-primary btn-block" data-tell="" style="margin-top:1rem"><i class="fa-solid fa-paper-plane"></i> Approve &amp; send to all</button>` : '<p class="muted">Nobody is waiting.</p>'}`);
   draw(list);
   document.querySelector('.modal')?.addEventListener('click', async e => {
@@ -1437,7 +1437,7 @@ async function adminTxns(isStale) {
     box.addEventListener('click', async e => {
       const b = e.target.closest('[data-tellav]'); if (!b) return;
       const t = list.find(x => x.id === b.dataset.tellav); if (!t) return;
-      if (!(await confirmDialog({ title: `Tell ${t.userName || 'the customer'} it’s available now?`, message: `They get “You can try again now” about “${t.title}”, in the app, on their phone, by email and on Telegram, with a button back to the order. Only send it once the service works again.`, okText: 'Send' }))) return;
+      if (!(await confirmDialog({ title: `Tell ${t.userName || 'the customer'} it’s available now?`, message: `They get: “We’re sorry for the delay. ${t.title} is available now, so you can try again now.” In the app, on their phone, by email and on Telegram, with a button back to the order. Only send it once the service works again.`, okText: 'Send' }))) return;
       setBusy(b, true, 'Sending…');
       try { await api(`/admin/transactions/${encodeURIComponent(t.id)}/tell-available`, { method: 'POST', body: {} }); b.outerHTML = '<span class="pill success">Told ✓</span>'; toast('Sent. They can try again now.'); }
       catch (err) { setBusy(b, false); toast(err.message, 'error'); }

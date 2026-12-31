@@ -88,8 +88,8 @@ test('another customer’s MTN airtime goes through: Ada is ready; nothing is se
   assert.equal(rows(ids.ada)[0].status, 'sent');
   const n = bell(ids.ada);
   assert.equal(n.length, 1);
-  assert.equal(n[0].title, 'You can try again now');
-  assert.match(n[0].body, /working again/);
+  assert.equal(n[0].title, 'It’s available now: you can try again');
+  assert.match(n[0].body, /sorry for the delay.*available now, so you can try again now/);
   assert.match(n[0].link, /^app\/airtime/);
   await airtime(ben); // no second message
   assert.equal(bell(ids.ada).length, 1);
