@@ -231,6 +231,8 @@ const config = {
   // When the cheapest data supplier refuses an order, a backup supplier may deliver it for up to this much (₦) more
   // than the customer paid, rather than failing the order. 0 = never at a loss.
   backupMaxLoss: Math.max(0, Number(env.BACKUP_MAX_LOSS ?? 30) || 0),
+  // When a cheaper supplier's wallet is out of money, a backup may deliver for up to this much more (never fail for that).
+  lowWalletMaxLoss: Math.max(0, Number(env.LOW_WALLET_MAX_LOSS ?? 200) || 0),
   pairgate: {
     enabled: bool(env.PAIRGATE_ENABLED, true),
     networks: str(env.PAIRGATE_NETWORKS, 'MTN,Glo,Airtel,9mobile').split(',').map(s => s.trim()).filter(Boolean),

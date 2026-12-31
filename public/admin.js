@@ -1943,6 +1943,8 @@ async function adminServices(isStale) {
         ${CFG.whatsapp ? `<div class="settings-row"><div class="sr-txt"><strong>Buying in WhatsApp</strong><small>Linked customers can buy data and airtime by chatting. Off: WhatsApp only shows balance and account number.</small></div><label class="switch"><input type="checkbox" data-flag="whatsappBuying" ${s.whatsappBuying !== false ? 'checked' : ''}><span></span></label></div>` : ''}
         <form class="settings-row" id="lossForm" novalidate><div class="sr-txt"><strong>Backup supplier: allowed loss per data order</strong><small>When the cheapest supplier refuses a data order, a backup may deliver it for up to this much more than the customer paid, instead of failing it. 0 = never at a loss.</small></div>
           <div style="display:flex;gap:.4rem;align-items:center;flex-shrink:0"><span class="faint">₦</span><input class="input mono" name="backupMaxLoss" inputmode="numeric" data-digits maxlength="3" value="${esc(String(s.backupMaxLoss ?? 30))}" style="width:4.6rem;height:38px" aria-label="Allowed loss in naira"><button class="btn btn-soft btn-sm" type="submit">Save</button></div></form>
+        <form class="settings-row" id="lowLossForm" novalidate><div class="sr-txt"><strong>When a supplier's wallet is empty: allowed loss</strong><small>If the cheaper supplier has no money left, a backup delivers the order straight away for up to this much more than the customer paid, so customers don't see a failed order. You get a Telegram alert to top up.</small></div>
+          <div style="display:flex;gap:.4rem;align-items:center;flex-shrink:0"><span class="faint">₦</span><input class="input mono" name="lowWalletMaxLoss" inputmode="numeric" data-digits maxlength="4" value="${esc(String(s.lowWalletMaxLoss ?? 200))}" style="width:4.6rem;height:38px" aria-label="Allowed loss when a wallet is empty, in naira"><button class="btn btn-soft btn-sm" type="submit">Save</button></div></form>
         <div class="label" style="margin-top:1.2rem">Services</div>
         ${BUY_SERVICES.map(k => `<div class="settings-row"><div class="sr-txt" style="display:flex;gap:.7rem;align-items:center">${svcIcon(k, 'txn-ic xs')}<div><strong>${esc(SVC[k].label)}</strong><small>${s.services[k] ? 'Active: customers can buy' : 'Paused: hidden from purchase'}</small></div></div><label class="switch"><input type="checkbox" data-svc="${k}" ${s.services[k] ? 'checked' : ''}><span></span></label></div>`).join('')}
       </div>
@@ -2017,6 +2019,12 @@ async function adminServices(isStale) {
     const v = Number(e.target.elements.backupMaxLoss.value);
     if (!Number.isFinite(v) || v < 0 || v > 500) return toast('Enter an amount from ₦0 to ₦500.', 'error');
     await save({ backupMaxLoss: v }, v ? `Backups may now cost up to ₦${v} more than the customer paid.` : 'Backups will never sell at a loss.');
+  });
+  $('#lowLossForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const v = Number(e.target.elements.lowWalletMaxLoss.value);
+    if (!Number.isFinite(v) || v < 0 || v > 2000) return toast('Enter an amount from ₦0 to ₦2,000.', 'error');
+    await save({ lowWalletMaxLoss: v }, `When a supplier's wallet is empty, backups may now cost up to ₦${v} more than the customer paid.`);
   });
   const ann = $('#annForm');
   ann.elements.announcement.addEventListener('input', e => { $('#annCount').textContent = e.target.value.length; });

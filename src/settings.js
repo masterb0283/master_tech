@@ -31,6 +31,7 @@ const DEFAULTS = {
   assistantEnabled: config.assistantEnabled,
   whatsappBuying: config.whatsappBuying,
   backupMaxLoss: config.backupMaxLoss,
+  lowWalletMaxLoss: config.lowWalletMaxLoss,
   savings: clone(config.savings),
   withdraw: clone(config.withdraw),
   sites: clone(config.sites),
@@ -105,6 +106,7 @@ function validate(patch) {
   if ('assistantEnabled' in patch) out.assistantEnabled = !!patch.assistantEnabled;
   if ('whatsappBuying' in patch) out.whatsappBuying = !!patch.whatsappBuying;
   if ('backupMaxLoss' in patch) out.backupMaxLoss = Math.round(numberIn(patch.backupMaxLoss, [0, 500], 'backupMaxLoss'));
+  if ('lowWalletMaxLoss' in patch) out.lowWalletMaxLoss = Math.round(numberIn(patch.lowWalletMaxLoss, [0, 2000], 'lowWalletMaxLoss'));
   if (patch.savings) out.savings = validateSavings(patch.savings);
   if (patch.withdraw) out.withdraw = validateWithdraw(patch.withdraw);
   if (patch.sites) out.sites = validateSites(patch.sites);
@@ -286,6 +288,7 @@ function apply(s) {
   config.assistantEnabled = s.assistantEnabled ?? DEFAULTS.assistantEnabled;
   config.whatsappBuying = s.whatsappBuying ?? DEFAULTS.whatsappBuying;
   config.backupMaxLoss = s.backupMaxLoss ?? DEFAULTS.backupMaxLoss;
+  config.lowWalletMaxLoss = s.lowWalletMaxLoss ?? DEFAULTS.lowWalletMaxLoss;
   config.providerExams = Array.isArray(s.providerExams) ? s.providerExams : null; // set by the provider sync
   config.examCosts = s.examCosts || {};
   config.bettingCompanies = Array.isArray(s.bettingCompanies) ? s.bettingCompanies : null; // set by the provider sync
@@ -325,7 +328,7 @@ export function currentSettings() {
   return {
     fees: clone(config.fees), support: clone(config.support), services: clone(config.services),
     maintenance: config.maintenance, signupsOpen: config.signupsOpen, announcement: config.announcement, poster: clone(config.poster),
-    sellAirtime: clone(config.sellAirtime), assistantEnabled: config.assistantEnabled, whatsappBuying: config.whatsappBuying, backupMaxLoss: config.backupMaxLoss, savings: clone(config.savings), withdraw: clone(config.withdraw), sites: clone(config.sites), rewards: clone(config.rewards),
+    sellAirtime: clone(config.sellAirtime), assistantEnabled: config.assistantEnabled, whatsappBuying: config.whatsappBuying, backupMaxLoss: config.backupMaxLoss, lowWalletMaxLoss: config.lowWalletMaxLoss, savings: clone(config.savings), withdraw: clone(config.withdraw), sites: clone(config.sites), rewards: clone(config.rewards),
     recharge: { profit: config.recharge.profit, networks: { ...config.recharge.networks } }, alerts: clone(config.alerts),
     cablePrices: Object.fromEntries(Object.entries(CABLE).map(([prov, pkgs]) => [prov, Object.fromEntries(pkgs.map(([n, p]) => [n, p]))])),
     examPrices: Object.fromEntries(EXAMS.map(e => [e.id, e.price])),

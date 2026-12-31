@@ -14,6 +14,13 @@ import { datagiftOn, datagiftBuyData, datagiftStatus, datagiftFind, datagiftBala
 import { walletNaira, walletSpent, forgetWallet } from './wallets.js';
 
 const lowWalletNoticed = new Map(); // supplier -> when the owner was last told its wallet is too low for orders
+// A supplier refusing because its wallet (our money with them) is empty, not because of the number or the plan.
+const NO_FUNDS = /insufficient\s*(fund|bal)|low\s*(wallet\s*)?balance|not\s*enough\s*(fund|bal|money)|wallet\s*(is\s*)?(too\s*)?low|top\s*up\s*your\s*(wallet|account)/i;
+function lowWalletAlert(s, bal, network, plan) {
+  if (Date.now() - (lowWalletNoticed.get(s.who) || 0) < 30 * 60_000) return;
+  lowWalletNoticed.set(s.who, Date.now());
+  tgAlert('lowBalance', `💳 ${s.name} wallet is too low for orders: ${bal}`, [`Data orders it would deliver go to the next supplier (or ClubKonnect) until you top it up, even at a small loss (up to ₦${config.lowWalletMaxLoss || 0}, Admin › Settings).`, `Last one: ${network} ${plan.size}${s.cost != null ? ` (₦${s.cost / 100})` : ''}.`], 'admin/money');
+}
 
 const providers = { mock, template, clubkonnect };
 
@@ -75,12 +82,16 @@ const routes = {
     // The suppliers that sell this plan, cheapest first. Husmodata wins a tie (it's usually the cheaper one).
     const paid = plan.paidKobo;
     const room = Math.round((config.backupMaxLoss || 0) * 100); // a backup may cost up to this much more than paid (kobo)
+    // A cheaper supplier is out of money: the order must still go through, so a backup may cost more (its own limit).
+    const lowRoom = Math.max(room, Math.round((config.lowWalletMaxLoss || 0) * 100));
+    let lowWallet = false;
+    const roomNow = () => (lowWallet ? lowRoom : room);
     const chain = [];
     if (husmodataOn() && plan.hmPlanId && plan.hmNetwork) chain.push({ who: 'husmodata', name: 'Husmodata', cost: plan.hmCostKobo ?? null, wallet: husmodataBalance, buy: () => husmodataBuyData(args) });
     if (pairgateFor(network) && plan.pgPlanId) chain.push({ who: 'pairgate', name: 'Pairgate', cost: plan.pgCostKobo ?? null, buy: () => pairgate.buyData(args) });
     if (gsubzOn() && plan.gsService && plan.gsPlan) chain.push({ who: 'gsubz', name: 'Gsubz', cost: plan.gsCostKobo ?? null, wallet: gsubzBalance, buy: () => gsubzBuyData(args) });
     if (datagiftOn() && plan.dgPlanId && plan.dgNetwork) chain.push({ who: 'datagift', name: 'Datagift', cost: plan.dgCostKobo ?? null, wallet: datagiftBalance, buy: () => datagiftBuyData(args) });
-    if (anOn() && plan.anCode) chain.push({ who: 'airtimenigeria', name: 'AirtimeNigeria', cost: plan.anCostKobo ?? null, buy: () => anBuyData(args) });
+    if (anOn() && plan.anCode) chain.push({ who: 'airtimenigeria', name: 'AirtimeNigeria', cost: plan.anCostKobo ?? null, buy: () => anBuyData({ ...args, roomKobo: roomNow() }) });
     // On a tie: Gsubz (orders can be looked up by our own reference), Husmodata, Pairgate, Datagift, then AirtimeNigeria
     // (it has no status lookup, so it's only first when cheaper).
     const rank = { gsubz: 0, husmodata: 1, pairgate: 2, datagift: 3, airtimenigeria: 4 };
@@ -103,8 +114,8 @@ const routes = {
     let lastErr = null, lastWho = null;
     for (const [i, s] of chain.entries()) {
       // A backup is used only if it costs no more than the customer paid plus the small loss allowed (Admin › Store switches).
-      if (s !== cheapest && (s.cost == null || paid == null || s.cost > paid + room)) {
-        console.warn(`[data] ${ref}: not sent to ${s.name}: it costs ₦${(s.cost ?? 0) / 100} there, the customer paid ₦${(paid ?? 0) / 100} (backup allowed up to ₦${room / 100} more).`);
+      if (s !== cheapest && (s.cost == null || paid == null || s.cost > paid + roomNow())) {
+        console.warn(`[data] ${ref}: not sent to ${s.name}: it costs ₦${(s.cost ?? 0) / 100} there, the customer paid ₦${(paid ?? 0) / 100} (backup allowed up to ₦${roomNow() / 100} more).`);
         continue;
       }
       // Its wallet can't pay for this order: skip it (nothing is sent), so the next supplier delivers it straight away.
@@ -114,11 +125,8 @@ const routes = {
           console.warn(`[data] ${ref}: not sent to ${s.name}: its wallet has ₦${bal}, this order costs ₦${s.cost / 100} there.`);
           lastErr = new ProviderError(`${s.name} wallet is too low (₦${bal}) for this order (₦${s.cost / 100}).`, { definite: true });
           lastErr.skipped = true; // nothing was sent to it (the low-wallet alert below says why, once per 30 minutes)
-          lastWho = s;
-          if (!(Date.now() - (lowWalletNoticed.get(s.who) || 0) < 30 * 60_000)) {
-            lowWalletNoticed.set(s.who, Date.now());
-            tgAlert('lowBalance', `💳 ${s.name} wallet is too low for orders: ₦${Number(bal).toLocaleString('en-NG')}`, [`Data orders it would deliver go to the next supplier (or ClubKonnect) until you top it up.`, `Last skipped: ${network} ${plan.size} (₦${s.cost / 100}).`], 'admin/money');
-          }
+          lastWho = s; lowWallet = true;
+          lowWalletAlert(s, `₦${Number(bal).toLocaleString('en-NG')}`, network, plan);
           continue;
         }
       }
@@ -128,6 +136,7 @@ const routes = {
         walletSpent(s.who, Number(r.cost) > 0 ? Math.round(Number(r.cost) * 100) : s.cost);
         const real = Number(r.cost) > 0 ? Math.round(Number(r.cost) * 100) : null; // what the supplier really charged
         if (i === 0 && real != null && paid != null && real > paid) tgAlert('failedOrders', `💸 ${s.name} charged more than the customer paid`, [`${network} ${plan.size} · Ref ${ref}`, `Small loss: ₦${(real - paid) / 100} (its price went up; the customer still got their data). Sync plans to update prices.`], 'admin/plans');
+        if (lastWho && lastErr?.skipped && s.cost != null && paid != null && s.cost > paid) tgAlert('lowBalance', `↪️ ${lastWho.name} wallet is low; ${s.name} delivered a data order instead`, [`${network} ${plan.size} · Ref ${ref}`, `Small loss: ₦${(s.cost - paid) / 100} (the customer still got their data). Top up ${lastWho.name} to stop the loss.`], 'admin/money');
         if (lastWho && !lastErr?.skipped) tgAlert('failedOrders', `↪️ ${lastWho.name} refused a data order; ${s.name} delivered it instead`, [`${network} ${plan.size} · Ref ${ref}`, String(lastErr?.message).slice(0, 160), ...(s.cost > paid ? [`Small loss: ₦${(s.cost - paid) / 100} (the customer still got their data)`] : [])], 'admin/plans');
         return r;
       } catch (err) {
@@ -140,13 +149,14 @@ const routes = {
         }
         console.warn(`[${s.who}] ${ref} refused (${err.message}).`);
         lastErr = err; lastWho = s;
+        if (NO_FUNDS.test(String(err.message || ''))) { lowWallet = true; lastErr.skipped = true; lowWalletAlert(s, 'not enough for orders', network, plan); }
       }
     }
     if (!chain.length) return base.buyData.call(this, args);
     // Every linked supplier clearly refused: nothing was bought anywhere, so try the main provider (ClubKonnect), but
     // only if it sells the same plan for no more than the customer paid. Otherwise it's a failed order (refunded).
     const ckCost = plan.ckCostKobo;
-    if (!lastErr || !plan.code || (ckCost != null && paid != null && ckCost > paid + room)) {
+    if (!lastErr || !plan.code || (ckCost != null && paid != null && ckCost > paid + roomNow())) {
       remember(ref, (lastWho || chain[0]).who, lastErr?.providerRef);
       if (plan.code && lastErr) console.warn(`[data] ${ref} not sent to ${base.name}: it costs ₦${ckCost / 100} there, the customer paid ₦${paid / 100}.`);
       throw lastErr || new ProviderError('No supplier can deliver this plan for the price paid. You were not charged.', { definite: true });

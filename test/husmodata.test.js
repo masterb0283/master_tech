@@ -62,6 +62,7 @@ async function hmFetch(url, opts = {}) {
       return new Response('Bad gateway', { status: 502 });
     }
     if (hmMode === 'refuse') return json({ error: ['Insufficient balance'] }, 400);
+    if (hmMode === 'refuse-number') return json({ error: ['Invalid mobile number for this network'] }, 400);
     const id = 5000 + (++seq);
     hmStatus.set(String(id), hmMode === 'processing' ? 'processing' : 'successful');
     return json({ id, network: body.network, mobile_number: body.mobile_number, plan: body.plan, Status: hmStatus.get(String(id)), plan_amount: '380.0', Ported_number: true });
@@ -196,8 +197,8 @@ test('…and Pairgate for the CG 2GB, where Pairgate is cheaper', async () => {
   assert.equal(via(r.data.transaction.ref).provider, 'pairgate');
 });
 
-test('Husmodata refuses and every backup costs more than the allowed small loss: refunded', async () => {
-  hmMode = 'refuse';
+test('Husmodata refuses (the number) and every backup costs more than the allowed small loss: refunded', async () => {
+  hmMode = 'refuse-number';
   const keep = config.backupMaxLoss;
   const set = await owner('/admin/settings', { method: 'PATCH', body: { backupMaxLoss: 10 } }); // the owner changes it in Admin
   assert.equal(set.status, 200, JSON.stringify(set.data));
@@ -210,6 +211,29 @@ test('Husmodata refuses and every backup costs more than the allowed small loss:
   assert.ok(r.status >= 400 || r.data?.transaction?.status === 'failed', JSON.stringify(r.data));
   assert.deepEqual([pgBuys(), ckBuys()], [pg0, ck0]);
   assert.equal(wallet(), w0, 'refunded');
+});
+
+test('Husmodata\u2019s wallet is empty: a backup delivers straight away even above the small loss (its own, larger limit)', async () => {
+  hmMode = 'refuse'; // "Insufficient balance"
+  const keep = config.backupMaxLoss, keepLow = config.lowWalletMaxLoss;
+  await owner('/admin/settings', { method: 'PATCH', body: { backupMaxLoss: 10 } }); // Pairgate is ₦15 more than paid
+  const set = await owner('/admin/settings', { method: 'PATCH', body: { lowWalletMaxLoss: 50 } });
+  assert.equal(set.data.settings.lowWalletMaxLoss, 50);
+  assert.equal((await owner('/admin/settings', { method: 'PATCH', body: { lowWalletMaxLoss: 5000 } })).status, 400, 'capped at ₦2,000');
+  const pg0 = pgBuys(), w0 = wallet();
+  const r = await buy(monthly);
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(pgBuys(), pg0 + 1, 'Pairgate delivered it');
+  assert.equal(via(r.data.transaction.ref).provider, 'pairgate');
+  assert.equal(r.data.transaction.status, 'success');
+  assert.ok(wallet() < w0, 'the customer paid for it');
+  // Set to ₦0: an empty wallet is then treated like any refusal (only the small loss is allowed).
+  await owner('/admin/settings', { method: 'PATCH', body: { lowWalletMaxLoss: 0 } });
+  const pg1 = pgBuys(), w1 = wallet();
+  const r2 = await buy(monthly);
+  assert.ok(r2.status >= 400 || r2.data?.transaction?.status === 'failed', JSON.stringify(r2.data));
+  assert.equal(pgBuys(), pg1); assert.equal(wallet(), w1, 'refunded');
+  await owner('/admin/settings', { method: 'PATCH', body: { backupMaxLoss: keep, lowWalletMaxLoss: keepLow } });
 });
 
 test('Husmodata refuses and Pairgate costs a little more than paid (within ₦30): Pairgate delivers, small loss', async () => {

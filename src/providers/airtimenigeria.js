@@ -77,9 +77,9 @@ export function anStatus(ref, placedAt) {
 }
 
 /** Buys a data plan. plan.anCode is AirtimeNigeria's package_code (set by the sync). */
-export async function anBuyData({ phone, plan, ref }) {
+export async function anBuyData({ phone, plan, ref, roomKobo }) {
   if (!plan.anCode) throw new ProviderError(`No AirtimeNigeria plan for ${plan.size}.`, { definite: true });
-  const room = Math.round((config.backupMaxLoss || 0) * 100);
+  const room = roomKobo ?? Math.round((config.backupMaxLoss || 0) * 100);
   const max = plan.paidKobo != null ? Math.floor((plan.paidKobo + room) / 100) : plan.anCostKobo != null ? Math.ceil(plan.anCostKobo / 100) : undefined;
   let r;
   try {

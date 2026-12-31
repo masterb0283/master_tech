@@ -202,13 +202,19 @@ test('Pairgate refuses (e.g. low balance): ClubKonnect delivers when it costs no
 
 test('Pairgate refuses and ClubKonnect would cost more than the customer paid: refunded, never sold at a loss', async () => {
   await owner(`/admin/plans/${monthly}`, { method: 'PATCH', body: { price: 450 } });
-  pgMode = 'refuse';
+  pgMode = 'refuse'; // "Insufficient balance": with the empty-wallet allowance at ₦0, only the small loss applies
+  const keepLow = config.lowWalletMaxLoss; config.lowWalletMaxLoss = 0;
   const bal = () => get("SELECT wallet_kobo FROM users WHERE email = 'owner@pg.test'").wallet_kobo;
   const ck0 = ckDataCalls(), bal0 = bal();
   const r = await buy(monthly);
   assert.equal(r.status >= 400 && r.status < 500 || r.data?.transaction?.status === 'failed', true, JSON.stringify(r.data));
   assert.equal(ckDataCalls(), ck0, 'ClubKonnect not used');
   assert.equal(bal(), bal0, 'refunded');
+  // With the allowance (default ₦200): Pairgate's wallet being empty never fails the order, ClubKonnect delivers it.
+  config.lowWalletMaxLoss = keepLow;
+  const r2 = await buy(monthly);
+  assert.equal(r2.data?.transaction?.status, 'success', JSON.stringify(r2.data));
+  assert.equal(ckDataCalls(), ck0 + 1);
 });
 
 test('Pairgate refuses a Pairgate-only plan: refunded (ClubKonnect can’t sell it)', async () => {
