@@ -3,7 +3,7 @@
 import express, { Router } from 'express';
 import config from '../config.js';
 import { get, all, run, tx, seedPlans } from '../db.js';
-import { waitingRetries, tellWaiting } from '../retryAlerts.js';
+import { waitingRetries, tellWaiting, tellForTxn, toldTxnIds } from '../retryAlerts.js';
 import { requireAdmin, requireOwner, isOwner, destroyAllSessions, rateLimit } from '../security.js';
 import { creditWallet, debitWallet, getTxn, getUser, publicTxn } from '../ledger.js';
 import { NETWORKS, PLAN_TYPES, SERVICES, DISCOS, CABLE, EXAMS } from '../catalog.js';
@@ -767,7 +767,20 @@ router.post('/payments/:ref/check', async (req, res) => {
 });
 
 router.get('/transactions', (req, res) => {
-  res.json({ transactions: adminTxns(req.query, 300).map(t => publicTxn(t, { withUser: true })) });
+  const rows = adminTxns(req.query, 300);
+  const told = toldTxnIds(rows.filter(t => t.status === 'failed').map(t => t.id));
+  res.json({ transactions: rows.map(t => ({ ...publicTxn(t, { withUser: true }), ...(told.has(t.id) ? { toldAvailable: true } : {}) })) });
+});
+// A failed order: tell the customer it's available now (after a top-up or a fix).
+router.post('/transactions/:id/tell-available', (req, res) => {
+  const t = get('SELECT * FROM transactions WHERE id = ?', String(req.params.id));
+  if (!t) throw new HttpError(404, 'Order not found.');
+  const u = get('SELECT status FROM users WHERE id = ?', t.user_id);
+  if (!u || u.status !== 'active') throw new HttpError(409, 'This customer’s account isn’t active.');
+  const r = tellForTxn(t);
+  if (!r.ok) throw new HttpError(409, r.error);
+  audit(req, 'retry.tellTxn', t.ref);
+  res.json({ ok: true });
 });
 router.get('/transactions.csv', (req, res) => {
   audit(req, 'transactions.export', null, { q: req.query.q || '', service: req.query.service || '' });

@@ -96,6 +96,20 @@ export function tellWaiting(service = null) {
   for (const r of rows) { if (['waiting', 'ready'].includes(get(`SELECT status FROM retry_alerts WHERE id = ?`, r.id)?.status)) { tell(r); n++; } }
   return n;
 }
+/** Owner, from a failed order: "it's available now". Once per order; closes that customer's watch for the service. */
+export function tellForTxn(t) {
+  if (!t || t.status !== 'failed' || t.direction !== 'debit') return { ok: false, error: 'Only a failed order can be followed up.' };
+  const key = `txn:${t.id}`;
+  if (get('SELECT 1 FROM retry_alerts WHERE target = ? AND status = ?', key, 'sent')) return { ok: false, error: 'This customer was already told about this order.' };
+  run(`UPDATE retry_alerts SET status = 'closed' WHERE user_id = ? AND service = ? AND status IN ('waiting', 'ready')`, t.user_id, t.service);
+  run(`INSERT INTO retry_alerts (id, user_id, service, target, title, link, reason, refunded, status, created_at, sent_at) VALUES (?,?,?,?,?,?,?,?,'sent',?,?)`,
+    newId('ra'), t.user_id, t.service, key, String(t.title).slice(0, 120), t.again || linkFor(t.service), 'Told by the owner', 1, now(), now());
+  notify(t.user_id, 'tryAgainNow', { title: t.title, link: t.again || linkFor(t.service), refunded: true });
+  return { ok: true };
+}
+/** Which of these failed orders the owner already followed up. */
+export const toldTxnIds = ids => new Set(ids.length ? all(`SELECT target FROM retry_alerts WHERE status = 'sent' AND target IN (${ids.map(() => '?').join(',')})`, ...ids.map(i => `txn:${i}`)).map(r => r.target.slice(4)) : []);
+
 export const _resetRetry = () => { lastOk.clear(); told.clear(); }; // tests
 
 let timer = null;

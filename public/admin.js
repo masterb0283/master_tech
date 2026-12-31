@@ -1428,11 +1428,20 @@ async function adminTxns(isStale) {
     const day = Date.now() - 86_400_000;
     const list = r.transactions.filter(t => t.direction === 'debit' && Date.parse(t.createdAt) >= day);
     if (!list.length) return;
-    box.innerHTML = `<div class="card pad" style="margin-bottom:1rem"><details class="ps-list"><summary><strong>❌ Failed orders in the last 24 hours · ${list.length}</strong> <span class="faint" style="font-size:.82rem">(all refunded)</span></summary>
+    box.innerHTML = `<div class="card pad" style="margin-bottom:1rem"><details class="ps-list" open><summary><strong>❌ Failed orders in the last 24 hours · ${list.length}</strong> <span class="faint" style="font-size:.82rem">(all refunded)</span></summary>
       ${list.slice(0, 20).map(t => `<div class="settings-row"><div class="sr-txt"><strong>${esc(t.title)} · ${fmt2(t.total)} · ${esc(t.userName || '')}</strong>
         <small>${esc(fmtDate(t.createdAt))} · <span class="mono">${esc(t.ref)}</span>${t.supplier ? ' · ' + esc(t.supplier) : ''}</small>
         ${t.failError ? `<small style="color:var(--danger)">Supplier said: ${esc(t.failError)}</small>` : ''}
-        ${t.failReason ? `<small>Customer saw: ${esc(t.failReason)}</small>` : ''}</div></div>`).join('')}</details></div>`;
+        ${t.failReason ? `<small>Customer saw: ${esc(t.failReason)}</small>` : ''}
+        <div style="margin-top:.45rem">${t.toldAvailable ? '<span class="pill success">Told ✓</span>' : `<button class="btn btn-soft btn-sm" data-tellav="${esc(t.id)}">Tell them it’s available now</button>`}</div></div></div>`).join('')}</details></div>`;
+    box.addEventListener('click', async e => {
+      const b = e.target.closest('[data-tellav]'); if (!b) return;
+      const t = list.find(x => x.id === b.dataset.tellav); if (!t) return;
+      if (!(await confirmDialog({ title: `Tell ${t.userName || 'the customer'} it’s available now?`, message: `They get “You can try again now” about “${t.title}”, in the app, on their phone, by email and on Telegram, with a button back to the order. Only send it once the service works again.`, okText: 'Send' }))) return;
+      setBusy(b, true, 'Sending…');
+      try { await api(`/admin/transactions/${encodeURIComponent(t.id)}/tell-available`, { method: 'POST', body: {} }); b.outerHTML = '<span class="pill success">Told ✓</span>'; toast('Sent. They can try again now.'); }
+      catch (err) { setBusy(b, false); toast(err.message, 'error'); }
+    });
   }).catch(() => {});
   $('#atQ').addEventListener('input', debounce(e => { st.q = e.target.value.trim(); load(); }, 250));
   $('#atSvc').addEventListener('change', e => { st.service = e.target.value; load(); });

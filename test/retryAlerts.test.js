@@ -146,3 +146,21 @@ test('at most one “try again” per customer per service in 6 hours', async ()
   assert.equal(r.data.watched, undefined);
   assert.doesNotMatch(r.data.error, /notify you/);
 });
+
+test('from a failed order, the owner tells the customer it’s available now (once)', async () => {
+  config.mockFailureRate = 1;
+  const r = await airtime(ada, 'Airtel', '08021234567');
+  config.mockFailureRate = 0;
+  const t = get('SELECT id FROM transactions WHERE ref = ?', r.data.transaction.ref);
+  const before = bell(ids.ada).length;
+  const s = await owner(`/admin/transactions/${t.id}/tell-available`, { method: 'POST', body: {} });
+  assert.equal(s.status, 200, JSON.stringify(s.data));
+  assert.equal(bell(ids.ada).length, before + 1);
+  assert.match(bell(ids.ada).at(-1).link, /^app\/airtime/);
+  assert.equal((await owner(`/admin/transactions/${t.id}/tell-available`, { method: 'POST', body: {} })).status, 409, 'only once');
+  const list = (await owner('/admin/transactions?status=failed')).data.transactions;
+  assert.equal(list.find(x => x.ref === r.data.transaction.ref).toldAvailable, true);
+  const ok = get("SELECT id FROM transactions WHERE status = 'success' AND user_id = ? LIMIT 1", ids.ada);
+  assert.equal((await owner(`/admin/transactions/${ok.id}/tell-available`, { method: 'POST', body: {} })).status, 409, 'only failed orders');
+  assert.equal((await ada(`/admin/transactions/${t.id}/tell-available`, { method: 'POST', body: {} })).status, 403);
+});
