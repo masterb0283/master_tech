@@ -1613,6 +1613,11 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .otp-cty{ display:flex; align-items:center; gap:.7rem; padding:.75rem .85rem; border-radius:12px; border:1.5px solid var(--border); background:var(--surface); cursor:pointer; text-align:left; }
 .otp-cty span:nth-child(2){ flex:1; font-weight:600; }
 .otp-cty b{ color:var(--brand); }
+.otp-cty .otp-rate{ display:block; font-weight:500; font-size:.74rem; margin-top:.1rem; color:var(--text-3); }
+.otp-cty .otp-rate.good{ color:var(--success); }
+.otp-cty .otp-rate.poor{ color:var(--danger); }
+.otp-cty.poor{ opacity:.75; }
+.otp-late{ font-size:.82rem; margin:0 0 .7rem; padding:.55rem .7rem; border-radius:10px; background:color-mix(in srgb, var(--warn) 12%, transparent); color:var(--text-2, var(--text)); }
 .otp-flag{ font-size:1.4rem; line-height:1; }
 .otp-live{ margin-bottom:1rem; border:1.5px solid color-mix(in srgb, var(--brand) 30%, var(--border)); }
 .otp-live-top{ display:flex; align-items:center; gap:.7rem; }

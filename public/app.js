@@ -4652,6 +4652,9 @@ async function pageShop(kind, params, isStale = () => false) {
 /* =====================================================================
    VIRTUAL NUMBERS (one-time verification codes, through Peyflex)
    ===================================================================== */
+/** Under a country: how often its numbers got a code for our customers (shown once it has a few orders). */
+const otpRateLine = c => c.tier === 'good' || c.tier === 'ok' ? `<small class="otp-rate ${c.tier}">${c.tier === 'good' ? '✓ ' : ''}${c.got} of ${c.tried} got a code</small>`
+  : c.tier === 'poor' ? `<small class="otp-rate poor">⚠ Codes often don’t arrive (${c.got} of ${c.tried})</small>` : '';
 const OTP_STATUS = { waiting: ['Waiting for code', 'warn'], received: ['Code received', 'success'], cancelled: ['Cancelled · refunded', 'danger'], expired: ['Expired · refunded', 'danger'], failed: ['Failed · refunded', 'danger'] };
 async function pageNumbers(params, isStale) {
   $('#appMain').innerHTML = `<div class="page-head"><div><h1>Virtual numbers</h1><p>Get a number to receive a verification code for WhatsApp, Telegram, Amazon and more.</p></div></div><div class="card pad muted">Loading…</div>`;
@@ -4674,6 +4677,9 @@ async function pageNumbers(params, isStale) {
         <div class="card tip-card"><h4><i class="fa-solid fa-lightbulb" style="color:var(--warn)"></i>How it works</h4><ul>
           <li><i class="fa-solid fa-check"></i>Pick the app and a country, then pay from your wallet.</li>
           <li><i class="fa-solid fa-check"></i>Enter the number in the app and ask it to send the code. The code shows here.</li>
+          <li><i class="fa-solid fa-check"></i>Countries marked <b style="color:var(--success)">✓</b> got codes most often for our customers. Pick one of those first.</li>
+          <li><i class="fa-solid fa-check"></i>Request the code <b>once</b>. Asking again and again can make the app block the number.</li>
+          <li><i class="fa-solid fa-check"></i>No code after 5 minutes? Cancel and try another country. Your money comes back at once.</li>
           <li><i class="fa-solid fa-check"></i>No code in time? The number is cancelled and your money comes back automatically.</li>
           <li><i class="fa-solid fa-triangle-exclamation" style="color:var(--warn)"></i>Each number receives one code only, and is not yours to keep.</li></ul></div>
         <div class="card pad"><div class="card-head"><h3>Your numbers</h3></div><div id="otpHist"></div></div>
@@ -4686,7 +4692,7 @@ async function pageNumbers(params, isStale) {
       <div class="otp-live-top"><span class="otp-flag">${esc(o.flag || '🌍')}</span><div><strong>${esc(o.service)} · ${esc(o.country)}</strong><small class="faint">${o.status === 'waiting' ? `<span data-left="${esc(o.expiresAt)}">${left(o.expiresAt)}</span>` : 'Done'}</small></div><span class="pill ${OTP_STATUS[o.status]?.[1] || 'warn'}">${esc(OTP_STATUS[o.status]?.[0] || o.status)}</span></div>
       <div class="otp-num"><span class="mono">${esc(o.number || 'Getting your number…')}</span>${o.number ? `<button type="button" class="btn btn-soft btn-sm" data-copy="${esc(o.number)}"><i class="fa-regular fa-copy"></i> Copy</button>` : ''}</div>
       ${o.code ? `<div class="otp-code"><small>Your code</small><b class="mono">${esc(o.code)}</b><button type="button" class="btn btn-primary btn-sm" data-copy="${esc(o.code)}"><i class="fa-regular fa-copy"></i> Copy code</button>${o.sms ? `<p class="faint">${esc(o.sms)}</p>` : ''}</div>`
-        : `<div class="otp-wait"><span class="spin"></span> Waiting for the code. Enter the number in ${esc(o.service)} and request the code now.</div><button type="button" class="btn btn-outline btn-sm" data-cancel="${esc(o.ref)}">Cancel and refund</button>`}
+        : `<div class="otp-wait"><span class="spin"></span> Waiting for the code. Enter the number in ${esc(o.service)} and request the code <b>once</b>. It usually comes within 1–5 minutes.</div>${Date.now() - Date.parse(o.createdAt) > 5 * 60_000 ? `<p class="otp-late"><i class="fa-solid fa-circle-info"></i> Still no code after 5 minutes? It may not come to this number. Cancel to get your money back now, then try another country (one marked ✓).</p>` : ''}<button type="button" class="btn btn-outline btn-sm" data-cancel="${esc(o.ref)}">Cancel and refund</button>`}
     </div>`).join('');
     $('#otpHist').innerHTML = st.orders.length ? st.orders.map(o => `<div class="bst-order"><div><strong>${esc(o.flag || '')} ${esc(o.service)}</strong><small class="mono">${esc(o.number || '—')}${o.code ? ' · code ' + esc(o.code) : ''}</small><small class="faint">${fmtDate(o.createdAt)}</small></div><span class="pill ${OTP_STATUS[o.status]?.[1] || 'warn'}">${esc(OTP_STATUS[o.status]?.[0] || o.status)}</span></div>`).join('') : '<p class="muted" style="margin:0">No numbers yet.</p>';
   };
@@ -4697,7 +4703,7 @@ async function pageNumbers(params, isStale) {
   };
   const drawCountries = () => {
     if (!st.svc) { $('#otpStep2').innerHTML = ''; return; }
-    $('#otpStep2').innerHTML = `<div class="step-label" style="margin-top:1rem"><span>2</span>Choose a country for ${esc(st.svc.name)}</div>${!st.countries ? '<p class="muted">Loading countries…</p>' : st.countries.length ? `<div class="otp-ctys">${st.countries.map(c => `<button type="button" class="otp-cty" data-cty="${esc(String(c.id))}"><span class="otp-flag">${esc(c.flag || '🌍')}</span><span>${esc(c.name)}</span><b class="mono">${fmt(c.price)}</b></button>`).join('')}</div>` : '<p class="muted">No numbers for this app right now. Try another app.</p>'}`;
+    $('#otpStep2').innerHTML = `<div class="step-label" style="margin-top:1rem"><span>2</span>Choose a country for ${esc(st.svc.name)}</div>${!st.countries ? '<p class="muted">Loading countries…</p>' : st.countries.length ? `<div class="otp-ctys">${st.countries.map(c => `<button type="button" class="otp-cty ${c.tier === 'poor' ? 'poor' : ''}" data-cty="${esc(String(c.id))}"><span class="otp-flag">${esc(c.flag || '🌍')}</span><span>${esc(c.name)}${otpRateLine(c)}</span><b class="mono">${fmt(c.price)}</b></button>`).join('')}</div>` : '<p class="muted">No numbers for this app right now. Try another app.</p>'}`;
   };
   const pickSvc = async id => {
     st.svc = d.services.find(x => String(x.id) === String(id)); st.countries = null; drawApps(); drawCountries();
@@ -4707,9 +4713,10 @@ async function pageNumbers(params, isStale) {
   };
   $('#otpSearch').addEventListener('input', e => { st.q = e.target.value; drawApps(); });
   $('#otpApps').addEventListener('click', e => { const b = e.target.closest('[data-svc]'); if (b) pickSvc(b.dataset.svc); });
-  $('#otpStep2').addEventListener('click', e => {
+  $('#otpStep2').addEventListener('click', async e => {
     const b = e.target.closest('[data-cty]'); if (!b) return;
     const c = st.countries.find(x => String(x.id) === b.dataset.cty), sv = st.svc;
+    if (c.tier === 'poor' && !(await confirmDialog({ title: 'Codes often don’t arrive here', message: `Only ${c.got} of the last ${c.tried} ${sv.name} numbers from ${c.name} got a code. If none comes, your money is refunded, but a country marked ✓ is a better choice.`, okText: 'Buy anyway' }))) return;
     checkout({
       service: 'otp', title: `${sv.name} number · ${c.name}`, amount: c.price, fee: 0,
       fields: [['App', sv.name], ['Country', `${c.flag} ${c.name}`], ['Valid for', `${sv.minutes || 18} minutes`]],

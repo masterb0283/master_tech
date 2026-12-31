@@ -232,3 +232,21 @@ test('a clear refusal closes the number order at once', async () => {
   buyReply = null;
   assert.equal(latest().status, 'failed');
 });
+
+test('countries are ranked by how often a code really arrived for our customers', async () => {
+  _resetOtpCache();
+  // Clear earlier orders from this file, then: Ghana (16) got 4 of 5 codes, Nigeria (19) got 0 of 4.
+  run(`DELETE FROM otp_orders WHERE CAST(service_id AS TEXT) = 'wa'`);
+  const at = new Date(Date.now() - 5 * 86400_000).toISOString();
+  const add = (cty, status, code) => run(`INSERT INTO otp_orders (ref, user_id, service_id, service_name, country_id, country_name, status, code, expires_at, created_at, supplier)
+    VALUES (?,?,?,?,?,?,?,?,?,?,'gsubz')`, 'R' + Math.random().toString(36).slice(2), adaId, 'wa', 'WhatsApp', cty, 'X', status, code, at, at);
+  for (let i = 0; i < 4; i++) add('16', 'received', '1234');
+  add('16', 'expired', null);
+  for (let i = 0; i < 4; i++) add('19', 'expired', null);
+  add('19', 'waiting', null); add('19', 'failed', null); // still waiting / never sold: not counted
+  const list = (await ada('/otp/countries?service=wa')).data.countries;
+  assert.deepEqual(list.map(c => [c.id, c.tier, c.got, c.tried]), [['16', 'good', 4, 5], ['19', 'poor', 0, 4]]);
+  run(`DELETE FROM otp_orders WHERE CAST(service_id AS TEXT) = 'wa' AND country_name = 'X'`);
+  _resetOtpCache();
+  assert.ok((await ada('/otp/countries?service=wa')).data.countries.every(c => c.tier === 'new' && c.got === undefined), 'no history: no rating');
+});

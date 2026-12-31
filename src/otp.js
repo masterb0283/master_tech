@@ -55,10 +55,24 @@ export async function publicOtpServices() {
   return list.map(s => ({ id: s.id, name: s.name, icon: s.icon, color: s.color, featured: s.featured, minutes: s.minutes, from: s.fromNgn ? otpPriceKobo(s.fromNgn) / 100 : null }))
     .sort((a, b) => b.featured - a.featured || a.name.localeCompare(b.name));
 }
+// How often a code really arrived, per country, from our own orders (last 30 days, this supplier). A country needs
+// RATE_MIN finished orders before it is rated; numbers Gsubz never sold, and ones still waiting, don't count.
+const RATE_MIN = 3, RATE_GOOD = 0.6, RATE_POOR = 0.3;
+export function otpCodeRates(serviceId, supplier = otpVia()) {
+  const since = new Date(Date.now() - 30 * 86400_000).toISOString();
+  const rows = all(`SELECT CAST(country_id AS TEXT) AS cid, COUNT(*) AS n, SUM(CASE WHEN code IS NOT NULL OR status = 'received' THEN 1 ELSE 0 END) AS got
+    FROM otp_orders WHERE CAST(service_id AS TEXT) = ? AND supplier = ? AND created_at >= ? AND status IN ('received', 'cancelled', 'expired') GROUP BY country_id`, String(serviceId), String(supplier || ''), since);
+  return new Map(rows.map(r => [r.cid, { n: r.n, got: r.got }]));
+}
+const rateTier = s => !s || s.n < RATE_MIN ? 'new' : s.got / s.n >= RATE_GOOD ? 'good' : s.got / s.n < RATE_POOR ? 'poor' : 'ok';
+const TIER_ORDER = { good: 0, ok: 1, new: 2, poor: 3 };
 export async function publicOtpCountries(serviceId) {
   const list = await otpCountries(serviceId);
-  return list.filter(c => c.ngn > 0).map(c => ({ id: c.id, name: c.name, flag: c.flag, iso: c.iso, price: otpPriceKobo(c.ngn) / 100 }))
-    .sort((a, b) => (b.iso === 'NG') - (a.iso === 'NG') || a.price - b.price);
+  const rates = otpCodeRates(serviceId);
+  return list.filter(c => c.ngn > 0).map(c => {
+    const s = rates.get(String(c.id)), tier = rateTier(s);
+    return { id: c.id, name: c.name, flag: c.flag, iso: c.iso, price: otpPriceKobo(c.ngn) / 100, tier, ...(tier !== 'new' ? { got: s.got, tried: s.n } : {}) };
+  }).sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || (b.iso === 'NG') - (a.iso === 'NG') || a.price - b.price);
 }
 
 /** Checks a number order and works out the price (Peyflex's live price, so a price change can't lose money). */
