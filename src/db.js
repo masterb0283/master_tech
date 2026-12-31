@@ -828,6 +828,14 @@ if (!get(`SELECT 1 FROM settings WHERE key = 'fix:mtn-2.5gb-750'`)) {
   run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('fix:mtn-2.5gb-750', ?, ?, 'owner request')`, at, at);
 }
 
+// Plan labels read wrongly from supplier names: "day Plan - 2 days" → "2 days", "Month Plan - 60 days" → "60 days";
+// and the supplier's typo "Alwavs-on" → "Always-on". Safe to run every start (only touches those rows).
+for (const p of all(`SELECT id, validity FROM plans WHERE validity LIKE '%Plan%day%'`)) {
+  const d = [...String(p.validity).matchAll(/(\d+)\s*days?\b/gi)].pop();
+  if (d) run('UPDATE plans SET validity = ? WHERE id = ?', `${+d[1]} day${+d[1] === 1 ? '' : 's'}`, p.id);
+}
+run(`UPDATE plans SET size = REPLACE(size, 'Alwavs', 'Always') WHERE size LIKE '%Alwavs%'`);
+
 // Hot deals the owner asked for (23 Dec 2026): MTN 2.5GB 1 day for ₦726 and MTN 2.5GB 2 days for ₦729, for 7 days.
 // A fixed amount off the plan's current price; the deal rules still never sell below the supplier's cost + ₦1.
 if (!get(`SELECT 1 FROM settings WHERE key = 'seed:deals-mtn-2.5gb'`)) {

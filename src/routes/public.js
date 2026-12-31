@@ -36,11 +36,13 @@ import { planExtras } from '../planCombos.js';
 const router = Router();
 
 /** Prices as this user pays them (agents see agent prices; everyone else the normal ones). */
+/** "1 days" → "1 day"; "day Plan - 2 days" → "2 days" (supplier names read badly). */
+const cleanValidity = v => { const s = String(v ?? ''), d = /plan/i.test(s) && [...s.matchAll(/(\d+)\s*days?\b/gi)].pop(); return d ? `${+d[1]} day${+d[1] === 1 ? '' : 's'}` : s.replace(/^1 days\b/i, '1 day'); };
 export function publicCatalog(user = null) {
   const priced = isAgent(user) || !!user?.site_id; // agents and a store's customers have their own prices
   const store = !!user?.site_id;
   const plans = all('SELECT id, network, type, size, price_kobo, cost_kobo, validity, pg_name, pg_plan_id, provider_code, hm_name FROM plans WHERE active = 1').map(p => ({
-      id: p.id, network: p.network, type: p.type, size: p.size, price: toNaira(agentPrice(user, 'data', p.price_kobo, p.cost_kobo)), validity: String(p.validity ?? '').replace(/^1 days\b/i, '1 day'),
+      id: p.id, network: p.network, type: p.type, size: String(p.size).replace(/^Alwavs/i, 'Always'), price: toNaira(agentPrice(user, 'data', p.price_kobo, p.cost_kobo)), validity: cleanValidity(p.validity),
       ...(p.pg_plan_id && p.pg_name && p.pg_name !== p.size ? { providerName: p.pg_name } : {}), // e.g. "1GB + 1GB Youtube"
       ...(!p.pg_plan_id && !p.provider_code && p.hm_name && /night|nite|weekend|social|bundle|airtime|youtube|tiktok|whatsapp|instagram|\+/i.test(p.hm_name) ? { providerName: p.hm_name } : {}), // Husmodata-only: "250MB Night Plan"
       ...(isAgent(user) ? { normalPrice: toNaira(p.price_kobo) } : {}),

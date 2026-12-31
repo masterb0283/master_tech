@@ -33,7 +33,7 @@ let server, base;
 const calls = [];
 const order = (extra = {}) => ({ orderID: 81, transactionID: 'VN1', requestID: lastRef, type: 'otp', country: 'Nigeria', service: 'WhatsApp', phone: '+2348100000009',
   orderStatus: 'waiting', refundReason: null, messages: [], expiresAt: new Date(Date.now() + 20 * 60_000).toISOString(), canCancel: true, amountPaid: 1500, ...extra });
-let lastRef = null, buyReply = null, current = {}, cancelReply = null, ordersMode = 'ok';
+let lastRef = null, buyReply = null, current = {}, cancelReply = null, ordersMode = 'ok', busyLeft = 0;
 const reply = (status, body) => new Response(JSON.stringify(body), { status });
 before(async () => {
   setFiveSimFetch(async () => { throw new Error('5SIM must not be used when Gsubz sells the numbers'); });
@@ -41,6 +41,7 @@ before(async () => {
     const u = new URL(url), body = Object.fromEntries(new URLSearchParams(opts.body || ''));
     calls.push({ path: u.pathname, q: u.search, body, auth: opts.headers.Authorization });
     const p = u.pathname.replace('/api', '');
+    if (busyLeft > 0 && /^\/virtual-numbers\/(countries|services)\/$/.test(p)) { busyLeft--; return reply(429, { code: 429, status: 'failed', api_response: 'You sent too many requests in a short time. Please wait a minute and try again.' }); }
     if (p === '/virtual-numbers/countries/') return reply(200, { code: 200, status: 'successful', type: 'otp', countries: COUNTRIES });
     if (p === '/virtual-numbers/services/') {
       const c = u.searchParams.get('countryID'), q = (u.searchParams.get('q') || '').toLowerCase();
@@ -106,6 +107,15 @@ test('apps and countries: Gsubz’s country-first list becomes app-first, out of
   assert.equal(c[0].flag, '🇳🇬');
   assert.equal(c[0].price, ngPrice / 100);
   assert.equal(c[1].price, otpPriceKobo(2280) / 100);
+});
+
+test('Gsubz says “too many requests” while the list is built: we wait and ask again, nothing goes missing', async () => {
+  (await import('../src/otp.js'))._resetOtpCache();
+  busyLeft = 2; // the country list, then one country, are refused once each
+  const r = await ada('/otp');
+  assert.equal(busyLeft, 0);
+  assert.deepEqual(r.data.services.map(s => s.id), ['wa', 'zz']);
+  assert.deepEqual((await ada('/otp/countries?service=wa')).data.countries.map(x => x.id), ['19', '16'], 'every country still listed');
 });
 
 test('buying: our reference goes to Gsubz, the code arrives, the number is closed', async () => {

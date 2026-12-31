@@ -314,3 +314,9 @@ test('the ClubKonnect balance is read even with thousands commas', async () => {
   const ck = (await import('../src/providers/clubkonnect.js')).default;
   assert.equal(await ck.balance(), 12345.5);
 });
+
+test('plan names with a "-day Plan - N days" or "Month Plan - N days" part keep just the days', () => {
+  assert.deepEqual(parsePlanName('2.5GB 2-day Plan - 2 days'), { size: '2.5GB', validity: '2 days' });
+  assert.deepEqual(parsePlanName('150GB - Month Plan - 60 days'), { size: '150GB', validity: '60 days' });
+  assert.deepEqual(parsePlanName('1GB - Daily'), { size: '1GB', validity: '1 day' });
+});

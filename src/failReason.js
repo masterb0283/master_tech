@@ -34,7 +34,10 @@ export function failReason({ service, network = '', message = '' } = {}) {
     return service === 'data'
       ? `This ${network ? network + ' ' : ''}plan isn’t available right now. Please choose another plan, or try again later.`
       : 'This isn’t available right now. Please try again later or choose another option.';
-  if (/insufficient|low balance|wallet balance|not enough (balance|fund)|top ?up your (wallet|account)|credit limit/.test(m))
+  // Our account at the supplier isn't allowed this product yet (e.g. Gsubz: "Chat Admin to get upgraded…").
+  if (/get upgraded|upgrade your account|not (yet )?(enabled|activated) for (api|this)|chat admin/.test(m))
+    return 'This isn’t available right now. Please try again later or choose another option.';
+  if (/insufficient|low balance|wallet balance|wallet is too low|not enough (user )?(balance|fund)|top ?up your (wallet|account)|credit limit/.test(m))
     return 'We’re refilling stock for this service. Please try again in a few minutes.';
   if (isNet && (recentFails(network) >= 2 || /network|unavailable|downtime|down\b|congest|timeout|timed out|try again|busy|maintenance|unreachable|server error|service error|order_error|error/.test(m)))
     return `${net} network is having problems right now. Please wait a few minutes before trying again.`;

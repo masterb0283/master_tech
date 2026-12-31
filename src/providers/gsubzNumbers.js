@@ -7,7 +7,7 @@
 //   - Gsubz clearly refused (out of stock, low wallet, bad key…) → ProviderError definite: true (refund the customer).
 //   - No answer / server error → we look the order up by our reference before deciding; still unknown → definite: false.
 import config from '../config.js';
-import { ProviderError } from '../util.js';
+import { ProviderError, sleep } from '../util.js';
 import { gsubzCall, gsubzReady } from './gsubz.js';
 import { PRODUCTS } from './fivesim.js';
 
@@ -28,9 +28,17 @@ async function req(method, path, fields = null, opts = {}) {
     throw new ProviderError(`Gsubz didn’t answer (${err.message}).`, { definite: false });
   }
 }
+// Gsubz limits how fast we may ask ("You sent too many requests…"): wait and ask again, twice. No waits in tests.
+const BUSY = /too many requests|429|rate limit|wait a minute/i;
+const WAITS = () => (process.env.NODE_TEST_CONTEXT ? [0, 0] : [3_000, 8_000]);
 /** A GET listing; throws when Gsubz is busy (not when there's simply nothing in stock). */
 async function list(path) {
-  const r = await req('GET', path, null, { auth: false, timeoutMs: 20_000 });
+  let r;
+  for (const wait of [...WAITS(), null]) {
+    r = await req('GET', path, null, { auth: false, timeoutMs: 20_000 });
+    if (wait == null || !(r.http === 429 || BUSY.test(why(r)))) break;
+    await sleep(wait);
+  }
   if (r.http === 404 || /CONTENT_NOT_FOUND/.test(desc(r))) return null;
   if (failed(r) || !r.body) throw new ProviderError(`Gsubz: ${why(r)}`, { definite: r.http < 500 });
   return r.body;
@@ -60,6 +68,7 @@ async function build() {
   const apps = new Map();
   let ok = 0;
   for (let i = 0; i < countries.length; i += 4) { // a few countries at a time, to be gentle with Gsubz
+    if (i && !process.env.NODE_TEST_CONTEXT) await sleep(250);
     await Promise.all(countries.slice(i, i + 4).map(async c => {
       let rows;
       try { rows = await gsCountryApps(c.id); ok++; } catch { return; }
@@ -72,7 +81,10 @@ async function build() {
     }));
   }
   if (!ok && countries.length) throw new ProviderError('Gsubz virtual numbers are not answering right now.', { definite: false });
-  index = { at: Date.now(), apps };
+  // Some countries didn't answer (Gsubz busy): use what we have, and build again in 10 minutes, not 3 hours.
+  const missing = countries.length - ok;
+  if (missing) console.warn(`[otp] gsubz index: ${missing} of ${countries.length} countries didn’t answer; trying again in 10 minutes`);
+  index = { at: missing > countries.length * 0.05 ? Date.now() - 3 * 3600_000 + 10 * 60_000 : Date.now(), apps };
   return index;
 }
 /** The index, rebuilt every 3 hours (one build at a time; an old index is used while a new one is built). */

@@ -30,3 +30,11 @@ test('anything else still gives a reason and what to do', () => {
   assert.match(failReason({ service: 'airtime', network: '9mobile', message: 'xyz' }), /9mobile didn’t complete this order.*wait a few minutes/);
   assert.match(failReason({ service: 'electricity', message: 'xyz' }), /wait a few minutes/);
 });
+
+test('a supplier wallet too low or our account not yet allowed: never blamed on the network', () => {
+  assert.match(failReason({ service: 'data', network: 'MTN', message: 'Husmodata wallet is too low (₦359) for this order (₦3395).' }), /refilling stock/);
+  assert.match(failReason({ service: 'otp', message: '5SIM: not enough user balance' }), /refilling stock/);
+  const up = failReason({ service: 'otp', message: 'Gsubz: Chat Admin to get upgraded before using our API, Thank you!' });
+  assert.match(up, /isn’t available right now/);
+  assert.doesNotMatch(up, /admin|upgrade/i, 'the supplier’s words are not shown');
+});

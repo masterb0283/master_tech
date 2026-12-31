@@ -36,6 +36,10 @@ export function parsePlanName(name) {
   let v = (/-\s*([^(]+?)\s*(\(|$)/.exec(name)?.[1] || '').trim();
   const words = { daily: '1 day', weekly: '7 days', monthly: '30 days', yearly: '365 days', annual: '365 days' };
   v = words[v.toLowerCase()] || v.replace(/\bdays?\b/i, m2 => m2.toLowerCase());
+  // "2.5GB 2-day Plan - 2 days" or "150GB Month Plan - 60 days": keep only the last "N days" (or "N months").
+  const d = [...name.matchAll(/(\d+)\s*days?\b/gi)].pop(), mo = /(\d+)\s*months?\b/i.exec(name);
+  if (d && /plan|-/i.test(v)) v = `${+d[1]} day${+d[1] === 1 ? '' : 's'}`;
+  else if (!/^\d+ days?$/.test(v) && mo) v = `${+mo[1] * 30} days`;
   return { size, validity: v.slice(0, 30) || '—' };
 }
 const planType = (dataType, name) => (/sme/i.test(dataType) ? 'SME' : /corporate/i.test(name) ? 'Corporate' : 'Gifting');
