@@ -544,7 +544,7 @@ function userRows(q, filter) {
 const adminUser = u => ({
   id: u.id, name: u.name, email: u.email, phone: u.phone, wallet: toNaira(u.wallet_kobo), role: u.role, status: u.status,
   orders: u.orders ?? 0, createdAt: u.created_at, lastLogin: u.last_login, emailVerified: !!(u.email_verified_at || u.phone_verified_at), phoneVerified: !!u.phone_verified_at,
-  accountNumber: u.account_number, referralCode: u.referral_code, hasPin: !!u.pin_hash,
+  accountNumber: u.account_number, referralCode: u.referral_code, hasPin: !!u.pin_hash, idCheckedAt: u.id_checked_at || null,
   dva: u.dva_number ? { bank: u.dva_bank, number: u.dva_number } : u.dva_status ? { status: u.dva_status, error: u.dva_error } : null,
   pinLocked: !!(u.pin_locked_until && Date.parse(u.pin_locked_until) > Date.now()),
   isOwner: isOwner(u), tier: u.tier || 'customer', rewards: toNaira(u.rewards_kobo || 0),
@@ -640,6 +640,15 @@ router.post('/users/:id/logout', (req, res) => {
   destroyAllSessions(u.id);
   audit(req, 'user.force_logout', `${u.name} <${u.email}>`);
   res.json({ ok: true });
+});
+
+// The owner saw this customer's ID (e.g. on WhatsApp): normal withdrawal and Send money limits. Or undo it.
+router.post('/users/:id/id-check', (req, res) => {
+  const u = targetUser(req);
+  const on = req.body?.checked !== false;
+  run('UPDATE users SET id_checked_at = ? WHERE id = ?', on ? now() : null, u.id);
+  audit(req, on ? 'user.id_checked' : 'user.id_unchecked', `${u.name} <${u.email}>`);
+  res.json({ user: adminUser(withOrders(getUser(u.id))) });
 });
 
 router.post('/users/:id/reset-pin', (req, res) => {

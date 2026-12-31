@@ -14,6 +14,7 @@ import { BANKS, SERVICES } from '../catalog.js';
 import { inbox } from '../inbox.js';
 import { FIRST_BUY_TITLE } from '../rewards.js';
 import { tgAlert } from '../telegram.js';
+import { withdrawLimits, raiseHint } from '../idLimits.js';
 import { mailNotice } from '../mailer.js';
 import { allowManualTransfers, approvalUrl, lastApproval, manualTransfersUntil, assertManualAllowed, autoPayReady, instantBlock, markWithdrawalPaid, payWithdrawal, paystackBalanceKobo, refundWithdrawal, withdrawFeeKobo } from '../withdrawPay.js';
 import { HttpError, bad, newId, newRef, now, parseAmount, toKobo, toNaira } from '../util.js';
@@ -53,13 +54,13 @@ export const publicWithdrawal = (w, admin = false) => w && ({
   ...(admin ? { payoutState: w.payout_state || null, payoutError: w.payout_error || null, viaPaystack: !!w.payout_state, canPaystack: !!w.bank_code, instantBlock: w.status === 'pending' ? instantBlock(w) : null, userId: w.user_id, userName: w.user_name, userEmail: w.user_email, userPhone: w.user_phone } : {}),
 });
 
-const publicSettings = () => { const c = config.withdraw; return { enabled: c.enabled, fee: c.fee, feePercent: c.feePercent, feeCap: c.feeCap, min: c.min, max: c.max, daily: c.daily, holdHours: c.holdHours, instant: autoPayReady(), instantMax: c.instantMax }; };
+const publicSettings = u => { const c = config.withdraw, l = withdrawLimits(u); return { enabled: c.enabled, fee: c.fee, feePercent: c.feePercent, feeCap: c.feeCap, min: c.min, max: l.max, daily: l.daily, idChecked: l.checked, lowerLimit: l.daily < c.daily, holdHours: c.holdHours, instant: autoPayReady(), instantMax: c.instantMax }; };
 
 router.get('/withdraw/info', async (req, res) => {
   let banks;
   try { banks = paystackEnabled() ? await paystackBanks() : null; } catch { banks = null; }
   res.json({
-    settings: publicSettings(), lookup: !!banks, needsFullName: !hasFullName(req.user.name),
+    settings: publicSettings(req.user), lookup: !!banks, needsFullName: !hasFullName(req.user.name),
     banks: banks || BANKS.map(name => ({ name, code: null })),
     available: toNaira(withdrawable(req.user.id)),
     history: all('SELECT * FROM withdrawals WHERE user_id = ? ORDER BY created_at DESC LIMIT 20', req.user.id).map(w => publicWithdrawal(w)),
@@ -77,11 +78,11 @@ router.post('/withdraw/resolve', limit, async (req, res) => {
 });
 
 router.post('/withdraw', limit, requireVerified, async (req, res) => {
-  const c = config.withdraw, b = req.body || {};
+  const c = { ...config.withdraw, ...withdrawLimits(get('SELECT id_checked_at FROM users WHERE id = ?', req.user.id)) }, b = req.body || {};
   if (!c.enabled) throw new HttpError(503, 'Withdrawals are paused right now.', { code: 'SERVICE_OFF' });
   if (!hasFullName(req.user.name)) throw nameRequired();
   const amount = parseAmount(b.amount);
-  if (!(amount >= c.min && amount <= c.max)) throw bad(`Withdraw from ₦${c.min.toLocaleString()} to ₦${c.max.toLocaleString()} at a time.`, 'amount');
+  if (!(amount >= c.min && amount <= c.max)) throw bad(`Withdraw from ₦${c.min.toLocaleString()} to ₦${c.max.toLocaleString()} at a time.${c.max < config.withdraw.max ? raiseHint({}) : ''}`, 'amount');
   const accountNumber = String(b.accountNumber || '').trim();
   if (!/^\d{10}$/.test(accountNumber)) throw bad('Account numbers are 10 digits.', 'accountNumber');
   let bankName, bankCode = null, accountName;
@@ -101,7 +102,7 @@ router.post('/withdraw', limit, requireVerified, async (req, res) => {
   const kobo = toKobo(amount), fee = withdrawFeeKobo(kobo);
   const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
   const today = get(`SELECT COALESCE(SUM(amount_kobo),0) AS s FROM withdrawals WHERE user_id = ? AND status <> 'rejected' AND created_at >= ?`, req.user.id, dayStart.toISOString()).s;
-  if (today + kobo > toKobo(c.daily)) throw new HttpError(400, `You can withdraw up to ₦${c.daily.toLocaleString()} a day.`, { field: 'amount', code: 'DAILY_LIMIT' });
+  if (today + kobo > toKobo(c.daily)) throw new HttpError(400, `You can withdraw up to ₦${c.daily.toLocaleString()} a day.${c.checked ? '' : raiseHint({})}`, { field: 'amount', code: 'DAILY_LIMIT' });
   if (kobo + fee > withdrawable(req.user.id)) {
     const avail = Math.max(0, withdrawable(req.user.id) - fee);
     throw new HttpError(400, `You can withdraw up to ₦${toNaira(avail).toLocaleString()} right now${avail < getUser(req.user.id).wallet_kobo - fee ? ` (money added in the last ${c.holdHours} hours can be withdrawn after that, and bonuses can only be spent)` : ''}.`, { field: 'amount', code: 'TOO_MUCH' });

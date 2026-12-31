@@ -14,6 +14,7 @@ import { all, get, run, tx } from '../db.js';
 import { requireAuth, requireVerified, rateLimit } from '../security.js';
 import { creditWallet, debitWallet, getTxn, getUser, publicTxn, publicUser } from '../ledger.js';
 import { checkPin } from './services.js';
+import { transferLimits, raiseHint } from '../idLimits.js';
 import { notify } from '../notify.js';
 import { tgAlert } from '../telegram.js';
 import { HttpError, bad, maskPhone, newId, normalizePhone, now, parseAmount, toKobo, toNaira } from '../util.js';
@@ -57,9 +58,11 @@ export const amountOf = raw => {
 /** Money sent today (Nigerian day): transfers, request payments and money links. Refunded links don't count. */
 const sentSoFar = userId => get(`SELECT COALESCE(SUM(total_kobo),0) AS s FROM transactions WHERE user_id = ? AND service = 'transfer' AND direction = 'debit'
   AND status NOT IN ('refunded','failed') AND created_at >= ?`, userId, lagosDayStart()).s;
-function checkDaily(userId, amount) {
-  const t = config.transfer, sent = sentSoFar(userId);
-  if (sent + toKobo(amount) > toKobo(t.daily)) throw new HttpError(400, `You can send up to ₦${t.daily.toLocaleString()} a day. You have ₦${toNaira(Math.max(0, toKobo(t.daily) - sent)).toLocaleString()} left today.`, { field: 'amount', code: 'DAILY_LIMIT' });
+function checkDaily(user, amount) {
+  const u = get('SELECT id, id_checked_at FROM users WHERE id = ?', user.id) || user; // fresh: the owner may have just checked them
+  const t = transferLimits(u), sent = sentSoFar(u.id);
+  if (toKobo(amount) > toKobo(t.max)) throw new HttpError(400, `You can send up to ₦${t.max.toLocaleString()} at a time.${raiseHint(u)}`, { field: 'amount', code: 'DAILY_LIMIT' });
+  if (sent + toKobo(amount) > toKobo(t.daily)) throw new HttpError(400, `You can send up to ₦${t.daily.toLocaleString()} a day. You have ₦${toNaira(Math.max(0, toKobo(t.daily) - sent)).toLocaleString()} left today.${raiseHint(u)}`, { field: 'amount', code: 'DAILY_LIMIT' });
 }
 
 /** Moves money from sender to recipient after the PIN check. With reqId, the request is closed in the same step (paid once).
@@ -67,13 +70,13 @@ function checkDaily(userId, amount) {
 export async function sendMoney(sender, to, amount, note, pin, { reqId = null, pinChecked = false } = {}) {
   const t = config.transfer;
   if (!t.enabled) throw new HttpError(503, 'Sending money is paused right now.', { code: 'SERVICE_OFF' });
-  checkDaily(sender.id, amount);
+  checkDaily(sender, amount);
   if (!pinChecked) await checkPin(sender, pin);
 
   const fromName = shortName(sender.name), toName = shortName(to.name);
   const ids = tx(() => {
     // Checked again inside the transaction, so transfers sent at the same moment can't pass the daily limit together.
-    checkDaily(sender.id, amount);
+    checkDaily(sender, amount);
     if (reqId && !run(`UPDATE money_requests SET status = 'paid', paid_by = ?, closed_at = ? WHERE id = ? AND status = 'open' AND expires_at > ?`, sender.id, now(), reqId, now()).changes) {
       throw new HttpError(409, 'This request was already paid, cancelled or has expired.', { code: 'REQUEST_CLOSED' });
     }
@@ -127,12 +130,12 @@ export async function createCashLink(sender, rawAmount, rawNote, pin, { pinCheck
   if (get(`SELECT COUNT(*) AS n FROM cash_links WHERE user_id = ? AND status = 'open' AND expires_at > ?`, sender.id, now()).n >= LINKS_OPEN_MAX) {
     throw new HttpError(429, `You already have ${LINKS_OPEN_MAX} money links waiting to be claimed. Cancel one or wait for them to be claimed.`, { code: 'LINK_LIMIT' });
   }
-  checkDaily(sender.id, amount);
+  checkDaily(sender, amount);
   if (!pinChecked) await checkPin(sender, pin);
   const token = crypto.randomBytes(18).toString('base64url');
   const expires = new Date(Date.now() + LINK_DAYS * 86_400_000).toISOString();
   const id = tx(() => {
-    checkDaily(sender.id, amount); // again inside the transaction (two at the same moment)
+    checkDaily(sender, amount); // again inside the transaction (two at the same moment)
     const txnId = debitWallet(sender.id, { amountKobo: toKobo(amount), service: 'transfer', title: `Money link ₦${amount.toLocaleString('en-NG')}`, status: 'held',
       fields: [['Money link', 'Waiting to be claimed'], ...(note ? [['Note', note]] : []), ['Claim by', dateNg(expires)], ['If not claimed', 'The full amount comes back to your wallet']], again: 'app/send' });
     if (!txnId) throw new HttpError(402, 'Insufficient wallet balance.', { code: 'INSUFFICIENT', extra: { balance: toNaira(getUser(sender.id).wallet_kobo), total: amount } });

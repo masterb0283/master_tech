@@ -320,8 +320,11 @@ async function adminCheckin(isStale) {
 }
 /* ---------- Admin: today's deals ---------- */
 async function adminDeals(isStale) {
-  const { deals } = await api('/admin/deals');
+  // Plans from Admin (your normal selling price and your cost), never the catalog: an owner account on agent prices
+  // would otherwise see its own agent price (close to cost) here.
+  const [{ deals }, { plans: allPlans }] = await Promise.all([api('/admin/deals'), api('/admin/plans')]);
   if (isStale()) return;
+  const PLANS = allPlans.filter(p => p.active);
   const SV = DEAL_SVCS.filter(k => SVC[k]);
   const targetsOf = svc => svc === 'data' || svc === 'airtime' || svc === 'recharge' ? NET_KEYS.map(n => [n, n]) : svc === 'electricity' ? CAT.discos.map(d => [d.id, d.short])
     : svc === 'cable' ? Object.keys(CAT.cable).map(c => [c, c]) : svc === 'exam' ? CAT.exams.map(x => [x.id, x.short])
@@ -340,7 +343,7 @@ async function adminDeals(isStale) {
         <div class="row2"><div class="field"><label>Service</label><select class="select" name="service">${SV.map(k => `<option value="${k}">${esc(SVC[k].label)}</option>`).join('')}</select><div class="err"></div></div>
           <div class="field"><label id="dlTargetLbl">Network</label><select class="select" name="target"></select><div class="err"></div></div></div>
         <div class="field" id="dlPlanWrap"><label>Data plan</label><select class="select" name="planId"></select><div class="err"></div></div>
-        <div class="row2"><div class="field"><label>Discount</label><div class="input-group"><input class="input mono" name="value" inputmode="decimal" placeholder="50"><select class="select input" name="kind" style="max-width:7rem"><option value="fixed">₦ off</option><option value="percent">% off</option></select></div><div class="err"></div></div>
+        <div class="row2"><div class="field"><label>Discount</label><div class="input-group"><input class="input mono" name="value" inputmode="decimal" placeholder="50"><select class="select input" name="kind" style="max-width:8.5rem"><option value="fixed">₦ off</option><option value="percent">% off</option><option value="price">New price ₦</option></select></div><div class="err"></div></div>
           <div class="field"><label>Max discount (₦, for %)</label><input class="input mono" name="maxDiscount" data-digits placeholder="optional"><div class="err"></div></div></div>
         <div class="row2"><div class="field"><label>Starts</label><input class="input" type="datetime-local" name="startsAt" value="${local(new Date())}"><div class="err"></div></div>
           <div class="field"><label>Ends</label><input class="input" type="datetime-local" name="endsAt" value="${local(endOfDay)}"><div class="err"></div></div></div>
@@ -371,18 +374,26 @@ async function adminDeals(isStale) {
   const fillPlans = () => {
     const on = el.service.value === 'data';
     $('#dlPlanWrap').hidden = !on;
-    const plans = CAT.plans.filter(p => p.active !== false && (!el.target.value || p.network === el.target.value));
-    el.planId.innerHTML = `<option value="">Any plan</option>${plans.map(p => `<option value="${esc(p.id)}">${esc(`${p.network} ${p.size} ${p.type} · ${p.validity} · ₦${p.price.toLocaleString()}`)}</option>`).join('')}`;
+    const plans = PLANS.filter(p => !el.target.value || p.network === el.target.value);
+    const keep = el.planId.value;
+    el.planId.innerHTML = `<option value="">Any plan</option>${plans.map(p => `<option value="${esc(p.id)}">${esc(`${p.network} ${p.size} ${p.type} · ${p.validity} · you sell ₦${p.price.toLocaleString()}${p.cost != null ? ` (cost ₦${p.cost.toLocaleString()})` : ''}`)}</option>`).join('')}`;
+    if (plans.some(p => p.id === keep)) el.planId.value = keep;
+    if (!on && el.kind.value === 'price') el.kind.value = 'fixed';
+    el.kind.querySelector('[value=price]').disabled = !on || !el.planId.value;
     preview();
   };
   const preview = () => {
-    const p = el.service.value === 'data' && CAT.plans.find(x => x.id === el.planId.value), v = Number(el.value.value);
+    const p = el.service.value === 'data' && PLANS.find(x => x.id === el.planId.value), v = Number(el.value.value);
+    el.kind.querySelector('[value=price]').disabled = !p;
+    if (!p && el.kind.value === 'price') el.kind.value = 'fixed';
     const box = $('#dlPreview');
     if (!p || !(v > 0)) { box.hidden = true; return; }
-    let k = el.kind.value === 'percent' ? p.price * v / 100 : v;
-    if (el.maxDiscount.value) k = Math.min(k, Number(el.maxDiscount.value));
+    let k = el.kind.value === 'percent' ? p.price * v / 100 : el.kind.value === 'price' ? p.price - v : v;
+    if (el.maxDiscount.value && el.kind.value === 'percent') k = Math.min(k, Number(el.maxDiscount.value));
     box.hidden = false;
-    box.innerHTML = `<i class="fa-solid fa-calculator"></i> Customers would pay about <b>${fmt(Math.max(1, p.price - k))}</b> instead of ${fmt(p.price)}. If that's below your supplier cost, the deal is reduced to cost + ₦1.`;
+    if (k <= 0) { box.innerHTML = `<i class="fa-solid fa-circle-info"></i> That isn’t lower than your normal price of ${fmt(p.price)}.`; return; }
+    const pay = Math.max(1, p.price - k), floor = p.cost != null ? p.cost + 1 : null, real = floor != null ? Math.max(pay, floor) : pay;
+    box.innerHTML = `<i class="fa-solid fa-calculator"></i> Customers would pay <b>${fmt(real)}</b> instead of ${fmt(p.price)}${p.cost != null ? `. Your cost is ${fmt(p.cost)}, so you make <b>${fmt(real - p.cost)}</b> on each` : ''}.${floor != null && pay < floor ? ` <b style="color:var(--danger)">${fmt(pay)} is below your cost, so the deal is reduced to cost + ₦1.</b>` : ''}`;
   };
   el.service.addEventListener('change', fillTargets);
   el.target.addEventListener('change', fillPlans);
@@ -391,7 +402,10 @@ async function adminDeals(isStale) {
   fillTargets();
   f.addEventListener('submit', async e => {
     e.preventDefault(); clearErrors(f);
-    const body = { title: el.title.value, service: el.service.value, target: el.target.value, planId: el.service.value === 'data' ? el.planId.value : '', kind: el.kind.value, value: el.value.value,
+    // "New price ₦" is saved as that many naira off the plan's normal price.
+    const dp = el.kind.value === 'price' && PLANS.find(x => x.id === el.planId.value);
+    if (el.kind.value === 'price' && (!dp || !(Number(el.value.value) > 0) || Number(el.value.value) >= dp.price)) { fieldError(f, 'value', dp ? `Enter a price below ${fmt(dp.price)}.` : 'Choose a data plan first.'); return; }
+    const body = { title: el.title.value, service: el.service.value, target: el.target.value, planId: el.service.value === 'data' ? el.planId.value : '', kind: dp ? 'fixed' : el.kind.value, value: dp ? String(Math.round((dp.price - Number(el.value.value)) * 100) / 100) : el.value.value,
       maxDiscount: el.maxDiscount.value, startsAt: el.startsAt.value ? new Date(el.startsAt.value).toISOString() : '', endsAt: el.endsAt.value ? new Date(el.endsAt.value).toISOString() : '',
       maxUses: el.maxUses.value, perUser: el.perUser.value, note: el.note.value };
     const btn = f.querySelector('[type=submit]'); setBusy(btn, true, 'Saving…');
@@ -1100,6 +1114,7 @@ async function userDetail(id, onChange) {
       <button class="btn btn-soft btn-sm" data-act="edit"><i class="fa-solid fa-pen"></i> Edit details</button>
       ${self && u.emailVerified ? '' : `<button class="btn btn-soft btn-sm" data-act="verify"><i class="fa-solid fa-envelope-circle-check"></i> ${u.emailVerified ? 'Mark unverified' : 'Mark verified'}</button>`}
       <button class="btn btn-soft btn-sm" data-act="pin" ${u.hasPin || u.pinLocked ? '' : 'disabled'}><i class="fa-solid fa-fingerprint"></i> Reset PIN</button>
+      <button class="btn btn-soft btn-sm" data-act="idcheck"><i class="fa-solid fa-id-card"></i> ${u.idCheckedAt ? 'ID checked ✓ (undo)' : 'Mark ID checked'}</button>
       <button class="btn btn-soft btn-sm" data-act="tier"><i class="fa-solid fa-store"></i> ${u.tier === 'agent' ? 'Remove agent' : 'Make agent (free)'}</button>
       ${self ? '' : `<button class="btn btn-soft btn-sm" data-act="logout"><i class="fa-solid fa-right-from-bracket"></i> Sign out everywhere</button>
       ${ADMIN_IS_OWNER ? `<button class="btn btn-soft btn-sm" data-act="role"><i class="fa-solid fa-user-shield"></i> ${u.role === 'admin' ? 'Remove admin' : 'Make admin'}</button>` : ''}
@@ -1125,6 +1140,14 @@ async function userDetail(id, onChange) {
     }
     if (act === 'edit') return editUserModal(u, reopen);
     if (act === 'verify') return call(base, { emailVerified: !u.emailVerified }, 'PATCH', u.emailVerified ? 'Marked as unverified.' : 'Email marked as verified.');
+    if (act === 'idcheck') {
+        if (await confirmDialog(u.idCheckedAt
+          ? { title: 'Undo ID check?', message: `${u.name} goes back to the lower limits for customers who aren’t ID-checked (withdrawals and Send money).`, okText: 'Undo' }
+          : { title: `Mark ${u.name}’s ID as checked?`, message: 'Only after you’ve seen their ID (NIN slip, driver’s licence, voter’s card or passport) and the name matches their account. They then get your normal withdrawal and Send money limits instead of the lower ones.', okText: 'Mark checked' }))
+          call(base + '/id-check', { checked: !u.idCheckedAt }, 'POST', u.idCheckedAt ? 'ID check undone.' : 'ID checked: normal limits.');
+        else reopen();
+        return;
+      }
     if (act === 'pin') {
       if (await confirmDialog({ title: 'Reset transaction PIN?', message: `${u.name} will have to create a new PIN before their next purchase.`, okText: 'Reset PIN' })) call(base + '/reset-pin', {}, 'POST', 'PIN reset.');
       else reopen();

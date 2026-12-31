@@ -3482,7 +3482,7 @@ async function pageWithdraw(_params, isStale) {
       <aside class="sticky-side"><div class="card pad"><div class="card-head"><h3>Your withdrawals</h3></div>
         ${d.history.length ? `<div class="txn-list">${d.history.map(w => `<div class="txn" style="cursor:default">${svcIcon('withdrawal', 'txn-ic xs')}<span class="txn-main"><span class="txn-title">${fmt2(w.amount)} · ${esc(w.bankName)}</span><span class="txn-sub">${esc(w.accountNumber)} · ${esc(timeAgo(w.createdAt))}${w.status === 'paid' && w.paidRef ? ` · Ref ${esc(w.paidRef)}` : ''}${w.sending ? ' · Sending to your bank' : ''}${w.status === 'rejected' && w.note ? ` · ${esc(w.note)}` : ''}</span></span>${wdPill(w.status)}</div>`).join('')}</div>` : '<p class="faint" style="font-size:.85rem">None yet.</p>'}
         <ul style="font-size:.83rem;color:var(--text-2);display:flex;flex-direction:column;gap:.4rem;padding-left:1rem;margin-top:1rem">
-          <li>Fee: ${wdFeeText(c)}.</li><li>${fmt(c.min)} to ${fmt(c.max)} at a time, up to ${fmt(c.daily)} a day.</li><li>If we can’t pay it, the full amount and fee come back to your wallet.</li></ul></div></aside>
+          <li>Fee: ${wdFeeText(c)}.</li><li>${fmt(c.min)} to ${fmt(c.max)} at a time, up to ${fmt(c.daily)} a day.${c.lowerLimit ? ' To raise your limit, contact support to verify your identity.' : ''}</li><li>If we can’t pay it, the full amount and fee come back to your wallet.</li></ul></div></aside>
     </div></div>`;
   const nf = $('#wdFullName');
   nf?.addEventListener('submit', async e => {

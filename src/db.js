@@ -160,6 +160,7 @@ function addColumn(table, column, definition, afterAdd) {
 // Accounts that existed before email verification was introduced count as verified.
 addColumn('users', 'email_verified_at', 'TEXT', () => db.exec('UPDATE users SET email_verified_at = created_at'));
 addColumn('users', 'bonus_paid', 'INTEGER NOT NULL DEFAULT 0', () => db.exec('UPDATE users SET bonus_paid = 1'));
+addColumn('users', 'id_checked_at', 'TEXT'); // the owner checked this customer's ID: normal money-out limits (src/idLimits.js)
 // Referral bonus for this user's referrer: now paid after the user's first purchases. Accounts verified under the old
 // rule (bonus paid at verification) are marked as already paid, so no referrer is paid twice.
 addColumn('users', 'ref_bonus_paid', 'INTEGER NOT NULL DEFAULT 0', () => db.exec('UPDATE users SET ref_bonus_paid = bonus_paid'));
