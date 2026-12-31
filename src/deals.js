@@ -7,6 +7,7 @@
 import { all, get, run } from './db.js';
 import { HttpError, newId, now, toNaira } from './util.js';
 import { inbox } from './inbox.js';
+import { agentPrice } from './rewards.js';
 
 export const DEAL_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'internet', 'sms', 'boost', 'otp', 'accounts'];
 
@@ -44,7 +45,8 @@ export const recordDealUse = (dealId, userId, txnId, discountKobo) =>
 
 const label = d => (d.kind === 'percent' ? `${d.value}% off` : `₦${Number(d.value).toLocaleString('en-NG')} off`);
 
-/** Deals for customers: live now, plus those starting in the next 24 hours. plan prices use the normal price. */
+/** Deals for customers: live now, plus those starting in the next 24 hours. Plan prices are this viewer's own price
+ *  (an agent's or a store customer's price), so a deal shows only where it really lowers what they pay. */
 export function publicDeals(user = null) {
   const t = now(), soon = new Date(Date.now() + 24 * 3600_000).toISOString();
   return all('SELECT * FROM deals WHERE active = 1 AND (ends_at IS NULL OR ends_at > ?) AND (starts_at IS NULL OR starts_at <= ?) ORDER BY COALESCE(ends_at, \'9999\') ASC', t, soon)
@@ -60,9 +62,10 @@ export function publicDeals(user = null) {
         usedUp: !!(user && d.per_user && usedCount(d.id, user.id) >= d.per_user),
       };
       if (plan) {
-        const k = dealDiscount(d, { amountKobo: plan.price_kobo, costKobo: plan.cost_kobo ?? null });
+        const mine = agentPrice(user, 'data', plan.price_kobo, plan.cost_kobo ?? null);
+        const k = dealDiscount(d, { amountKobo: mine, costKobo: plan.cost_kobo ?? null });
         if (!k) return null;
-        Object.assign(out, { plan: { network: plan.network, size: plan.size, type: plan.type, validity: plan.validity }, price: toNaira(plan.price_kobo), dealPrice: toNaira(plan.price_kobo - k) });
+        Object.assign(out, { plan: { network: plan.network, size: plan.size, type: plan.type, validity: plan.validity }, price: toNaira(mine), dealPrice: toNaira(mine - k) });
       }
       return out;
     }).filter(Boolean);

@@ -140,3 +140,19 @@ test('telling customers: bell notification for everyone, only once', async () =>
   assert.equal((await owner(`/admin/deals/${r.data.id}/notify`, { method: 'POST' })).status, 409);
   assert.ok(get('SELECT notified_at FROM deals WHERE id = ?', r.data.id).notified_at);
 });
+
+test('an agent sees a deal on their own (agent) price, and no deal where it can’t lower what they pay', async () => {
+  run("UPDATE users SET tier = 'agent' WHERE email = 'bola@dl.test'");
+  run('UPDATE plans SET cost_kobo = 100000 WHERE id = ?', plan2.id); // ₦1,000 at the supplier; agents pay ₦1,064 (5% off ₦1,120)
+  const r = await owner('/admin/deals', { method: 'POST', body: { title: 'MTN 2GB', service: 'data', target: 'MTN', planId: plan2.id, kind: 'fixed', value: 30, endsAt: inHours(3) } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const forGuest = (await guest('/deals')).data.deals.find(d => d.id === r.data.id);
+  const forAgent = (await bola('/deals')).data.deals.find(d => d.id === r.data.id);
+  assert.deepEqual([forGuest.price, forGuest.dealPrice], [1120, 1090]);
+  assert.deepEqual([forAgent.price, forAgent.dealPrice], [1064, 1034], 'the deal is worked out on the agent price');
+  run('UPDATE plans SET cost_kobo = 110000 WHERE id = ?', plan2.id); // now the agent price is already cost + ₦1
+  assert.equal((await bola('/deals')).data.deals.find(d => d.id === r.data.id), undefined, 'nothing left to give the agent: no Deal badge');
+  assert.ok((await guest('/deals')).data.deals.find(d => d.id === r.data.id), 'normal customers still see it');
+  await owner(`/admin/deals/${r.data.id}/active`, { method: 'POST', body: { active: false } });
+  run("UPDATE users SET tier = 'user' WHERE email = 'bola@dl.test'");
+});
