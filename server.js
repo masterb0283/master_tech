@@ -393,12 +393,24 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(config.roo
     console.log(`  Mode: ${config.isProd ? 'production' : 'development'} · Demo: ${config.demoMode ? 'on' : 'off'} · VTU provider: ${provider.name}`);
     console.log(`  Database: ${config.dbFile} · ${get('SELECT COUNT(*) AS n FROM users').n} saved account(s)\n`);
   });
+  // Requests being answered right now. On a deploy the old server lets them finish (a purchase already talking to
+  // the supplier is not cut off and left "pending") before it closes. No new connections are taken meanwhile.
+  let inFlight = 0, closing = false;
+  server.on('request', (req, res) => {
+    if (closing && !res.headersSent) res.setHeader('Connection', 'close');
+    inFlight++; let done = false;
+    const end = () => { if (!done) { done = true; inFlight--; } };
+    res.on('finish', end); res.on('close', end);
+  });
   // Close the database cleanly on Ctrl+C / platform shutdown so every write is flushed to disk.
-  let closing = false;
-  const shutdown = sig => {
+  const DRAIN_MS = 25_000;
+  const shutdown = async sig => {
     if (closing) return; closing = true;
-    console.log(`\n  ${sig} received, saving data and shutting down…`);
-    server.close();
+    console.log(`\n  ${sig} received: finishing ${inFlight} request(s) in progress, then saving data and shutting down…`);
+    server.close(); server.closeIdleConnections?.();
+    const until = Date.now() + DRAIN_MS;
+    while (inFlight > 0 && Date.now() < until) await new Promise(r => setTimeout(r, 200));
+    if (inFlight > 0) console.warn(`  ${inFlight} request(s) still running after ${DRAIN_MS / 1000}s; closing anyway.`);
     try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); } catch { /* already closed */ }
     process.exit(0);
   };

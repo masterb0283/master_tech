@@ -1463,7 +1463,7 @@ async function adminTxns(isStale) {
       <td class="mono muted" style="font-size:.8rem">${esc(t.ref)}</td>
       <td class="mono" style="text-align:right; white-space:nowrap; ${t.direction === 'credit' ? 'color:var(--success)' : ''}"><strong>${t.direction === 'credit' ? '+' : '−'}${fmt2(t.total)}</strong></td>
       <td><span class="pill ${esc(t.status)}">${esc(statusLabel(t.status))}</span></td>
-      <td><div class="row-actions">${t.status === 'pending' && t.direction === 'debit' && t.service !== 'withdrawal' ? '<button class="btn btn-soft btn-sm" data-complete>Mark delivered</button>' : t.status === 'pending' && t.service === 'withdrawal' ? '<button class="btn btn-soft btn-sm" data-go="admin/withdrawals">Withdrawals</button>' : ''}${canRefund(t) ? `<button class="btn btn-ghost btn-sm" data-refund>${t.status === 'pending' ? 'Fail & refund' : 'Refund'}</button>` : ''}</div></td></tr>`).join('')
+      <td><div class="row-actions">${t.status === 'pending' && t.direction === 'debit' && t.service !== 'withdrawal' ? '<button class="btn btn-soft btn-sm" data-complete>Mark delivered</button>' : t.status === 'pending' && t.service === 'withdrawal' ? '<button class="btn btn-soft btn-sm" data-go="admin/withdrawals">Withdrawals</button>' : ''}${canRefund(t) ? `<button class="btn btn-ghost btn-sm" data-refund>${t.status === 'pending' ? 'Fail & refund' : 'Refund'}</button>` : ''}${t.status === 'failed' && t.direction === 'debit' ? (t.toldAvailable ? '<span class="pill success">Told ✓</span>' : '<button class="btn btn-soft btn-sm" data-tellrow title="Tell the customer it works again, so they can try again">Try again now</button>') : ''}</div></td></tr>`).join('')
       : `<tr><td colspan="7">${emptyState('fa-receipt', 'No transactions', 'Nothing matches these filters.')}</td></tr>`;
   };
   let seq = 0;
@@ -1504,22 +1504,10 @@ async function adminTxns(isStale) {
         ${t.failError ? `<small style="color:var(--danger)">Supplier said: ${esc(t.failError)}</small>` : ''}
         ${t.failReason ? `<small>Customer saw: ${esc(t.failReason)}</small>` : ''}
         <div style="margin-top:.45rem">${t.toldAvailable ? '<span class="pill success">Told ✓</span>' : `<button class="btn btn-soft btn-sm" data-tellav="${esc(t.id)}">Tell them it’s available now</button>`}</div></div></div>`).join('')}</details></div>`;
-    box.addEventListener('click', async e => {
+    box.addEventListener('click', e => {
       const b = e.target.closest('[data-tellav]'); if (!b) return;
       const t = list.find(x => x.id === b.dataset.tellav); if (!t) return;
-      let saved = null; try { saved = (await api('/admin/retry-alerts')).message; } catch { /* the standard message */ }
-      openModal(`<h3 style="margin-top:0">Tell ${esc(t.userName || 'the customer')} it’s available now</h3>
-        <p class="m-sub">Only send it once ${esc(t.title)} works again. You can change the message first.</p>
-        ${retryEditor(saved, { name: String(t.userName || 'there').split(' ')[0], order: t.title, refunded: true })}
-        <button class="btn btn-primary btn-block" id="rmSend" style="margin-top:1rem"><i class="fa-solid fa-paper-plane"></i> Approve &amp; send</button>`);
-      const modal = document.querySelector('.modal'); wireRetryEditor(modal);
-      $('#rmSend').addEventListener('click', async () => {
-        const s = $('#rmSend'); setBusy(s, true, 'Sending…');
-        try {
-          await api(`/admin/transactions/${encodeURIComponent(t.id)}/tell-available`, { method: 'POST', body: readRetryEditor() });
-          closeModal(); b.outerHTML = '<span class="pill success">Told ✓</span>'; toast('Sent. They can try again now.');
-        } catch (err) { setBusy(s, false); toast(err.message, 'error'); }
-      });
+      tellAvailable(t, () => { b.outerHTML = '<span class="pill success">Told ✓</span>'; const row = txns.find(x => x.id === t.id); if (row) { row.toldAvailable = true; draw(); } });
     });
   }).catch(() => {});
   $('#atQ').addEventListener('input', debounce(e => { st.q = e.target.value.trim(); load(); }, 250));
@@ -1536,6 +1524,11 @@ async function adminTxns(isStale) {
       catch (err) { toast(err.message, 'error'); }
       return;
     }
+    if (e.target.closest('[data-tellrow]')) {
+      e.stopPropagation();
+      tellAvailable(t, () => { t.toldAvailable = true; draw(); const fb = document.querySelector(`#failedBox [data-tellav="${CSS.escape(t.id)}"]`); if (fb) fb.outerHTML = '<span class="pill success">Told ✓</span>'; });
+      return;
+    }
     if (e.target.closest('[data-refund]')) {
       e.stopPropagation();
       const pending = t.status === 'pending';
@@ -1547,6 +1540,22 @@ async function adminTxns(isStale) {
     showReceipt(t);
   });
   await load();
+}
+/** "Try again now": lets the owner read and edit the message, then tells the customer that a failed order works again. */
+async function tellAvailable(t, done) {
+  let saved = null; try { saved = (await api('/admin/retry-alerts')).message; } catch { /* the standard message */ }
+  openModal(`<h3 style="margin-top:0">Tell ${esc(t.userName || 'the customer')} it’s available now</h3>
+    <p class="m-sub">Only send it once ${esc(t.title)} works again. You can change the message first.</p>
+    ${retryEditor(saved, { name: String(t.userName || 'there').split(' ')[0], order: t.title, refunded: true })}
+    <button class="btn btn-primary btn-block" id="rmSend" style="margin-top:1rem"><i class="fa-solid fa-paper-plane"></i> Approve &amp; send</button>`);
+  wireRetryEditor(document.querySelector('.modal'));
+  $('#rmSend').addEventListener('click', async () => {
+    const s = $('#rmSend'); setBusy(s, true, 'Sending…');
+    try {
+      await api(`/admin/transactions/${encodeURIComponent(t.id)}/tell-available`, { method: 'POST', body: readRetryEditor() });
+      closeModal(); toast('Sent. They can try again now.'); done?.();
+    } catch (err) { setBusy(s, false); toast(err.message, 'error'); }
+  });
 }
 /* ---------- Airtime to cash ---------- */
 async function adminSales(isStale) {
