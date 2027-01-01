@@ -165,7 +165,7 @@ export function validWebhook(req) {
 /** What Paystack holds for the owner (not paid out yet), its recent payouts to the bank, and what came in through Paystack in 7 days. */
 export async function paystackPayouts() {
   if (!paystackEnabled()) return { enabled: false };
-  const [bal, list] = await Promise.allSettled([paystackApi('/balance'), paystackApi('/settlement?perPage=15')]);
+  const [bal, list, totals] = await Promise.allSettled([paystackApi('/balance'), paystackApi('/settlement?perPage=15'), paystackApi('/transaction/totals')]);
   const n = k => (Number(k) || 0) / 100;
   const ngn = bal.status === 'fulfilled' && Array.isArray(bal.value) ? bal.value.find(b => String(b.currency).toUpperCase() === 'NGN') : null;
   const settlements = list.status === 'fulfilled' && Array.isArray(list.value) ? list.value.map(s => ({
@@ -182,12 +182,18 @@ export async function paystackPayouts() {
   const waiting = settlements.filter(s => !['success', 'failed'].includes(s.status));
   const pendingTotal = Math.round(waiting.reduce((t, s) => t + s.amount, 0) * 100) / 100;
   const oldest = waiting.map(s => s.date).filter(Boolean).sort()[0] || null;
+  // With automatic payouts to the bank, Paystack's balance stays ₦0: money from customers' payments that isn't paid out
+  // yet shows only in its transaction totals ("pending transfers", what the dashboard calls the next payout).
+  const t = totals.status === 'fulfilled' ? totals.value : null;
+  const pt = (t?.pending_transfers_by_currency || []).find(x => String(x.currency).toUpperCase() === 'NGN');
+  const unsettled = pt ? n(pt.amount) : t && Number.isFinite(Number(t.pending_transfers)) ? n(t.pending_transfers) : null;
+  const scheduled = unsettled != null ? Math.max(unsettled, pendingTotal) : pendingTotal;
   return {
-    enabled: true, balance: ngn ? n(ngn.balance) : null, settlements,
-    pendingTotal, owed: Math.round(((ngn ? n(ngn.balance) : 0) + pendingTotal) * 100) / 100, oldestPending: oldest, lastPaid: lastOk ? lastOk.amount : null,
+    enabled: true, balance: ngn ? n(ngn.balance) : null, settlements, unsettled,
+    pendingTotal: scheduled, owed: Math.round(((ngn ? n(ngn.balance) : 0) + scheduled) * 100) / 100, oldestPending: oldest, lastPaid: lastOk ? lastOk.amount : null,
     paidIn7d: { count: paidIn.n + tr.n, total: n(paidIn.k + tr.k), card: n(paidIn.k), transfers: n(tr.k), fees: n(paidIn.fee), last: paidIn.last },
     lastSettled: lastOk ? lastOk.date : null,
-    error: [bal, list].find(x => x.status === 'rejected')?.reason?.message || null,
+    error: [bal, list, totals].find(x => x.status === 'rejected')?.reason?.message || null,
   };
 }
 

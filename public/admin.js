@@ -916,7 +916,7 @@ async function paystackSettlements() {
   const waitDays = d.oldestPending ? Math.floor((Date.now() - Date.parse(d.oldestPending)) / 86_400_000) : null;
   box.innerHTML = card(`
     <div class="ps-stats">
-      <div><small>Waiting to be paid to you</small><strong>${fmt2(d.owed)}</strong>${d.pendingTotal && d.balance ? `<span>${fmt2(d.pendingTotal)} pending + ${fmt2(d.balance)} new</span>` : ''}</div>
+      <div><small>Waiting to be paid to you</small><strong>${fmt2(d.owed)}</strong>${d.pendingTotal && d.balance ? `<span>${fmt2(d.pendingTotal)} pending + ${fmt2(d.balance)} new</span>` : d.owed ? '<span>Comes to your bank with the next payout</span>' : ''}</div>
       <div><small>Last paid to your bank</small><strong>${d.lastPaid != null ? fmt2(d.lastPaid) : '—'}</strong><span>${d.lastSettled ? esc(day(d.lastSettled)) : 'None yet'}</span></div>
     </div>
     ${waitDays >= 2 ? `<p class="ps-warn"><i class="fa-solid fa-triangle-exclamation"></i> Pending for ${waitDays} days. Payouts come the next working day; weekends and holidays add delay. Longer than that? Contact Paystack.</p>` : ''}

@@ -9,13 +9,15 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-payouts-'));
 Object.assign(process.env, { DB_FILE: path.join(tmp, 'p.db'), VTU_PROVIDER: 'mock', MAIL_PROVIDER: 'console', PAYSTACK_SECRET_KEY: 'sk_test_fake' });
 const realFetch = globalThis.fetch;
 const asked = [];
+let pendingTransfers = 0, balanceKobo = 4520000, settlementsOn = true;
 globalThis.fetch = async (url) => {
   asked.push(String(url));
-  if (String(url).endsWith('/balance')) return new Response(JSON.stringify({ status: true, data: [{ currency: 'NGN', balance: 4520000 }] }));
-  if (String(url).includes('/settlement')) return new Response(JSON.stringify({ status: true, data: [
+  if (String(url).endsWith('/balance')) return new Response(JSON.stringify({ status: true, data: [{ currency: 'NGN', balance: balanceKobo }] }));
+  if (String(url).includes('/settlement')) return new Response(JSON.stringify({ status: true, data: !settlementsOn ? [] : [
     { id: 2, status: 'pending', total_amount: 300000, effective_amount: 295000, total_fees: 5000, settlement_date: '2026-12-24T00:00:00.000Z' },
     { id: 1, status: 'success', total_amount: 1000000, effective_amount: 985000, total_fees: 15000, settlement_date: '2026-12-22T00:00:00.000Z' },
   ] }));
+  if (String(url).includes('/transaction/totals')) return new Response(JSON.stringify({ status: true, data: { total_volume: 0, pending_transfers_by_currency: [{ currency: 'NGN', amount: pendingTransfers }] } }));
   throw new Error('unexpected ' + url);
 };
 after(() => { globalThis.fetch = realFetch; });
@@ -45,4 +47,14 @@ test('payouts: Paystack unreachable for one part still shows the rest', async ()
     assert.equal(d.settlements.length, 2);
     assert.ok(d.error);
   } finally { globalThis.fetch = f; }
+});
+
+test('payouts: automatic payouts to the bank (balance always ₦0): money not paid out yet comes from Paystack’s pending transfers', async () => {
+  balanceKobo = 0; settlementsOn = false; pendingTransfers = 504000;
+  try {
+    const d = await paystackPayouts();
+    assert.equal(d.balance, 0);
+    assert.equal(d.unsettled, 5040);
+    assert.equal(d.owed, 5040, 'what the Paystack dashboard shows as the next payout');
+  } finally { balanceKobo = 4520000; settlementsOn = true; pendingTransfers = 0; }
 });
