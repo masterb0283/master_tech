@@ -1,4 +1,4 @@
-// Gsubz and Datagift as extra data suppliers, the same way as AirtimeNigeria: each plan already sold through Pairgate or
+// Gsubz, Datagift and VTUAgent as extra data suppliers, the same way as AirtimeNigeria: each plan already sold through Pairgate or
 // Husmodata is linked to the same plan at the supplier (network, size, days, type). The plan's cost becomes the
 // cheapest of all linked suppliers and its price follows (your markup; admin-set prices are kept unless they would lose
 // money). Supplier-only and special plans (night, social, promo…) are never added. Runs after every Pairgate sync.
@@ -8,6 +8,7 @@ import { husmodataOn } from './husmodata.js';
 import { anOn } from './airtimenigeria.js';
 import { gsubzOn, gsubzPlans } from './gsubz.js';
 import { datagiftOn, datagiftPlans } from './datagift.js';
+import { vtuagentOn, vtuagentPlans, vaOffersFrom } from './vtuagent.js';
 import { sizeOf, daysOf, sameType, priceFor, pricing } from './pairgateSync.js';
 import { sensibleSize, offersFrom } from './husmodataSync.js';
 
@@ -19,6 +20,7 @@ export function cheapestCost(p) {
     anOn() && p.an_code ? p.an_cost_kobo : null,
     gsubzOn() && p.gs_plan ? p.gs_cost_kobo : null,
     datagiftOn() && p.dg_plan_id ? p.dg_cost_kobo : null,
+    vtuagentOn() && p.va_plan_id ? p.va_cost_kobo : null,
   ].filter(c => c > 0));
 }
 function reprice(id, opts) {
@@ -79,6 +81,13 @@ const SUPPLIERS = {
     load: async () => dgOffersFrom(await datagiftPlans()),
     link: (id, o) => run('UPDATE plans SET dg_plan_id = ?, dg_network = ?, dg_cost_kobo = ?, dg_name = ? WHERE id = ?', o.planId, o.dgNetwork, o.costKobo, o.name, id),
     unlink: id => run('UPDATE plans SET dg_plan_id = NULL, dg_network = NULL, dg_cost_kobo = NULL, dg_name = NULL WHERE id = ?', id),
+  },
+  vtuagent: {
+    on: vtuagentOn, setting: 'vtuagentSync', linkCol: 'va_plan_id', version: 1,
+    keyOf: p => p.va_plan_id || null,
+    load: async () => vaOffersFrom(await vtuagentPlans(), { special: SPECIAL, sensibleSize }),
+    link: (id, o) => run('UPDATE plans SET va_plan_id = ?, va_cost_kobo = ?, va_name = ? WHERE id = ?', o.planId, o.costKobo, o.name, id),
+    unlink: id => run('UPDATE plans SET va_plan_id = NULL, va_cost_kobo = NULL, va_name = NULL WHERE id = ?', id),
   },
 };
 export const lastLinkSync = who => { try { return JSON.parse(get('SELECT value FROM settings WHERE key = ?', SUPPLIERS[who].setting)?.value || 'null'); } catch { return null; } };

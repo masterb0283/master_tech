@@ -16,6 +16,7 @@ import { gsubzOn, gsubzBuyData, gsubzStatus, gsubzBalance } from './gsubz.js';
 import { datagiftOn, datagiftBuyData, datagiftStatus, datagiftFind, datagiftBalance } from './datagift.js';
 import { walletNaira, walletSpent, forgetWallet } from './wallets.js';
 import { syncHusmodata } from './husmodataSync.js';
+import { vtuagentOn, vtuagentBuyData, vtuagentStatus, vtuagentBalance } from './vtuagent.js';
 
 // Husmodata says a linked plan ID "is not valid" (it changed or removed the plan since the morning sync): that ID is
 // skipped for 3 hours, and Husmodata's plan list is loaded again now (at most once an hour) so the link is put right.
@@ -173,10 +174,11 @@ const routes = {
     if (pairgateFor(network) && plan.pgPlanId) chain.push({ who: 'pairgate', name: 'Pairgate', cost: plan.pgCostKobo ?? null, buy: () => pairgate.buyData(args) });
     if (gsubzOn() && plan.gsService && plan.gsPlan) chain.push({ who: 'gsubz', name: 'Gsubz', cost: plan.gsCostKobo ?? null, wallet: gsubzBalance, buy: () => gsubzBuyData(args) });
     if (datagiftOn() && plan.dgPlanId && plan.dgNetwork) chain.push({ who: 'datagift', name: 'Datagift', cost: plan.dgCostKobo ?? null, wallet: datagiftBalance, buy: () => datagiftBuyData(args) });
+    if (vtuagentOn() && plan.vaPlanId) chain.push({ who: 'vtuagent', name: 'VTUAgent', cost: plan.vaCostKobo ?? null, wallet: vtuagentBalance, buy: () => vtuagentBuyData(args) });
     if (anOn() && plan.anCode) chain.push({ who: 'airtimenigeria', name: 'AirtimeNigeria', cost: plan.anCostKobo ?? null, buy: () => anBuyData({ ...args, roomKobo: roomNow() }) });
     // On a tie: Gsubz (orders can be looked up by our own reference), Husmodata, Pairgate, Datagift, then AirtimeNigeria
     // (it has no status lookup, so it's only first when cheaper).
-    const rank = { gsubz: 0, husmodata: 1, pairgate: 2, datagift: 3, airtimenigeria: 4 };
+    const rank = { gsubz: 0, husmodata: 1, pairgate: 2, datagift: 3, vtuagent: 4, airtimenigeria: 5 };
     chain.sort((a, b) => (a.cost ?? 1e12) - (b.cost ?? 1e12) || rank[a.who] - rank[b.who]);
     const cheapest = chain[0];
     // A supplier with orders hanging on this network goes last (it is still used if no one else can take the order).
@@ -288,6 +290,10 @@ const routes = {
       return gsubzStatus(ref);
     }
     if (row?.provider === 'gsubz-games' || row?.provider === 'gsubz-giftcards') { const { shopOrderStatus } = await import('../shop.js'); return shopOrderStatus(row.provider.slice(6), ref); }
+    if (row?.provider === 'vtuagent') { // looked up by the reference we sent (kept as provider_ref)
+      if (!row.provider_ref) return { state: 'waiting', reason: 'VTUAgent order without a reference: check it on VTUAgent' };
+      return vtuagentStatus(row.provider_ref, ref);
+    }
     if (row?.provider === 'datagift') return scriptOrder(row, ref, { name: 'Datagift', status: datagiftStatus, find: datagiftFind });
     if (row?.provider === 'husmodata') {
       const svc = get('SELECT service FROM transactions WHERE ref = ?', ref)?.service;

@@ -44,7 +44,7 @@ const fmtDate = iso => new Date(iso).toLocaleDateString('en-NG', { day: 'numeric
 function phoneOf(v) { const p = normalizePhone(v); if (!isPhone(p)) throw bad('Enter a valid 11-digit Nigerian number.', 'phone'); return p; }
 
 /** What the suppliers need to know about a data plan. */
-const planArgs = (p, paidKobo) => ({ id: p.id, size: p.size, type: p.type, code: p.provider_code, pgPlanId: p.pg_plan_id, pgCostKobo: p.pg_cost_kobo ?? null, hmPlanId: p.hm_plan_id, hmNetwork: p.hm_network, hmCostKobo: p.hm_cost_kobo ?? null, anCode: p.an_code, anCostKobo: p.an_cost_kobo ?? null, gsService: p.gs_service, gsPlan: p.gs_plan, gsCostKobo: p.gs_cost_kobo ?? null, dgPlanId: p.dg_plan_id, dgNetwork: p.dg_network, dgCostKobo: p.dg_cost_kobo ?? null, ckCostKobo: p.ck_cost_kobo ?? null, paidKobo });
+const planArgs = (p, paidKobo) => ({ id: p.id, size: p.size, type: p.type, code: p.provider_code, pgPlanId: p.pg_plan_id, pgCostKobo: p.pg_cost_kobo ?? null, hmPlanId: p.hm_plan_id, hmNetwork: p.hm_network, hmCostKobo: p.hm_cost_kobo ?? null, anCode: p.an_code, anCostKobo: p.an_cost_kobo ?? null, gsService: p.gs_service, gsPlan: p.gs_plan, gsCostKobo: p.gs_cost_kobo ?? null, dgPlanId: p.dg_plan_id, dgNetwork: p.dg_network, dgCostKobo: p.dg_cost_kobo ?? null, vaPlanId: p.va_plan_id, vaCostKobo: p.va_cost_kobo ?? null, ckCostKobo: p.ck_cost_kobo ?? null, paidKobo });
 /** "7 days" → 7, "1 month" → 30, "weekly" → 7; null when it can't tell. */
 export function validityDays(v) {
   const s = String(v || '').toLowerCase(), n = parseFloat(s);

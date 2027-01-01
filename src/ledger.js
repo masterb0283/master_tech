@@ -7,7 +7,7 @@ import { publicDva } from './dva.js';
 
 const SUPPLIER_NAMES = {
   pairgate: 'Pairgate', husmodata: 'Husmodata', clubkonnect: 'ClubKonnect', mock: 'Demo (simulated)', demo: 'Demo (simulated)',
-  gsubz: 'Gsubz', datagift: 'Datagift', airtimenigeria: 'AirtimeNigeria', fivesim: '5SIM', peyflex: 'Peyflex', bigisub: 'BigiSub', sizzle: 'Sizzle',
+  gsubz: 'Gsubz', datagift: 'Datagift', vtuagent: 'VTUAgent', airtimenigeria: 'AirtimeNigeria', fivesim: '5SIM', peyflex: 'Peyflex', bigisub: 'BigiSub', sizzle: 'Sizzle',
 };
 const supplierLabel = via => SUPPLIER_NAMES[via] || (/^gsubz-/.test(via) ? 'Gsubz' : via);
 // Services your main VTU supplier delivers. Others (virtual numbers, boosts, accounts…) have their own supplier, so

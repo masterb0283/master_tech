@@ -18,7 +18,7 @@ import { syncPairgate, lastPairgateSync, pricing } from './providers/pairgateSyn
 import { husmodataOn } from './providers/husmodata.js';
 import { syncHusmodata, lastHusmodataSync, HM_SYNC_VERSION } from './providers/husmodataSync.js';
 let hmTriedAt = 0, pgTriedAt = 0, anTriedAt = 0;
-const linkTriedAt = { gsubz: 0, datagift: 0 };
+const linkTriedAt = { gsubz: 0, datagift: 0, vtuagent: 0 };
 import { emailBackup } from './backupMail.js';
 import { tgAlert } from './telegram.js';
 import { inbox } from './inbox.js';
@@ -32,6 +32,7 @@ import { anOn } from './providers/airtimenigeria.js';
 import { syncAirtimeNigeria, lastAnSync, AN_SYNC_VERSION } from './providers/airtimenigeriaSync.js';
 import { syncLinked, lastLinkSync } from './providers/linkSync.js';
 import { gsubzOn, gsubzBalance } from './providers/gsubz.js';
+import { vtuagentOn, vtuagentBalance } from './providers/vtuagent.js';
 import { datagiftOn, datagiftAlertBalance } from './providers/datagift.js';
 import { husmodataBalance } from './providers/husmodata.js';
 import { checkAccountOrders } from './accounts.js';
@@ -87,7 +88,7 @@ export async function checkPairgateBalance() {
  */
 export async function checkDataSupplierBalances() {
   const limit = Math.min(Number(config.alerts.lowBalance) || 0, 2000) || 1000;
-  const list = [['husmodata', 'Husmodata', husmodataOn, husmodataBalance], ['gsubz', 'Gsubz', gsubzOn, gsubzBalance], ['datagift', 'Datagift', datagiftOn, datagiftAlertBalance]];
+  const list = [['husmodata', 'Husmodata', husmodataOn, husmodataBalance], ['gsubz', 'Gsubz', gsubzOn, gsubzBalance], ['datagift', 'Datagift', datagiftOn, datagiftAlertBalance], ['vtuagent', 'VTUAgent', vtuagentOn, vtuagentBalance]];
   const out = {};
   for (const [who, name, on, balanceOf] of list) {
     if (!on()) continue;
@@ -169,7 +170,7 @@ export async function dailyJobs() {
     await syncAirtimeNigeria().catch(err => console.error('[airtimenigeria]', err.message));
   }
   // Gsubz or Datagift just switched on (or off): link (or unlink) their plans now, at most once an hour.
-  for (const [who, on] of [['gsubz', gsubzOn], ['datagift', datagiftOn]]) {
+  for (const [who, on] of [['gsubz', gsubzOn], ['datagift', datagiftOn], ['vtuagent', vtuagentOn]]) {
     const ls = lastLinkSync(who);
     if (pairgateReady() && (on() ? !ls?.offers : ls && !ls.off) && Date.now() - linkTriedAt[who] > 3600_000) {
       linkTriedAt[who] = Date.now();

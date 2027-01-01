@@ -238,6 +238,9 @@ addColumn('plans', 'gs_name', 'TEXT');
 addColumn('plans', 'dg_plan_id', 'TEXT');
 addColumn('plans', 'dg_network', 'INTEGER');
 addColumn('plans', 'dg_cost_kobo', 'INTEGER');
+addColumn('plans', 'va_plan_id', 'TEXT'); // VTUAgent's plan_id (linkSync.js)
+addColumn('plans', 'va_cost_kobo', 'INTEGER');
+addColumn('plans', 'va_name', 'TEXT');
 addColumn('plans', 'paused_until', 'TEXT'); // every supplier kept refusing it: off sale until then (planPause.js)
 addColumn('plans', 'dg_name', 'TEXT');
 // AirtimeNigeria delivery reports (its API has no status lookup), by our order reference.

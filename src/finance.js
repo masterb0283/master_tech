@@ -18,6 +18,7 @@ import { anReady, anOn, anBalance } from './providers/airtimenigeria.js';
 import { gsubzReady, gsubzOn, gsubzBalance } from './providers/gsubz.js';
 import { gsubzNumbersOn } from './providers/gsubzNumbers.js';
 import { datagiftReady, datagiftOn, datagiftBalanceInfo } from './providers/datagift.js';
+import { vtuagentReady, vtuagentOn, vtuagentBalance } from './providers/vtuagent.js';
 import { smsVia, smsBalance } from './sms.js';
 import { termiiReady, termiiBalance, termiiSenderCount } from './providers/termii.js';
 
@@ -34,6 +35,7 @@ async function otherSuppliers() {
     husmodataReady() && ['Husmodata', husmodataOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (HUSMODATA_ENABLED)', husmodataBalance],
     gsubzReady() && ['Gsubz', [gsubzNumbersOn() && 'Virtual numbers', config.gsubz.shop !== false && 'Game top-up · Gift cards', gsubzOn() ? 'Data (cheapest supplier first)' : 'Data: off (GSUBZ_ENABLED)'].filter(Boolean).join(' · '), gsubzBalance],
     datagiftReady() && ['Datagift', datagiftOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (DATAGIFT_ENABLED)', datagiftBalanceInfo],
+    vtuagentReady() && ['VTUAgent', vtuagentOn() ? 'Data (cheapest supplier first)' : 'Data — switched off (VTUAGENT_ENABLED)', vtuagentBalance],
   ].filter(Boolean);
   return Promise.all(list.map(async ([name, use, fn]) => {
     try { const v = await fn(); return v && typeof v === 'object' ? { name, use, balance: v.balance ?? null, note: v.note || null, error: null } : { name, use, balance: v, error: null }; } catch (err) { return { name, use, balance: null, error: String(err.message || err).slice(0, 160) }; }

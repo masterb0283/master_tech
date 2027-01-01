@@ -23,7 +23,7 @@ const svcList = SERVICES.filter(s => !['sms', 'boost', 'otp', 'accounts'].includ
 // before the customer complains. Kept in memory: after a restart an order may be reported one more time.
 const STUCK_ALERT_MS = 10 * 60_000;
 const stuckAlerted = new Set();
-const SUPPLIER = { pairgate: 'Pairgate', husmodata: 'Husmodata', airtimenigeria: 'AirtimeNigeria', gsubz: 'Gsubz', datagift: 'Datagift', clubkonnect: 'ClubKonnect' };
+const SUPPLIER = { pairgate: 'Pairgate', husmodata: 'Husmodata', airtimenigeria: 'AirtimeNigeria', gsubz: 'Gsubz', datagift: 'Datagift', vtuagent: 'VTUAgent', clubkonnect: 'ClubKonnect' };
 
 export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_400_000, ref = null } = {}) {
   if (typeof provider.checkOrder !== 'function') return { checked: 0, completed: 0, refunded: 0 };
