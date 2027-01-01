@@ -63,6 +63,7 @@ async function hmFetch(url, opts = {}) {
     }
     if (hmMode === 'refuse') return json({ error: ['Insufficient balance'] }, 400);
     if (hmMode === 'refuse-number') return json({ error: ['Invalid mobile number for this network'] }, 400);
+    if (hmMode === 'bad-plan') return json({ error: ['MTN plan ID is not valid.'] }, 400);
     const id = 5000 + (++seq);
     hmStatus.set(String(id), hmMode === 'processing' ? 'processing' : 'successful');
     return json({ id, network: body.network, mobile_number: body.mobile_number, plan: body.plan, Status: hmStatus.get(String(id)), plan_amount: '380.0', Ported_number: true });
@@ -108,10 +109,10 @@ after(() => { server.close(); setHusmodataFetch(null); globalThis.fetch = realFe
 
 function client() {
   let cookie = '';
-  return async (pth, { method = 'GET', body } = {}) => {
+  return async (pth, { method = 'GET', body, ip } = {}) => {
     const res = await realFetch(base + pth, {
       method,
-      headers: { 'X-MT-Client': 'web', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+      headers: { 'X-MT-Client': 'web', ...(ip ? { 'X-Forwarded-For': ip } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     const set = res.headers.get('set-cookie');
@@ -125,7 +126,8 @@ let monthly;
 const plan = id => get('SELECT * FROM plans WHERE id = ?', id);
 const byHm = id => get('SELECT * FROM plans WHERE hm_plan_id = ?', id);
 const sync = async () => (await owner('/admin/pairgate/sync', { method: 'POST', body: {} })).data.summary;
-const buy = planId => owner('/purchase', { method: 'POST', body: { pin: '2580', service: 'data', planId, phone: '08031112222' } });
+let buyIp = null; // the last tests buy from other addresses, so the 20-a-minute purchase limit isn't reached
+const buy = planId => owner('/purchase', { method: 'POST', body: { pin: '2580', service: 'data', planId, phone: '08031112222' }, ip: buyIp && `10.9.${buyIp[0]}.${++buyIp[1]}` });
 const hmBuys = () => hmCalls.filter(c => c.method === 'POST').length;
 const pgBuys = () => pgCalls.filter(c => c.path === '/api/v1/data/purchase').length;
 const ckBuys = () => ckCalls.filter(c => c.ep === 'APIDatabundleV1.asp').length;
@@ -405,4 +407,65 @@ test('every supplier refuses a plan: the same data comes from another plan of th
   assert.ok(r2.status >= 400 || r2.data?.transaction?.status === 'failed', JSON.stringify(r2.data));
   assert.equal(pgBuys(), pg1); assert.equal(wallet(), w1, 'refunded');
   run(`UPDATE plans SET active = 0 WHERE id IN ('p_r_sme','p_r_cg','p_r_night')`);
+});
+
+test('Husmodata says the plan ID is not valid: its plan list is reloaded, and that ID is skipped for the next orders', async () => {
+  const { resetHmBadPlans } = await import('../src/providers/index.js');
+  const { syncHusmodata } = await import('../src/providers/husmodataSync.js');
+  app.set('trust proxy', 1); buyIp = [1, 0];
+  resetHmBadPlans();
+  hmMode = 'bad-plan';
+  const lists0 = hmCalls.filter(c => c.path === '/api/user/').length;
+  const r = await buy(monthly); // Husmodata refuses the ID; Pairgate (₦15 over, within the small loss) delivers
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(via(r.data.transaction.ref).provider, 'pairgate');
+  await syncHusmodata(); // the reload started in the background
+  assert.ok(hmCalls.filter(c => c.path === '/api/user/').length > lists0, 'Husmodata plan list loaded again');
+  const hm0 = hmBuys();
+  const r2 = await buy(monthly);
+  assert.equal(r2.status, 200);
+  assert.equal(hmBuys(), hm0, 'the refused ID is not sent to Husmodata again for now');
+  assert.equal(via(r2.data.transaction.ref).provider, 'pairgate');
+  resetHmBadPlans(); hmMode = 'ok';
+  const r3 = await buy(monthly);
+  assert.equal(via(r3.data.transaction.ref).provider, 'husmodata', 'used again once the skip ends');
+});
+
+test('a plan every supplier refuses twice within an hour is hidden for an hour, then comes back', async () => {
+  const { resetPlanPause } = await import('../src/planPause.js');
+  resetPlanPause();
+  run(`INSERT INTO plans (id, network, type, size, price_kobo, validity, active, cost_kobo, hm_plan_id, hm_network, hm_cost_kobo) VALUES ('p_pause','MTN','SME','9GB',300000,'30 days',1,290000,'9902',1,290000)`);
+  const shown = async () => (await owner('/catalog')).data.plans.some(p => p.id === 'p_pause');
+  assert.equal(await shown(), true);
+  hmMode = 'refuse-number';
+  const w0 = wallet();
+  const a = await buy('p_pause');
+  assert.ok(a.status >= 400 || a.data?.transaction?.status === 'failed', JSON.stringify(a.data));
+  assert.equal(await shown(), true, 'one refusal: still on sale');
+  const b = await buy('p_pause');
+  assert.ok(b.status >= 400 || b.data?.transaction?.status === 'failed');
+  assert.equal(wallet(), w0, 'both refunded');
+  assert.ok(Date.parse(plan('p_pause').paused_until) > Date.now() + 50 * 60_000, 'paused for about an hour');
+  assert.equal(await shown(), false, 'hidden from customers');
+  const hm0 = hmBuys();
+  const c = await buy('p_pause');
+  assert.equal(c.status, 400);
+  assert.match(c.data.error || c.data.message || JSON.stringify(c.data), /down at the network/);
+  assert.equal(hmBuys(), hm0, 'nothing sent to any supplier');
+  assert.equal(wallet(), w0, 'nothing charged');
+  run("UPDATE plans SET paused_until = ? WHERE id = 'p_pause'", new Date(Date.now() - 1000).toISOString()); // the hour is over
+  assert.equal(await shown(), true, 'back on sale');
+  hmMode = 'ok';
+  run("UPDATE plans SET active = 0 WHERE id = 'p_pause'");
+});
+
+test('refusals because a supplier wallet is empty never hide a plan', async () => {
+  const { resetPlanPause } = await import('../src/planPause.js');
+  resetPlanPause();
+  run(`INSERT INTO plans (id, network, type, size, price_kobo, validity, active, cost_kobo, hm_plan_id, hm_network, hm_cost_kobo) VALUES ('p_nofund','MTN','SME','11GB',300000,'30 days',1,290000,'9903',1,290000)`);
+  hmMode = 'refuse'; // "Insufficient balance"
+  await buy('p_nofund'); await buy('p_nofund'); await buy('p_nofund');
+  assert.equal(plan('p_nofund').paused_until, null);
+  hmMode = 'ok'; buyIp = null; app.set('trust proxy', false);
+  run("UPDATE plans SET active = 0 WHERE id = 'p_nofund'");
 });

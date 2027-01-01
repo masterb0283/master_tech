@@ -14,6 +14,7 @@ import { RECHARGE_VALUES, RECHARGE_MAX_QTY, rechargeCostKobo, rechargePriceKobo,
 import { HttpError, ProviderError, bad, isPhone, normalizePhone, maskPhone, newId, now, parseAmount, toKobo, toNaira } from '../util.js';
 import { notify } from '../notify.js';
 import { tgAlert } from '../telegram.js';
+import { planPaused, noteRefusedEverywhere, noteDelivered } from '../planPause.js';
 import { promoDiscount, recordPromoUse } from '../promos.js';
 import { findDeal, recordDealUse } from '../deals.js';
 import { pointsDiscount, spendPoints, returnPointsForTxn } from '../checkin.js';
@@ -60,7 +61,7 @@ export function rescuePlans(plan) {
   const days = validityDays(plan.validity);
   if (days == null) return [];
   return all('SELECT * FROM plans WHERE active = 1 AND network = ? AND size = ? AND id <> ?', plan.network, plan.size, plan.id)
-    .filter(p => { const d = validityDays(p.validity); return d != null && d >= days && ![p.provider_name, p.pg_name, p.hm_name, p.gs_name, p.dg_name].some(n => n && SPECIAL_PLAN.test(n)); })
+    .filter(p => { const d = validityDays(p.validity); return d != null && d >= days && !planPaused(p) && ![p.provider_name, p.pg_name, p.hm_name, p.gs_name, p.dg_name].some(n => n && SPECIAL_PLAN.test(n)); })
     .sort((a, b) => (a.cost_kobo ?? 1e12) - (b.cost_kobo ?? 1e12))
     .slice(0, 3);
 }
@@ -116,6 +117,7 @@ const builders = {
   data(b, user) {
     const plan = get('SELECT * FROM plans WHERE id = ? AND active = 1', String(b.planId || ''));
     if (!plan) throw bad('That plan is no longer available. Please pick another.', 'plan');
+    if (planPaused(plan)) throw bad('This plan is down at the network right now. Please pick another plan, or try again in an hour.', 'plan');
     const phone = phoneOf(b.phone);
     const planName = (plan.pg_plan_id ? plan.pg_name : plan.provider_name || (plan.hm_plan_id && /night|nite|weekend|social|bundle|airtime|youtube|tiktok|whatsapp|instagram|\+/i.test(plan.hm_name || '') ? plan.hm_name : null)) || `${plan.size} ${plan.type}`;
     const paidKobo = agentPrice(user, 'data', plan.price_kobo, plan.cost_kobo);
@@ -132,7 +134,7 @@ const builders = {
       ownerTotal: o => agentPrice(o, 'data', plan.price_kobo, plan.cost_kobo), // a store order: what the store owner pays
       dealKey: { target: plan.network, planId: plan.id },
       fulfil: async ref => {
-        try { const r = await provider.buyData({ network: plan.network, phone, plan: planArgs(plan, paidKobo), ref }); return { providerRef: r.providerRef, cost: r.cost }; }
+        try { const r = await provider.buyData({ network: plan.network, phone, plan: planArgs(plan, paidKobo), ref }); noteDelivered(plan.id); return { providerRef: r.providerRef, cost: r.cost }; }
         catch (err) {
           if (err?.definite !== true) throw err; // unknown outcome: it may still arrive, never send a second plan
           // Every supplier of this plan refused it: deliver the same data from another plan of the same size (same
@@ -149,6 +151,7 @@ const builders = {
               console.warn(`[data] ${ref}: rescue with ${alt.size} ${alt.type} refused (${e2.message}).`);
             }
           }
+          noteRefusedEverywhere(plan, err); // twice within an hour: the plan is hidden for an hour
           throw err;
         }
       },

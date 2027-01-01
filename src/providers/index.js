@@ -15,6 +15,27 @@ import { anOn, anBuyData, anStatus } from './airtimenigeria.js';
 import { gsubzOn, gsubzBuyData, gsubzStatus, gsubzBalance } from './gsubz.js';
 import { datagiftOn, datagiftBuyData, datagiftStatus, datagiftFind, datagiftBalance } from './datagift.js';
 import { walletNaira, walletSpent, forgetWallet } from './wallets.js';
+import { syncHusmodata } from './husmodataSync.js';
+
+// Husmodata says a linked plan ID "is not valid" (it changed or removed the plan since the morning sync): that ID is
+// skipped for 3 hours, and Husmodata's plan list is loaded again now (at most once an hour) so the link is put right.
+const HM_BAD_PLAN = /plan\s*(id)?\s*(is\s*)?(not\s*valid|invalid|does\s*not\s*exist|not\s*found|not\s*available)|invalid\s*plan/i;
+const hmBadPlans = new Map(); // Husmodata plan id → skip until (ms)
+let hmResyncAt = 0;
+export function hmPlanRefused(plan, message) {
+  if (!plan?.hmPlanId || !HM_BAD_PLAN.test(String(message || ''))) return false;
+  hmBadPlans.set(String(plan.hmPlanId), Date.now() + 3 * 3600_000);
+  if (Date.now() - hmResyncAt > 3600_000) {
+    hmResyncAt = Date.now();
+    syncHusmodata().then(s => {
+      console.warn(`[husmodata] plan list reloaded after a refused plan ID: ${s.linked ?? 0} relinked, ${s.unlinked ?? 0} unlinked.`);
+      tgAlert('failedOrders', '🔄 Husmodata changed its plans: reloaded', [`Husmodata refused plan ID ${plan.hmPlanId} (${String(message).slice(0, 100)}).`, `Its plan list was loaded again: ${s.linked ?? 0} plans relinked, ${s.unlinked ?? 0} unlinked. That ID is skipped for 3 hours.`], 'admin/plans');
+    }).catch(err => console.error('[husmodata] reload after a refused plan ID failed:', err.message));
+  }
+  return true;
+}
+export const resetHmBadPlans = () => { hmBadPlans.clear(); hmResyncAt = 0; };
+const hmPlanOk = plan => !(hmBadPlans.get(String(plan.hmPlanId)) > Date.now());
 
 const lowWalletNoticed = new Map(); // supplier -> when the owner was last told its wallet is too low for orders
 // A supplier refusing because its wallet (our money with them) is empty, not because of the number or the plan.
@@ -148,7 +169,7 @@ const routes = {
     let lowWallet = !!plan.rescue;
     const roomNow = () => (lowWallet ? lowRoom : room);
     const chain = [];
-    if (husmodataOn() && plan.hmPlanId && plan.hmNetwork) chain.push({ who: 'husmodata', name: 'Husmodata', cost: plan.hmCostKobo ?? null, wallet: husmodataBalance, buy: () => husmodataBuyData(args) });
+    if (husmodataOn() && plan.hmPlanId && plan.hmNetwork && hmPlanOk(plan)) chain.push({ who: 'husmodata', name: 'Husmodata', cost: plan.hmCostKobo ?? null, wallet: husmodataBalance, buy: () => husmodataBuyData(args) });
     if (pairgateFor(network) && plan.pgPlanId) chain.push({ who: 'pairgate', name: 'Pairgate', cost: plan.pgCostKobo ?? null, buy: () => pairgate.buyData(args) });
     if (gsubzOn() && plan.gsService && plan.gsPlan) chain.push({ who: 'gsubz', name: 'Gsubz', cost: plan.gsCostKobo ?? null, wallet: gsubzBalance, buy: () => gsubzBuyData(args) });
     if (datagiftOn() && plan.dgPlanId && plan.dgNetwork) chain.push({ who: 'datagift', name: 'Datagift', cost: plan.dgCostKobo ?? null, wallet: datagiftBalance, buy: () => datagiftBuyData(args) });
@@ -209,6 +230,7 @@ const routes = {
           throw err;
         }
         console.warn(`[${s.who}] ${ref} refused (${err.message}).`);
+        if (s.who === 'husmodata') hmPlanRefused(plan, err.message);
         lastErr = err; lastWho = s; lowWallet = true;
         if (NO_FUNDS.test(String(err.message || ''))) { lowWallet = true; lastErr.skipped = true; lowWalletAlert(s, 'not enough for orders', network, plan); }
       }
