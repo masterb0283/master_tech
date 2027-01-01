@@ -851,5 +851,28 @@ if (!get(`SELECT 1 FROM settings WHERE key = 'seed:deals-mtn-2.5gb'`)) {
   }
   run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('seed:deals-mtn-2.5gb', ?, ?, 'owner request')`, at, at);
 }
+// ₦50 off for 48 hours on Airtel, Glo and 9mobile (owner request, 1 Jan 2027), so the deals aren't only MTN. Per network
+// up to 2 everyday plans (1GB+, 7 days or more, ₦1,000 to ₦6,000), best value per GB first, and only plans whose supplier
+// cost is known and leaves at least ₦10 profit after the ₦50 (the deal rules also never go below cost + ₦1).
+if (!get(`SELECT 1 FROM settings WHERE key = 'seed:deals-50-other-networks'`)) {
+  const at = new Date().toISOString(), ends = new Date(Date.now() + 48 * 3600_000).toISOString();
+  const gbOf = s => { const m = /([\d.]+)\s*(MB|GB|TB)/i.exec(String(s)); return m ? Number(m[1]) * ({ MB: 1 / 1024, GB: 1, TB: 1024 })[m[2].toUpperCase()] : 0; };
+  const daysOf = v => { const m = /(\d+)\s*(day|week|month)/i.exec(String(v || '')); return !m ? 30 : /^w/i.test(m[2]) ? +m[1] * 7 : /^m/i.test(m[2]) ? +m[1] * 30 : +m[1]; };
+  const special = /night|social|youtube|tiktok|whatsapp|instagram|facebook|router|mifi/i;
+  for (const network of ['Airtel', 'Glo', '9mobile']) {
+    const picks = [];
+    const list = all(`SELECT * FROM plans WHERE network = ? AND active = 1 AND cost_kobo IS NOT NULL AND price_kobo - cost_kobo >= 6000
+                      AND price_kobo BETWEEN 100000 AND 600000`, network)
+      .filter(p => gbOf(p.size) >= 1 && daysOf(p.validity) >= 7 && !special.test(`${p.size} ${p.provider_name || ''} ${p.hm_name || ''} ${p.pg_name || ''}`))
+      .sort((a, b) => a.price_kobo / gbOf(a.size) - b.price_kobo / gbOf(b.size));
+    for (const p of list) { if (picks.length < 2 && !picks.some(x => x.size === p.size)) picks.push(p); }
+    for (const p of picks) {
+      run(`INSERT INTO deals (id, title, service, target, plan_id, kind, value, starts_at, ends_at, max_uses, per_user, active, note, created_at)
+           VALUES (?, ?, 'data', ?, ?, 'fixed', 50, ?, ?, NULL, NULL, 1, 'Owner request: 48-hour ₦50 off', ?)`,
+        newId('deal'), `${network} ${p.size} 48-hour deal`, network, p.id, at, ends, at);
+    }
+  }
+  run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('seed:deals-50-other-networks', ?, ?, 'owner request')`, at, at);
+}
 // The 2-day plan costs more than ₦729 at the supplier, so its deal stops at cost + ₦1: don't promise ₦729 in the name.
 run(`UPDATE deals SET title = 'MTN 2.5GB (2 days) deal' WHERE title = 'MTN 2.5GB (2 days) for ₦729'`);

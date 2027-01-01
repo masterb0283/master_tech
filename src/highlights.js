@@ -10,14 +10,14 @@ const mbOf = size => { const m = /([\d.]+)\s*(MB|GB|TB)/i.exec(String(size)); re
 const emojiOf = title => (/^\p{Extended_Pictographic}\uFE0F?/u.exec(String(title || '')) || [])[0] || '';
 const clean = title => String(title || '').replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '');
 
-/** The best-value awoof plan on each network: the lowest price per GB, at least ₦50. */
+/** The best-value awoof plan on each network that people actually buy: 1GB or more, ₦50 to ₦5,000, lowest price per GB. */
 function awoofSlide() {
   const plans = all(`SELECT network, size, price_kobo, validity, pg_name, hm_name, type FROM plans WHERE active = 1 AND price_kobo >= 5000
-    AND type = 'Awoof'`); // the same plans as the Buy data page's Awoof tab, which the slide opens
+    AND price_kobo <= 500000 AND type = 'Awoof'`); // the same plans as the Buy data page's Awoof tab, which the slide opens
   const best = {};
   for (const p of plans) {
     const mb = mbOf(p.size);
-    if (!mb || mb < 250) continue;
+    if (!mb || mb < 1024) continue; // not the tiny bundles, and (above) not the ₦20,000 ones
     const per = p.price_kobo / mb;
     if (!best[p.network] || per < best[p.network].per) best[p.network] = { ...p, per };
   }
