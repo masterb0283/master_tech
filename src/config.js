@@ -69,7 +69,7 @@ const config = {
   fivesim: { key: str(env.FIVESIM_API_KEY, ''), ngnRate: num(env.FIVESIM_NGN_RATE, 1600) },
   // Husmodata: only its balance is shown (Admin › Money) for now.
   // Third data supplier. Orders go there only when HUSMODATA_ENABLED=true; the cheapest supplier per plan is tried first.
-  husmodata: { key: str(env.HUSMODATA_API_KEY, ''), enabled: bool(env.HUSMODATA_ENABLED, false) },
+  husmodata: { bills: bool(env.HUSMODATA_BILLS, true), key: str(env.HUSMODATA_API_KEY, ''), enabled: bool(env.HUSMODATA_ENABLED, false) },
   airtimenigeria: { key: str(env.AIRTIMENIGERIA_API_KEY, ''), enabled: bool(env.AIRTIMENIGERIA_ENABLED, true) },
   // More data suppliers (cheapest first, like Husmodata). Each sells only when switched on with ..._ENABLED=true.
   gsubz: { key: str(env.GSUBZ_API_KEY, ''), enabled: bool(env.GSUBZ_ENABLED, false), numbers: bool(env.GSUBZ_NUMBERS, true), shop: bool(env.GSUBZ_SHOP, true), sms: bool(env.GSUBZ_SMS, true), bills: bool(env.GSUBZ_BILLS, true), smsCost: num(env.GSUBZ_SMS_COST, 5) }, // numbers / shop (games, gift cards): need only the key // numbers: Gsubz sells the virtual numbers

@@ -2,6 +2,7 @@ import config from '../config.js';
 import mock from './mock.js';
 import template from './template.js';
 import clubkonnect, { checkParts } from './clubkonnect.js';
+import { hmBillsOn, hmPayElectricity, hmPayCable, hmBuyExamPins, hmBillStatus, hmVerifyMeter, hmVerifyIuc } from './husmodataBills.js';
 import { gsubzBillsOn, gsPayElectricity, gsPayCable, gsBuyExamPins, gsBillStatus, gsVerify, GS_DISCO, GS_CABLE } from './gsubzBills.js';
 import pairgate, { pairgateReady } from './pairgate.js';
 import { all, get, run } from '../db.js';
@@ -79,50 +80,57 @@ async function scriptOrder(row, ref, { name, status, find }) {
 
 /**
  * A bill (electricity, cable, WAEC) through the main provider; if it clearly refuses (nothing bought: empty wallet,
- * service down), through Gsubz with the same reference. The order is marked as Gsubz's before it is sent, so if the
- * answer is lost it is looked up at Gsubz, never refunded on ClubKonnect's refusal. Gsubz refusing too: the
- * customer is refunded with ClubKonnect's reason.
+ * service down), through the backups in turn (Gsubz, then Husmodata). Each backup is marked as the order's supplier
+ * before it is sent, so a lost answer is looked up there, never refunded on an earlier refusal. A backup that clearly
+ * refuses (or can't sell it at the price paid) hands on to the next; every one refusing: the customer is refunded with
+ * ClubKonnect's reason. A backup with no clear answer stops the chain (the order stays pending with it).
  */
-async function billWithBackup(ref, what, primary, backup) {
+async function billWithBackup(ref, what, primary, backups) {
   try { return await primary(); } catch (err) {
-    if (!err?.definite || !gsubzBillsOn()) throw err;
-    remember(ref, 'gsubz', null);
-    try {
-      const r = await backup();
-      remember(ref, 'gsubz', r.providerRef);
-      tgAlert('failedOrders', `🔁 ${what} delivered by Gsubz (backup)`, [`Ref ${ref}`, `ClubKonnect refused: ${String(err.message).slice(0, 120)}`, 'Top up ClubKonnect if its wallet is low.'], 'admin/transactions');
-      return r;
-    } catch (e2) {
-      if (e2?.definite) { run(`DELETE FROM provider_orders WHERE ref = ? AND provider = 'gsubz'`, ref); if (!e2.skip) console.warn('[gsubz bills]', e2.message); throw err; }
-      remember(ref, 'gsubz', e2?.providerRef);
-      throw e2;
+    if (!err?.definite) throw err;
+    for (const b of backups.filter(x => x.on())) {
+      remember(ref, b.who, null);
+      try {
+        const r = await b.run();
+        remember(ref, b.who, r.providerRef);
+        tgAlert('failedOrders', `🔁 ${what} delivered by ${b.name} (backup)`, [`Ref ${ref}`, `ClubKonnect refused: ${String(err.message).slice(0, 120)}`, 'Top up ClubKonnect if its wallet is low.'], 'admin/transactions');
+        return r;
+      } catch (e2) {
+        if (e2?.definite) { run('DELETE FROM provider_orders WHERE ref = ? AND provider = ?', ref, b.who); if (!e2.skip) console.warn(`[${b.who} bills]`, e2.message); continue; }
+        remember(ref, b.who, e2?.providerRef);
+        throw e2;
+      }
     }
+    throw err;
   }
 }
+const billBackups = (gs, hm) => [{ who: 'gsubz', name: 'Gsubz', on: gsubzBillsOn, run: gs }, { who: 'husmodata', name: 'Husmodata', on: hmBillsOn, run: hm }];
 
 const routes = {
   payElectricity: { enumerable: true, writable: true, configurable: true, value: async function payElectricity(args) {
-    return billWithBackup(args.ref, 'Electricity', () => base.payElectricity.call(this, args), () => gsPayElectricity(args));
+    return billWithBackup(args.ref, 'Electricity', () => base.payElectricity.call(this, args), billBackups(() => gsPayElectricity(args), () => hmPayElectricity(args)));
   } },
   payCable: { enumerable: true, writable: true, configurable: true, value: async function payCable(args) {
-    return billWithBackup(args.ref, `${args.provider} ${args.packageName}`, () => base.payCable.call(this, args), () => gsPayCable(args));
+    return billWithBackup(args.ref, `${args.provider} ${args.packageName}`, () => base.payCable.call(this, args), billBackups(() => gsPayCable(args), () => hmPayCable(args)));
   } },
   buyExamPins: { enumerable: true, writable: true, configurable: true, value: async function buyExamPins(args) {
-    return billWithBackup(args.ref, `${args.exam.short} PIN`, () => base.buyExamPins.call(this, args), () => gsBuyExamPins(args));
+    return billWithBackup(args.ref, `${args.exam.short} PIN`, () => base.buyExamPins.call(this, args), billBackups(() => gsBuyExamPins(args), () => hmBuyExamPins(args)));
   } },
   // Meter / smartcard check: ClubKonnect can't be reached → ask Gsubz, so a customer can still pay.
   verifyMeter: { enumerable: true, writable: true, configurable: true, value: async function verifyMeter(args) {
     try { return await base.verifyMeter.call(this, args); } catch (err) {
-      if (err?.status !== 503 || !gsubzBillsOn() || !GS_DISCO[args.disco]) throw err;
-      const v = await gsVerify(GS_DISCO[args.disco], args.meter, args.type === 'postpaid' ? 'postpaid' : 'prepaid').catch(() => null);
+      if (err?.status !== 503) throw err;
+      const v = (gsubzBillsOn() && GS_DISCO[args.disco] ? await gsVerify(GS_DISCO[args.disco], args.meter, args.type === 'postpaid' ? 'postpaid' : 'prepaid').catch(() => null) : null)
+        || (hmBillsOn() ? await hmVerifyMeter(args.disco, args.meter, args.type).catch(() => null) : null);
       if (!v) throw err;
       return v;
     }
   } },
   verifySmartcard: { enumerable: true, writable: true, configurable: true, value: async function verifySmartcard(args) {
     try { return await base.verifySmartcard.call(this, args); } catch (err) {
-      if (err?.status !== 503 || !gsubzBillsOn() || !GS_CABLE[args.provider]) throw err;
-      const v = await gsVerify(GS_CABLE[args.provider], args.iuc).catch(() => null);
+      if (err?.status !== 503) throw err;
+      const v = (gsubzBillsOn() && GS_CABLE[args.provider] ? await gsVerify(GS_CABLE[args.provider], args.iuc).catch(() => null) : null)
+        || (hmBillsOn() ? await hmVerifyIuc(args.provider, args.iuc).catch(() => null) : null);
       if (!v) throw err;
       return { name: v.name, currentPackage: args.packages?.[0]?.[0] || '', dueDate: null };
     }
@@ -255,6 +263,8 @@ const routes = {
     if (row?.provider === 'gsubz-games' || row?.provider === 'gsubz-giftcards') { const { shopOrderStatus } = await import('../shop.js'); return shopOrderStatus(row.provider.slice(6), ref); }
     if (row?.provider === 'datagift') return scriptOrder(row, ref, { name: 'Datagift', status: datagiftStatus, find: datagiftFind });
     if (row?.provider === 'husmodata') {
+      const svc = get('SELECT service FROM transactions WHERE ref = ?', ref)?.service;
+      if (svc === 'electricity' || svc === 'cable' || svc === 'exam') return hmBillStatus(row.provider_ref, svc); // one order, by Husmodata's id
       if (!row.provider_ref) {
         // No reference (Husmodata didn't answer): look for the order in Husmodata's history by phone number and time.
         const t = get('SELECT created_at, fields FROM transactions WHERE ref = ?', ref);

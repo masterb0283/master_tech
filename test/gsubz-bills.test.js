@@ -11,7 +11,7 @@ Object.assign(process.env, {
   DB_FILE: path.join(tmp, 'gsb.db'), DEMO_MODE: 'true', ADMIN_EMAIL: 'owner@gsb.test', BACKUP_KEEP: '0',
   REQUIRE_EMAIL_VERIFICATION: 'true', MAIL_PROVIDER: 'console', BREVO_API_KEY: '', RESEND_API_KEY: '', WELCOME_BONUS: '0',
   VTU_PROVIDER: 'clubkonnect', CLUBKONNECT_USER_ID: 'CKTEST1', CLUBKONNECT_API_KEY: 'test-ck-key', CLUBKONNECT_POLL_MS: '5,5,5',
-  GSUBZ_API_KEY: 'GSTEST-key', GSUBZ_ENABLED: 'false', GSUBZ_POLL_MS: '5,5', HUSMODATA_API_KEY: '', DATAGIFT_API_KEY: '', PAIRGATE_API_KEY: '',
+  GSUBZ_API_KEY: 'GSTEST-key', GSUBZ_ENABLED: 'false', GSUBZ_POLL_MS: '5,5', HUSMODATA_API_KEY: 'HMTEST-key', HUSMODATA_ENABLED: 'false', HUSMODATA_POLL_MS: '5,5', DATAGIFT_API_KEY: '', PAIRGATE_API_KEY: '',
   GEMINI_API_KEY: '', GROQ_API_KEY: '', ANTHROPIC_API_KEY: '',
 });
 const realLog = console.log, realErr = console.error, realWarn = console.warn;
@@ -91,8 +91,31 @@ const { gsPins, gsToken } = await import('../src/providers/gsubzBills.js');
 const { get } = await import('../src/db.js');
 setGsubzFetch(gsFetch);
 
+/* ---------- Fake Husmodata (shapes as read live) ---------- */
+const { setHusmodataFetch } = await import('../src/providers/husmodata.js');
+const { hmPins, hmToken } = await import('../src/providers/husmodataBills.js');
+const hmCalls = [];
+let hmPost = () => ({ status: 400, body: { error: ['Insufficient balance'] } }); // (list, body) => { status, body }; refuses unless a test says otherwise
+const hmOrders = new Map();  // "list/id" -> body
+setHusmodataFetch(async (url, opts) => {
+  const u = new URL(String(url));
+  const p = u.pathname.replace(/^\/api/, '');
+  const body = opts?.body ? JSON.parse(opts.body) : null;
+  hmCalls.push({ method: opts?.method || 'GET', p, q: Object.fromEntries(u.searchParams), body });
+  const J = (o, status = 200) => new Response(JSON.stringify(o), { status });
+  if (p === '/cable/') return J({ GOTVPLAN: [{ id: 16, cableplan_id: '16', cable: 'GOTV', package: 'GOEASY', plan_amount: '3950' }], DSTVPLAN: [{ id: 6, cableplan_id: '6', cable: 'DSTV', package: 'STARTER E36', plan_amount: '6000' }], STARTIME: [], cablename: [{ id: 1, name: 'GOTV' }, { id: 2, name: 'DSTV' }, { id: 3, name: 'STARTIME' }] });
+  if (p === '/user/') return J({ user: { wallet_balance: 50000 }, Exam: [{ exam_name: 'WAEC', amount: 3400 }, { exam_name: 'NECO', amount: 2180 }], Dataplans: {} });
+  if (p === '/validatemeter') return J({ invalid: false, name: 'HUSMO NAME OK', address: 'Abuja' });
+  if (p === '/validateiuc') return J({ invalid: false, name: 'HUSMO IUC OK' });
+  const m = /^\/(billpayment|cablesub|epin)\/(\w+)?$/.exec(p);
+  if (m && (opts?.method || 'GET') === 'POST') { const r = hmPost(m[1], body); return J(r.body, r.status || 200); }
+  if (m && m[2]) { const o = hmOrders.get(`${m[1]}/${m[2]}`); return o ? J(o) : J({ detail: 'Not found.' }, 404); }
+  return J({ detail: 'Not found.' }, 404);
+});
+const GS_REFUSED = () => ({ code: 402, status: 'failed', description: 'INSUFFICIENT_BALANCE', api_response: 'Insufficient balance' });
+
 let server, base;
-after(() => { server.close(); setGsubzFetch(null); globalThis.fetch = realFetch; console.log = realLog; console.error = realErr; console.warn = realWarn; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows */ } });
+after(() => { server.close(); setGsubzFetch(null); setHusmodataFetch(null); globalThis.fetch = realFetch; console.log = realLog; console.error = realErr; console.warn = realWarn; try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows */ } });
 function client() {
   let cookie = '';
   return async (pth, { method = 'GET', body } = {}) => {
@@ -141,7 +164,7 @@ test('electricity: ClubKonnect refuses, Gsubz delivers the token with the same r
   assert.ok((await me()).wallet < w, 'charged once');
 });
 
-test('both refuse: refunded, and the order is not left marked as Gsubz', async () => {
+test('all refuse: refunded, and the order is not left marked as a backup', async () => {
   nextBuy = (p, ep) => (ep === 'APIElectricityV1.asp' ? REFUSED() : null);
   gsPay = () => ({ code: 402, status: 'failed', description: 'INSUFFICIENT_BALANCE', api_response: 'Insufficient balance' });
   const w = (await me()).wallet;
@@ -200,4 +223,58 @@ test('meter check: ClubKonnect unreachable, Gsubz finds the customer', async () 
     assert.equal(v.status, 200);
     assert.equal(v.data.name, 'GSUBZ NAME OK');
   } finally { ckVerifyDown = false; nextBuy = null; }
+});
+
+test('Husmodata reply text: tokens and PINs', () => {
+  assert.equal(hmToken({ token: 'Token : 1234-5678-9012-3456-7890' }), '1234-5678-9012-3456-7890');
+  assert.equal(hmToken({ Status: 'successful' }), '');
+  assert.deepEqual(hmPins({ pin: 'Serial No:WRN123456, pin: 123456789012' }), [{ pin: '123456789012', serial: 'WRN123456' }]);
+});
+
+test('Husmodata: used after ClubKonnect and Gsubz refuse (electricity, cable, WAEC)', async () => {
+  gsPay = GS_REFUSED;
+  nextBuy = (p, ep) => (ep === 'APIElectricityV1.asp' ? REFUSED() : null);
+  hmPost = (list, b) => ({ body: { id: 501, Status: 'successful', paid_amount: '1990', token: 'Token: 4444-3333-2222-1111-0000', ...b } });
+  const e = await buy({ service: 'electricity', disco: 'aedc', type: 'prepaid', meter: '45012345671', amount: '2000' });
+  assert.equal(e.status, 200, JSON.stringify(e.data));
+  assert.deepEqual(e.data.transaction.secret.values, ['4444-3333-2222-1111-0000']);
+  assert.deepEqual(hmCalls.findLast(c => c.p === '/billpayment/').body, { disco_name: 3, amount: 2000, meter_number: '45012345671', MeterType: 1 });
+  assert.equal(get('SELECT provider FROM provider_orders WHERE ref = ?', e.data.transaction.ref).provider, 'husmodata');
+
+  // Cable: "Gotv Easy" is Husmodata's GOEASY (id 16), ₦3,950, not above the price paid.
+  nextBuy = (p, ep) => (ep === 'APICableTVV1.asp' ? REFUSED() : null);
+  hmPost = (list, b) => ({ body: { id: 502, Status: 'successful', paid_amount: '3950', ...b } });
+  const c = await buy({ service: 'cable', provider: 'GOtv', package: 'Gotv Easy', iuc: '1234567890' });
+  assert.equal(c.status, 200, JSON.stringify(c.data));
+  assert.deepEqual(hmCalls.findLast(x => x.p === '/cablesub/').body, { cablename: 1, cableplan: 16, smart_card_number: '1234567890' });
+
+  // WAEC: one order for 2 PINs.
+  nextBuy = (p, ep) => (ep === 'APIWAECV1.asp' ? REFUSED() : null);
+  hmPost = (list, b) => ({ body: { id: 503, Status: 'successful', pin: 'Serial No:WRN1111, pin: 111122223333\nSerial No:WRN2222, pin: 444455556666', ...b } });
+  const w = await buy({ service: 'exam', exam: 'waec', quantity: '2' });
+  assert.equal(w.status, 200, JSON.stringify(w.data));
+  assert.deepEqual(w.data.transaction.secret.values, ['PIN 111122223333 · S/N WRN1111', 'PIN 444455556666 · S/N WRN2222']);
+  assert.deepEqual(hmCalls.findLast(x => x.p === '/epin/').body, { exam_name: 'WAEC', quantity: 2 });
+});
+
+test('Husmodata: no clear answer stays pending and is finished by its id; no id is never refunded blindly', async () => {
+  gsPay = GS_REFUSED;
+  nextBuy = (p, ep) => (ep === 'APIElectricityV1.asp' ? REFUSED() : null);
+  hmPost = () => ({ body: { id: 601, Status: 'processing' } });
+  const e = await buy({ service: 'electricity', disco: 'ikedc', type: 'prepaid', meter: '45012345672', amount: '1200' });
+  assert.equal(e.status, 202);
+  hmOrders.set('billpayment/601', { id: 601, Status: 'successful', token: '9999-8888-7777-6666-5555' });
+  let res = await checkPendingOrders({ minAgeMs: 0, ref: e.data.transaction.ref });
+  assert.equal(res.completed, 1);
+  assert.deepEqual((await owner(`/transactions/${e.data.transaction.id}`)).data.transaction.secret.values, ['9999-8888-7777-6666-5555']);
+
+  hmPost = () => ({ status: 502, body: null });
+  const e2 = await buy({ service: 'electricity', disco: 'ikedc', type: 'postpaid', meter: '45012345672', amount: '1200' });
+  assert.equal(e2.status, 202, 'a server error may still have gone through');
+  const { run } = await import('../src/db.js');
+  run('UPDATE transactions SET created_at = ? WHERE ref = ?', new Date(Date.now() - 60 * 60_000).toISOString(), e2.data.transaction.ref);
+  res = await checkPendingOrders({ minAgeMs: 0, ref: e2.data.transaction.ref });
+  assert.equal(res.refunded, 0, 'left for the owner to check on Husmodata');
+  nextBuy = null;
+  hmPost = () => ({ status: 400, body: { error: ['Insufficient balance'] } });
 });

@@ -131,3 +131,6 @@ export async function husmodataBuyData({ phone, plan }) {
   if (r.http >= 400 && r.http < 500 && r.http !== 408 && r.http !== 409) throw new ProviderError(`Husmodata: ${msgOf(r)}`, { definite: true });
   throw new ProviderError(`Husmodata: unexpected reply (${msgOf(r)}).`, { definite: false });
 }
+
+// For the bills backup (husmodataBills.js): the same call, reply reading and state rules as data orders.
+export { call as husmodataCall, msgOf as husmodataMsg, stateOf as husmodataState };
