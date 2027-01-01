@@ -7472,7 +7472,8 @@ function spreadDeals(list) {
   for (const d of list) { const k = `${d.service}:${d.plan?.network || d.target || ''}`; if (!seen.has(k)) { seen.add(k); out.push(d); } }
   return [...out, ...list.filter(d => !out.includes(d))];
 }
-const liveDeals = svc => DEALS.list.filter(d => d.live && !d.usedUp && (!svc || d.service === svc));
+// Deals this customer can use (not ones shown only for information because their agent price is already lower).
+const liveDeals = svc => DEALS.list.filter(d => d.live && !d.usedUp && !d.yoursLower && (!svc || d.service === svc));
 function dealTimeText(d) {
   const ms = new Date(d.live ? d.endsAt : d.startsAt) - Date.now();
   if (ms <= 0) return d.live ? 'Ended' : 'Starting now';
@@ -7508,6 +7509,7 @@ function dealCard(d, signedIn = true) {
     <div class="dl-top"><span class="dl-tag">${d.live ? '<i class="fa-solid fa-fire"></i> Live' : '<i class="fa-regular fa-clock"></i> Coming'}</span><span class="dl-time" data-deal-time="${esc(d.id)}">${esc(dealTimeText(d))}</span></div>
     <div class="dl-body">${svcIcon(d.service, 'txn-ic xs')}<div><strong class="dl-title">${esc(d.title)}</strong><span class="dl-what">${esc(what)}</span></div></div>
     ${price}
+    ${d.yoursLower ? `<p class="faint" style="font-size:.78rem;margin:.35rem 0 0"><i class="fa-solid fa-circle-info"></i> Customers’ deal price. Your agent price (${fmt(d.yourPrice)}) is already as low as this or lower.</p>` : ''}
     <div class="dl-foot">${d.left != null ? `<span class="dl-left"><i class="fa-solid fa-users"></i> ${d.left} left</span>` : '<span></span>'}
       ${d.usedUp ? '<span class="pill neutral">You’ve used it</span>' : d.live ? `<button class="btn btn-primary btn-sm" data-go="${esc(go)}">${signedIn ? 'Buy now' : 'Sign up to buy'}</button>` : ''}</div>
   </div>`;

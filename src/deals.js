@@ -64,8 +64,15 @@ export function publicDeals(user = null) {
       if (plan) {
         const mine = agentPrice(user, 'data', plan.price_kobo, plan.cost_kobo ?? null);
         const k = dealDiscount(d, { amountKobo: mine, costKobo: plan.cost_kobo ?? null });
-        if (!k) return null;
-        Object.assign(out, { plan: { network: plan.network, size: plan.size, type: plan.type, validity: plan.validity }, price: toNaira(mine), dealPrice: toNaira(mine - k) });
+        const info = { network: plan.network, size: plan.size, type: plan.type, validity: plan.validity };
+        if (!k) {
+          // An agent (or store) price already at or below what the deal gives customers: still shown, so the owner and
+          // agents see what customers are offered, marked as not lowering their own price (it isn't applied to them).
+          const kc = mine < plan.price_kobo ? dealDiscount(d, { amountKobo: plan.price_kobo, costKobo: plan.cost_kobo ?? null }) : 0;
+          if (!kc) return null;
+          return Object.assign(out, { plan: info, price: toNaira(plan.price_kobo), dealPrice: toNaira(plan.price_kobo - kc), yourPrice: toNaira(mine), yoursLower: true });
+        }
+        Object.assign(out, { plan: info, price: toNaira(mine), dealPrice: toNaira(mine - k) });
       }
       return out;
     }).filter(Boolean);

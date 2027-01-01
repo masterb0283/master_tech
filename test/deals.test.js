@@ -141,7 +141,7 @@ test('telling customers: bell notification for everyone, only once', async () =>
   assert.ok(get('SELECT notified_at FROM deals WHERE id = ?', r.data.id).notified_at);
 });
 
-test('an agent sees a deal on their own (agent) price, and no deal where it can’t lower what they pay', async () => {
+test('an agent sees a deal on their own (agent) price; where it can’t lower what they pay it is shown only as the customers’ price', async () => {
   run("UPDATE users SET tier = 'agent' WHERE email = 'bola@dl.test'");
   run('UPDATE plans SET cost_kobo = 100000 WHERE id = ?', plan2.id); // ₦1,000 at the supplier; agents pay ₦1,064 (5% off ₦1,120)
   const r = await owner('/admin/deals', { method: 'POST', body: { title: 'MTN 2GB', service: 'data', target: 'MTN', planId: plan2.id, kind: 'fixed', value: 30, endsAt: inHours(3) } });
@@ -151,7 +151,9 @@ test('an agent sees a deal on their own (agent) price, and no deal where it can�
   assert.deepEqual([forGuest.price, forGuest.dealPrice], [1120, 1090]);
   assert.deepEqual([forAgent.price, forAgent.dealPrice], [1064, 1034], 'the deal is worked out on the agent price');
   run('UPDATE plans SET cost_kobo = 110000 WHERE id = ?', plan2.id); // now the agent price is already cost + ₦1
-  assert.equal((await bola('/deals')).data.deals.find(d => d.id === r.data.id), undefined, 'nothing left to give the agent: no Deal badge');
+  const info = (await bola('/deals')).data.deals.find(d => d.id === r.data.id);
+  assert.ok(info?.yoursLower, 'shown to the agent, marked as not lowering their price (no Deal badge or discount for them)');
+  assert.deepEqual([info.price, info.dealPrice, info.yourPrice], [1120, 1101, 1101], 'customers: ₦1,120 → cost + ₦1; the agent already pays that');
   assert.ok((await guest('/deals')).data.deals.find(d => d.id === r.data.id), 'normal customers still see it');
   await owner(`/admin/deals/${r.data.id}/active`, { method: 'POST', body: { active: false } });
   run("UPDATE users SET tier = 'user' WHERE email = 'bola@dl.test'");

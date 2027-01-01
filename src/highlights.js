@@ -37,7 +37,7 @@ export function dashboardHighlights(user) {
   const m = dailyMessage(dayNumber(lagosNow().day));
   out.push({ kind: 'today', icon: emojiOf(m.title) || '📣', tag: 'Today', title: clean(m.title), body: m.body, link: m.link, cta: 'Open' });
   // Up to 3 deal slides, a different network / service each first, so one network's deals don't fill them all.
-  const live = publicDeals(user).filter(x => x.live && !x.usedUp);
+  const live = publicDeals(user).filter(x => x.live && !x.usedUp && !x.yoursLower); // slides: deals this viewer can use
   const seen = new Set(), spread = [];
   for (const d of live) { const k = `${d.service}:${d.plan?.network || d.target || ''}`; if (!seen.has(k)) { seen.add(k); spread.push(d); } }
   for (const d of live) if (!spread.includes(d)) spread.push(d);
