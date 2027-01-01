@@ -10,10 +10,10 @@ const mbOf = size => { const m = /([\d.]+)\s*(MB|GB|TB)/i.exec(String(size)); re
 const emojiOf = title => (/^\p{Extended_Pictographic}\uFE0F?/u.exec(String(title || '')) || [])[0] || '';
 const clean = title => String(title || '').replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '');
 
-/** The best-value awoof (or night) plan on each network: the lowest price per GB, at least ₦50. */
+/** The best-value awoof plan on each network: the lowest price per GB, at least ₦50. */
 function awoofSlide() {
   const plans = all(`SELECT network, size, price_kobo, validity, pg_name, hm_name, type FROM plans WHERE active = 1 AND price_kobo >= 5000
-    AND (type = 'Awoof' OR hm_name LIKE '%night%' OR pg_name LIKE '%night%')`);
+    AND type = 'Awoof'`); // the same plans as the Buy data page's Awoof tab, which the slide opens
   const best = {};
   for (const p of plans) {
     const mb = mbOf(p.size);
@@ -27,7 +27,7 @@ function awoofSlide() {
     kind: 'awoof', icon: '🔥', tag: 'Awoof',
     title: 'Awoof data deals today',
     body: list.map(p => `${p.network} ${p.size} ${naira(p.price_kobo)}`).join(' · '),
-    link: 'app/data', cta: 'See awoof plans',
+    link: `app/data?net=${encodeURIComponent(list[0].network)}&tab=awoof`, cta: 'See awoof plans',
   };
 }
 
@@ -41,7 +41,7 @@ export function dashboardHighlights(user) {
     out.push({
       kind: 'deal', icon: '🏷️', tag: d.label, title: d.title,
       body: [plan, d.endsAt ? `Ends ${new Date(d.endsAt).toLocaleString('en-NG', { timeZone: 'Africa/Lagos', weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : null, d.left != null ? `${d.left} left` : null].filter(Boolean).join(' · ') || 'Discount applied automatically at checkout.',
-      link: ROUTES[d.service] || 'app/deals', cta: 'Get deal',
+      link: d.service === 'data' && d.planId ? `app/data?plan=${encodeURIComponent(d.planId)}` : d.service === 'data' && d.target ? `app/data?net=${encodeURIComponent(d.target)}` : ROUTES[d.service] || 'app/deals', cta: 'Get deal',
     });
   }
   const a = awoofSlide();

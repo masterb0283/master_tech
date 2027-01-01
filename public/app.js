@@ -2765,7 +2765,7 @@ const isSocial = p => /social|youtube|tiktok|whatsapp|instagram|facebook|\bfb\b|
 const DATA_TABS = [
   ['hot', 'HOT'], ['daily', 'Daily', p => planDays(p) <= 3], ['weekly', 'Weekly', p => planDays(p) > 3 && planDays(p) <= 14],
   ['monthly', 'Monthly', p => planDays(p) > 14 && planDays(p) <= 45], ['long', 'Long-term', p => planDays(p) > 45],
-  ['night', 'Night', isNight], ['social', 'Social', isSocial],
+  ['night', 'Night', isNight], ['social', 'Social', isSocial], ['awoof', 'Awoof', p => p.type === 'Awoof'],
 ];
 /** HOT: today's deals, the best ₦/GB plans, then the cheapest monthly plan for popular sizes. Up to 10. */
 function hotPlans(plans) {
@@ -2805,7 +2805,7 @@ function pageData(params) {
   const st = pPlan
     ? { net: pPlan.network, netManual: true, type: pPlan.type, plan: pPlan }
     : { net: NET_STYLE[pNet] ? pNet : 'MTN', netManual: !!NET_STYLE[pNet], type: null, plan: null };
-  st.tab = 'hot'; st.type = pPlan ? pPlan.type : 'All';
+  st.tab = DATA_TABS.some(([k]) => k === params.get('tab')) ? params.get('tab') : 'hot'; st.type = pPlan ? pPlan.type : 'All';
   const best = bestValueIds();
   $('#appMain').innerHTML = `
     <div class="page-head"><div><h1>Buy data</h1><p>Affordable bundles for every network, delivered instantly.</p></div></div>

@@ -111,6 +111,7 @@ test('dashboard shows today\'s message and the best awoof data as slides', async
     const aw = slides.find(s => s.kind === 'awoof');
     assert.ok(aw, 'awoof slide present');
     assert.match(aw.body, /Glo 1GB ₦250/);
+    assert.match(aw.link, /^app\/data\?net=[A-Za-z0-9]+&tab=awoof$/, 'opens the Awoof tab, not HOT');
     assert.ok(slides.length <= 6);
   } finally { run(`DELETE FROM plans WHERE id = 't_aw1'`); }
 });
