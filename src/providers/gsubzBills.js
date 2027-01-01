@@ -14,7 +14,7 @@ export const GS_DISCO = {
   eedc: 'enugu-electric', kedco: 'kano-electric', jed: 'jos-electric', kaedco: 'kaduna-electric', bedc: 'benin-electric',
 };
 export const GS_CABLE = { DStv: 'dstv', GOtv: 'gotv', StarTimes: 'startimes' };
-export const GS_EXAM = { waec: { serviceID: 'waec', plan: 'waecdirect' } };
+export const GS_EXAM = { waec: { serviceID: 'waec', match: /waec/i } };
 
 /** "Token: 1234-5678-..." in Gsubz's reply text, or its token field. */
 export function gsToken(b) {
@@ -46,14 +46,21 @@ export async function gsVerify(serviceID, number, type) {
   return r.http === 200 && /success/i.test(String(r.body?.status || '')) && name ? { name, address: r.body.content.address || '' } : null;
 }
 
-const planCache = new Map(); // service -> { at, plans }
+// GET /plans/ comes in two shapes (checked live, 2027-01-01): data / exams { PlanName, plans: [{ displayName, value,
+// price, api_price }] } and cable TV { plan_name, list: [{ display_name, value, price }] }. PlanName / plan_name is the
+// form field that carries the value when buying (variation_code for TV, exam_board for WAEC, plan for data).
+const planCache = new Map(); // service -> { at, field, plans: [{ name, value, cost }] }
 async function plansOf(service) {
   const c = planCache.get(service);
-  if (c && Date.now() - c.at < 30 * 60_000) return c.plans;
+  if (c && Date.now() - c.at < 30 * 60_000) return c;
   const r = await gsubzCall('GET', `/plans/?service=${encodeURIComponent(service)}`, null, { auth: false, timeoutMs: 20_000 });
-  if (r.http !== 200 || !Array.isArray(r.body?.plans)) throw new Error(`Gsubz plans (${service}) not available`);
-  planCache.set(service, { at: Date.now(), plans: r.body.plans });
-  return r.body.plans;
+  const list = r.body?.plans || r.body?.list;
+  const field = String(r.body?.PlanName || r.body?.plan_name || '').trim();
+  if (r.http !== 200 || !Array.isArray(list) || !/^[a-z_]+$/i.test(field)) throw new Error(`Gsubz plans (${service}) not available`);
+  const num = v => Number(String(v ?? '').replace(/,/g, ''));
+  const out = { at: Date.now(), field, plans: list.map(p => ({ name: String(p.displayName ?? p.display_name ?? ''), value: String(p.value ?? ''), cost: Number.isFinite(num(p.api_price)) && num(p.api_price) > 0 ? num(p.api_price) : num(p.price) })).filter(p => p.value) };
+  planCache.set(service, out);
+  return out;
 }
 export const _clearGsPlanCache = () => planCache.clear();
 
@@ -67,13 +74,13 @@ const normPkg = s => String(s || '').toLowerCase()
  * costs us no more than the customer paid for the package. Otherwise null (the backup isn't used: never a wrong package).
  */
 export async function gsCablePlan(provider, packageName, packageCode, paidKobo) {
-  const plans = await plansOf(GS_CABLE[provider]);
-  let hits = plans.filter(p => packageCode && String(p.value) === String(packageCode));
-  if (!hits.length) { const n = normPkg(packageName); hits = n ? plans.filter(p => normPkg(p.displayName) === n) : []; }
+  const { field, plans } = await plansOf(GS_CABLE[provider]);
+  let hits = plans.filter(p => packageCode && p.value === String(packageCode));
+  if (!hits.length) { const n = normPkg(packageName); hits = n ? plans.filter(p => normPkg(p.name) === n) : []; }
   if (hits.length !== 1) return null;
-  const cost = Number(String(hits[0].api_price ?? hits[0].price ?? '').replace(/,/g, ''));
+  const cost = hits[0].cost;
   if (!Number.isFinite(cost) || cost <= 0 || (paidKobo != null && Math.round(cost * 100) > paidKobo)) return null;
-  return { value: String(hits[0].value), cost };
+  return { field, value: hits[0].value, cost };
 }
 
 async function payOrPending(fields) {
@@ -104,7 +111,7 @@ export async function gsPayCable({ provider, iuc, packageName, packageCode, phon
   let plan = null;
   try { plan = await gsCablePlan(provider, packageName, packageCode, paidKobo); } catch { /* list not available */ }
   if (!plan) throw Object.assign(new ProviderError(`No matching Gsubz package for ${provider} ${packageName}.`, { definite: true }), { skip: true });
-  const b = await payOrPending({ serviceID: GS_CABLE[provider], variation_code: plan.value, customerID: iuc, amount: '', phone, requestID: ref });
+  const b = await payOrPending({ serviceID: GS_CABLE[provider], [plan.field]: plan.value, customerID: iuc, amount: '', phone, requestID: ref });
   return { providerRef: b.transactionID != null ? String(b.transactionID) : undefined, cost: Number(b.amountPaid) > 0 ? Number(b.amountPaid) : plan.cost };
 }
 
@@ -112,17 +119,19 @@ export async function gsPayCable({ provider, iuc, packageName, packageCode, phon
 export async function gsBuyExamPins({ exam, quantity, phone, ref, paidKobo }) {
   const e = GS_EXAM[exam.id];
   if (!e) throw Object.assign(new ProviderError(`Gsubz doesn’t sell ${exam.short} PINs.`, { definite: true }), { skip: true });
+  // The PIN's product and price come from Gsubz's list: without it (or above the price paid) the backup isn't used.
+  let field, value;
   try {
-    const p = (await plansOf(e.serviceID)).find(x => String(x.value) === e.plan);
-    const cost = Number(String(p?.api_price ?? '').replace(/,/g, ''));
-    if (paidKobo != null && Number.isFinite(cost) && cost > 0 && Math.round(cost * 100) * quantity > paidKobo) {
-      throw Object.assign(new ProviderError(`Gsubz ${exam.short} costs more than the price paid.`, { definite: true }), { skip: true });
-    }
-  } catch (err) { if (err.skip) throw err; /* price list not available: fixed-price PIN, go on */ }
+    const l = await plansOf(e.serviceID);
+    const hits = l.plans.filter(x => e.match.test(x.value) || e.match.test(x.name));
+    const p = hits.length === 1 ? hits[0] : l.plans.length === 1 ? l.plans[0] : null;
+    if (p && Number.isFinite(p.cost) && p.cost > 0 && (paidKobo == null || Math.round(p.cost * 100) * quantity <= paidKobo)) { field = l.field; value = p.value; }
+  } catch { /* list not available */ }
+  if (!field) throw Object.assign(new ProviderError(`No usable Gsubz ${exam.short} PIN (price list missing or above the price paid).`, { definite: true }), { skip: true });
   const pins = []; let lastRef, total = 0;
   for (let i = 0; i < quantity; i++) {
     try {
-      const b = await payOrPending({ serviceID: e.serviceID, plan: e.plan, amount: '', phone, requestID: quantity > 1 ? `${ref}-${i + 1}` : ref });
+      const b = await payOrPending({ serviceID: e.serviceID, [field]: value, amount: '', phone, requestID: quantity > 1 ? `${ref}-${i + 1}` : ref });
       const got = gsPins(b.api_response);
       if (!got.length) throw new ProviderError('Gsubz completed the order but the PIN was not in its reply. Check the order on Gsubz.', { definite: false });
       pins.push(got[0]); lastRef = b.transactionID; total += Number(b.amountPaid) || 0;

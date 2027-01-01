@@ -66,17 +66,18 @@ let ckVerifyDown = false;
 const gsCalls = [];
 let gsPay = null;              // (fields) => reply for POST /pay/ (or throws for "no answer")
 const gsOrders = new Map();    // requestID -> reply for POST /verify/
+// The two shapes Gsubz really sends (checked live): TV { plan_name, list }, exams { PlanName, plans }.
 const GS_PLANS = {
-  gotv: [{ displayName: 'GOtv Smallie', value: 'gotv-smallie', price: '1900', api_price: '1880' }, { displayName: 'Gotv Easy - Monthly', value: 'gotv-easy-m', price: '4000', api_price: '3950' }],
-  dstv: [{ displayName: 'DStv Padi', value: 'dstv-padi', price: '4400', api_price: '4380' }],
-  waec: [{ displayName: 'WAEC Result Checker', value: 'waecdirect', price: '3500', api_price: '3450' }],
+  gotv: { phoneName: 'phone', plan_name: 'variation_code', list: [{ value: 'gotv-smallie', price: 1900, display_name: 'Gotv Smallie' }, { value: 'gotv-easy-m', price: 3950, display_name: 'Gotv Easy - N3,950' }] },
+  dstv: { plan_name: 'variation_code', list: [{ value: 'dstv3', price: 44500, display_name: 'DStv Premium - N44,500' }] },
+  waec: { service: 'WAEC Result Pin', PlanName: 'exam_board', fixedPrice: true, plans: [{ displayName: 'WAEC Result Checker Pin', value: 'WAEC', price: '3500', api_price: '3450.00' }] },
 };
 const gsFetch = async (url, opts) => {
   const u = new URL(String(url));
   const f = opts?.body ? Object.fromEntries(new URLSearchParams(String(opts.body))) : {};
   gsCalls.push({ path: u.pathname, f, q: Object.fromEntries(u.searchParams) });
   const J = (o, status = 200) => new Response(JSON.stringify(o), { status });
-  if (u.pathname === '/api/plans/') return J({ service: 'x', PlanName: 'variation_code', plans: GS_PLANS[u.searchParams.get('service')] || [] });
+  if (u.pathname === '/api/plans/') return J(GS_PLANS[u.searchParams.get('service')] || { plans: [] });
   if (u.pathname === '/api/verify-customer/') return J({ code: 200, status: 'successful', description: 'CUSTOMER_FOUND', content: { customerName: 'GSUBZ NAME OK', address: 'Lagos' } });
   if (u.pathname === '/api/verify/') return J(gsOrders.get(f.requestID) || { code: '404', status: 'TRANSACTION_FAILED', description: 'CONTENT_NOT_FOUND' }, 200);
   if (u.pathname === '/api/pay/') { const r = gsPay(f); return J(r, r.code && Number(r.code) >= 400 ? Number(r.code) : 200); }
@@ -186,7 +187,9 @@ test('WAEC: two PINs from Gsubz, one order each', async () => {
   const r = await buy({ service: 'exam', exam: 'waec', quantity: '2' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.deepEqual(r.data.transaction.secret.values, ['PIN 968686868681 · S/N WRN2056666661', 'PIN 968686868682 · S/N WRN2056666662']);
-  const refs = gsCalls.filter(c => c.path === '/api/pay/').slice(-2).map(c => c.f.requestID);
+  const last = gsCalls.filter(c => c.path === '/api/pay/').slice(-2);
+  assert.deepEqual([last[0].f.serviceID, last[0].f.exam_board], ['waec', 'WAEC'], 'the product field Gsubz names (exam_board)');
+  const refs = last.map(c => c.f.requestID);
   assert.deepEqual(refs, [`${r.data.transaction.ref}-1`, `${r.data.transaction.ref}-2`]);
 });
 
