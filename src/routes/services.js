@@ -41,6 +41,29 @@ const buyLimit = rateLimit({ name: 'buy', windowMs: 60_000, max: 20 });
 const fmtDate = iso => new Date(iso).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' });
 
 function phoneOf(v) { const p = normalizePhone(v); if (!isPhone(p)) throw bad('Enter a valid 11-digit Nigerian number.', 'phone'); return p; }
+
+/** What the suppliers need to know about a data plan. */
+const planArgs = (p, paidKobo) => ({ id: p.id, size: p.size, type: p.type, code: p.provider_code, pgPlanId: p.pg_plan_id, pgCostKobo: p.pg_cost_kobo ?? null, hmPlanId: p.hm_plan_id, hmNetwork: p.hm_network, hmCostKobo: p.hm_cost_kobo ?? null, anCode: p.an_code, anCostKobo: p.an_cost_kobo ?? null, gsService: p.gs_service, gsPlan: p.gs_plan, gsCostKobo: p.gs_cost_kobo ?? null, dgPlanId: p.dg_plan_id, dgNetwork: p.dg_network, dgCostKobo: p.dg_cost_kobo ?? null, ckCostKobo: p.ck_cost_kobo ?? null, paidKobo });
+/** "7 days" → 7, "1 month" → 30, "weekly" → 7; null when it can't tell. */
+export function validityDays(v) {
+  const s = String(v || '').toLowerCase(), n = parseFloat(s);
+  if (/hour|hr/.test(s)) return Number.isFinite(n) ? n / 24 : null;
+  if (/day/.test(s)) return Number.isFinite(n) ? n : /^day/.test(s) ? 1 : null;
+  if (/week/.test(s)) return (Number.isFinite(n) ? n : 1) * 7;
+  if (/month/.test(s)) return (Number.isFinite(n) ? n : 1) * 30;
+  if (/year/.test(s)) return (Number.isFinite(n) ? n : 1) * 365;
+  return null;
+}
+const SPECIAL_PLAN = /night|nite|weekend|social|youtube|tiktok|whatsapp|instagram|facebook|awoof|\+/i;
+/** Same network and size, at least as long, normal all-day data: the plans that can stand in for one that is down. Cheapest first. */
+export function rescuePlans(plan) {
+  const days = validityDays(plan.validity);
+  if (days == null) return [];
+  return all('SELECT * FROM plans WHERE active = 1 AND network = ? AND size = ? AND id <> ?', plan.network, plan.size, plan.id)
+    .filter(p => { const d = validityDays(p.validity); return d != null && d >= days && ![p.provider_name, p.pg_name, p.hm_name, p.gs_name, p.dg_name].some(n => n && SPECIAL_PLAN.test(n)); })
+    .sort((a, b) => (a.cost_kobo ?? 1e12) - (b.cost_kobo ?? 1e12))
+    .slice(0, 3);
+}
 function discoOf(v) { const d = DISCOS.find(x => x.id === v); if (!d) throw bad('Choose a distribution company.', 'disco'); return d; }
 function meterOf(v) { const m = String(v || '').trim(); if (!/^\d{11,13}$/.test(m)) throw bad('Meter numbers are 11 to 13 digits.', 'meter'); return m; }
 function iucOf(v) { const s = String(v || '').trim(); if (!/^\d{10,11}$/.test(s)) throw bad('Smartcard/IUC numbers are 10 or 11 digits.', 'iuc'); return s; }
@@ -108,7 +131,27 @@ const builders = {
       costKobo: plan.cost_kobo ?? null, // what the plan costs you at the provider
       ownerTotal: o => agentPrice(o, 'data', plan.price_kobo, plan.cost_kobo), // a store order: what the store owner pays
       dealKey: { target: plan.network, planId: plan.id },
-      fulfil: async ref => { const r = await provider.buyData({ network: plan.network, phone, plan: { id: plan.id, size: plan.size, type: plan.type, code: plan.provider_code, pgPlanId: plan.pg_plan_id, pgCostKobo: plan.pg_cost_kobo ?? null, hmPlanId: plan.hm_plan_id, hmNetwork: plan.hm_network, hmCostKobo: plan.hm_cost_kobo ?? null, anCode: plan.an_code, anCostKobo: plan.an_cost_kobo ?? null, gsService: plan.gs_service, gsPlan: plan.gs_plan, gsCostKobo: plan.gs_cost_kobo ?? null, dgPlanId: plan.dg_plan_id, dgNetwork: plan.dg_network, dgCostKobo: plan.dg_cost_kobo ?? null, ckCostKobo: plan.ck_cost_kobo ?? null, paidKobo }, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
+      fulfil: async ref => {
+        try { const r = await provider.buyData({ network: plan.network, phone, plan: planArgs(plan, paidKobo), ref }); return { providerRef: r.providerRef, cost: r.cost }; }
+        catch (err) {
+          if (err?.definite !== true) throw err; // unknown outcome: it may still arrive, never send a second plan
+          // Every supplier of this plan refused it: deliver the same data from another plan of the same size (same
+          // network, same or longer validity), if one fits the owner's "save the order" limit. Otherwise it fails (refunded).
+          for (const alt of rescuePlans(plan)) {
+            try {
+              const r = await provider.buyData({ network: alt.network, phone, plan: { ...planArgs(alt, paidKobo), rescue: true }, ref });
+              const label = `${alt.network} ${alt.size} ${alt.type} (${alt.validity})`;
+              console.warn(`[data] ${ref}: ${plan.network} ${plan.size} ${plan.type} refused everywhere (${err.message}); delivered as ${label}.`);
+              tgAlert('failedOrders', `↪️ ${plan.network} ${plan.size} ${plan.type} was down: delivered as ${alt.size} ${alt.type}`, [`Ref ${ref} · ${maskPhone(phone)}`, `Every supplier refused the ${plan.type} plan (${String(err.message).slice(0, 120)}), so the customer got ${label} instead of a failed order.`], 'admin/transactions');
+              return { providerRef: r.providerRef, cost: r.cost, fields: [['Delivered as', label]] };
+            } catch (e2) {
+              if (e2?.definite !== true) throw e2; // may still arrive: stop here
+              console.warn(`[data] ${ref}: rescue with ${alt.size} ${alt.type} refused (${e2.message}).`);
+            }
+          }
+          throw err;
+        }
+      },
     };
   },
 

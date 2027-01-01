@@ -18,7 +18,7 @@ Object.assign(process.env, {
 const realLog = console.log, realErr = console.error, realWarn = console.warn;
 console.log = (...a) => { if (!String(a[0]).includes('[mail]')) realLog(...a); };
 console.error = (...a) => { if (!/^\[(purchase|pending)\]/.test(String(a[0]))) realErr(...a); };
-console.warn = (...a) => { if (!/^\[(pairgate|husmodata|data)\]/.test(String(a[0]))) realWarn(...a); };
+console.warn = (...a) => { if (process.env.DBG || !/^\[(pairgate|husmodata|data)\]/.test(String(a[0]))) realWarn(...a); };
 
 /* ---------- Fakes ---------- */
 const realFetch = globalThis.fetch;
@@ -199,15 +199,16 @@ test('…and Pairgate for the CG 2GB, where Pairgate is cheaper', async () => {
 
 test('Husmodata refuses (the number) and every backup costs more than the allowed small loss: refunded', async () => {
   hmMode = 'refuse-number';
-  const keep = config.backupMaxLoss;
+  const keep = config.backupMaxLoss, keepLow = config.lowWalletMaxLoss;
   const set = await owner('/admin/settings', { method: 'PATCH', body: { backupMaxLoss: 10 } }); // the owner changes it in Admin
   assert.equal(set.status, 200, JSON.stringify(set.data));
   assert.equal(set.data.settings.backupMaxLoss, 10);
   assert.equal(config.backupMaxLoss, 10);
   assert.equal((await owner('/admin/settings', { method: 'PATCH', body: { backupMaxLoss: 900 } })).status, 400, 'capped at ₦500');
+  config.lowWalletMaxLoss = 0; // "save the order" limit off (after saving settings, which reloads them): only the small backup loss applies
   const pg0 = pgBuys(), ck0 = ckBuys(), w0 = wallet();
   const r = await buy(monthly); // paid ₦400; Pairgate ₦415 (₦15 more than paid, over the ₦10 allowed), ClubKonnect ₦563
-  await owner('/admin/settings', { method: 'PATCH', body: { backupMaxLoss: keep } });
+  await owner('/admin/settings', { method: 'PATCH', body: { backupMaxLoss: keep } }); config.lowWalletMaxLoss = keepLow;
   assert.ok(r.status >= 400 || r.data?.transaction?.status === 'failed', JSON.stringify(r.data));
   assert.deepEqual([pgBuys(), ckBuys()], [pg0, ck0]);
   assert.equal(wallet(), w0, 'refunded');
@@ -380,4 +381,28 @@ test('Husmodata switched off: links undone, its own plans hidden, orders back on
   assert.equal(s.husmodata.added, 0, 'the same Husmodata-only plan comes back (no duplicate)');
   assert.equal(byHm('203').active, 1);
   assert.equal(plan(monthly).hm_plan_id, '201');
+});
+
+test('every supplier refuses a plan: the same data comes from another plan of the same size (same or longer validity), within the “save the order” limit', async () => {
+  // MTN 7GB SME (7 days) only at Husmodata; MTN 7GB CG (30 days) only at Pairgate, ₦60 dearer; a 7GB night plan must never stand in.
+  run(`INSERT INTO plans (id, network, type, size, price_kobo, validity, active, cost_kobo, hm_plan_id, hm_network, hm_cost_kobo, provider_name) VALUES ('p_r_sme','MTN','SME','7GB',200000,'7 days',1,196000,'9901',1,196000,NULL)`);
+  run(`INSERT INTO plans (id, network, type, size, price_kobo, validity, active, cost_kobo, pg_plan_id, pg_cost_kobo, pg_name) VALUES ('p_r_cg','MTN','CG','7GB',210000,'30 days',1,206000,'PG-R1',206000,'7GB CG')`);
+  run(`INSERT INTO plans (id, network, type, size, price_kobo, validity, active, cost_kobo, pg_plan_id, pg_cost_kobo, pg_name) VALUES ('p_r_night','MTN','Gifting','7GB',50000,'30 days',1,40000,'PG-R2',40000,'7GB Night plan')`);
+  hmMode = 'refuse-number'; // e.g. "main and backup gateways cannot handle this data transfer"
+  const pg0 = pgBuys(), w0 = wallet();
+  const r = await buy('p_r_sme');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.transaction.status, 'success');
+  assert.deepEqual(r.data.transaction.fields.find(f => f[0] === 'Delivered as'), ['Delivered as', 'MTN 7GB CG (30 days)']);
+  assert.equal(pgBuys(), pg0 + 1);
+  assert.equal(pgCalls.filter(c => c.path === '/api/v1/data/purchase').at(-1).body.plan_id, 'PG-R1', 'the CG plan, never the night plan');
+  assert.equal(w0 - wallet(), 200000, 'the customer paid the SME price, nothing more');
+  // Over the limit (₦60 dearer, limit ₦30): it fails and is refunded.
+  const keepLow = config.lowWalletMaxLoss; config.lowWalletMaxLoss = 30;
+  const w1 = wallet(), pg1 = pgBuys();
+  const r2 = await buy('p_r_sme');
+  config.lowWalletMaxLoss = keepLow; hmMode = 'ok';
+  assert.ok(r2.status >= 400 || r2.data?.transaction?.status === 'failed', JSON.stringify(r2.data));
+  assert.equal(pgBuys(), pg1); assert.equal(wallet(), w1, 'refunded');
+  run(`UPDATE plans SET active = 0 WHERE id IN ('p_r_sme','p_r_cg','p_r_night')`);
 });

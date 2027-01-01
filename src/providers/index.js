@@ -82,9 +82,11 @@ const routes = {
     // The suppliers that sell this plan, cheapest first. Husmodata wins a tie (it's usually the cheaper one).
     const paid = plan.paidKobo;
     const room = Math.round((config.backupMaxLoss || 0) * 100); // a backup may cost up to this much more than paid (kobo)
-    // A cheaper supplier is out of money: the order must still go through, so a backup may cost more (its own limit).
+    // The cheapest supplier refused or is out of money (or this is a same-size rescue plan): the order must still go
+    // through, so a backup may cost more, up to the owner's "save the order" limit. A refused order costs nothing, so
+    // trying more suppliers is free; only a delivery can cost more.
     const lowRoom = Math.max(room, Math.round((config.lowWalletMaxLoss || 0) * 100));
-    let lowWallet = false;
+    let lowWallet = !!plan.rescue;
     const roomNow = () => (lowWallet ? lowRoom : room);
     const chain = [];
     if (husmodataOn() && plan.hmPlanId && plan.hmNetwork) chain.push({ who: 'husmodata', name: 'Husmodata', cost: plan.hmCostKobo ?? null, wallet: husmodataBalance, buy: () => husmodataBuyData(args) });
@@ -114,7 +116,7 @@ const routes = {
     let lastErr = null, lastWho = null;
     for (const [i, s] of chain.entries()) {
       // A backup is used only if it costs no more than the customer paid plus the small loss allowed (Admin › Store switches).
-      if (s !== cheapest && (s.cost == null || paid == null || s.cost > paid + roomNow())) {
+      if ((s !== cheapest || plan.rescue) && (s.cost == null || paid == null || s.cost > paid + roomNow())) {
         console.warn(`[data] ${ref}: not sent to ${s.name}: it costs ₦${(s.cost ?? 0) / 100} there, the customer paid ₦${(paid ?? 0) / 100} (backup allowed up to ₦${roomNow() / 100} more).`);
         continue;
       }
@@ -148,11 +150,14 @@ const routes = {
           throw err;
         }
         console.warn(`[${s.who}] ${ref} refused (${err.message}).`);
-        lastErr = err; lastWho = s;
+        lastErr = err; lastWho = s; lowWallet = true;
         if (NO_FUNDS.test(String(err.message || ''))) { lowWallet = true; lastErr.skipped = true; lowWalletAlert(s, 'not enough for orders', network, plan); }
       }
     }
-    if (!chain.length) return base.buyData.call(this, args);
+    if (!chain.length) {
+      if (plan.rescue && !(plan.code && plan.ckCostKobo != null && paid != null && plan.ckCostKobo <= paid + lowRoom)) throw new ProviderError('No supplier can deliver this plan for the price paid.', { definite: true });
+      return base.buyData.call(this, args);
+    }
     // Every linked supplier clearly refused: nothing was bought anywhere, so try the main provider (ClubKonnect), but
     // only if it sells the same plan for no more than the customer paid. Otherwise it's a failed order (refunded).
     const ckCost = plan.ckCostKobo;
