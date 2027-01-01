@@ -880,3 +880,94 @@ if (!get(`SELECT 1 FROM settings WHERE key = 'seed:deals-50-other-networks'`)) {
 }
 // The 2-day plan costs more than ₦729 at the supplier, so its deal stops at cost + ₦1: don't promise ₦729 in the name.
 run(`UPDATE deals SET title = 'MTN 2.5GB (2 days) deal' WHERE title = 'MTN 2.5GB (2 days) for ₦729'`);
+// Below OPay (owner request, 1 Jan 2027): plans sold at or above the network's official price (what OPay charges) go
+// ₦10 below it, or ₦5 below when that is all the profit allows. Only when the plan's real cost still leaves the
+// minimum profit (PRICE_MIN_PROFIT); plans already cheaper than the official price are left alone. The new price is
+// kept by the syncs (price_manual). Each plan's old price is saved in the setting, so the change can be undone.
+if (!get(`SELECT 1 FROM settings WHERE key = 'seed:below-opay-2027-01'`)) {
+  const at = new Date().toISOString(), minKobo = Math.round((Number(config.alerts?.priceMinProfit) || 10) * 100);
+  const OFFICIAL = [
+  ['p_IGh_dw58uMWo', 100], // MTN 110MB 1d Gifting
+  ['p_KokfcwvTPCWD', 200], // MTN 230MB 1d Gifting
+  ['p_qLsEa8FCsSQc', 750], // MTN 2.5GB 1d Gifting
+  ['p_1RbgXY-2Uf6F', 900], // MTN 2.5GB 2d Gifting
+  ['p_187t46huDnWy', 1000], // MTN 3.2GB 2d Gifting
+  ['p_zeqabi0qyTI4', 500], // MTN 500MB 7d Gifting
+  ['p_CdEqk6go9AaC', 1000], // MTN 1.5GB 7d Gifting
+  ['p_1hlOpNTcl0Dq', 1500], // MTN 3.5GB 7d Gifting
+  ['p_DWToEodrQZQ_', 2500], // MTN 6GB 7d Gifting
+  ['p_gF1igDYpCNeO', 3500], // MTN 7GB 30d Gifting
+  ['p_UPRFm4iSU4Rh', 40000], // MTN 150GB 60d Gifting
+  ['p_jFibahU9uJjs', 500], // Glo 2GB 1d Gifting
+  ['p_9_SBZGOYgPpS', 200], // 9mobile 250MB 1d Gifting
+  ['p_FkJqJymdvnO7', 500], // Airtel 1GB 1d Gifting
+  ['p_aw3-eatCHM_N', 30000], // Airtel 160GB 30d Gifting
+  ['p_BRhiGVGFEHYY', 40000], // Airtel 210GB 30d Gifting
+  ['p_wksi8ThyOEUL', 600], // MTN 1.5GB 2d Gifting
+  ['p_PCp9a6XVfLBb', 750], // MTN 2GB 2d Gifting
+  ['p_SMWIXLgT29MU', 1000], // MTN 1GB 30d Gifting
+  ['p_JL9Q8XuNWobO', 1200], // MTN 5GB 2d Gifting
+  ['p_3BPXfupJ2Wjt', 1500], // MTN 2GB 30d Gifting
+  ['p_bKsClbd6cLMf', 1500], // MTN 1.8GB 30d Gifting
+  ['p_JQGumUMn9vOL', 1800], // MTN 7GB 2d Gifting
+  ['p_2FEOP6pd6_B8', 2000], // MTN 3GB 30d Gifting
+  ['p_-gqOKjhqYn_4', 3000], // MTN 2.7GB 30d Gifting
+  ['p_JSYU7vZwTRzN', 3000], // MTN 6.75GB 30d Gifting
+  ['p_Fo_Kszf9-9Qw', 5000], // MTN 14.5GB 30d Gifting
+  ['p_z51vbj3I60uJ', 10000], // MTN 34GB 30d Gifting
+  ['p_AvL4V7Mkw5dH', 225000], // MTN 1.5TB 365d Gifting
+  ['p_SszLYr-IS3Z7', 1200], // MTN 5GB 2d Awoof
+  ['p_KCV0LN-K6lX9', 1500], // MTN 6.5GB 2d Awoof
+  ['p_B2wQlzbegKFi', 1800], // MTN 8GB 2d Awoof
+  ['p_NAy-OL6Z-is6', 600], // Glo 3.55GB 2d Gifting
+  ['p_qaqBa4qKBkbm', 1000], // Glo 5.1GB 2d Gifting
+  ['p_tYEp9uxpfTzE', 60000], // Glo 355GB 60d Gifting
+  ['p_6RiCh_Bsmrwf', 200], // Glo 750MB 1d Awoof
+  ['p_DA4pXp1BaSnN', 75], // Airtel 75MB 1d Gifting
+  ['p_szKZk3q_TDYg', 100], // Airtel 110MB 1d Gifting
+  ['p_WHLuk4pKVDvd', 500], // Airtel 500MB 7d Gifting
+  ['p_K2Yq3el04tcQ', 800], // Airtel 1GB 7d Gifting
+  ['p_GmEhYEPZuEXQ', 1500], // Airtel 2GB 30d Gifting
+  ['p_YS0Dy1mx7pR5', 2000], // Airtel 3GB 30d Gifting
+  ['p_LpALu39o7WCd', 1000], // 9mobile 2GB 30d Gifting
+  ['p_5mCeo7akJf6l', 1200], // 9mobile 2.3GB 30d Gifting
+  ['p_HPHFsaysdH8p', 1500], // 9mobile 3.4GB 7d Gifting
+  ['p_5B_vAcfR3Zw4', 2500], // 9mobile 5.2GB 30d Gifting
+  ['p_ZWo_TPV9o_vW', 3000], // 9mobile 6.2GB 30d Gifting
+  ['p_WvQvlXrMAZnd', 4000], // 9mobile 8.4GB 30d Gifting
+  ['p_WrjyJIv36CQq', 5000], // 9mobile 11.4GB 30d Gifting
+  ['p_JHQq16Kg_-Ts', 350], // MTN 500MB 1d Gifting
+  ['p_zFthIPdgYAI3', 1000], // MTN 3.2GB 2d Awoof
+  ['p_b-iBDphIX9qB', 1500], // MTN 6.5GB 2d Gifting
+  ['p_5_mz0JM1yby6', 1800], // MTN 7GB 2d Awoof
+  ['p_GS1LU3d16wBC', 1800], // MTN 8GB 2d Gifting
+  ['p_05TMmSSbQ1vS', 3000], // MTN 6.75GB 30d Awoof
+  ['p_wb3NFL0r_h6S', 3500], // MTN 11GB 7d Awoof
+  ['p_SVNTA8ANHoyu', 5000], // MTN 14.5GB 30d Awoof
+  ['p_bLy5EdPxU9A6', 5500], // MTN 12.5GB 30d Gifting
+  ['p_bNb-j9j_my-G', 75], // Airtel 75MB 1d Awoof
+  ['p_YYRgWC8OueGl', 100], // Airtel 100MB 1d Gifting
+  ['p_eHXVTT7koB8Q', 300], // Airtel 300MB 2d Gifting
+  ['p_-YiEcz6R_kch', 1000], // Airtel 1.5GB 7d Awoof
+  ['p_2tVwS2bOA-8J', 1500], // Airtel 3.5GB 7d Gifting
+  ['p_ODFaiJj7b0rr', 1500], // Airtel 3.5GB 7d Awoof
+  ['p_4UmsN1oJqAtz', 3000], // Airtel 10GB 7d Awoof
+  ['p_TGcD8H1saDWk', 5000], // Airtel 13GB 30d Awoof
+  ['p_0H_XIJo2PkVR', 5000], // Airtel 18GB 7d Awoof
+  ['p_a7v834y-U5u-', 10000], // Airtel 35GB 30d Awoof
+  ['p__ub3Fz7Unklg', 15000], // Airtel 60GB 30d Awoof
+  ['p_8ipAnXFNedVt', 20000], // Airtel 100GB 30d Awoof
+  ['p_Jd1DXfSRXCXV', 750], // 9mobile 1.5GB 30d Gifting
+  ];
+  const done = [], skipped = [];
+  for (const [id, official] of OFFICIAL) {
+    const p = get('SELECT id, network, size, validity, price_kobo, cost_kobo, active FROM plans WHERE id = ?', id);
+    if (!p || !p.active || p.cost_kobo == null || p.price_kobo < official * 100) { skipped.push([id, !p ? 'gone' : !p.active ? 'hidden' : p.cost_kobo == null ? 'cost unknown' : 'already cheaper']); continue; }
+    const target = [official - 10, official - 5].map(n => n * 100).find(k => k >= p.cost_kobo + minKobo);
+    if (!target) { skipped.push([id, 'too little profit']); continue; }
+    run('UPDATE plans SET price_kobo = ?, price_manual = 1 WHERE id = ?', target, id);
+    done.push([id, p.price_kobo, target]);
+  }
+  console.log(`[prices] below OPay: ${done.length} plans lowered, ${skipped.length} left as they were.`);
+  run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('seed:below-opay-2027-01', ?, ?, 'owner request')`, JSON.stringify({ at, done, skipped }), at);
+}
