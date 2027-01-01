@@ -2,6 +2,7 @@ import config from '../config.js';
 import mock from './mock.js';
 import template from './template.js';
 import clubkonnect, { checkParts } from './clubkonnect.js';
+import { hmAirtimeOn, hmBuyAirtime, hmAirtimeStatus, gsAirtimeOn, gsBuyAirtime } from './airtimeBackup.js';
 import { hmBillsOn, hmPayElectricity, hmPayCable, hmBuyExamPins, hmBillStatus, hmVerifyMeter, hmVerifyIuc } from './husmodataBills.js';
 import { gsubzBillsOn, gsPayElectricity, gsPayCable, gsBuyExamPins, gsBillStatus, gsVerify, GS_DISCO, GS_CABLE } from './gsubzBills.js';
 import pairgate, { pairgateReady } from './pairgate.js';
@@ -85,7 +86,7 @@ async function scriptOrder(row, ref, { name, status, find }) {
  * refuses (or can't sell it at the price paid) hands on to the next; every one refusing: the customer is refunded with
  * ClubKonnect's reason. A backup with no clear answer stops the chain (the order stays pending with it).
  */
-async function billWithBackup(ref, what, primary, backups) {
+async function billWithBackup(ref, what, primary, backups, mainName = 'ClubKonnect') {
   try { return await primary(); } catch (err) {
     if (!err?.definite) throw err;
     for (const b of backups.filter(x => x.on())) {
@@ -93,7 +94,7 @@ async function billWithBackup(ref, what, primary, backups) {
       try {
         const r = await b.run();
         remember(ref, b.who, r.providerRef);
-        tgAlert('failedOrders', `🔁 ${what} delivered by ${b.name} (backup)`, [`Ref ${ref}`, `ClubKonnect refused: ${String(err.message).slice(0, 120)}`, 'Top up ClubKonnect if its wallet is low.'], 'admin/transactions');
+        tgAlert('failedOrders', `🔁 ${what} delivered by ${b.name} (backup)`, [`Ref ${ref}`, `${mainName} refused: ${String(err.message).slice(0, 120)}`, `Top up ${mainName} if its wallet is low.`], 'admin/transactions');
         return r;
       } catch (e2) {
         if (e2?.definite) { run('DELETE FROM provider_orders WHERE ref = ? AND provider = ?', ref, b.who); if (!e2.skip) console.warn(`[${b.who} bills]`, e2.message); continue; }
@@ -231,15 +232,19 @@ const routes = {
 
   // Small airtime (below the main provider's minimum, e.g. ClubKonnect's ₦100) goes to Pairgate, which sells from ₦50.
   // ₦100 and up stays on the main provider: its airtime discount is bigger (ClubKonnect 3/8/3/7% vs Pairgate
-  // 2/4/2/4% on MTN/Glo/Airtel/9mobile). No backup here: the main provider can't sell such small amounts,
-  // so a Pairgate refusal is a normal failed order (refunded).
+  // 2/4/2/4% on MTN/Glo/Airtel/9mobile). Backups when the main one clearly refuses: Husmodata, then Gsubz (₦100+),
+  // each only at a cost no more than the customer paid (see airtimeBackup.js).
   buyAirtime: { enumerable: true, writable: true, configurable: true, value: async function buyAirtime(args) {
-    const { amount, ref } = args;
+    const { amount, ref, network } = args;
+    const backups = [{ who: 'husmodata', name: 'Husmodata', on: hmAirtimeOn, run: () => hmBuyAirtime(args) }, { who: 'gsubz', name: 'Gsubz', on: gsAirtimeOn, run: () => gsBuyAirtime(args) }];
+    const what = `${network} airtime ₦${Number(amount).toLocaleString('en-NG')}`;
     if (pairgateAirtime() && Number(amount) < (base.minAirtime || 0)) {
-      try { const r = await pairgate.buyAirtime(args); remember(ref, 'pairgate', r.providerRef); return r; }
-      catch (err) { remember(ref, 'pairgate', err?.providerRef); throw err; }
+      return billWithBackup(ref, what, async () => {
+        try { const r = await pairgate.buyAirtime(args); remember(ref, 'pairgate', r.providerRef); return r; }
+        catch (err) { if (err?.definite) run(`DELETE FROM provider_orders WHERE ref = ? AND provider = 'pairgate'`, ref); else remember(ref, 'pairgate', err?.providerRef); throw err; }
+      }, backups, 'Pairgate');
     }
-    return base.buyAirtime.call(this, args);
+    return billWithBackup(ref, what, () => base.buyAirtime.call(this, args), backups);
   } },
 
   checkOrder: { enumerable: true, writable: true, configurable: true, value: async function checkOrder(ref, opts) {
@@ -265,6 +270,7 @@ const routes = {
     if (row?.provider === 'husmodata') {
       const svc = get('SELECT service FROM transactions WHERE ref = ?', ref)?.service;
       if (svc === 'electricity' || svc === 'cable' || svc === 'exam') return hmBillStatus(row.provider_ref, svc); // one order, by Husmodata's id
+      if (svc === 'airtime') return hmAirtimeStatus(row.provider_ref);
       if (!row.provider_ref) {
         // No reference (Husmodata didn't answer): look for the order in Husmodata's history by phone number and time.
         const t = get('SELECT created_at, fields FROM transactions WHERE ref = ?', ref);

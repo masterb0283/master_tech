@@ -104,10 +104,10 @@ setHusmodataFetch(async (url, opts) => {
   hmCalls.push({ method: opts?.method || 'GET', p, q: Object.fromEntries(u.searchParams), body });
   const J = (o, status = 200) => new Response(JSON.stringify(o), { status });
   if (p === '/cable/') return J({ GOTVPLAN: [{ id: 16, cableplan_id: '16', cable: 'GOTV', package: 'GOEASY', plan_amount: '3950' }], DSTVPLAN: [{ id: 6, cableplan_id: '6', cable: 'DSTV', package: 'STARTER E36', plan_amount: '6000' }], STARTIME: [], cablename: [{ id: 1, name: 'GOTV' }, { id: 2, name: 'DSTV' }, { id: 3, name: 'STARTIME' }] });
-  if (p === '/user/') return J({ user: { wallet_balance: 50000 }, Exam: [{ exam_name: 'WAEC', amount: 3400 }, { exam_name: 'NECO', amount: 2180 }], Dataplans: {} });
+  if (p === '/user/') return J({ user: { wallet_balance: 50000 }, Exam: [{ exam_name: 'WAEC', amount: 3400 }, { exam_name: 'NECO', amount: 2180 }], Dataplans: {}, topuppercentage: [{ network: 1, percent: 97 }, { network: 2, percent: 93 }, { network: 3, percent: 95 }, { network: 4, percent: 99.5 }] });
   if (p === '/validatemeter') return J({ invalid: false, name: 'HUSMO NAME OK', address: 'Abuja' });
   if (p === '/validateiuc') return J({ invalid: false, name: 'HUSMO IUC OK' });
-  const m = /^\/(billpayment|cablesub|epin)\/(\w+)?$/.exec(p);
+  const m = /^\/(billpayment|cablesub|epin|topup)\/(\w+)?$/.exec(p);
   if (m && (opts?.method || 'GET') === 'POST') { const r = hmPost(m[1], body); return J(r.body, r.status || 200); }
   if (m && m[2]) { const o = hmOrders.get(`${m[1]}/${m[2]}`); return o ? J(o) : J({ detail: 'Not found.' }, 404); }
   return J({ detail: 'Not found.' }, 404);
@@ -277,4 +277,49 @@ test('Husmodata: no clear answer stays pending and is finished by its id; no id 
   assert.equal(res.refunded, 0, 'left for the owner to check on Husmodata');
   nextBuy = null;
   hmPost = () => ({ status: 400, body: { error: ['Insufficient balance'] } });
+});
+
+test('airtime: ClubKonnect refuses → Husmodata (at a cost under the price paid), else Gsubz with our reference', async () => {
+  nextBuy = (p, ep) => (ep === 'APIAirtimeV1.asp' ? REFUSED() : null);
+  gsPay = GS_REFUSED;
+  hmPost = (list, b) => ({ body: { id: 701, Status: 'successful', paid_amount: String(b.amount * 0.97), ...b } });
+  const w0 = (await me()).wallet;
+  const a = await buy({ service: 'airtime', network: 'MTN', phone: '08031234567', amount: '1000' });
+  assert.equal(a.status, 200, JSON.stringify(a.data));
+  const paid = w0 - (await me()).wallet;
+  assert.deepEqual(hmCalls.findLast(c => c.p === '/topup/').body, { network: 1, amount: 1000, mobile_number: '08031234567', Ported_number: true, airtime_type: 'VTU' });
+  assert.equal(get('SELECT provider FROM provider_orders WHERE ref = ?', a.data.transaction.ref).provider, 'husmodata');
+  assert.ok(970 <= paid, `Husmodata charges ₦970, the customer paid ₦${paid}: no loss`);
+
+  // Airtel: Husmodata charges 99.5% (more than the customer pays) → skipped; Gsubz delivers and its rate is learnt.
+  const before = hmCalls.filter(c => c.p === '/topup/').length;
+  gsPay = f => ok({ amountPaid: String(Number(f.amount) * 0.97) });
+  const b = await buy({ service: 'airtime', network: 'Airtel', phone: '08021234567', amount: '500' });
+  assert.equal(b.status, 200, JSON.stringify(b.data));
+  assert.equal(hmCalls.filter(c => c.p === '/topup/').length, before, 'Husmodata not used at a loss');
+  const gp = gsCalls.findLast(c => c.path === '/api/pay/').f;
+  assert.deepEqual([gp.serviceID, gp.amount, gp.phone, gp.requestID], ['airtel', '500', '08021234567', b.data.transaction.ref]);
+  const { gsAirtimeRate } = await import('../src/providers/airtimeBackup.js');
+  assert.equal(gsAirtimeRate('Airtel'), 0.97);
+
+  // Once Gsubz's rate is known to be above the price paid, it isn't used: refunded instead.
+  const { run } = await import('../src/db.js');
+  run(`UPDATE settings SET value = '1' WHERE key = 'gsubz:airtime-rate:Airtel'`);
+  const w1 = (await me()).wallet, n = gsCalls.filter(c => c.path === '/api/pay/').length;
+  const c = await buy({ service: 'airtime', network: 'Airtel', phone: '08021234567', amount: '500' });
+  assert.notEqual(c.status, 200);
+  assert.equal(gsCalls.filter(x => x.path === '/api/pay/').length, n, 'no Gsubz order at a loss');
+  assert.equal((await me()).wallet, w1, 'refunded');
+  nextBuy = null; hmPost = () => ({ status: 400, body: { error: ['Insufficient balance'] } });
+});
+
+test('airtime by Husmodata with no clear answer: pending, finished by its id', async () => {
+  nextBuy = (p, ep) => (ep === 'APIAirtimeV1.asp' ? REFUSED() : null);
+  hmPost = () => ({ body: { id: 702, Status: 'processing' } });
+  const a = await buy({ service: 'airtime', network: 'Glo', phone: '08051234567', amount: '200' });
+  assert.equal(a.status, 202);
+  hmOrders.set('topup/702', { id: 702, Status: 'successful', paid_amount: '186' });
+  const res = await checkPendingOrders({ minAgeMs: 0, ref: a.data.transaction.ref });
+  assert.equal(res.completed, 1);
+  nextBuy = null; hmPost = () => ({ status: 400, body: { error: ['Insufficient balance'] } });
 });

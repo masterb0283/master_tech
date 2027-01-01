@@ -172,7 +172,7 @@ const builders = {
       costKobo,
       ownerTotal: o => airtimeQuote(o, network, amount).payKobo,
       dealKey: { target: network },
-      fulfil: async ref => { const r = await provider.buyAirtime({ network, phone, amount, ref }); return { providerRef: r.providerRef, cost: r.cost }; },
+      fulfil: async ref => { const r = await provider.buyAirtime({ network, phone, amount, ref, paidKobo: payKobo }); return { providerRef: r.providerRef, cost: r.cost }; },
     };
   },
 
