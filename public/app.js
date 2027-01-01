@@ -7466,6 +7466,12 @@ async function loadDeals(force = false) {
   try { DEALS.list = (await api('/deals')).deals || []; DEALS.at = Date.now(); } catch { /* keep the last list */ }
   return DEALS.list;
 }
+/** Deals with a different network / service each first, so one network's deals don't fill a short row. */
+function spreadDeals(list) {
+  const seen = new Set(), out = [];
+  for (const d of list) { const k = `${d.service}:${d.plan?.network || d.target || ''}`; if (!seen.has(k)) { seen.add(k); out.push(d); } }
+  return [...out, ...list.filter(d => !out.includes(d))];
+}
 const liveDeals = svc => DEALS.list.filter(d => d.live && !d.usedUp && (!svc || d.service === svc));
 function dealTimeText(d) {
   const ms = new Date(d.live ? d.endsAt : d.startsAt) - Date.now();
@@ -7516,7 +7522,7 @@ setInterval(() => {
 
 async function fillDashDeals(isStale) {
   await loadDeals(true);
-  const list = DEALS.list.filter(d => !d.usedUp);
+  const list = spreadDeals(DEALS.list.filter(d => !d.usedUp));
   if (isStale() || !list.length || !$('.dash-left .quick-card')) return;
   $('.dash-left .quick-card').insertAdjacentHTML('afterend', `<div class="card pad-sm deals-card">
     <div class="card-head" style="padding:.3rem .5rem 0;margin-bottom:.6rem"><h3><i class="fa-solid fa-fire" style="color:#F97316"></i> Today’s deals</h3><button class="btn btn-ghost btn-sm" data-go="app/deals">See all <i class="fa-solid fa-chevron-right"></i></button></div>
@@ -7524,7 +7530,7 @@ async function fillDashDeals(isStale) {
 }
 async function fillHomeDeals() {
   await loadDeals(true);
-  const list = DEALS.list.filter(d => d.live);
+  const list = spreadDeals(DEALS.list.filter(d => d.live));
   const box = $('#homeDeals');
   if (!box || !list.length) return;
   box.innerHTML = `<section class="section home-deals"><div class="container">
