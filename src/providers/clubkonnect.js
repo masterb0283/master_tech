@@ -113,7 +113,7 @@ export function parseCards(text) {
  * delivered. Some delivered and the rest failed: left pending for the owner (refunding all of it would give away
  * the PINs already bought; the stuck-order alert says so).
  */
-async function checkParts(ck, ref, parts) {
+export async function checkParts(ck, ref, parts) {
   const res = [];
   for (let i = 1; i <= parts; i++) res.push(await ck.checkOrder(`${ref}-${i}`));
   const done = res.filter(r => r.state === 'done');

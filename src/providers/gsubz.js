@@ -59,29 +59,39 @@ export async function gsubzPlans(service) {
 }
 
 /** An order by our own reference: { state: 'done' | 'failed' | 'notfound' | 'waiting', ... }. */
-export async function gsubzStatus(ref) {
+export async function gsubzStatus(ref, { raw = false } = {}) {
   const r = await gsubzCall('POST', '/verify/', { requestID: ref }, { timeoutMs: 15_000 });
   const w = word(r), code = Number(r.body?.code);
   if (/NOT_FOUND/.test(w) || code === 404) return { state: 'notfound', reason: 'Gsubz has no order with this reference' };
   if (!r.body) throw new Error(`Gsubz status: ${msgOf(r)}`);
   const st = String(r.body.status || '').toUpperCase();
   if (/FAIL|REFUND|REVERS|CANCEL/.test(st)) return { state: 'failed', reason: `Gsubz: ${msgOf(r)}` };
-  if (/SUCCESS/.test(st) || /TRANSACTION_SUCCESSFUL/.test(w)) return { state: 'done', providerRef: idOf(r.body), cost: costOf(r.body), remark: '' };
+  if (/SUCCESS/.test(st) || /TRANSACTION_SUCCESSFUL/.test(w)) return { state: 'done', providerRef: idOf(r.body), cost: costOf(r.body), remark: '', ...(raw ? { raw: r.body } : {}) };
   return { state: 'waiting', reason: `Gsubz: ${r.body.status || 'processing'}` };
 }
 
 /** Buys a data plan. plan.gsService is Gsubz's serviceID and plan.gsPlan its plan value (both set by the sync). */
 export async function gsubzBuyData({ phone, plan, ref }) {
   if (!plan.gsService || !plan.gsPlan) throw new ProviderError(`No Gsubz plan for ${plan.size}.`, { definite: true });
-  let r;
+  let b;
   try {
-    r = await gsubzCall('POST', '/pay/', { serviceID: plan.gsService, plan: plan.gsPlan, amount: '', phone, requestID: ref }, { timeoutMs: 90_000 });
+    b = await gsubzPay({ serviceID: plan.gsService, plan: plan.gsPlan, amount: '', phone, requestID: ref });
   } catch (err) {
     if (err instanceof ProviderError) throw err;
     throw new ProviderError(`Gsubz didn’t answer (${err.message}).`, { definite: false }); // may have been placed
   }
+  return { providerRef: idOf(b), cost: costOf(b) };
+}
+
+/**
+ * One purchase on POST /pay/ (data, electricity, cable, exam PINs). Returns Gsubz's reply when it says "successful";
+ * throws definite on a clear refusal (nothing bought), otherwise not definite (look it up by our reference later).
+ * A network failure is thrown as is (the caller treats it as not definite).
+ */
+export async function gsubzPay(fields) {
+  const r = await gsubzCall('POST', '/pay/', fields, { timeoutMs: 90_000 });
   const b = r.body, w = word(r), st = String(b?.status || '').toLowerCase();
-  if (b && st === 'successful') return { providerRef: idOf(b), cost: costOf(b) };
+  if (b && st === 'successful') return b;
   if (b && st === 'failed' && !/DUPLICATE|SERVER_ERROR|GATEWAY/.test(w) && (REFUSED.test(w) || Number(b.code) === 407 || r.http < 500)) {
     throw new ProviderError(`Gsubz: ${msgOf(r)}`, { definite: true, lowBalance: /INSUFFICIENT_BALANCE/.test(w) });
   }

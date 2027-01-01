@@ -1,7 +1,8 @@
 import config from '../config.js';
 import mock from './mock.js';
 import template from './template.js';
-import clubkonnect from './clubkonnect.js';
+import clubkonnect, { checkParts } from './clubkonnect.js';
+import { gsubzBillsOn, gsPayElectricity, gsPayCable, gsBuyExamPins, gsBillStatus, gsVerify, GS_DISCO, GS_CABLE } from './gsubzBills.js';
 import pairgate, { pairgateReady } from './pairgate.js';
 import { all, get, run } from '../db.js';
 import { now } from '../util.js';
@@ -76,7 +77,56 @@ async function scriptOrder(row, ref, { name, status, find }) {
   return f;
 }
 
+/**
+ * A bill (electricity, cable, WAEC) through the main provider; if it clearly refuses (nothing bought: empty wallet,
+ * service down), through Gsubz with the same reference. The order is marked as Gsubz's before it is sent, so if the
+ * answer is lost it is looked up at Gsubz, never refunded on ClubKonnect's refusal. Gsubz refusing too: the
+ * customer is refunded with ClubKonnect's reason.
+ */
+async function billWithBackup(ref, what, primary, backup) {
+  try { return await primary(); } catch (err) {
+    if (!err?.definite || !gsubzBillsOn()) throw err;
+    remember(ref, 'gsubz', null);
+    try {
+      const r = await backup();
+      remember(ref, 'gsubz', r.providerRef);
+      tgAlert('failedOrders', `🔁 ${what} delivered by Gsubz (backup)`, [`Ref ${ref}`, `ClubKonnect refused: ${String(err.message).slice(0, 120)}`, 'Top up ClubKonnect if its wallet is low.'], 'admin/transactions');
+      return r;
+    } catch (e2) {
+      if (e2?.definite) { run(`DELETE FROM provider_orders WHERE ref = ? AND provider = 'gsubz'`, ref); if (!e2.skip) console.warn('[gsubz bills]', e2.message); throw err; }
+      remember(ref, 'gsubz', e2?.providerRef);
+      throw e2;
+    }
+  }
+}
+
 const routes = {
+  payElectricity: { enumerable: true, writable: true, configurable: true, value: async function payElectricity(args) {
+    return billWithBackup(args.ref, 'Electricity', () => base.payElectricity.call(this, args), () => gsPayElectricity(args));
+  } },
+  payCable: { enumerable: true, writable: true, configurable: true, value: async function payCable(args) {
+    return billWithBackup(args.ref, `${args.provider} ${args.packageName}`, () => base.payCable.call(this, args), () => gsPayCable(args));
+  } },
+  buyExamPins: { enumerable: true, writable: true, configurable: true, value: async function buyExamPins(args) {
+    return billWithBackup(args.ref, `${args.exam.short} PIN`, () => base.buyExamPins.call(this, args), () => gsBuyExamPins(args));
+  } },
+  // Meter / smartcard check: ClubKonnect can't be reached → ask Gsubz, so a customer can still pay.
+  verifyMeter: { enumerable: true, writable: true, configurable: true, value: async function verifyMeter(args) {
+    try { return await base.verifyMeter.call(this, args); } catch (err) {
+      if (err?.status !== 503 || !gsubzBillsOn() || !GS_DISCO[args.disco]) throw err;
+      const v = await gsVerify(GS_DISCO[args.disco], args.meter, args.type === 'postpaid' ? 'postpaid' : 'prepaid').catch(() => null);
+      if (!v) throw err;
+      return v;
+    }
+  } },
+  verifySmartcard: { enumerable: true, writable: true, configurable: true, value: async function verifySmartcard(args) {
+    try { return await base.verifySmartcard.call(this, args); } catch (err) {
+      if (err?.status !== 503 || !gsubzBillsOn() || !GS_CABLE[args.provider]) throw err;
+      const v = await gsVerify(GS_CABLE[args.provider], args.iuc).catch(() => null);
+      if (!v) throw err;
+      return { name: v.name, currentPackage: args.packages?.[0]?.[0] || '', dueDate: null };
+    }
+  } },
   buyData: { enumerable: true, writable: true, configurable: true, value: async function buyData(args) {
     const { network, plan, ref } = args;
     // The suppliers that sell this plan, cheapest first. Husmodata wins a tie (it's usually the cheaper one).
@@ -195,7 +245,13 @@ const routes = {
     if (row?.provider === 'airtimenigeria') {
       return anStatus(ref, get('SELECT created_at FROM transactions WHERE ref = ?', ref)?.created_at);
     }
-    if (row?.provider === 'gsubz') return gsubzStatus(ref); // looked up by our own reference
+    if (row?.provider === 'gsubz') { // looked up by our own reference
+      const svc = get('SELECT service FROM transactions WHERE ref = ?', ref)?.service;
+      if (svc === 'electricity' || svc === 'cable' || svc === 'exam') {
+        return opts?.parts > 1 ? checkParts({ checkOrder: r => gsBillStatus(r, svc) }, ref, opts.parts) : gsBillStatus(ref, svc);
+      }
+      return gsubzStatus(ref);
+    }
     if (row?.provider === 'gsubz-games' || row?.provider === 'gsubz-giftcards') { const { shopOrderStatus } = await import('../shop.js'); return shopOrderStatus(row.provider.slice(6), ref); }
     if (row?.provider === 'datagift') return scriptOrder(row, ref, { name: 'Datagift', status: datagiftStatus, find: datagiftFind });
     if (row?.provider === 'husmodata') {

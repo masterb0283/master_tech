@@ -193,7 +193,7 @@ const builders = {
         const r = await provider.payElectricity({ disco: disco.id, type, meter, amount, phone: user.phone, ref });
         return {
           providerRef: r.providerRef, cost: r.cost,
-          fields: r.token ? [['Units', `${r.units} kWh`]] : [['Status', 'Bill payment posted']],
+          fields: r.token ? (Number.isFinite(r.units) ? [['Units', `${r.units} kWh`]] : []) : [['Status', 'Bill payment posted']],
           secret: r.token ? { label: 'Electricity token', values: [r.token] } : null,
         };
       },
@@ -214,7 +214,7 @@ const builders = {
       dealKey: { target: prov },
       ownerTotal: o => agentPrice(o, 'cable', toKobo(pkg[1]), cableCostKobo(prov, pkg[2])) + toKobo(config.fees.cableFee),
       fulfil: async ref => {
-        const r = await provider.payCable({ provider: prov, iuc, packageName: pkg[0], packageCode: pkg[2], phone: user.phone, ref });
+        const r = await provider.payCable({ provider: prov, iuc, packageName: pkg[0], packageCode: pkg[2], phone: user.phone, ref, paidKobo: agentPrice(user, 'cable', toKobo(pkg[1]), cableCostKobo(prov, pkg[2])) });
         return { providerRef: r.providerRef, cost: r.cost, fields: r.activeUntil ? [['Active until', fmtDate(r.activeUntil)]] : [] };
       },
     };
@@ -241,7 +241,7 @@ const builders = {
       ownerTotal: o => agentPrice(o, 'exam', toKobo(exam.price), (config.examCosts?.[exam.id] || 0) * 100 || null) * quantity,
       dealKey: { target: exam.id },
       fulfil: async ref => {
-        const r = await provider.buyExamPins({ exam, quantity, profileCode, phone: user.phone, ref });
+        const r = await provider.buyExamPins({ exam, quantity, profileCode, phone: user.phone, ref, paidKobo: agentPrice(user, 'exam', toKobo(exam.price), (config.examCosts?.[exam.id] || 0) * 100 || null) * quantity });
         return { providerRef: r.providerRef, cost: r.cost, secret: { label: quantity > 1 ? `${exam.short} PINs` : `${exam.short} PIN`, values: r.pins.map(p => `PIN ${p.pin} · S/N ${p.serial}`) } };
       },
     };
