@@ -293,7 +293,7 @@ test('airtime: ClubKonnect refuses → Husmodata (at a cost under the price paid
 
   // Airtel: Husmodata charges 99.5% (more than the customer pays) → skipped; Gsubz delivers and its rate is learnt.
   const before = hmCalls.filter(c => c.p === '/topup/').length;
-  gsPay = f => ok({ amountPaid: String(Number(f.amount) * 0.97) });
+  gsPay = f => ok({ amountPaid: String(f.amount), initialBalance: '10000', finalBalance: String(10000 - Number(f.amount) * 0.97) }); // "paid" = face value; the wallet shows the real charge
   const b = await buy({ service: 'airtime', network: 'Airtel', phone: '08021234567', amount: '500' });
   assert.equal(b.status, 200, JSON.stringify(b.data));
   assert.equal(hmCalls.filter(c => c.p === '/topup/').length, before, 'Husmodata not used at a loss');

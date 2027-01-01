@@ -36,7 +36,8 @@ export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_
   let completed = 0, refunded = 0;
   for (const t of rows) {
     let r;
-    const f0 = Object.fromEntries(JSON.parse(t.fields || '[]'));
+    let f0 = {};
+    try { f0 = Object.fromEntries(JSON.parse(t.fields || '[]')); } catch { /* a damaged row must not stop the other orders being checked */ }
     const parts = t.service === 'exam' ? Number(f0.Quantity) || 1 : 1; // several WAEC PINs = one supplier order each
     try { r = await provider.checkOrder(t.ref, { parts }); } catch { continue; } // provider unreachable: try again later
     // A prepaid meter needs its token: wait up to 30 minutes for it before completing without one.

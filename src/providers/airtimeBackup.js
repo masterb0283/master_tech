@@ -99,7 +99,9 @@ export async function gsBuyAirtime({ network, phone, amount, ref, paidKobo }) {
     if (err instanceof ProviderError) throw err;
     throw new ProviderError(`Gsubz didn’t answer (${err.message}).`, { definite: false });
   }
-  const charged = Number(b.amountPaid) > 0 ? Number(b.amountPaid) : undefined;
+  // What Gsubz really took: its wallet before minus after (the surest figure), else the amount it reports as paid.
+  const drop = Math.round((Number(b.initialBalance) - Number(b.finalBalance)) * 100) / 100;
+  const charged = drop > 0 && drop <= Number(amount) ? drop : Number(b.amountPaid) > 0 ? Number(b.amountPaid) : undefined;
   if (charged) learnRate(network, amount, charged);
   return { providerRef: b.transactionID != null ? String(b.transactionID) : undefined, cost: charged };
 }
