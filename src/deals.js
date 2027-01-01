@@ -7,7 +7,7 @@
 import { all, get, run } from './db.js';
 import { HttpError, newId, now, toNaira } from './util.js';
 import { inbox } from './inbox.js';
-import { agentPrice } from './rewards.js';
+import { agentPrice, isAgent } from './rewards.js';
 
 export const DEAL_SERVICES = ['data', 'airtime', 'electricity', 'cable', 'exam', 'betting', 'recharge', 'internet', 'sms', 'boost', 'otp', 'accounts'];
 
@@ -73,6 +73,11 @@ export function publicDeals(user = null) {
           return Object.assign(out, { plan: info, price: toNaira(plan.price_kobo), dealPrice: toNaira(plan.price_kobo - kc), yourPrice: toNaira(mine), yoursLower: true });
         }
         Object.assign(out, { plan: info, price: toNaira(mine), dealPrice: toNaira(mine - k) });
+        // A customer (not an agent, not a store's customer): what an agent pays for this plan every day, if lower still.
+        if (!isAgent(user) && !user?.site_id) {
+          const ag = agentPrice({ tier: 'agent' }, 'data', plan.price_kobo, plan.cost_kobo ?? null);
+          if (ag < mine - k) out.agentPrice = toNaira(ag);
+        }
       }
       return out;
     }).filter(Boolean);

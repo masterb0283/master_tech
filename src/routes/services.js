@@ -821,4 +821,25 @@ router.post('/purchase', buyLimit, requireVerified, async (req, res) => {
 });
 
 export { builders };
+
+/**
+ * "Others pay → agents pay" examples for the agent package, from today's real prices (the same rules checkout uses,
+ * so an agent never pays below cost + ₦1). Only rows where the agent price is really lower. [{ label, normal, agent }] (₦).
+ */
+export function agentExamples() {
+  const agent = { tier: 'agent' }, out = [];
+  const add = (label, normalKobo, agentKobo) => { if (agentKobo < normalKobo) out.push({ label, normal: normalKobo / 100, agent: agentKobo / 100 }); };
+  for (const network of ['MTN', 'Airtel', 'Glo', '9mobile']) {
+    const p = all(`SELECT * FROM plans WHERE network = ? AND active = 1 AND size IN ('1GB', '1.0GB') ORDER BY price_kobo`, network)
+      .find(x => (validityDays(x.validity) ?? 0) >= 28 && (validityDays(x.validity) ?? 99) <= 31);
+    if (p) add(`${network} 1GB data (30 days)`, p.price_kobo, agentPrice(agent, 'data', p.price_kobo, p.cost_kobo ?? null));
+  }
+  try { add('MTN airtime ₦1,000', airtimeQuote(null, 'MTN', 1000).payKobo, airtimeQuote(agent, 'MTN', 1000).payKobo); } catch { /* airtime off */ }
+  const gotv = CABLE.GOtv?.[0];
+  if (gotv) add(`GOtv ${gotv[0]} (1 month)`, toKobo(gotv[1]), agentPrice(agent, 'cable', toKobo(gotv[1]), cableCostKobo('GOtv', gotv[2])));
+  const waec = EXAMS.find(e => e.id === 'waec');
+  if (waec) add('WAEC PIN', toKobo(waec.price), agentPrice(agent, 'exam', toKobo(waec.price), (config.examCosts?.waec || 0) * 100 || null));
+  add('Electricity service fee', electricityFeeKobo(null), electricityFeeKobo(agent));
+  return out;
+}
 export default router;

@@ -158,3 +158,26 @@ test('an agent sees a deal on their own (agent) price; where it can’t lower wh
   await owner(`/admin/deals/${r.data.id}/active`, { method: 'POST', body: { active: false } });
   run("UPDATE users SET tier = 'user' WHERE email = 'bola@dl.test'");
 });
+
+test('agent package: customers see what agents pay on a deal; the Earn page shows others pay → agents pay', async () => {
+  run('UPDATE plans SET cost_kobo = 90000 WHERE id = ?', plan2.id); // ₦900 cost; customers ₦1,120, agents 5% off = ₦1,064
+  const r = await owner('/admin/deals', { method: 'POST', body: { title: 'MTN 2GB small deal', service: 'data', target: 'MTN', planId: plan2.id, kind: 'fixed', value: 20, endsAt: inHours(3) } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const forGuest = (await guest('/deals')).data.deals.find(d => d.id === r.data.id);
+  assert.deepEqual([forGuest.price, forGuest.dealPrice, forGuest.agentPrice], [1120, 1100, 1064], 'agents pay less than even the deal price');
+  run("UPDATE users SET tier = 'agent' WHERE email = 'bola@dl.test'");
+  const forAgent = (await bola('/deals')).data.deals.find(d => d.id === r.data.id);
+  assert.equal(forAgent.agentPrice, undefined, 'an agent is not told to become an agent');
+  run("UPDATE users SET tier = 'user' WHERE email = 'bola@dl.test'");
+  await owner(`/admin/deals/${r.data.id}/active`, { method: 'POST', body: { active: false } });
+
+  const eg = (await bola('/rewards')).data.agentExamples;
+  assert.ok(Array.isArray(eg) && eg.length, 'examples listed');
+  for (const x of eg) assert.ok(x.agent < x.normal, `${x.label}: agents pay less`);
+  const { all } = await import('../src/db.js');
+  for (const x of eg.filter(e => /data/.test(e.label))) {
+    const net = x.label.split(' ')[0];
+    const floor = Math.min(...all(`SELECT price_kobo, cost_kobo FROM plans WHERE network = ? AND active = 1 AND size IN ('1GB','1.0GB') AND cost_kobo IS NOT NULL`, net).map(p => p.cost_kobo + 100));
+    if (Number.isFinite(floor)) assert.ok(x.agent * 100 >= Math.min(floor, x.normal * 100), `${x.label}: never below cost + ₦1`);
+  }
+});

@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { all, get } from '../db.js';
 import { rewardsSummary, publicRewardsConfig, redeemRewards, upgradeToAgent } from '../rewards.js';
 import { requireAuth, requireVerified, rateLimit } from '../security.js';
-import { checkPin } from './services.js';
+import { checkPin, agentExamples } from './services.js';
 import { getUser, publicUser } from '../ledger.js';
 import { INVEST_TERMS_VERSION, investTermsAccepted, acceptInvestTerms, loanStatus, publicSavingsConfig, publicSaving, savingsSummary, checkSavingInput, createSaving, payMaturedSavings, withdrawSaving } from '../extras.js';
 import { HttpError, parseAmount } from '../util.js';
@@ -49,7 +49,7 @@ router.post('/savings', savingsLimit, requireVerified, async (req, res) => {
 
 /* ---------------- Earn: rewards and agent accounts ---------------- */
 router.get('/rewards', (req, res) => res.json({
-  rewards: rewardsSummary(req.user.id), settings: publicRewardsConfig(),
+  rewards: rewardsSummary(req.user.id), settings: publicRewardsConfig(), agentExamples: (() => { try { return agentExamples(); } catch { return []; } })(),
   referralCode: req.user.referral_code,
   referred: get('SELECT COUNT(*) AS n FROM users WHERE referred_by = ?', req.user.id).n,
 }));

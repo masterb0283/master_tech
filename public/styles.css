@@ -2056,3 +2056,17 @@ body.has-joinbar .ai-fab{ bottom:calc(152px + env(safe-area-inset-bottom)); }
 .lv-list{ display:flex; flex-direction:column; gap:.5rem; max-height:300px; overflow:auto; }
 .lv-item{ padding:.6rem .75rem; border:1px solid var(--border); border-radius:12px; font-size:.86rem; }
 .lv-item p{ margin:.3rem 0 0; color:var(--text-2); overflow-wrap:anywhere; }
+
+/* Agent package: note on deal cards and "others pay → agents pay" examples on the Earn page */
+.dl-agent { font-size: .78rem; margin: .4rem 0 0; line-height: 1.4; }
+.dl-agent .fa-crown { color: #F59E0B; }
+.dl-agent a { color: var(--primary); font-weight: 600; white-space: nowrap; }
+.agent-eg { margin: .7rem 0; border: 1px solid var(--border); border-radius: 12px; padding: .5rem .7rem; }
+.agent-eg-head, .agent-eg-row { display: flex; justify-content: space-between; gap: .6rem; align-items: baseline; }
+.agent-eg-head { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); padding-bottom: .3rem; border-bottom: 1px dashed var(--border); }
+.agent-eg-row { padding: .35rem 0; font-size: .86rem; }
+.agent-eg-row + .agent-eg-row { border-top: 1px dashed var(--border); }
+.agent-eg-what { min-width: 0; overflow-wrap: anywhere; }
+.agent-eg-p { white-space: nowrap; display: inline-flex; gap: .45rem; align-items: baseline; }
+.agent-eg-p s { color: var(--text-3); font-size: .8rem; }
+.agent-eg-p b { color: var(--success); }

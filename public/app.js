@@ -5665,6 +5665,7 @@ async function pageEarn(params, isStale) {
         <button class="btn btn-ghost btn-sm" data-go="app/referrals">${d.referred} friend${d.referred === 1 ? '' : 's'} joined · Share your link <i class="fa-solid fa-chevron-right"></i></button></div>
       <div class="card pad earn-card ${agent ? 'is-agent' : ''}" id="agentCard"><span class="txn-ic" style="--c:#0EA5E9"><i class="fa-solid fa-store"></i></span><h3>${agent ? 'You’re an agent <i class="fa-solid fa-circle-check" style="color:var(--success)"></i>' : 'Become an agent'}</h3>
         ${cfg.agent.enabled ? `<p class="muted">${agent ? 'You buy at agent prices. Resell to your customers and keep the difference.' : 'Buy cheaper and resell data, airtime and more to your friends and customers.'}</p>
+        ${(d.agentExamples || []).length ? `<div class="agent-eg"><div class="agent-eg-head"><span>${agent ? 'Customers pay' : 'Others pay'}</span><span>${agent ? 'You pay' : 'Agents pay'}</span></div>${d.agentExamples.map(x => `<div class="agent-eg-row"><span class="agent-eg-what">${esc(x.label)}</span><span class="agent-eg-p"><s>${Number.isInteger(x.normal) ? fmt(x.normal) : fmt2(x.normal)}</s><b>${Number.isInteger(x.agent) ? fmt(x.agent) : fmt2(x.agent)}</b></span></div>`).join('')}<p class="faint" style="font-size:.74rem;margin:.4rem 0 0">Today’s prices. Agent prices apply to every purchase, all the time: no code needed.</p></div>` : ''}
         <ul class="rate-list">${Object.entries(cfg.agent.discounts).filter(([, v]) => v > 0).map(([k, v]) => `<li><span>${esc(SVC_NAMES[k])}</span><b>${pctTxt(v)} off</b></li>`).join('')}${cfg.agent.waiveElectricityFee ? '<li><span>Electricity</span><b>No service fee</b></li>' : ''}</ul>
         ${agent ? '' : `<button class="btn btn-primary btn-block" id="rwAgent">Upgrade${cfg.agent.fee ? ` · ${fmt(cfg.agent.fee)} one-off` : ' for free'}</button>`}` : '<p class="muted">Agent accounts aren’t available right now.</p>'}</div>
     </div>
@@ -7509,7 +7510,8 @@ function dealCard(d, signedIn = true) {
     <div class="dl-top"><span class="dl-tag">${d.live ? '<i class="fa-solid fa-fire"></i> Live' : '<i class="fa-regular fa-clock"></i> Coming'}</span><span class="dl-time" data-deal-time="${esc(d.id)}">${esc(dealTimeText(d))}</span></div>
     <div class="dl-body">${svcIcon(d.service, 'txn-ic xs')}<div><strong class="dl-title">${esc(d.title)}</strong><span class="dl-what">${esc(what)}</span></div></div>
     ${price}
-    ${d.yoursLower ? `<p class="faint" style="font-size:.78rem;margin:.35rem 0 0"><i class="fa-solid fa-circle-info"></i> Customers’ deal price. Your agent price (${fmt(d.yourPrice)}) is already as low as this or lower.</p>` : ''}
+    ${d.yoursLower ? `<p class="faint dl-agent"><i class="fa-solid fa-crown"></i> <b>Agent package:</b> customers pay ${fmt(d.price)} (${fmt(d.dealPrice)} with this deal). As an agent you pay only <b>${fmt(d.yourPrice)}</b>, every day.</p>`
+      : d.agentPrice != null && signedIn ? `<p class="faint dl-agent"><i class="fa-solid fa-crown"></i> Agents pay only <b>${fmt(d.agentPrice)}</b> for this plan, every day. <a href="#app/earn?agent=1">Become an agent</a></p>` : ''}
     <div class="dl-foot">${d.left != null ? `<span class="dl-left"><i class="fa-solid fa-users"></i> ${d.left} left</span>` : '<span></span>'}
       ${d.usedUp ? '<span class="pill neutral">You’ve used it</span>' : d.live ? `<button class="btn btn-primary btn-sm" data-go="${esc(go)}">${signedIn ? 'Buy now' : 'Sign up to buy'}</button>` : ''}</div>
   </div>`;
