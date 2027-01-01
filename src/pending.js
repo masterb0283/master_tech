@@ -36,7 +36,12 @@ export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_
   let completed = 0, refunded = 0;
   for (const t of rows) {
     let r;
-    try { r = await provider.checkOrder(t.ref); } catch { continue; } // provider unreachable: try again later
+    const f0 = Object.fromEntries(JSON.parse(t.fields || '[]'));
+    const parts = t.service === 'exam' ? Number(f0.Quantity) || 1 : 1; // several WAEC PINs = one supplier order each
+    try { r = await provider.checkOrder(t.ref, { parts }); } catch { continue; } // provider unreachable: try again later
+    // A prepaid meter needs its token: wait up to 30 minutes for it before completing without one.
+    const noToken = r.state === 'done' && t.service === 'electricity' && f0['Meter type'] === 'Prepaid' && !r.token && !r.secret;
+    if (noToken && Date.now() - Date.parse(t.started_at) < 30 * 60_000) continue;
     if (r.state === 'done') {
       let card = null; // recharge card order: which network/value, and every card must be there
       if (t.service === 'recharge') {
@@ -49,6 +54,7 @@ export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_
         if (cur.status !== 'pending') return;
         const fields = JSON.parse(cur.fields).filter(([k]) => k !== 'Note');
         if (r.providerRef) fields.push(['Provider ref', String(r.providerRef)]);
+        if (noToken) fields.push(['Token', 'Not sent by the supplier yet: contact support with this reference']);
         const secret = r.secret ? r.secret : r.token ? { label: 'Electricity token', values: [r.token] }
           : card ? rechargeSecret(card.network, card.value, r.pins.slice(0, card.quantity))
           : r.pins?.length ? { label: 'PINs', values: r.pins.map(p => (p.serial ? `PIN ${p.pin} · S/N ${p.serial}` : `PIN ${p.pin}`)) } : null;
@@ -60,6 +66,7 @@ export async function checkPendingOrders({ minAgeMs = 90_000, maxAgeMs = 3 * 86_
         completed++;
       });
       sendReceipt(t.id);
+      if (noToken) tgAlert('failedOrders', `⚠️ Electricity paid but no token: ${t.title}`, [`Ref ${t.ref} · Meter ${f0['Meter number'] || ''}`, 'ClubKonnect completed it without a token after 30 minutes. Get the token from ClubKonnect and send it to the customer.'], 'admin/transactions');
     } else if (!(r.state === 'failed' || (r.state === 'notfound' && Date.now() - Date.parse(t.started_at) > 15 * 60_000))) {
       // Still processing at the supplier: tell the owner once it has waited 10 minutes.
       if (Date.now() - Date.parse(t.started_at) > STUCK_ALERT_MS && !stuckAlerted.has(t.ref)) {

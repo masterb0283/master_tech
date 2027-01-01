@@ -320,3 +320,55 @@ test('plan names with a "-day Plan - N days" or "Month Plan - N days" part keep 
   assert.deepEqual(parsePlanName('150GB - Month Plan - 60 days'), { size: '150GB', validity: '60 days' });
   assert.deepEqual(parsePlanName('1GB - Daily'), { size: '1GB', validity: '1 day' });
 });
+
+test('several WAEC PINs: a pending order is checked part by part, never refunded while PINs were bought', async () => {
+  const { run } = await import('../src/db.js');
+  const w0 = (await me()).wallet;
+  // Part 1 is delivered, part 2 is still processing: the order stays pending.
+  nextBuy = (p, ep) => (ep === 'APIWAECV1.asp' && p.RequestID.endsWith('-1')
+    ? { orderid: 'W1', status: 'ORDER_COMPLETED', carddetails: 'Serial No:WRN1, pin: 111111111111' }
+    : { orderid: 'W2', status: 'ORDER_PROCESSING' });
+  const r = await buy({ service: 'exam', exam: 'waec', quantity: '2' });
+  assert.equal(r.status, 202);
+  const ref = r.data.transaction.ref;
+  const paid = w0 - (await me()).wallet;
+  assert.ok(paid > 0);
+  orders.set(`${ref}-1`, { orderid: 'W1', status: 'ORDER_COMPLETED', carddetails: 'Serial No:WRN1, pin: 111111111111' });
+  orders.set(`${ref}-2`, { orderid: 'W2', status: 'ORDER_PROCESSING' });
+  // Long past the 15 minutes after which an order the supplier doesn't know is refunded (the plain ref is unknown).
+  run('UPDATE transactions SET created_at = ? WHERE ref = ?', new Date(Date.now() - 20 * 60_000).toISOString(), ref);
+  let res = await checkPendingOrders({ minAgeMs: 0, ref });
+  assert.equal(res.refunded, 0, 'one PIN was bought: no blind refund');
+  orders.set(`${ref}-2`, { orderid: 'W2', status: 'ORDER_COMPLETED', carddetails: 'Serial No:WRN2, pin: 222222222222' });
+  res = await checkPendingOrders({ minAgeMs: 0, ref });
+  assert.equal(res.completed, 1);
+  const t = (await owner(`/transactions/${r.data.transaction.id}`)).data.transaction;
+  assert.equal(t.status, 'success');
+  assert.deepEqual(t.secret.values, ['PIN 111111111111 · S/N WRN1', 'PIN 222222222222 · S/N WRN2']);
+  assert.equal(w0 - (await me()).wallet, paid, 'charged once, nothing refunded');
+
+  // Neither part went through: refunded.
+  nextBuy = () => ({ orderid: 'W3', status: 'ORDER_PROCESSING' });
+  const r2 = await buy({ service: 'exam', exam: 'waec', quantity: '2' });
+  assert.equal(r2.status, 202);
+  orders.set(`${r2.data.transaction.ref}-1`, { orderid: 'W3', status: 'ORDER_CANCELLED' });
+  res = await checkPendingOrders({ minAgeMs: 0, ref: r2.data.transaction.ref });
+  assert.equal(res.refunded, 1);
+  assert.equal(w0 - (await me()).wallet, paid);
+});
+
+test('prepaid electricity without a token stays pending until the token comes', async () => {
+  nextBuy = (p, ep) => (ep === 'APIElectricityV1.asp' ? { orderid: '41', status: 'ORDER_COMPLETED' } : null);
+  const e = await buy({ service: 'electricity', disco: 'ikedc', type: 'prepaid', meter: '45012345679', amount: '1500' });
+  assert.equal(e.status, 202, 'paid but no token yet: pending, not "done" without a token');
+  const ref = e.data.transaction.ref;
+  orders.set(ref, { orderid: '41', status: 'ORDER_COMPLETED' });
+  let res = await checkPendingOrders({ minAgeMs: 0, ref });
+  assert.equal(res.completed, 0, 'still no token: keep waiting');
+  orders.set(ref, { orderid: '41', status: 'ORDER_COMPLETED', metertoken: '5555-6666-7777-8888-9999' });
+  res = await checkPendingOrders({ minAgeMs: 0, ref });
+  assert.equal(res.completed, 1);
+  const t = (await owner(`/transactions/${e.data.transaction.id}`)).data.transaction;
+  assert.deepEqual(t.secret.values, ['5555-6666-7777-8888-9999']);
+  nextBuy = null;
+});

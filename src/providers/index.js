@@ -184,7 +184,7 @@ const routes = {
     return base.buyAirtime.call(this, args);
   } },
 
-  checkOrder: { enumerable: true, writable: true, configurable: true, value: async function checkOrder(ref) {
+  checkOrder: { enumerable: true, writable: true, configurable: true, value: async function checkOrder(ref, opts) {
     const row = get('SELECT provider, provider_ref FROM provider_orders WHERE ref = ?', ref);
     if (row?.provider === 'pairgate') {
       // Without Pairgate's reference we can't look it up: leave it for an admin (it is never refunded blindly).
@@ -221,7 +221,7 @@ const routes = {
       }
       return husmodataStatus(row.provider_ref);
     }
-    return base.checkOrder.call(this, ref);
+    return base.checkOrder.call(this, ref, opts);
   } },
 };
 // Only wrap what the main provider has (the mock provider, for example, has no order check).

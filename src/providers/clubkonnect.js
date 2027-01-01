@@ -108,6 +108,26 @@ export function parseCards(text) {
   }).filter(Boolean);
 }
 
+/**
+ * A several-PIN exam order: done only when every part is delivered with its PIN; refunded only when no part was
+ * delivered. Some delivered and the rest failed: left pending for the owner (refunding all of it would give away
+ * the PINs already bought; the stuck-order alert says so).
+ */
+async function checkParts(ck, ref, parts) {
+  const res = [];
+  for (let i = 1; i <= parts; i++) res.push(await ck.checkOrder(`${ref}-${i}`));
+  const done = res.filter(r => r.state === 'done');
+  const pins = done.flatMap(r => r.pins || []);
+  if (done.length === parts) {
+    if (pins.length < parts) return { state: 'waiting', reason: `ClubKonnect finished the order but sent only ${pins.length} of ${parts} PINs` };
+    const costs = done.map(r => Number(r.cost));
+    return { state: 'done', providerRef: done.at(-1).providerRef, pins, token: null, remark: '', cost: costs.every(c => c > 0) ? costs.reduce((a, b) => a + b, 0) : undefined };
+  }
+  if (res.some(r => r.state === 'waiting')) return { state: 'waiting', reason: `ClubKonnect is still processing ${parts - done.length} of ${parts} PINs` };
+  if (!done.length) return res.some(r => r.state === 'failed') ? { state: 'failed', reason: res.find(r => r.state === 'failed').reason } : { state: 'notfound', reason: res[0].reason };
+  return { state: 'waiting', reason: `Only ${done.length} of ${parts} PINs were delivered (refs ${ref}-1 to ${ref}-${done.length}): give the customer those PINs and refund the rest by hand` };
+}
+
 /** Recharge card PINs from an EPIN reply: TXN_EPIN: [{ pin, sno, batchno, ... }] → [{ pin, serial, batch }] */
 export function epinsOf(d) {
   return (Array.isArray(d?.txn_epin) ? d.txn_epin : []).map(lower).filter(x => x.pin)
@@ -119,6 +139,15 @@ function epinNotReady(d) {
   const status = String(d.status || d.orderstatus || '').toUpperCase();
   if (!status || EPIN_WAITING.has(status) || RETRIED.has(status)) return;
   throw new ProviderError(`ClubKonnect: ${status}`, { definite: true }); // e.g. PIN_NOT_AVAILABLE, INSUFFICIENT_WALLET_BALANCE
+}
+
+/** The meter token in a reply: ClubKonnect calls it metertoken, but take any "...token" field that has one. */
+export function tokenOf(d) {
+  for (const k of ['metertoken', 'token', ...Object.keys(d || {}).filter(k => /token/i.test(k))]) {
+    const v = String(d?.[k] ?? '').trim();
+    if (v && /\d{4}/.test(v)) return v;
+  }
+  return '';
 }
 
 function verified(d, field, what) {
@@ -189,8 +218,17 @@ export default {
   },
 
   async payElectricity({ disco, type, meter, amount, phone, ref }) {
-    const d = await placeAndWait('APIElectricityV1.asp', { ElectricCompany: DISCO_CODES[disco], MeterType: type === 'postpaid' ? '02' : '01', MeterNo: meter, Amount: amount, PhoneNo: phone }, ref);
-    const token = String(d.metertoken || d.token || '').trim();
+    let d = await placeAndWait('APIElectricityV1.asp', { ElectricCompany: DISCO_CODES[disco], MeterType: type === 'postpaid' ? '02' : '01', MeterNo: meter, Amount: amount, PhoneNo: phone }, ref);
+    let token = tokenOf(d);
+    if (type === 'prepaid' && !token) {
+      // Paid, but the token isn't in the reply yet: ask again, and if it still isn't there keep the order pending so
+      // the background check brings the token (a prepaid customer can't use the purchase without it).
+      for (const wait of (process.env.CLUBKONNECT_POLL_MS || '2000,3000,5000').split(',').map(Number)) {
+        await sleep(wait);
+        try { const q = await queryOrder(ref); token = tokenOf(q); if (token) { d = { ...d, ...q }; break; } } catch { /* try again */ }
+      }
+      if (!token) { const err = new ProviderError('ClubKonnect took the payment but has not sent the meter token yet.', { definite: false }); err.providerRef = d.orderid; throw err; }
+    }
     return { providerRef: d.orderid, cost: chargedOf(d), ...(type === 'prepaid' && token ? { token, units: d.units ? (Number.isFinite(ckNumber(d.units)) ? ckNumber(d.units) : undefined) : undefined } : {}) };
   },
 
@@ -246,7 +284,9 @@ export default {
   },
 
   /** Status of an earlier order by our reference: { state: 'done' | 'failed' | 'waiting', ... } (for pending orders). */
-  async checkOrder(ref) {
+  async checkOrder(ref, { parts = 1 } = {}) {
+    // A WAEC order for several PINs is placed as one ClubKonnect order per PIN: REF-1, REF-2, ... (see buyExamPins).
+    if (parts > 1) return checkParts(this, ref, parts);
     const d = await queryOrder(ref);
     const epins = epinsOf(d); // recharge card orders come back as a PIN list, often without a status
     if (epins.length) return { state: 'done', providerRef: d.order_id || d.orderid || null, pins: epins, token: null, remark: '', cost: chargedOf(d) };
@@ -254,7 +294,7 @@ export default {
     if (/NOT_FOUND|BEYOND_30_DAYS|INVALID_REQUESTID|INVALID_ORDERID|NO_RECORD/i.test(String(d.status || ''))) return { state: 'notfound', reason: String(d.status) };
     try {
       const state = classifyQuery(d);
-      const token = String(d.metertoken || d.token || '').trim();
+      const token = tokenOf(d);
       return { state, providerRef: d.orderid || null, token: token || null, pins: parseCards(d.carddetails), remark: d.remark || '', cost: chargedOf(d) };
     } catch (err) {
       if (err.definite) return { state: 'failed', reason: err.message };
